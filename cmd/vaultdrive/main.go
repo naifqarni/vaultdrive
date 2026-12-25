@@ -215,6 +215,7 @@ func serve(args []string) error {
 	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
+	sourceURL := fs.String("source-url", envString("VAULTDRIVE_SOURCE_URL", ""), "where users get the source code of the running version, which GET /source and the apps' Source code links point to (GNU AGPL section 13); an https URL, {version} is replaced by the release; set it to your own repository if you run a modified build (env VAULTDRIVE_SOURCE_URL; default "+server.DefaultSourceURL+")")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
@@ -313,6 +314,7 @@ func serve(args []string) error {
 		NextcloudDemoLogin:      envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword:   envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		OIDCAllowPrivate:        *oidcPrivate,
+		SourceURL:               *sourceURL,
 		CalendarFetchPrivate:    *calendarPrivate,
 		AccessLog:               *accessLog,
 		KTDomain:                *ktDomain,

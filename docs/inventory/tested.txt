@@ -28,7 +28,10 @@ ADMIN GET /api/tokens
 ADMIN GET /api/users
 ADMIN GET /app.css
 ADMIN GET /app.js
-ADMIN GET /inter.woff2
+ADMIN GET /fonts/ibm-plex-mono-latin-400-normal.woff2
+ADMIN GET /fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2
+ADMIN GET /fonts/ibm-plex-sans-latin-400-normal.woff2
+ADMIN GET /ledger-themes.css
 ADMIN GET /{$}
 ADMIN POST /api/bootstrap
 ADMIN POST /api/enroll
@@ -413,6 +416,7 @@ GET /scim/v2/Schemas
 GET /scim/v2/ServiceProviderConfig
 GET /scim/v2/Users
 GET /scim/v2/Users/{id}
+GET /source
 GET /tests/ping
 GET /users
 GET /users/available
