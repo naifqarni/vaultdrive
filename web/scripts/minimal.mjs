@@ -874,7 +874,7 @@ patch('packages/settings/src/containers/organization/routes.ts', 'organization p
 patch('packages/organization/OrganizationPasswordSection.tsx', 'organization key is not about email', [
     [
         "c('Info')\n                                .t`Your organization's emails are protected with end-to-end encryption using the organization key. This fingerprint can be used to verify that all administrators in your account have the same key.`",
-        "c('Info')\n                                .t`Your organization's data is protected with end-to-end encryption using the organization key. This fingerprint can be used to verify that all administrators in your organization have the same key.`",
+        "c('Info')\n                                .t`The organization key lets administrators manage the keys of the users whose accounts the organization manages. This fingerprint can be used to verify that all administrators in your organization have the same key.`",
     ],
     ["c('Info').t`Multi-user support not enabled.`", "c('Info').t`The organization is not set up yet.`"],
 ]);
@@ -930,6 +930,9 @@ patch('applications/drive/src/app/legacy/components/modals/SignupFlowModal/Signu
 // 8g. Second sweep.
 //    Shared links: "Scan & Download" ran Proton's malware scan, which the server answers "safe"
 //    without scanning; the plain Download stays.
+patch('applications/drive/src/app/sections/publicPage/actions/actionsItemsChecker.ts', 'scan and download (no scanner)', [
+    ['canScanMalware: !scanDisabled,', 'canScanMalware: false,'],
+]);
 patch('applications/drive/src/app/sections/publicPage/DownloadDropdown.tsx', 'scan and download (no scanner)', [
     ['<div className="relative">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"', '<div className="relative hidden">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"'],
 ]);
@@ -946,18 +949,10 @@ patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'recovery 
     ['const isRecoveryContactsAvailable = outgoingDelegatedAccess.isAvailable;', 'const isRecoveryContactsAvailable = false;'],
     [/id: 'qrCodeSignIn',\s*isAvailable: true,/, "id: 'qrCodeSignIn',\n                isAvailable: false,"],
 ]);
-//    Admin roles are a Proton plan upsell ("Upgrade to assign roles").
+//    Admin roles: the roles tab stays (it lists a member's roles), without its upgrade text.
 patch('packages/account/organizationKey/actions.ts', 'admin roles upgrade text', [
     ['return getUpgradeForAdminRolesText();', 'return undefined;'],
 ]);
-for (const file of [
-    'packages/settings/src/containers/members/SubUserCreateModal.tsx',
-    'packages/settings/src/containers/members/SubUserEditModal.tsx',
-]) {
-    patch(file, 'admin roles tab only when roles work', [
-        ['...(adminRolesUIState !== AdminRolesUIState.Hidden', '...(adminRolesUIState === AdminRolesUIState.Enabled'],
-    ]);
-}
 patch('packages/settings/src/containers/members/UserRemoveModal.tsx', 'no Proton Free plan', [
     ["c('familyOffer_2023:Info')\n        .t`After leaving your plan, this user will be moved to a ${BRAND_NAME} Free plan.`", "c('Info').t`They keep their own account but lose access to the organization and its shared files.`"],
 ]);
@@ -971,11 +966,11 @@ patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'pho
 hide('packages/components/components/drawer/views/quickSettings/QuickSettingsStorageLimitBanner.tsx', 'storage upgrade banner', 'const QuickSettingsStorageLimitBanner = () => {');
 //    Sign-in help: there is no Proton support team; the administrator resets accounts.
 patch('applications/account/src/app/public-app/sign-in/steps/password-account/screens/lost-two-factor/screens/NoMethodsScreen.tsx', 'no Proton support', [
-    ["c('Info')\n                        .t`Contact our Customer Support team to disable two-factor authentication for your account, or recover your account another way.`", "c('Info').t`Ask your administrator to turn off two-factor authentication for your account, or recover your account another way.`"],
+    ["c('Info')\n                        .t`Contact our Customer Support team to disable two-factor authentication for your account, or recover your account another way.`", "c('Info').t`Ask your server administrator to turn off two-factor authentication for your account, or recover your account another way.`"],
     [/<ButtonLike\s+size="large"\s+fullWidth\s+color="norm"\s+as=\{Href\}\s+href=\{getSupportContactURL\([^)]*\)\}[\s\S]*?<\/ButtonLike>/, ''],
 ]);
 patch('applications/account/src/app/public-app/unauthed-forgot-password/steps/authenticated-recovery/AccountLost.tsx', 'administrator resets the password', [
-    ['.t`Unfortunately there is no recovery method available for this account.`', ".t`Ask your organization's administrator to reset your password.`"],
+    ['.t`Unfortunately there is no recovery method available for this account.`', ".t`Unfortunately there is no recovery method available for this account. If your organization manages your account, ask its administrator to reset your password.`"],
 ]);
 patch('packages/settings/src/containers/account/UsernameSection.tsx', 'profile seen by the organization', [
     ["c('Info').t`Your profile and changes to it will be visible to other ${BRAND_NAME} users.`", "c('Info').t`Your profile and changes to it will be visible to other people in your organization.`"],

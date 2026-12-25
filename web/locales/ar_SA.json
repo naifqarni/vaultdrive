@@ -5898,11 +5898,11 @@
 "you": [
 "أنت"
 ],
-"Ask your administrator to turn off two-factor authentication for your account, or recover your account another way.": [
-"اطلب من المسؤول إيقاف المصادقة الثنائية لحسابك، أو استرد حسابك بطريقة أخرى."
+"Ask your server administrator to turn off two-factor authentication for your account, or recover your account another way.": [
+"اطلب من مسؤول الخادم إيقاف المصادقة الثنائية لحسابك، أو استرد حسابك بطريقة أخرى."
 ],
-"Ask your organization's administrator to reset your password.": [
-"اطلب من مسؤول مؤسستك إعادة تعيين كلمة مرورك."
+"Unfortunately there is no recovery method available for this account. If your organization manages your account, ask its administrator to reset your password.": [
+"للأسف لا تتوفر طريقة استرداد لهذا الحساب. إذا كانت مؤسستك تدير حسابك، فاطلب من مسؤولها إعادة تعيين كلمة مرورك."
 ],
 "No computers yet": [
 "لا توجد أجهزة كمبيوتر بعد"
@@ -5919,8 +5919,8 @@
 "The organization is not set up yet.": [
 "لم يتم إعداد المؤسسة بعد."
 ],
-"Your organization's data is protected with end-to-end encryption using the organization key. This fingerprint can be used to verify that all administrators in your organization have the same key.": [
-"بيانات مؤسستك محمية بالتشفير التام بين الطرفين باستخدام مفتاح المؤسسة. يمكن استخدام هذه البصمة للتحقق من أن جميع المسؤولين في مؤسستك لديهم المفتاح نفسه."
+"The organization key lets administrators manage the keys of the users whose accounts the organization manages. This fingerprint can be used to verify that all administrators in your organization have the same key.": [
+"يتيح مفتاح المؤسسة للمسؤولين إدارة مفاتيح المستخدمين الذين تدير المؤسسة حساباتهم. يمكن استخدام هذه البصمة للتحقق من أن جميع المسؤولين في مؤسستك لديهم المفتاح نفسه."
 ],
 "Add the people of your organization, give them storage, and manage their accounts.": [
 "أضف أفراد مؤسستك وامنحهم مساحة تخزين وأدِر حساباتهم."
