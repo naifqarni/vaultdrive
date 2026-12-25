@@ -72,6 +72,9 @@
 #   - Phone layout: below 680px Drive has a one-line top bar with the search under it, bottom
 #     tabs (Files, Recent, Shared, Photos) and a + button for New, like the mobile apps
 #     (web/scripts/phone-layout.mjs, web/files-look/files-look-phone.scss).
+#   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
+#     files into Drive, encrypted in the browser (web/scripts/nextcloud-migration.mjs,
+#     web/nextcloud, docs/nextcloud-migration.md).
 #   - Outside sharing: an Account app page for organization admins, with the sharing policy,
 #     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
 #   - Organization overview: the first Account app page for organization admins, with seats,
@@ -179,6 +182,7 @@ build_drive() {
     node "$repo/web/scripts/org-setup.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/app-switcher.mjs" "$src"
+    node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"

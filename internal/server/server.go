@@ -79,6 +79,21 @@ type Config struct {
 	// a private-network address (calendar_subscriptions.go).
 	CalendarFetchPrivate bool
 
+	// NextcloudURL is the Nextcloud server people move their files from by
+	// default (nextcloud.go, docs/nextcloud-migration.md); without it each
+	// person types theirs in. NextcloudAllowPrivate lets a typed-in address
+	// be on a private network, for a Nextcloud on the same LAN.
+	NextcloudURL          string
+	NextcloudAllowPrivate bool
+	// NextcloudUpstreams maps a Nextcloud host name people type in to where
+	// the server reaches it instead, e.g. "cloud.example.com" to
+	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
+	NextcloudUpstreams map[string]string
+	// NextcloudDemoLogin and NextcloudDemoPassword name a demo account on the
+	// default Nextcloud server, shown to everyone on the welcome screen so
+	// they can try the move. For demonstrations only.
+	NextcloudDemoLogin, NextcloudDemoPassword string
+
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
@@ -800,6 +815,7 @@ func (s *Server) registerRoutes() {
 	s.sharingRoutes()
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
+	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
 	s.deviceRoutes()
 	s.publicRoutes()

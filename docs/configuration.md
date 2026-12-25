@@ -11,7 +11,7 @@ The first of these that sets a value wins:
 2. an environment variable, such as `VAULTDRIVE_LISTEN=0.0.0.0:8080`;
 3. a config file of `KEY=VALUE` lines with the environment variable names, passed with
    `-config FILE` or `VAULTDRIVE_CONFIG=FILE`. Blank lines, `# comments`, `export` and quotes
-   around values are accepted. An unknown key is an error, so a typo does not pass silently; the keys of features taken out (`VAULTDRIVE_CHAT_*`, `VAULTDRIVE_LICENSE_*`, `VAULTDRIVE_NEXTCLOUD_*`) are ignored with a warning.
+   around values are accepted. An unknown key is an error, so a typo does not pass silently; the keys of features taken out (`VAULTDRIVE_CHAT_*`, `VAULTDRIVE_LICENSE_*`) are ignored with a warning.
 
 Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration such as `90s`,
 `30m`, `24h`; *size* is a whole number of GiB.
@@ -137,6 +137,18 @@ email invitations and sign-up email codes are unavailable. Check the settings wi
 | `VAULTDRIVE_KEYCLOAK_PUBLIC_URL` | | `VAULTDRIVE_KEYCLOAK_URL` | The https address browsers and issuers use, when the server reaches Keycloak at another one (such as `http://keycloak:8080` in the same Docker network). |
 | `VAULTDRIVE_KEYCLOAK_LOGIN_THEME` | | | Login theme given to each new realm. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. Environment or flag only. |
+
+## Moving from Nextcloud
+
+See [nextcloud-migration.md](nextcloud-migration.md).
+
+| Variable | Flag | Default | Meaning |
+|---|---|---|---|
+| `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | | Pre-fills the Nextcloud address in "Move from old drive". |
+| `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead. |
+| `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
+| `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | | | With the password below: a throwaway Nextcloud account shown on the welcome screen. Demo servers only. |
+| `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD` | | | That account's password. |
 
 ## Web image
 
