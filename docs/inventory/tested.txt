@@ -670,6 +670,7 @@ PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
 PUT /core/v4/keys/signedkeylists/signature
 PUT /core/v4/keys/tokens
+PUT /core/v4/keys/user/{userKeyId}
 PUT /core/v4/keys/{keyID}/flags
 PUT /core/v4/keys/{keyID}/primary
 PUT /core/v4/labels/{id}
