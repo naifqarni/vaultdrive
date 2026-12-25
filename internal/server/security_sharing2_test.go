@@ -77,3 +77,24 @@ func TestLentAdminCannotChangeWatermark(t *testing.T) {
 		t.Fatalf("watermark mode after the editor's change: %v", mode)
 	}
 }
+
+// Saving a link does not hand out its keys past the limits that
+// GET /drive/urls/{token} applies: the bookmark list carries the same keys.
+func TestBookmarkRespectsTokenKeyLimits(t *testing.T) {
+	alice, bob, _, _, _, _ := newOrgWithMembers(t)
+	v, root := alice.bootstrap()
+	bob.bootstrap()
+	shareID := alice.newShare(v, alice.folder(v, root, "team"))
+	token, urlID := alice.publicURL(shareID, "link password", 0)
+	alice.ok("PUT", "/drive/shares/"+shareID+"/urls/"+urlID, J{"MaxAccesses": 1})
+	if status, res := publicLogin(&client{t: t, base: alice.base}, token, "link password"); status != 200 {
+		t.Fatalf("open the link: %d %v", status, res)
+	}
+	bob.refused("GET", "/drive/urls/"+token, nil, 422, 2501)
+	addr := bob.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)
+	keyID := addr["Keys"].([]any)[0].(J)["ID"]
+	bob.call("POST", "/drive/v2/urls/"+token+"/bookmark", J{"BookmarkShareURL": J{"AddressID": addr["ID"], "AddressKeyID": keyID}})
+	if bms := bob.ok("GET", "/drive/v2/shared-bookmarks", nil)["Bookmarks"].([]any); len(bms) != 0 {
+		t.Fatalf("the bookmark list handed out the keys of a link past its access limit: %v", bms)
+	}
+}
