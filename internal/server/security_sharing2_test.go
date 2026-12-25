@@ -36,3 +36,23 @@ func TestPublicEditorCannotDeleteOwnersRevisions(t *testing.T) {
 		t.Fatalf("revisions after the visitor's delete: %d, want 2 (active %s)", len(revs), rev2)
 	}
 }
+
+// A visitor of an editable public link removes only their own unfinished
+// uploads, not the owner's.
+func TestPublicEditorCannotDeleteOwnersDrafts(t *testing.T) {
+	alice, v, root := setup(t)
+	shared := alice.folder(v, root, "public")
+	draft, _, _ := alice.draftFile(v, shared, "in-progress")
+	shareID := alice.newShare(v, shared)
+	token, urlID := alice.publicURL(shareID, "link password", 0)
+	alice.ok("PUT", "/drive/shares/"+shareID+"/urls/"+urlID, J{"Permissions": 6})
+
+	anon := &client{t: t, base: alice.base}
+	if status, res := publicLogin(anon, token, "link password"); status != 200 {
+		t.Fatalf("open the link: %d %v", status, res)
+	}
+	r := anon.ok("POST", "/drive/unauth/v2/volumes/"+v+"/delete_multiple", J{"LinkIDs": []string{draft}})
+	if failedResponses(r) != 1 {
+		t.Fatalf("a visitor deleted the owner's unfinished upload: %v", r)
+	}
+}
