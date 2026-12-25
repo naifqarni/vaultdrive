@@ -98,6 +98,15 @@ if (
     );
 }
 
+// The share dialog's public link switch had no name: a screen reader said "checkbox, not
+// checked" and nothing about a public link (WCAG 4.1.2, 1.3.1).
+patch(
+    'packages/drive/modals/sharingModal/internal/PublicSharing/PublicSharing.tsx',
+    `<Toggle checked={!!url} loading={isLoading} onChange={handleToggle} />`,
+    "<Toggle checked={!!url} loading={isLoading} onChange={handleToggle} aria-label={c('Title').t`Public link`} />",
+    'public link switch name'
+);
+
 // File and folder names cut in the middle ("report…25.txt") had their full name in an aria-label
 // on a <span>, which ARIA does not allow there (screen readers may not read it), and the visible
 // parts hidden from them. The two parts are read instead: together they are the whole name.
