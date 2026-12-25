@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -147,12 +148,25 @@ func TestAdminSignIn(t *testing.T) {
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
 		t.Fatalf("admin page CSP: %q", csp)
 	}
-	for _, f := range []string{"/app.js", "/app.css", "/inter.woff2"} {
+	for _, f := range []string{"/app.js", "/app.css", "/ledger-themes.css", "/fonts/ibm-plex-sans-latin-400-normal.woff2", "/fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2", "/fonts/ibm-plex-mono-latin-400-normal.woff2"} {
 		if r, err := http.Get(a.base + f); err != nil || r.StatusCode != 200 {
 			t.Fatalf("GET %s: %v %v", f, err, r)
 		} else {
 			r.Body.Close()
 		}
+	}
+
+	// The fonts folder is not listed.
+	if r, err := http.Get(a.base + "/fonts/"); err != nil || r.StatusCode != 404 {
+		t.Fatalf("GET /fonts/: %v %v", err, r)
+	} else {
+		r.Body.Close()
+	}
+	// The console's themes are the web apps' Ledger themes, byte for byte.
+	if mine, err := os.ReadFile("admin/ledger-themes.css"); err != nil {
+		t.Fatal(err)
+	} else if web, err := os.ReadFile("../../web/ledger/ledger-themes.css"); err == nil && !bytes.Equal(mine, web) {
+		t.Fatal("internal/server/admin/ledger-themes.css differs from web/ledger/ledger-themes.css: copy it again")
 	}
 
 	// Nothing works before signing in.
