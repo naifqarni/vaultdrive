@@ -1111,6 +1111,19 @@ patch('packages/settings/src/containers/members/multipleUserCreation/csv.ts', 'b
     }
 }
 
+// 8i. Sign-up addresses of Proton's other products. Each still opened its own sign-up, reachable
+//     by typing its address: /start lists Mail, VPN, Pass and Lumo with store ratings, /meet/signup
+//     and /meet/signup/plan are Proton Meet's (with a plan and billing picker), and Pass, Wallet,
+//     Lumo, VPN, Spaces, Porkbun and the business and referral sign-ups carry their product's name
+//     or an error. Like 7a, they all go to the one sign-up, Drive's.
+patch('applications/account/src/app/public-app/PublicAppMainRoutes.tsx', 'other products\' sign-ups go to Drive\'s', [
+    [
+        /(\n(\s*)<Route\n\s*exact\n\s*path=\{\[ACCOUNT_PATHS\.SIGNUP, ACCOUNT_PATHS\.MAIL_SIGNUP,)/,
+        (m, all, indent) =>
+            `\n${indent}<Route\n${indent}    exact\n${indent}    path={[ACCOUNT_PATHS.START, ACCOUNT_PATHS.BUSINESS_SIGNUP, ACCOUNT_PATHS.BUSINESS_SIGNUP_GENERIC, ACCOUNT_PATHS.BUSINESS_REFERRAL, ACCOUNT_PATHS.BUSINESS_REFERRAL_SIGNUP, ACCOUNT_PATHS.PASS_SIGNUP, ACCOUNT_PATHS.PASS_SIGNUP_B2B, ACCOUNT_PATHS.WALLET_SIGNUP, ACCOUNT_PATHS.LUMO_SIGNUP, ACCOUNT_PATHS.LUMO_SIGNUP_B2B, ACCOUNT_PATHS.MEET_SIGNUP, ACCOUNT_PATHS.MEET_SIGNUP_B2C, ACCOUNT_PATHS.MEET_SIGNUP_B2B, ACCOUNT_PATHS.SPACES_SIGNUP, ACCOUNT_PATHS.PORKBUN_SIGNUP, ACCOUNT_PATHS.VPN_SIGNUP, ACCOUNT_PATHS.VPN_PRICING, ACCOUNT_PATHS.VPN_BUSINESS]}\n${indent}    render={() => {\n${indent}        window.location.replace(window.location.pathname.replace(/\\/(start|business\\/signup|signup\\/business|business-referral(\\/signup)?|pass\\/signup(\\/business)?|wallet\\/signup|lumo\\/signup(\\/business)?|meet\\/signup(\\/plan|\\/business)?|spaces\\/signup|partner\\/porkbun\\/signup|vpn\\/signup(\\/business)?|vpn\\/pricing)\\/?$/, '/drive/signup') + window.location.search + window.location.hash);\n${indent}        return null;\n${indent}    }}\n${indent}/>${all}`,
+    ],
+]);
+
 //    Link previews: no "@ProtonMail" Twitter account, and the picture's alt text is plain.
 for (const file of ['account/src/public.ejs', 'account/src/private.ejs', 'drive/src/app.ejs', 'drive/src/urls.ejs', 'calendar/src/app.ejs']) {
     patch(`applications/${file}`, 'link preview Twitter account and alt text', [

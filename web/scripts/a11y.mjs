@@ -198,6 +198,28 @@ for (const [icon, mode] of [
     );
 }
 
+// The theme button's names were built when the module loads, before the language is set, so the
+// Arabic page said "Mode: Auto". Small components make ttag run at render time.
+for (const [icon, mode] of [
+    ['IcSun', 'Light'],
+    ['IcMoon', 'Dark'],
+    ['IcCircleHalfFilled', 'Auto'],
+]) {
+    const label = `c('Theme').t` + '`Mode: ' + mode + '`';
+    patch(
+        'applications/account/src/app/public-app/theme/publicThemeModeConfig.tsx',
+        `icon: <${icon} title={${label}} alt={${label}} />,`,
+        `icon: <VdMode${mode}Icon />,`,
+        `theme button name at render (${mode})`
+    );
+    patch(
+        'applications/account/src/app/public-app/theme/publicThemeModeConfig.tsx',
+        'export const publicThemeModeConfig: Record<',
+        `const VdMode${mode}Icon = () => <${icon} title={${label}} alt={${label}} />;\n\nexport const publicThemeModeConfig: Record<`,
+        `theme button name component (${mode})`
+    );
+}
+
 // The Settings button pointed aria-controls at the settings panel while the panel is not in the
 // page (an ARIA reference to nothing): only while it is open.
 patch(
