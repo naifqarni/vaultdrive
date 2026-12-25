@@ -458,8 +458,14 @@ test('editor moves and trashes inside the share, and copies to their own drive',
     if (!(await destination.isVisible().catch(() => false))) {
         await dialog.getByRole('button', { name: `Toggle subfolders of ${folder}` }).click();
     }
-    await destination.click();
-    await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+    // The folder is chosen once Move turns on (a click while the tree is still loading its
+    // children does not choose it).
+    const move = dialog.getByRole('button', { name: 'Move', exact: true });
+    await expect(async () => {
+        await destination.click();
+        await expect(move).toBeEnabled({ timeout: 3_000 });
+    }).toPass({ timeout: 30_000 });
+    await move.click();
     await expect(row(page, `from-bob-${run}.txt`)).toBeHidden();
 
     // Trash the live file.
