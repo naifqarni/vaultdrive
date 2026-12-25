@@ -425,12 +425,14 @@ export const PublicPageError = () => {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 7. One click on a name opens (naif, 2026-12-25: "when i press a file it first get checked
-//    instead of open"). As in Dropbox, OneDrive and Box, a file's or folder's name (and its icon)
-//    is a link: one click opens it. A click elsewhere on the row still selects, and so do the
-//    checkbox, Ctrl/Cmd-click, Shift-click and Space; right-click opens the menu and dragging
-//    moves. Not in Trash (nothing there opens; a click selects, for Restore and Delete) or inside
-//    a dialog (pickers choose with a click). Phones keep their own rule: tap opens, long press
+// 7. One click opens (naif, 2026-12-25: "when i press a file it first get checked instead of
+//    open"). A plain click anywhere on a row opens the file or folder; the checkbox selects
+//    (it shows on hover, on keyboard focus, and on every row while anything is selected), and so
+//    do Ctrl/Cmd-click, Shift-click and Space. The star, the row's buttons and its menu sit above
+//    the row and keep their own clicks; right-click opens the menu, dragging moves, Enter opens.
+//    A plain click opens even while items are ticked: the checkbox is how a selection changes.
+//    Not in Trash (nothing there opens; a click selects, for Restore and Delete) or inside a
+//    dialog (pickers choose with a click). Phones keep their own rule: tap opens, long press
 //    selects (phone-layout.mjs).
 {
     const interaction = 'packages/drive/components/DriveExplorer/useItemInteraction.ts';
@@ -439,83 +441,61 @@ export const PublicPageError = () => {
         `    const isSelectable = conditions.isSelectable(itemId);
 `,
         `    const isSelectable = conditions.isSelectable(itemId);
-    // vaultdrive: one click on the name opens (web/scripts/ledger-drive.mjs, section 7).
+    // vaultdrive: a plain click opens (web/scripts/ledger-drive.mjs, section 7).
     const vdOpenable = conditions.isDoubleClickable(itemId);
     const vdOpenedAtRef = useRef(0);
-    const vdClickOpens = (event: React.MouseEvent) => {
-        if (
-            !vdOpenable ||
-            event.button !== 0 ||
-            event.shiftKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.altKey ||
-            (typeof window !== 'undefined' && window.location.pathname.includes('/trash'))
-        ) {
-            return false;
-        }
-        const rowEl = (event.currentTarget as HTMLElement | null)?.closest?.('[data-testid="drive-explorer-row"]');
-        if (!rowEl || rowEl.closest('.modal-two, [role="dialog"]')) {
-            return false;
-        }
-        return vdOverName(rowEl, event.clientX, event.clientY);
-    };
+    const vdDownSelectedRef = useRef(false);
+    const vdClickOpens = (event: React.MouseEvent) =>
+        vdOpenable &&
+        event.button === 0 &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        vdRowOpens(event.currentTarget as Element | null);
 `,
         'click opens: helpers'
     );
-    // Module level: where the name is, and the pointer and underline over it.
+    // Module level: which rows open on a click, and the pointer and underline over them.
     patch(
         interaction,
         `const TOUCH_DOUBLE_TAP_MS = 500;
 `,
         `const TOUCH_DOUBLE_TAP_MS = 500;
 
-// vaultdrive: whether a point is over a row's name text or icon (the overlay button covers them).
-const vdOverName = (rowEl: Element, x: number, y: number) => {
-    const name = rowEl.querySelector('[data-testid="name-cell"]');
-    const icon = rowEl.querySelector('.file-browser-list-item--icon, .file-browser-list-item--thumbnail');
-    const boxes: DOMRect[] = [];
-    if (name) {
-        const range = document.createRange();
-        range.selectNodeContents(name);
-        boxes.push(range.getBoundingClientRect());
-    }
-    if (icon) {
-        boxes.push(icon.getBoundingClientRect());
-    }
-    return boxes.some((b) => b.width > 0 && x >= b.left - 4 && x <= b.right + 4 && y >= b.top - 6 && y <= b.bottom + 6);
+// vaultdrive: a row opens on one click, except in Trash and in lists inside a dialog.
+const vdRowOpens = (el: Element | null | undefined) => {
+    const rowEl = el?.closest?.('[data-testid="drive-explorer-row"], [data-testid="grid-item"]');
+    return (
+        !!rowEl &&
+        !rowEl.closest('.modal-two, [role="dialog"]') &&
+        !(typeof window !== 'undefined' && window.location.pathname.includes('/trash'))
+    );
 };
-// Over a name that opens: a pointer, and the row marked so the stylesheet underlines the name.
-if (typeof document !== 'undefined' && !(window as any).vdNameHover) {
-    (window as any).vdNameHover = true;
+// Over a row that opens: a pointer, and the row marked so the stylesheet underlines its name.
+if (typeof document !== 'undefined' && !(window as any).vdRowHover) {
+    (window as any).vdRowHover = true;
     let marked: Element | null = null;
     document.addEventListener(
-        'mousemove',
+        'mouseover',
         (e) => {
             const btn = (e.target as HTMLElement | null)?.closest?.('.item-a11y-activator') as HTMLElement | null;
             const rowEl = btn?.closest('[data-testid="drive-explorer-row"]') ?? null;
-            const over =
-                !!rowEl &&
-                !rowEl.closest('.modal-two, [role="dialog"]') &&
-                !window.location.pathname.includes('/trash') &&
-                vdOverName(rowEl, e.clientX, e.clientY);
             if (marked && marked !== rowEl) {
                 marked.classList.remove('vd-name-hover');
                 marked = null;
             }
-            if (btn) {
-                btn.style.cursor = over ? 'pointer' : 'default';
-            }
-            if (rowEl) {
-                rowEl.classList.toggle('vd-name-hover', over);
-                marked = over ? rowEl : null;
+            if (btn && vdRowOpens(btn)) {
+                btn.style.cursor = 'pointer';
+                rowEl?.classList.add('vd-name-hover');
+                marked = rowEl;
             }
         },
         { passive: true }
     );
 }
 `,
-        'click opens: name hover'
+        'click opens: row hover'
     );
     patch(
         interaction,
@@ -524,7 +504,9 @@ if (typeof document !== 'undefined' && !(window as any).vdNameHover) {
         `            const hasModifier = event.shiftKey || event.ctrlKey || event.metaKey;
             if (vdClickOpens(event)) {
                 // Opened on mouse-up (handleClick); dragging selects in handleDragStart.
-            } else if (!isSelected || hasModifier) {`,
+            } else if (!isSelected || hasModifier) {
+                // Mouse-up must not toggle it back (Ctrl/Cmd-click selected nothing).
+                vdDownSelectedRef.current = hasModifier;`,
         'click opens: mouse down'
     );
     patch(
@@ -541,6 +523,11 @@ if (typeof document !== 'undefined' && !(window as any).vdNameHover) {
                 return;
             }
 
+            if (vdDownSelectedRef.current) {
+                vdDownSelectedRef.current = false;
+                events?.onItemClick?.(itemId, event);
+                return;
+            }
             performSelection(event);
 
             events?.onItemClick?.(itemId, event);
