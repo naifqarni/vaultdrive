@@ -186,6 +186,27 @@ func TestCalendarBusySchedule(t *testing.T) {
 	if ok, slots, _ := busySlots(t, dave.ok("GET", busyQuery("alice@example.test", start, end, 0, 0, 100), nil)); !ok || len(slots) != 13 {
 		t.Fatalf("linked organization: %v %d", ok, len(slots))
 	}
+	// Unless either organization lets nobody outside in.
+	var aliceTenant, daveTenant string
+	q := st.SystemQ("test")
+	if err := q.QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&aliceTenant); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.QueryRow(`SELECT tenant_id FROM users WHERE name='dave'`).Scan(&daveTenant); err != nil {
+		t.Fatal(err)
+	}
+	for _, closed := range []string{aliceTenant, daveTenant} {
+		if _, err := q.Exec(`INSERT INTO organizations(id,name,created,external_sharing) VALUES(?,'Org',1,2)
+			ON CONFLICT(id) DO UPDATE SET external_sharing=2`, closed); err != nil {
+			t.Fatal(err)
+		}
+		if ok, slots, _ := busySlots(t, dave.ok("GET", busyQuery("alice@example.test", start, end, 0, 0, 100), nil)); ok || len(slots) != 0 {
+			t.Fatalf("linked organization with an internal-only policy: %v %d", ok, len(slots))
+		}
+		if _, err := q.Exec(`UPDATE organizations SET external_sharing=0 WHERE id=?`, closed); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, email := range []string{"alice@example.test", "nobody@example.test"} {
 		res := carol.ok("GET", busyQuery(email, start, end, 0, 0, 100), nil)
 		if ok, _, _ := busySlots(t, res); ok || res["BusySchedule"].(J)["BusyTimeSlots"] != nil {
