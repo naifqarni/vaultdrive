@@ -218,6 +218,11 @@ pre,
 
 // ---------------------------------------------------------------------------------------------
 // The lockup: mark, then FSS (600, +.04em), then the app's name (400), in one text colour.
+a:has(> .ledger-lockup),
+a:has(> .ledger-lockup):hover {
+	text-decoration: none;
+}
+
 .ledger-lockup {
 	display: inline-flex;
 	align-items: center;
@@ -271,6 +276,29 @@ pre,
 
 	span {
 		font-weight: 400;
+	}
+}
+
+// The loading page: the mark, breathing slowly (still with reduced motion).
+.ledger-loader {
+	display: inline-block;
+	margin-block-end: var(--s-4);
+	animation: ledger-breathe 1.6s var(--ease) infinite alternate;
+}
+
+@keyframes ledger-breathe {
+	from {
+		opacity: 1;
+	}
+
+	to {
+		opacity: 0.45;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ledger-loader {
+		animation: none;
 	}
 }
 
@@ -374,6 +402,18 @@ pre,
 
 .checkbox-fakecheck {
 	border-radius: 3px;
+}
+
+// A ticked box is a selection: the signal blue (Proton draws it in the action colour, ink here).
+.checkbox-input:checked + .checkbox-fakecheck {
+	border-color: var(--signal);
+	background-color: var(--signal);
+	color: var(--bg);
+}
+
+.checkbox-input:checked:hover + .checkbox-fakecheck {
+	border-color: var(--signal-text);
+	background-color: var(--signal-text);
 }
 
 .dropdown {

@@ -5,6 +5,7 @@
 // (sidebars, the sign-in pages) and Drive's VdLogo draw this. The look is ledger.scss.
 import { c } from 'ttag';
 
+import { useConfig } from '@proton/app-context/useConfig';
 import { APPS } from '@proton/shared/lib/constants';
 import clsx from '@proton/utils/clsx';
 
@@ -45,7 +46,10 @@ interface Props {
 }
 
 export const LedgerLockup = ({ app, glyphOnly = false, size = 28, className }: Props) => {
-    const { name, latin } = ledgerAppName(app);
+    const { APP_NAME } = useConfig();
+    // In the Account app every page is a settings page, whichever app it is opened for
+    // (account.<domain>/drive/...): the lockup says Settings. The sign-in pages pass no app.
+    const { name, latin } = ledgerAppName(app && APP_NAME === APPS.PROTONACCOUNT ? APPS.PROTONACCOUNT : app);
     const label = name ? `${LEDGER_PRODUCT} ${name}` : LEDGER_PRODUCT;
     return (
         <span className={clsx('ledger-lockup', className)} role="img" aria-label={label}>

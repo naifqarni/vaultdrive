@@ -475,6 +475,24 @@ patch(
     'sign-in lockup import'
 );
 
+// The browser's toolbar colour (installed app, mobile browsers): the paper, not Proton's navy.
+patch('packages/pack/webpack/favicon.config.js', "theme_color: '#1b1340',", `theme_color: '${palettes.light.panel}',`, 'theme colour');
+
+// The loading page: the FSS mark instead of Proton's animated logo.
+const loaderPage = 'packages/components/containers/app/LoaderPage.tsx';
+patch(
+    loaderPage,
+    '                        <ProtonLoader className={loaderClassName} />',
+    '                        <span className={clsx(\'ledger-loader\', loaderClassName)}>\n                            <LedgerMark size={48} />\n                        </span>',
+    'loading page mark'
+);
+patch(
+    loaderPage,
+    "import useDocumentTitle from '../../hooks/useDocumentTitle';",
+    "import { LedgerMark } from '../../components/ledger/LedgerLockup';\nimport useDocumentTitle from '../../hooks/useDocumentTitle';\n\nvoid ProtonLoader;",
+    'loading page import'
+);
+
 // ---------------------------------------------------------------------------------------------
 // 5. The host chip in every signed-in app's top bar (Drive passes its own, with the upload state).
 const privateHeader = 'packages/components/containers/heading/PrivateHeader.tsx';
