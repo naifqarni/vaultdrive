@@ -18988,6 +18988,15 @@
 ]
 },
 "vd:Ledger": {
+"Organization admin": [
+"مشرف المؤسسة"
+],
+"Admins manage accounts and policies. Only the owner can open an account the organization manages, and each time is logged and the member is emailed. Private members stay out of reach.": [
+"يدير المشرفون الحسابات والسياسات. وحده المالك يستطيع فتح حساب تديره المؤسسة، وتُسجَّل كل مرة ويُبلَّغ العضو بالبريد. ولا يمكن الوصول إلى حسابات الأعضاء الخاصين."
+],
+"What admins can see": [
+"ما يستطيع المشرفون رؤيته"
+],
 "Light": [
 "فاتح"
 ],
