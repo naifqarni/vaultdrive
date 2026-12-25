@@ -430,7 +430,7 @@ export const VdNextcloudMigrationPrompt = () => {
                     <>
                         <p className="mt-0">
                             {c('vd:Migration')
-                                .t`Welcome to the new drive. Files you keep here are end-to-end encrypted.`}
+                                .t`Welcome to the new drive. Everything you keep here is encrypted on your device before it is uploaded.`}
                         </p>
                         <ul className="unstyled my-4 flex flex-column gap-3">
                             <li className="flex flex-nowrap gap-3">
