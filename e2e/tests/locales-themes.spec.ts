@@ -276,7 +276,9 @@ const tappable = async (cell: Cell, s: Session, where: string, name: string, tar
         return false;
     }
     await el.scrollIntoViewIfNeeded().catch(() => {});
-    const hit = await el.evaluate((node) => {
+    // What covers it, if anything. A dialog that is still fading out (its backdrop closing) is
+    // gone a moment later, as for a person: look again for up to 3 seconds before noting it.
+    const cover = () => el.evaluate((node) => {
         const r = node.getBoundingClientRect();
         const x = r.left + r.width / 2;
         const y = r.top + r.height / 2;
@@ -289,6 +291,11 @@ const tappable = async (cell: Cell, s: Session, where: string, name: string, tar
         }
         return `covered by <${top.tagName.toLowerCase()} class="${(top.getAttribute('class') || '').slice(0, 60)}">`;
     });
+    let hit = await cover();
+    for (let i = 0; hit && i < 12; i++) {
+        await s.page.waitForTimeout(250);
+        hit = await cover();
+    }
     if (hit) {
         note(cell, s, where, `${name} cannot be tapped: ${hit}`);
     }
