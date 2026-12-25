@@ -47,6 +47,23 @@ updates:
     commit-message:
       prefix: "deps(docker)"
 
+  # Images in the compose files operators run (caddy, postgres), pinned by
+  # digest.
+  - package-ecosystem: docker-compose
+    directories: [/deploy, /deploy/proxy, /deploy/monitoring]
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # A new Postgres major version needs a dump and restore.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
+    groups:
+      compose-images:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps(compose)"
+
   - package-ecosystem: npm
     directories: [/e2e, /tools/cryptovectors, /sdk/watermark]
     schedule:
