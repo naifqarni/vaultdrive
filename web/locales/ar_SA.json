@@ -18986,6 +18986,40 @@
 "Recovery email verified": [
 "تم التحقق من بريد الاسترداد"
 ]
+},
+"vd:Ledger": {
+"Light": [
+"فاتح"
+],
+"Dark": [
+"داكن"
+],
+"High contrast": [
+"تباين عالٍ"
+],
+"High contrast dark": [
+"تباين عالٍ داكن"
+],
+"Calendar": [
+"التقويم"
+],
+"Settings": [
+"الإعدادات"
+],
+"Connected to ${ host }": [
+"متصل بالخادم ${ host }"
+],
+"All synced": [
+"كل شيء متزامن"
+],
+"Uploading ${ count } file": [
+"جارٍ رفع ${ count } ملف",
+"جارٍ رفع ملف واحد",
+"جارٍ رفع ملفين",
+"جارٍ رفع ${ count } ملفات",
+"جارٍ رفع ${ count } ملفًا",
+"جارٍ رفع ${ count } ملف"
+]
 }
 },
 "headers": {
