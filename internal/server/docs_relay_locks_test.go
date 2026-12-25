@@ -40,15 +40,24 @@ func TestDocsRelayLocksTheDocumentNotTheVolume(t *testing.T) {
 	ed.joined(0)
 
 	// hold runs fn in a transaction that stays open until the returned
-	// function is called.
+	// function is called. With VAULTDRIVE_TEST_TX_REPLAY the first run is
+	// rolled back: it does not wait, so the one held is the one that commits.
 	hold := func(fn func(tx *sql.Tx) error) (release func()) {
 		in, out := make(chan error), make(chan struct{})
 		done := make(chan error, 1)
 		go func() {
+			replay, held := st.ReplayTx, false
 			done <- st.TxContext(store.System(context.Background(), "test"), func(tx *sql.Tx) error {
 				err := fn(tx)
-				in <- err
-				<-out
+				if replay {
+					replay = false
+					return err
+				}
+				if !held {
+					held = true
+					in <- err
+					<-out
+				}
 				return err
 			})
 		}()
