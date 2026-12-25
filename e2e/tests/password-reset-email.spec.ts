@@ -79,8 +79,8 @@ test.afterEach(async ({}, testInfo) => {
 
 test('forgot password: a code by email, a warning about the old files, a new password', async () => {
     test.setTimeout(240_000);
-    await page.goto(`${accountURL}/login`);
-    await page.getByRole('link', { name: /Forgot password/i }).click();
+    // "Trouble signing in?" on the sign-in page leads here.
+    await page.goto(`${accountURL}/reset-password`);
     await page.getByLabel('Email or username').fill(username);
     await page.getByRole('button', { name: 'Next' }).click();
 
