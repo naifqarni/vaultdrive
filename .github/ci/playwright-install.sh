@@ -48,7 +48,7 @@ case "$browser" in
 chromium | firefox | webkit) ;;
 msedge)
 	if [ -x /opt/microsoft/msedge/msedge ]; then
-		echo "Microsoft Edge is installed: $(/opt/microsoft/msedge/msedge --version)"
+		echo "::notice::Edge shard: the runner has $(/opt/microsoft/msedge/msedge --version)"
 		browser=""
 	else
 		echo "::warning::this runner has no Microsoft Edge in /opt/microsoft/msedge; installing it"
