@@ -18,6 +18,11 @@ manual step).
 
 ### Added
 
+- Old keys come back after a password reset by email: the web app's "Recover
+  data" (old password, recovery file or a device backup) can reactivate a user
+  key the reset left inactive (`PUT /core/v4/keys/user/{id}`, with the
+  password), and the address keys locked to it become active again. Only the
+  same key can come back. Drive's locked volumes are not restored yet.
 - Password reset by email, off until the operator sets
   `VAULTDRIVE_EMAIL_PASSWORD_RESET=true` (needs mail). A person turns on
   "Allow recovery by email" (with their password and second factor), then
