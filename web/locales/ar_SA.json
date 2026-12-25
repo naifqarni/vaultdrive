@@ -19066,6 +19066,21 @@
 ]
 },
 "vd:Ledger": {
+"Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.": [
+"ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين ولا يملك مفاتيحها غيرك، لذا لا يستطيع أحد إعادة تعيين كلمة المرور نيابةً عنك. أعدّ عبارة الاسترداد الآن: بها تعود إلى حسابك إذا نسيت كلمة المرور."
+],
+"Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. Set up your recovery phrase so you can get back in yourself if you forget your password.": [
+"ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين. تدير مؤسستك حسابك، لذا يستطيع مسؤولوها فتحه أيضًا، ويُسجَّل ذلك في كل مرة وتصلك رسالة بريد إلكتروني. أعدّ عبارة الاسترداد لتتمكن من العودة إلى حسابك بنفسك إذا نسيت كلمة المرور."
+],
+"Contact email": [
+"البريد الإلكتروني للتواصل"
+],
+"An address for messages about your account. It can't be used to reset your password: your recovery phrase does that.": [
+"عنوان لتلقّي الرسائل المتعلقة بحسابك. لا يمكن استخدامه لإعادة تعيين كلمة المرور، فعبارة الاسترداد هي التي تفعل ذلك."
+],
+"Email address": [
+"عنوان البريد الإلكتروني"
+],
 "Organization admin": [
 "مشرف المؤسسة"
 ],
