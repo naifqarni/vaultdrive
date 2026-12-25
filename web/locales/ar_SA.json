@@ -18988,6 +18988,15 @@
 ]
 },
 "vd:Ledger": {
+"Organization admin": [
+"مشرف المؤسسة"
+],
+"Admins manage accounts and policies. Owners, and user admins who hold the organization key, can open the files of accounts the organization manages. Opening such an account or approving a device for it is logged and the member is emailed. Private members stay out of reach.": [
+"يدير المشرفون الحسابات والسياسات. يستطيع المالكون، ومشرفو المستخدمين الذين يحملون مفتاح المؤسسة، فتح ملفات الحسابات التي تديرها المؤسسة. ويُسجَّل فتح أي من هذه الحسابات أو اعتماد جهاز له ويُبلَّغ العضو بالبريد. ولا يمكن الوصول إلى حسابات الأعضاء الخاصين."
+],
+"What admins can see": [
+"ما يستطيع المشرفون رؤيته"
+],
 "Before you type your password, check that the address in your browser's address bar ends in ${ value }.": [
 "قبل كتابة كلمة المرور، تحقّق من أن العنوان في شريط العنوان بالمتصفح ينتهي بـ ${ value }."
 ],

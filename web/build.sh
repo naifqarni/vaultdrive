@@ -86,6 +86,9 @@
 #   - Ledger, the FSS design: four themes (light, dark and two high-contrast ones) mapped onto
 #     Proton's theme variables, IBM Plex fonts bundled with each app, the FSS lockup and the host
 #     chip in every app (web/scripts/ledger.mjs, web/ledger).
+#   - Organization admin pages in Ledger: an ink band naming the organization and what admins can
+#     open, ink-ruled compact tables and the overview's figures as one strip
+#     (web/scripts/admin-look.mjs, web/admin-look).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Key transparency: the apps verify keys against this server's key transparency log
@@ -203,6 +206,8 @@ build_drive() {
     node "$repo/web/scripts/ledger.mjs" "$src"
     # Ledger in Drive's own pages: file-type icons, empty views, page titles (web/ledger/drive).
     node "$repo/web/scripts/ledger-drive.mjs" "$src"
+    # The organization admin pages in Ledger: the admin band, tables and figures (web/admin-look).
+    node "$repo/web/scripts/admin-look.mjs" "$src"
     # Ledger on the signed-out pages and in personal Settings (web/scripts/ledger-auth.mjs).
     node "$repo/web/scripts/ledger-auth.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
