@@ -1,8 +1,11 @@
 // vaultdrive: the organization admin band (Ledger, decision 5: privilege is drawn, not coloured).
 // A 32px ink band at the top of every organization admin page of the Account app, naming the
 // organization and saying in one true line what admins can and cannot open (wording from the
-// security review's ui-security-claims.md, checked against internal/server/org_admin.go:
-// authAsMember is the Owner's alone, refuses private members, is audited and emails the member).
+// security review's ui-security-claims.md, checked against the server: Owners sign in as a
+// managed member (authAsMember, org_admin.go); User Admins hold the organization key, which reaches
+// managed members' keys (org_roles.go, org_members.go), and can approve a device for them
+// (auth_devices.go); sign-in and device approval are audited and email the member; private
+// members' keys are out of every admin's reach).
 // Copied by web/scripts/admin-look.mjs to packages/components/components/ledger. The look is
 // web/admin-look/admin-look.scss. Presentation only: no data, encryption or API logic.
 import { createContext, useContext } from 'react';
@@ -41,7 +44,7 @@ export const LedgerAdminBand = () => {
             </span>
             <span className="ledger-admin-band-text">
                 {c('vd:Ledger')
-                    .t`Admins manage accounts and policies. Only the owner can open an account the organization manages, and each time is logged and the member is emailed. Private members stay out of reach.`}
+                    .t`Admins manage accounts and policies. Owners, and user admins who hold the organization key, can open the files of accounts the organization manages. Opening such an account or approving a device for it is logged and the member is emailed. Private members stay out of reach.`}
             </span>
             <a className="ledger-admin-band-link" href={helpHref()} target="_blank" rel="noopener noreferrer">
                 {c('vd:Ledger').t`What admins can see`}
