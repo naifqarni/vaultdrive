@@ -970,6 +970,11 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 		if rev.State == revActive {
 			return errf(422, codeInvalidRequirements, "The active revision cannot be deleted")
 		}
+		// A visitor of a public link may cancel an unfinished upload, not
+		// erase the owner's version history.
+		if rev.State != revDraft && c.publicURL != "" {
+			return errf(422, codeNotAllowed, "Only unfinished uploads can be deleted through a public link")
+		}
 		if rev.State != revDraft {
 			if err := refuseIfVolumeHeld(tx, volumeID); err != nil {
 				return err
