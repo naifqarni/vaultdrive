@@ -11,17 +11,17 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
 | Android | 202 | 201 (99%) | 190 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
-| Calendar web | 182 | 182 (100%) | 167 (91%) | 14 |
+| Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 355 | 355 (100%) | 331 (93%) | 23 |
+| Web | 355 | 355 (100%) | 332 (93%) | 23 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 639 | 630 (98%) | 588 (92%) | 41 |
+| **All clients (distinct routes)** | 639 | 630 (98%) | 589 (92%) | 41 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 204 | 202 (99%) | 183 (89%) | 18 |
+| Account (login, keys, sessions) | 204 | 202 (99%) | 184 (90%) | 18 |
 | Calendar | 63 | 63 (100%) | 55 (87%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -245,7 +245,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /keys/private` | Account (login, keys, sessions) | Apple | yes | yes | – |
 | `GET /keys/salts` | Account (login, keys, sessions) | Apple | yes | yes | – |
 | `POST /keys/setup` | Account (login, keys, sessions) | Apple | yes | yes | – |
-| `GET /keys/signedkeylist` | Account (login, keys, sessions) | Calendar web, Web | yes | – | – |
+| `GET /keys/signedkeylist` | Account (login, keys, sessions) | Calendar web, Web | yes | yes | – |
 | `PUT /settings/password` | Account (login, keys, sessions) | Apple | yes | yes | – |
 | `GET /users` | Account (login, keys, sessions) | Apple | yes | yes | – |
 | `GET /users/available` | Account (login, keys, sessions) | Apple | yes | yes | – |
@@ -697,8 +697,8 @@ Routes the server implements that no client inventory lists.
 |---|:-:|:-:|
 | `GET /account/organization/events/integrity` | yes | – |
 | `POST /account/organization/events/integrity` | yes | – |
-| `GET /account/v1/access/{a}/{b}` | – | yes |
-| `PUT /account/v1/access/{a}/{b}` | – | yes |
+| `GET /account/v1/access/{accessA}/{accessB}` | – | yes |
+| `PUT /account/v1/access/{accessA}/{accessB}` | – | yes |
 | `GET /account/v4/breaches/unread/count` | yes | – |
 | `GET /account/v4/breaches` | yes | – |
 | `POST /auth/sso/backchannel-logout` | yes | – |
