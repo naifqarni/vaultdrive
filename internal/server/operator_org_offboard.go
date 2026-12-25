@@ -98,6 +98,9 @@ var orgExportForeign = map[string]bool{
 	"calendar_members.user_id": true, "calendar_members.address_id": true,
 	"calendar_invitations.invitee_user_id": true, "calendar_invitations.invitee_address_id": true,
 	"calendar_invitations.inviter_address_id": true, "doc_comments.author_user_id": true,
+	// An invitation held for someone (calendar_held_invites.go) is exported
+	// with its sender; one held for a member comes with its organizer's.
+	"calendar_held_invites.invitee_user_id": true, "calendar_held_invites.invitee_address_id": true,
 }
 
 // orgExportColumn says which id set selects a table's rows for an export

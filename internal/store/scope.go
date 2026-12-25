@@ -167,6 +167,7 @@ var ScopedTables = map[string]scopePath{
 	"calendars":                    guardOnly,
 	"calendar_event_attendees":     guardOnly,
 	"calendar_event_personal":      guardOnly,
+	"calendar_held_invites":        guardOnly,
 	"calendar_events":              guardOnly,
 	"calendar_holiday_offers":      guardOnly,
 	"calendar_invitations":         guardOnly,

@@ -65,6 +65,7 @@ const (
 	mailActivity       = "activity_digest"
 	mailCalendar       = "calendar_invitation"
 	mailCalendarShare  = "calendar_share_invitation"
+	mailCalendarHeld   = "calendar_invitation_waiting"
 	mailLinkCode       = "public_link_code"
 	mailOrgDeletion    = "organization_deletion"
 	mailDeviceAdmin    = "device_admin_reset"

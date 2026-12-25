@@ -229,6 +229,8 @@ var userColumns = map[string]string{
 	"calendars.owner_user_id":         "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
 	"calendar_members.address_id": "address", "calendar_invitations.invitee_user_id": "user",
 	"calendar_invitations.invitee_address_id": "address", "calendar_invitations.inviter_address_id": "address",
+	"calendar_held_invites.invitee_user_id": "user", "calendar_held_invites.sender_user_id": "user",
+	"calendar_held_invites.invitee_address_id": "address",
 
 	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
 	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",

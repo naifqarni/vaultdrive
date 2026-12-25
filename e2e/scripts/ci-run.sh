@@ -131,7 +131,7 @@ scenario() {
         # Calendar treats addresses off the server's domain as external ones.
         users="alice bob carol"; org=1
         server_args+=(-domain example.test)
-        spec_env+=(E2E_SHARE_MEMBER=bob) ;;
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
     locales-themes)
