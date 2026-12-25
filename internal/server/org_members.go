@@ -1518,6 +1518,13 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				`DELETE FROM address_settings WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM signed_key_lists WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM kt_verified_epochs WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				// The account's memberships of calendars, its own ones too,
+				// name its addresses: without them the addresses could not
+				// go, and removing anyone who had opened Calendar failed.
+				// The calendars and their events stay, like the files; the
+				// colleagues they were shared with keep them, and the copies
+				// of its invitations in their calendars are theirs.
+				`DELETE FROM calendar_members WHERE user_id=?`,
 				`DELETE FROM addresses WHERE user_id=?`,
 				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
 				// No recovery phrase either: a closed account must not open

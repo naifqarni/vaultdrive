@@ -80,6 +80,8 @@ node "$here/../web/scripts/crypto-profile.mjs" "$src"
 node "$here/../web/scripts/link-email-codes.mjs" "$src"
 # Encryption and keys stays reachable in the Account app (web/scripts/account-settings.mjs).
 node "$here/../web/scripts/account-settings.mjs" "$src"
+# "Disable user" on the Users page for every member who joined (web/scripts/member-disable.mjs).
+node "$here/../web/scripts/member-disable.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 # A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).

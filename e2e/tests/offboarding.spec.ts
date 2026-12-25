@@ -207,7 +207,8 @@ const linkServes = async (browser: Browser, link: string, name: string) => {
         const page = await context.newPage();
         await page.goto(link);
         const file = page.getByText(name).first();
-        const gone = page.getByText(/does not exist|no longer|not found|expired|Something went wrong/i).first();
+        // Drive's public page for a link the server does not know (PublicPageError).
+        const gone = page.getByText("Hm, we couldn't find that one").first();
         await expect(file.or(gone)).toBeVisible({ timeout: 60_000 });
         return file.isVisible();
     } finally {
@@ -247,8 +248,11 @@ const drivePassword = async (page: Page) => {
 };
 
 const openUsers = async (page: Page) => {
-    await page.goto(appURL('account', '/u/0/drive/users-addresses'));
-    await expect(page.getByRole('button', { name: 'Add user', exact: true })).toBeVisible({ timeout: 60_000 });
+    // Setting up the organization's key (handleOrgSetup) ends on the dashboard: go again.
+    await expect(async () => {
+        await page.goto(appURL('account', '/u/0/drive/users-addresses'));
+        await expect(page.getByRole('button', { name: 'Add user', exact: true })).toBeVisible({ timeout: 30_000 });
+    }).toPass({ timeout: 120_000 });
 };
 
 const userRow = (page: Page, email: string) => page.getByRole('row').filter({ hasText: email });
@@ -282,18 +286,25 @@ const openCalendar = async (page: Page, user: string) => {
 };
 
 test.beforeAll(async ({ browser }) => {
+    test.setTimeout(240_000);
     mkdirSync(shots, { recursive: true });
+    alice = await watch(browser, admin);
+    // The organization was set up long before anyone leaves: alice makes its key in the
+    // Account app (web/org-setup) while she is its only administrator.
+    aliceAccount = await alice.context.newPage();
+    await handleOrgSetup(aliceAccount, password);
+    await aliceAccount.goto(appURL('account', '/login'));
+    await signInAccount(aliceAccount, admin);
+    await aliceAccount.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await openUsers(aliceAccount);
     // bob administers the organization too, so that he can hold a shared drive.
     sql(`UPDATE org_members SET role=2 WHERE user_id=(SELECT id FROM users WHERE name=?)`, leaverName);
-    alice = await watch(browser, admin);
     bob = await watch(browser, leaverName);
     bobCalendar = await watch(browser, leaverName);
     carol = await watch(browser, colleagueName);
     await signInDrive(alice);
     await signInDrive(bob);
     await signInDrive(carol);
-    aliceAccount = await alice.context.newPage();
-    await handleOrgSetup(aliceAccount, password);
     carolCalendar = await carol.context.newPage();
 });
 
@@ -362,6 +373,8 @@ test('a. the leaver shares a drive and a folder of his own with a colleague, and
 
 test('b. from a second browser the leaver invites the colleague to a calendar event', async () => {
     test.setTimeout(300_000);
+    // carol has used Calendar before: an invitation reaches only an existing calendar.
+    await openCalendar(carolCalendar, colleagueName);
     const page = bobCalendar.page;
     await openCalendar(page, leaverName);
     await expect(async () => {
@@ -386,28 +399,30 @@ test('b. from a second browser the leaver invites the colleague to a calendar ev
     await expect(calendarEvent(page)).toBeVisible();
 
     // carol has the invitation in her calendar.
-    await openCalendar(carolCalendar, colleagueName);
+    await carolCalendar.reload();
+    await expect(carolCalendar.getByTestId('calendar-view:new-event-button')).toBeVisible({ timeout: 60_000 });
     await expect(calendarEvent(carolCalendar)).toBeVisible({ timeout: 30_000 });
 });
 
 test('c. the admin disables the leaver: both browsers are signed out and sign-in is refused', async () => {
     test.setTimeout(240_000);
     const page = aliceAccount;
-    await page.goto(appURL('account', '/login'));
-    await signInAccount(page, admin);
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
     await openUsers(page);
     const members = await api(alice, 'GET', 'core/v4/organizations');
     membersBefore = members.body.Organization?.UsedMembers ?? 0;
     expect(membersBefore).toBeGreaterThanOrEqual(3);
     await userAction(page, bob.email, /^Disable user$/);
     await expect(page.getByText('User disabled').first()).toBeVisible({ timeout: 30_000 });
-    await expect(userRow(page, bob.email)).toContainText(/Disabled/i, { timeout: 30_000 });
+    // The member's actions now offer to enable him again.
+    await userRow(page, bob.email).getByRole('button', { name: /actions/i }).click();
+    await expect(page.getByRole('button', { name: /^Enable user$/ })).toBeVisible({ timeout: 30_000 });
     await shot(page, 'c-alice-users-disabled');
+    await page.keyboard.press('Escape');
 
-    // Drive: the next request fails and the app shows its sign-in page, not an error.
-    await bob.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Shared with me' }).click();
-    await expect(bob.page.locator('#username')).toBeVisible({ timeout: 60_000 });
+    // Drive, left open: its next request (it polls for changes) fails, and the app shows its
+    // sign-in page, not an error.
+    await expect(bob.page.locator('#username')).toBeVisible({ timeout: 90_000 });
+    expect(bob.page.url()).toContain('reason=session-expired');
     await shot(bob.page, 'c-bob-drive-signed-out');
     // Calendar, in the other browser: the same.
     await bobCalendar.page.reload();
@@ -538,7 +553,7 @@ test('g. the same address added again is a new account that sees none of the old
     if (await createPassword.isVisible().catch(() => false)) {
         await createPassword.click();
     }
-    await dialog.locator('#address').fill(bob.email.split('@')[0]);
+    await dialog.locator('#address').fill(bob.email);
     await dialog.locator('#password').fill(newPassword);
     await dialog.locator('#password-repeat').fill(newPassword);
     await dialog.getByRole('button', { name: 'Save' }).click();

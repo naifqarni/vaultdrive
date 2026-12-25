@@ -501,8 +501,9 @@ func (s *Server) accountMiscRoutes() {
 //
 // AccountSettingsUserDisableFE shows "Disable user" and "Enable user" in the
 // actions of a member on the Account app's Users page (PUT
-// core/v4/members/{id}/disable and /enable, org_members.go). Without it an
-// administrator could only remove someone who leaves, not suspend them first.
+// core/v4/members/{id}/disable and /enable, org_members.go), together with
+// web/scripts/member-disable.mjs. Without it an administrator could only
+// remove someone who leaves, not suspend them first.
 var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled",
 	"AccountSettingsUserDisableFE"}
 

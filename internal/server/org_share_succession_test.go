@@ -343,4 +343,8 @@ func TestClosedAccountPublicLinksStop(t *testing.T) {
 	}
 	dave.ok("POST", "/drive/v2/shares/"+withDave+"/members/"+memberIDOf(t, st, withDave, "dave@example.test")+"/succession", nil)
 	anon.ok("GET", "/drive/urls/"+token(dave, withDave, "dave@example.test")+"/info", nil)
+	// dave still opens the folder, as Drive does from Shared with me.
+	folder := dave.ok("GET", "/drive/shares/"+withDave, nil)["LinkID"].(string)
+	dave.ok("POST", "/drive/v2/volumes/"+v+"/links", J{"LinkIDs": []string{folder}})
+	dave.ok("GET", "/drive/v2/sharedwithme", nil)
 }

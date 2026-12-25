@@ -579,7 +579,7 @@ What happens when a member is removed or leaves on their own:
 | Shared drives | Each drive they hold passes to the administrator who has been a member of it longest. If there is none, removing or leaving is refused until you add one. |
 | Shares and invitations | Their access to every share that stays with the organization, shared drives and colleagues' items, ends, and their pending invitations to them are withdrawn, whatever the sharing policy. |
 | Public links | Links they made on shared drives and on colleagues' items are removed; the owner can make new ones. Links on their own files are removed when you remove a member the organization created (nobody could turn them off any more), and kept by someone who keeps their account. |
-| Calendars | They leave colleagues' shared calendars, and their pending calendar invitations are withdrawn. |
+| Calendars | They leave colleagues' shared calendars, and their pending calendar invitations are withdrawn. The calendars of a member you remove stay, like their files: colleagues they shared one with keep it, and invitations they sent stay in their guests' calendars. |
 | Legal hold | A held member can neither be removed nor leave. |
 | The owner | Cannot leave or be removed. |
 

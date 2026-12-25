@@ -45,6 +45,8 @@
 #     web/openpgp, docs/crypto-cnsa.md).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
+#   - Offboarding: the Users page offers "Disable user" for every member who joined, not only
+#     Proton's sub-users (web/scripts/member-disable.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
 #   - Separate apps: Drive, Docs, Calendar and Contacts are apps of their own on the same
@@ -169,6 +171,7 @@ build_drive() {
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
+    node "$repo/web/scripts/member-disable.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"
