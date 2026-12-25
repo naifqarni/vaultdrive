@@ -1,0 +1,58 @@
+<!-- title: Security and privacy | summary: What is protected, what your administrators and the server can see, and how to keep your account safe. | order: 80 -->
+<p>FSS is built so that the server never needs to be trusted with what is in your files. They are encrypted on your device before they leave it and decrypted only on the devices of the people they are shared with. This page says exactly what that covers, and what it does not.</p>
+
+<h2 id="protected">What is encrypted on your device</h2>
+<ul>
+<li>The contents of your files, their earlier versions and their thumbnails.</li>
+<li>The names of your files and folders.</li>
+<li>Documents, spreadsheets and presentations, including the live edits sent while people edit together.</li>
+<li>The title, description and place of your calendar events, and the details of the contacts you add yourself.</li>
+<li>The search index, which Drive builds in your browser.</li>
+</ul>
+<p>Your keys are created on your device and kept on the server only in locked form. Your password unlocks them, and it is never sent: sign-in uses SRP, which proves you know the password without revealing it. New keys use post-quantum algorithms together with classic ones.</p>
+<aside class="secure">The server stores your files only as encrypted data, and it does not hold the keys to read them. Someone who copies its disks gets only that encrypted data.</aside>
+
+<h2 id="admins">What your organization's administrators can see</h2>
+<p>Administrators manage the organization. They can add, disable and remove accounts, set your storage, sign you out, see your sessions and set rules such as two-factor authentication, sharing limits and watermarks.</p>
+<p>They also read the organization's audit log, which records who did what and when, with the network address it came from: sign-ins, changes to passwords and second factors, sharing and public links, permanent deletions, and each time a file the organization holds is opened, downloaded or printed. The log names items by an internal number, never by their name, because the server does not know the names.</p>
+<p>Administrators cannot read your files or their names unless you share them, and they never see your password.</p>
+<p>There is one case where your organization can open your files: a managed account. Every account is either private or managed, and your administrator chose which when adding you. Accounts invited by email are private unless your organization's server is set up otherwise.</p>
+<ul>
+<li><em>Private</em>: your keys are yours alone. Nobody in the organization can open your files.</li>
+<li><em>Managed</em>: the organization keeps a copy of your keys, so it can recover your account. The organization's owner can open a managed account, for example to set a new password for it, and each time they do it is recorded in the audit log.</li>
+</ul>
+<p>A private account does not become managed on its own: if an administrator asks for it, you have to accept the request in your account settings. If you are not sure which kind you have, ask your administrator.</p>
+
+<h2 id="operator">What the server can see</h2>
+<p>The people who run your organization's server cannot read file contents or names, passwords, keys, or the passwords of public links. That includes managed accounts: the organization's copy of the keys is locked with the administrators' own keys.</p>
+<p>The server does need some information in readable form to work, and its operators can see it:</p>
+<ul>
+<li>your name, email address and organization;</li>
+<li>how your folders are nested, how many files you have, their sizes, their types and when they were created, changed or deleted;</li>
+<li>who shares what with whom, and with which role;</li>
+<li>public links: when they were made and expire, how often they were opened, and the email addresses a link is limited to;</li>
+<li>network addresses at sign-in and for audited actions;</li>
+<li>the names and email addresses of your contacts, the times of calendar events, and the names of shared drives.</li>
+</ul>
+<p>As with every encrypted service used in a browser, your protection depends on your browser loading the genuine FSS apps. They come from your organization's own server, which is one more reason to check the address before you sign in.</p>
+
+<h2 id="habits">Good habits</h2>
+<ul>
+<li>Lock your computer and phone when you step away, and sign out on shared computers.</li>
+<li>Never share your password, recovery phrase or recovery codes, even with IT. Nobody needs them to help you.</li>
+<li>Before you sign in, check the address bar: it should show your organization's FSS address, with a padlock.</li>
+<li>Turn on two-factor authentication, even if your organization does not require it.</li>
+<li>Download files only to devices you trust. A downloaded copy is no longer protected by FSS.</li>
+<li>If you lose a device or think someone knows your password, change your password and tell your IT administrator at once. They can sign you out everywhere. Changing your password also signs out your other sessions.</li>
+</ul>
+
+<h2 id="forgot-password">If you forget your password</h2>
+<p>Your keys are locked with your password, so getting back in with your files depends on what you set up in advance.</p>
+<ul>
+<li><em>With your recovery phrase</em>: on the sign-in page, choose <strong>Trouble signing in?</strong>, then <strong>Forgot password?</strong>. Enter your phrase and choose a new password. Your files stay readable, and your other sessions are signed out.</li>
+<li><em>While still signed in on a device</em>: you can start a password reset from that session. It becomes available after a waiting period, 72 hours unless your server is set up otherwise, and signing in with your password cancels it. Your files stay readable.</li>
+<li><em>With a managed account</em>: your organization can set a new password for you. Ask your IT administrator. Your files stay readable.</li>
+<li><em>With single sign-on</em>: your sign-in password belongs to your organization's sign-in service; ask your IT administrator. To open your files on a new device, see <a href="staff/getting-started#new-device">A new device</a>.</li>
+</ul>
+<aside class="warn">If your account is private and you have no recovery phrase and no signed-in device, nobody can recover your files: not your administrator and not the people who run the server. Files you shared remain readable by the people you shared them with. Save your recovery phrase today: see <a href="staff/getting-started#recovery">Save your recovery phrase</a>.</aside>
+<p>Lost your phone with your authenticator app? Sign in with one of your recovery codes. If you have none left, contact your IT administrator.</p>

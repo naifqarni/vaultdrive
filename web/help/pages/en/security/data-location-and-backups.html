@@ -1,0 +1,46 @@
+<!-- title: Data location and backups | summary: Where data is stored, which outside services the server contacts, backups, deletion, retention and legal holds. | order: 70 -->
+<p>Everything FSS stores is in two places that the operator chooses: the database and the block store. Nothing is sent to the software's authors or to any other outside party by default.</p>
+
+<h2 id="where">Where data lives</h2>
+<table>
+<thead><tr><th>Store</th><th>Holds</th><th>Options</th></tr></thead>
+<tbody>
+<tr><td>Database</td><td>Accounts, locked keys, SRP verifiers, the folder tree with encrypted names, shares, sessions, audit and activity records, settings, and the server's own secrets</td><td>SQLite in the data directory, or PostgreSQL</td></tr>
+<tr><td>Block store</td><td>Encrypted file blocks and thumbnails, under random IDs</td><td>A local directory, or an S3-compatible bucket; optionally mirrored to a second store</td></tr>
+<tr><td>Data directory</td><td>The audit signing key and witness file (and, with SQLite, the database and blocks)</td><td>A local disk</td></tr>
+<tr><td>Memory only</td><td>Sign-in challenges, failure counters, and the live rooms of Docs and the office editor</td><td>Lost on restart; nothing written</td></tr>
+</tbody>
+</table>
+<p>With a self-hosted deployment, data stays on the servers and in the storage you choose, in the country you choose. With a hosted deployment, ask your provider where its servers and storage are. Encrypted blocks of all organizations on one server share one block store; there is no separate bucket or storage key per organization yet.</p>
+
+<h2 id="outbound">Outside services the server contacts</h2>
+<ul>
+<li>The mail server (SMTP) the operator configures, for invitations, codes and notifications.</li>
+<li>An organization's identity provider, if single sign-on is set up, and the provider's own Keycloak if it runs sign-in for organizations.</li>
+<li>Calendar feeds a user subscribes to by URL.</li>
+<li>A public certificate authority, only if key transparency is turned on.</li>
+</ul>
+<p>Requests to addresses chosen by someone other than the operator (calendar feeds, identity providers) are refused when they point at private or internal addresses, unless the operator allows that. The TLS proxy can use public certificates, your own certificates or an internal certificate authority, so the system can run without internet access, apart from key transparency.</p>
+
+<h2 id="backups">Backups</h2>
+<ul>
+<li><code>vaultdrive backup</code> takes a consistent snapshot of the database and the blocks it names while the server runs, on any combination of SQLite or PostgreSQL and local or S3 storage. Scheduled backups keep a configurable number of daily and weekly snapshots. Each snapshot has a manifest with the SHA-256 of its database copy and can be checked with <code>verify-backup</code>.</li>
+<li>Backups are <strong>not encrypted by FSS</strong>. File contents and keys in them are ciphertext, but the database copy holds the metadata, the second-factor secrets and the server's HMAC keys in clear. Encrypt copies that leave the machine.</li>
+<li>The audit signing key is kept out of backups on purpose, so that a backup cannot be used to re-sign an edited audit log. Back it up separately, away from database backups.</li>
+<li>Restoring an older backup rolls audit chains back; the server detects this and stops signing those chains until the operator accepts it, which is recorded in the organization's log.</li>
+</ul>
+
+<h2 id="deletion">Deletion</h2>
+<ul>
+<li>Items moved to the trash stay until a user deletes them for good or empties the trash. There is no automatic purge of the trash.</li>
+<li>Deleting an item for good removes its rows, and its blocks are deleted from the block store by a background job. Copies in backups remain until those backups are rotated out.</li>
+<li>Old revisions are kept until a user deletes them; there is no automatic revision limit.</li>
+<li>Deleting an organization from the operator panel can be scheduled with a grace period (7 days by default), during which the organization is suspended. The operator can export the organization's encrypted data and records first.</li>
+<li>When a member who joined with their own account leaves or is removed, their account keeps their personal drive. When an administrator deletes an account the organization created, the account is closed and an administrator can make one of the editors of each share it held the share's new manager, but the account's own files are not removed from the store automatically. Shared drives always stay with the organization.</li>
+</ul>
+
+<h2 id="holds">Legal holds</h2>
+<p>An administrator can place a legal hold on the whole organization or on one member. While it is active, permanent deletion, emptying the trash, deleting old revisions and removing devices, photo libraries or shared drives are refused; the account cannot be deleted or removed from the organization; and the organization's audit log is kept in full regardless of its retention setting. A hold keeps ciphertext and keys as they are: it gives nobody new access. Placing and releasing a hold are audited.</p>
+
+<h2 id="residency">Personal data</h2>
+<p>For the Saudi Personal Data Protection Law (PDPL) and similar rules, the relevant facts are that the deployer chooses where the data is stored, that contents and names are encrypted on the device, and that the metadata listed in <a href="security/what-the-server-sees">What the server sees</a> is personal data the operator processes. Administrators can export audit records and members and sharing reports for an organization; there is no self-service export of one person's metadata yet.</p>

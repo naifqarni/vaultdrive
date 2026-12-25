@@ -1,0 +1,48 @@
+<!-- title: Administrator roles | summary: Owner, User Admin and Security Admin, and what each may do. | order: 30 -->
+<p>A member of an organization is either a plain <strong>member</strong> or an <strong>administrator</strong>. Each administrator holds one or more of three roles, which an Owner sets in the <strong>Edit user</strong> dialog. The server checks the role on every administrator action, so a role is a real limit, not only a menu the app hides.</p>
+<figure data-shot="admin-edit-user-roles"><figcaption>The Edit user dialog, with the administrator setting and roles.</figcaption></figure>
+
+<h2 id="the-roles">The three roles</h2>
+<table>
+<thead><tr><th>Role</th><th>Meant for</th><th>Needs the organization key</th></tr></thead>
+<tbody>
+<tr><td><strong>Owner</strong> (shown in the app as <strong>Organization Admin</strong>)</td><td>Everything an administrator can do</td><td>Yes</td></tr>
+<tr><td>User Admin</td><td>Members, their devices and sessions, and guests</td><td>Yes</td></tr>
+<tr><td>Security Admin</td><td>Security policies, single sign-on, the audit log, retention</td><td>No</td></tr>
+</tbody>
+</table>
+<p>The account that founded the organization is its <strong>owner</strong>. The owner always stays an administrator with the Owner role, and cannot be disabled, removed or leave the organization.</p>
+
+<h2 id="how-roles-work">How roles work</h2>
+<ul>
+<li><strong>A role only narrows what an administrator can do.</strong> It never makes a member an administrator: a plain member who holds Security Admin can do nothing more than any other member.</li>
+<li>An administrator with no role assigned holds Owner. Several administrators can hold Owner; only the founder has the protections above.</li>
+<li>An administrator must keep Owner or User Admin. Taking away the last of them makes them a plain member again, and any shared drive they hold is handed over. In practice, <strong>Security Admin is given together with User Admin</strong>.</li>
+<li><strong>Only an Owner</strong> assigns roles, makes someone an administrator, and acts on another administrator.</li>
+<li>A refused action answers "Your administrator role does not allow this". Someone who is not an enabled administrator gets "Only organization administrators can do this".</li>
+<li>Actions that work through the organization key need it whatever the role. An Owner who holds the key grants it to another administrator from that person's row on the Users page, and confirms with their password.</li>
+</ul>
+<aside class="note">Recommended for government organizations: keep the number of Owners small (two is common, so one can cover for the other), and give day-to-day work to User Admins and Security Admins. Separate the people who manage accounts from the people who read the audit log where your staffing allows.</aside>
+
+<h2 id="who-may-do-what">Who may do what</h2>
+<table>
+<thead><tr><th>Action</th><th>Owner</th><th>User Admin</th><th>Security Admin</th></tr></thead>
+<tbody>
+<tr><td>Add, invite, edit, disable and remove members; quotas; members' sessions and devices; a new two-factor grace period</td><td>Yes</td><td>Yes</td><td></td></tr>
+<tr><td>Guests: list and remove</td><td>Yes</td><td>Yes</td><td></td></tr>
+<tr><td>Members report; list storage tiers</td><td>Yes</td><td>Yes</td><td></td></tr>
+<tr><td>Shares that need a new manager: list and hand over</td><td>Yes</td><td>Yes</td><td></td></tr>
+<tr><td>Two-factor requirement and reminders, sharing policy, watermark</td><td>Yes</td><td></td><td>Yes</td></tr>
+<tr><td>Single sign-on settings</td><td>Yes</td><td></td><td>Yes</td></tr>
+<tr><td>Audit log: read, download, check integrity; audit log retention</td><td>Yes</td><td></td><td>Yes</td></tr>
+<tr><td>Allowed networks, session rules</td><td>Yes</td><td></td><td>Yes</td></tr>
+<tr><td>Legal holds: list; sharing report; read the new-device approval setting</td><td>Yes</td><td></td><td>Yes</td></tr>
+<tr><td>Overview page</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Roles, signing in as a member, the organization key, name, logo and other settings, shared drives, linked organizations, SCIM, two-factor lock-out, placing and releasing legal holds, making and changing storage tiers, changing new-device approval</td><td>Yes</td><td></td><td></td></tr>
+</tbody>
+</table>
+<p>A User Admin acts on plain members and on themselves, not on other administrators.</p>
+<aside class="note">The <strong>Outside sharing</strong> page also loads linked organizations, which only an Owner may see, so in practice the page opens only for an Owner. A Security Admin can change the same sharing policy through the API.</aside>
+
+<h2 id="from-groups">Roles from your sign-in service</h2>
+<p>If your organization signs in through the server operator's own sign-in service, the operator can make groups there give administrator roles. Those roles are changed in the sign-in service, not in FSS: "This is managed in your organization's sign-in service, not in Drive". See <a href="admin/single-sign-on#groups">Groups, teams and storage</a>.</p>

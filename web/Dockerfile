@@ -65,10 +65,19 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" \
     OFFICE_DICTIONARIES="$OFFICE_DICTIONARIES" web/build.sh /out drive \
  && rm -rf /webclients /root/.cache
 
+# The help pages (web/help/README.md): checked and framed by build.mjs, which needs only Node.
+# --strict: a broken link, a page in one language only or anything a page may not contain fails
+# the image build.
+FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS help
+WORKDIR /src
+COPY web/help web/help
+RUN node web/help/build.mjs --strict
+
 FROM caddy:2.11@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
 COPY --from=drive /out/drive /srv/apps/drive
 COPY --from=drive /out/account /srv/apps/account
 COPY --from=drive /out/calendar /srv/apps/calendar
 COPY --from=drive /out/verify /srv/apps/verify
 COPY web/landing /srv/apps/landing
+COPY --from=help /src/web/help/dist /srv/apps/help
 COPY web/Caddyfile /etc/caddy/Caddyfile

@@ -1,0 +1,76 @@
+<!-- title: Known limitations | summary: The current gaps a security reviewer will find, with what mitigates each one today. | order: 100 -->
+<p>This list is meant to save your reviewers time. Each item says what the gap is, why it matters and what you can do about it now. It reflects the code on <code>main</code>; items are removed as they are closed.</p>
+
+<h2 id="trust">Trust in the operator</h2>
+<h3>The web code comes from the server</h3>
+<p>The web apps that hold users' keys are served by the deployment itself, and browsers cannot check them against a published build. An operator, or an attacker who can change the web host's files, can serve code that leaks keys. Mitigation: run the signed web image on hosts your own team controls and monitor them. See <a href="security/web-app-integrity">Web app integrity</a>.</p>
+<h3>Public keys are trusted as served</h3>
+<p>Key transparency exists but is off by default, needs internet access to a public certificate authority, has no independent monitor yet, and has not been shown to stop Drive from sharing to a substituted key. A web build served by the same host can leave it out. Mitigation: compare key fingerprints out of band for sensitive sharing.</p>
+<h3>Operator accounts have no roles</h3>
+<p>Every operator has full rights in the operator panel, and operators sign in with a password and an authenticator app only (no security keys). An operator can change an organization's single sign-on provider. That gives sessions for single sign-on members, but not their keys: a new browser still needs the member's own device, their backup password or an administrator's approval. Organizations can turn administrator approval off.</p>
+
+<h2 id="secrets">Secrets at rest</h2>
+<p>Authenticator app secrets, identity provider client secrets and the server's HMAC keys (for block URLs, session refresh, relay tokens and verification codes) are stored in the database without encryption, and there is no command to rotate the HMAC keys. There is no option for a key file, an HSM or a key management service for them. A stolen database or backup lets someone produce valid second-factor codes and block URLs for that server, though not decrypt files. Mitigation: encrypt the database volume and backups, and restrict database access.</p>
+
+<h2 id="browser">Browser and web sessions</h2>
+<ul>
+<li>The shipped Caddy configuration sets no HSTS, no full Content Security Policy and no frame protection on the main web apps (the office editor, verification page, landing page and operator panel do have strict policies). Add HSTS at your proxy.</li>
+<li>As in Proton's web apps, a signed-in browser keeps the user's key password in browser storage, encrypted under a per-session key that the server stores and returns to that session. Someone with both the browser's storage and the server's copy can recover the key password. There is no server policy to turn this off.</li>
+</ul>
+
+<h2 id="audit">Audit</h2>
+<ul>
+<li>An audit event is written in its own transaction right after the action. A crash between the two can lose the event; the loss is logged.</li>
+<li>Someone who holds the server's data directory (the signing key and the witness) can rewrite and re-sign the log. Only signed heads saved by administrators outside FSS reveal it.</li>
+<li>There is no streaming to a SIEM or syslog; logs are pulled through the export API.</li>
+<li>Ordinary file downloads are not audit events; only views, downloads and prints of watermarked files are, as reported by the client.</li>
+</ul>
+
+<h2 id="identity">Identity</h2>
+<ul>
+<li>The organization's two-factor requirement does not apply to members who sign in through the identity provider; it must be required there.</li>
+<li>Single sign-on is OpenID Connect only, with RS256-signed ID tokens. SAML is not supported.</li>
+<li>SCIM provisions users, not groups.</li>
+<li>Security key attestation is not checked, so the server cannot restrict which authenticator models are used.</li>
+</ul>
+
+<h2 id="isolation">Isolation between organizations</h2>
+<ul>
+<li>Account, key and organization tables are protected by per-route checks, not by the database guard.</li>
+<li>On SQLite there is no row-level security; servers shared by several organizations should use PostgreSQL. Row-level security needs a database user that may create roles; without it the server runs with the scope check alone and logs what to grant.</li>
+<li>Calendar and contact tables have the scope check but no row-level security.</li>
+<li>All organizations' encrypted blocks share one block store, with no per-organization prefix, bucket or key. A dedicated database or bucket per customer is not built.</li>
+</ul>
+
+<h2 id="data">Data lifecycle</h2>
+<ul>
+<li>No automatic purge of the trash, and no limit on old revisions.</li>
+<li>When an administrator deletes an account the organization created, its own files stay in the store until removed by hand.</li>
+<li>Removing someone from a share does not re-key it.</li>
+<li>Backups are not encrypted by FSS.</li>
+<li>There is no self-service export of one person's metadata for a data-subject request; the organization's audit records and reports can be exported, and the operator can export a whole organization.</li>
+<li>Files and folders have no data classification labels.</li>
+</ul>
+
+<h2 id="crypto">Cryptography</h2>
+<ul>
+<li>Data created before an account's post-quantum upgrade keeps classical keys; nothing re-encrypts it.</li>
+<li>Proton's native apps have not been tested with post-quantum node keys, and iOS has not been tested with an upgraded account.</li>
+<li>The <code>cnsa</code> profile uses draft code points that may change, and its patches to the OpenPGP libraries have had no external review.</li>
+<li>No FIPS 140-validated module is used, and the algorithms have not been assessed against the NCA's National Cryptographic Standards.</li>
+</ul>
+
+<h2 id="operations">Operations</h2>
+<ul>
+<li>Sign-in challenges, failure counters and the live rooms of Docs and the office editor are kept in memory. Editors of one file must reach the same server node, and a restart drops live rooms (the saved file remains).</li>
+<li>The HTTP server has no overall read or write timeout; run it behind a proxy that has them.</li>
+<li>The office editor is a third-party build that needs <code>'unsafe-inline'</code> and <code>'unsafe-eval'</code>; its co-editing messages are not bound to a sender or sequence, so a malicious server could reorder or replay them.</li>
+<li>Watermarks are drawn by the client. They deter and trace; a modified client can skip them.</li>
+</ul>
+
+<h2 id="assurance">Assurance</h2>
+<ul>
+<li>No third-party penetration test, code audit or certification has been completed.</li>
+<li>The repository has no published vulnerability disclosure policy (<code>SECURITY.md</code>) and no licence file; incident response and other management policies are the deployer's and provider's.</li>
+<li>The web apps build is not yet shown to be byte-for-byte reproducible.</li>
+</ul>

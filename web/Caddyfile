@@ -62,6 +62,36 @@
 	header @hashed Cache-Control "public, max-age=1209600"
 }
 
+# The help pages (web/help/README.md): static guides at /help/ (English) and /help/ar/ (Arabic)
+# on the Drive host, built by web/help/build.mjs. They load nothing but their own styles, fonts
+# and screenshots, and run no script. Handled before the app's page fallback, so /help/ never
+# becomes Drive's index.html. {args[0]} is the directory that holds help/. deploy/Caddyfile and
+# deploy/proxy/Caddyfile carry the same snippets (deploy/caddyfile_test.go checks), and
+# e2e/scripts/serve-client.mjs and web/help/build.mjs --serve send the same headers, read from here.
+(help_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	}
+	# Pages are revalidated on every load; styles, fonts and screenshots have hashed names.
+	@helpassets path /help/assets/*
+	header @helpassets Cache-Control "public, max-age=1209600"
+	@helppages not path /help/assets/*
+	header @helppages Cache-Control "no-cache"
+}
+
+(help_pages) {
+	redir /help /help/ 308
+	handle /help/* {
+		root * {args[0]}
+		import help_headers
+		file_server
+	}
+}
+
 # The office editor (web/office/README.md, "Security"): the page that holds decrypted files.
 # Its own host, office.<domain>, so it shares no storage or cookies with Drive; nothing it
 # loads may come from, or go to, anywhere but that host. {args[0]} is who else may frame it ('self': ONLYOFFICE frames its own pages).
@@ -116,6 +146,8 @@
 			import api
 		}
 		root * /srv/apps/drive
+		# The guides (web/help), from /srv/apps/help.
+		import help_pages /srv/apps
 		# The office editor (web/office) is served from office.<domain> (office_site). Drive
 		# keeps a copy for hosts that have no office host, framed by Drive itself.
 		handle /assets/office/* {

@@ -149,7 +149,7 @@ func TestCaddyForwardsInventoryRoutes(t *testing.T) {
 // The web client's pages must not be swallowed by the API matcher.
 func TestCaddyLeavesWebPagesAlone(t *testing.T) {
 	prefixes := apiPrefixes(t)
-	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js", "/office/vol/link", "/assets/office/editor.html"} {
+	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js", "/office/vol/link", "/assets/office/editor.html", "/help", "/help/", "/help/ar/staff/sharing/", "/help/assets/help.css"} {
 		if proxied(prefixes, page) {
 			t.Errorf("web page %q would be forwarded to the API", page)
 		}
@@ -289,6 +289,78 @@ func TestCaddyOffersPostQuantumTLS(t *testing.T) {
 			if len(f) > 0 && f[0] == "curves" && !slices.Contains(f, "x25519mlkem768") {
 				t.Errorf("%s: %q drops x25519mlkem768", file, strings.TrimSpace(line))
 			}
+		}
+	}
+}
+
+// The help pages (web/help) are served on the Drive host at /help/ by every Caddyfile, with the
+// same headers, and before the app's page fallback: /help/... must never answer with Drive's
+// index.html, and a missing guide is a 404.
+func TestHelpPagesAreServedEverywhere(t *testing.T) {
+	headers := snippet(t, "../web/Caddyfile", "help_headers")
+	pages := snippet(t, "../web/Caddyfile", "help_pages")
+	roots := map[string]string{"../web/Caddyfile": "/srv/apps", "Caddyfile": "/srv/web", "proxy/Caddyfile": "/srv/web"}
+	for file, root := range roots {
+		if file != "../web/Caddyfile" {
+			if got := snippet(t, file, "help_headers"); got != headers {
+				t.Errorf("%s: (help_headers) differs from web/Caddyfile's:\n%s\nwant:\n%s", file, got, headers)
+			}
+			if got := snippet(t, file, "help_pages"); got != pages {
+				t.Errorf("%s: (help_pages) differs from web/Caddyfile's:\n%s\nwant:\n%s", file, got, pages)
+			}
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		imp := "import help_pages " + root + "\n"
+		at := strings.Index(text, imp)
+		if at < 0 || strings.Count(text, "import help_pages ") != 1 {
+			t.Errorf("%s: want exactly one %q", file, strings.TrimSpace(imp))
+			continue
+		}
+		// The Drive app's page fallback comes after it, in the same route.
+		route := strings.LastIndex(text[:at], "route {")
+		if route < 0 || strings.Contains(text[route:at], "/index.html") || !strings.Contains(text[at:], "try_files {path} /index.html") {
+			t.Errorf("%s: %q must come before the Drive page fallback, in its route", file, strings.TrimSpace(imp))
+		}
+		if api := strings.Index(text, "handle @api {"); api < 0 || api > at {
+			t.Errorf("%s: the help pages must come after the API's handle", file)
+		}
+	}
+	for _, want := range []string{"redir /help /help/ 308", "handle /help/* {", "root * {args[0]}", "import help_headers", "file_server"} {
+		if !strings.Contains(pages, want) {
+			t.Errorf("(help_pages) lacks %q", want)
+		}
+	}
+	if strings.Contains(pages, "try_files") {
+		t.Error("(help_pages) must not fall back to another page: a missing guide is a 404")
+	}
+	csp := headers[strings.Index(headers, "Content-Security-Policy"):]
+	csp = csp[:strings.Index(csp, "\n")]
+	for _, directive := range []string{"default-src 'none'", "style-src 'self'", "font-src 'self'", "img-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, directive) {
+			t.Errorf("(help_headers) lacks %q", directive)
+		}
+	}
+	for _, field := range strings.Fields(csp) {
+		if strings.Contains(field, "://") || strings.HasPrefix(field, "http") || strings.HasPrefix(field, "*") || strings.Contains(field, "unsafe") || strings.Contains(field, "script-src") {
+			t.Errorf("(help_headers) allows more than its own files: %q", field)
+		}
+	}
+	for _, want := range []string{`X-Content-Type-Options "nosniff"`, `Referrer-Policy "no-referrer"`} {
+		if !strings.Contains(headers, want) {
+			t.Errorf("(help_headers) lacks %s", want)
+		}
+	}
+	docker, err := os.ReadFile("../web/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"RUN node web/help/build.mjs --strict", "COPY --from=help /src/web/help/dist /srv/apps/help"} {
+		if !strings.Contains(string(docker), want) {
+			t.Errorf("web/Dockerfile lacks %q", want)
 		}
 	}
 }

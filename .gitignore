@@ -14,3 +14,7 @@ web/openpgp/.cache/
 /deploy/proxy/web/
 /dist/
 /deploy/monitoring/prometheus/probes/*.yml
+
+# The help pages' build output (node web/help/build.mjs) and screenshots taken by e2e.
+/web/help/dist/
+/web/help/dist-shots/

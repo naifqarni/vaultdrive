@@ -1,0 +1,65 @@
+<!-- title: Identity and access | summary: Sign-in, two-factor authentication, single sign-on, SCIM, sessions, allowed networks, roles and the operator panel. | order: 40 -->
+<p>This page covers how people prove who they are, what limits apply to their sessions, and who can administer what: the organization's own administrators, and the server operator.</p>
+
+<h2 id="sign-in">Password sign-in</h2>
+<ul>
+<li>Sign-in uses SRP-6a: the password never leaves the device, and the server stores a verifier, not a password hash it could compare against. A captured sign-in exchange cannot be replayed.</li>
+<li>Unknown names get stable fake SRP parameters, with a fresh server value on each request, so the answer does not show which accounts exist.</li>
+<li>Failed sign-ins are limited per account and address (10 per 15 minutes), per address across accounts (30), and per account across all addresses (100).</li>
+<li>A password change ends the user's other sessions.</li>
+</ul>
+
+<h2 id="two-factor">Two-factor authentication</h2>
+<ul>
+<li><strong>Authenticator app</strong> (TOTP, RFC 6238, 6 digits, 30-second steps). Each code is accepted once. Enabling it gives ten single-use recovery codes, stored as hashes.</li>
+<li><strong>Security keys</strong> (FIDO2/WebAuthn) with ES256, Ed25519 or RS256 keys. The relying party is the web app's host. Attestation is not checked, so the server does not restrict which authenticator models may be used.</li>
+<li>A session that still owes its second factor can only complete it or sign out. Five wrong factors end it.</li>
+</ul>
+<p>An organization can <strong>require</strong> two-factor authentication for its administrators or for everyone. The server enforces it on every request: after a grace period (14 days by default, or 0 to 90 days chosen by the organization), a member without a factor can only set one up and sign out; files and everything else are refused. Optionally, members past the grace period are locked out instead. Refusals are written to the audit log.</p>
+<aside class="note">The requirement does not cover members who sign in through the organization's identity provider. Require multi-factor sign-in at the provider for them.</aside>
+
+<h2 id="sso">Single sign-on</h2>
+<ul>
+<li>OpenID Connect, authorization code flow with PKCE. ID tokens must be signed with RS256 and the provider must mark the email address as verified. SAML is not implemented.</li>
+<li>Each organization's provider is bound to its email domain. <strong>Require single sign-on</strong> moves password accounts on that domain to the provider at their next sign-in and then refuses their password; the organization's owner is left out so that someone can still sign in if the provider is down.</li>
+<li>A hosted provider can run sign-in for an organization with a separate Keycloak realm per organization, so the customer needs no identity provider of its own.</li>
+</ul>
+<p>A single sign-on member has no password to derive a key from. Each of their browsers keeps a random <em>device secret</em>; the server stores only ciphertext that the secret opens. A new browser is let in from one of the member's signed-in browsers, with their backup password, or by an administrator. An Owner can turn administrator approval off, so that whoever controls the identity provider cannot sign in as a member and have the new browser approved; members who then lose every browser and their backup password lose their files.</p>
+
+<h2 id="scim">SCIM provisioning</h2>
+<p>SCIM 2.0 creates, updates and deactivates users from the organization's directory. The bearer token is shown once and stored as a hash. Groups are not provisioned. Storage is assigned by named tiers defined in FSS, never as a raw byte count from the directory.</p>
+
+<h2 id="sessions">Sessions</h2>
+<ul>
+<li>Access tokens last 24 hours. Refresh tokens rotate on use; reuse of an old refresh token after a 2-minute grace window ends the session.</li>
+<li>Server limits: 90 days idle, 180 days in total (both configurable by the operator).</li>
+<li>An organization can shorten both: a maximum session length from 1 hour to 180 days and an idle limit from 5 minutes to 90 days. The rule applies to sessions already open, on their next request.</li>
+<li>Administrators can list a member's sessions and end one or all of them.</li>
+<li>Tokens are random 256-bit values; the server stores only their SHA-256 hashes.</li>
+</ul>
+
+<h2 id="networks">Allowed networks</h2>
+<p>An organization can restrict its members to a list of up to 100 IPv4 or IPv6 ranges, such as the office network and the VPN. Outside them, password sign-in, every signed-in request and block downloads with a member's storage token are refused. Guests are covered only if the organization chooses. Public links are not covered; turn them off in the sharing policy if needed. The server refuses a list that would exclude the administrator saving it. The address checked is the one the server sees through its trusted proxies, so the proxy configuration matters.</p>
+
+<h2 id="roles">Administrator roles</h2>
+<table>
+<thead><tr><th>Role</th><th>Can do</th></tr></thead>
+<tbody>
+<tr><td>Owner</td><td>Everything an administrator can do</td></tr>
+<tr><td>User Admin</td><td>Members, their addresses, keys, devices and sessions; guests</td></tr>
+<tr><td>Security Admin</td><td>Two-factor requirement, sharing policy, watermark, single sign-on, reading and exporting the audit log</td></tr>
+</tbody>
+</table>
+<p>The server enforces roles on every organization route. Each member is either <em>managed</em>, whose keys the organization key can reach, so an administrator can access their account (recorded in the audit log), or <em>private</em>, whose keys no administrator can reach.</p>
+
+<h2 id="recovery">Account recovery</h2>
+<p>Recovery is by a recovery phrase or a recovery file that the user keeps, or from a session that is still signed in after a 72-hour wait. There is no reset by email or SMS. Without a recovery method, a forgotten password means the data is lost; neither an administrator nor the operator can recover it, except for managed members through the organization key.</p>
+
+<h2 id="operator">The operator panel</h2>
+<ul>
+<li>Served on a separate listener, off unless the operator configures an address for it. It is not part of the public API.</li>
+<li>Each operator has a personal account with a password (PBKDF2-SHA256, 600,000 rounds) and an authenticator app; codes work once. Repeated failures lock sign-in for 15 minutes. Scripts use personal API tokens valid for 1 to 365 days.</li>
+<li>Every operator action goes to an append-only, hash-chained operator log with the operator's name and IP address.</li>
+<li>All operators have the same rights; there are no operator roles, and security keys are not supported for operators.</li>
+<li>The panel shows only what the server stores in clear. Operators can suspend, delete and resize accounts and organizations, configure an organization's single sign-on, turn off its allowed networks and export its encrypted data. They cannot sign in as a user or decrypt anything.</li>
+</ul>

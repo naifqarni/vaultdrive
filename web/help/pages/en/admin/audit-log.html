@@ -1,0 +1,42 @@
+<!-- title: Audit log | summary: What is recorded, what is not, and how to download and check it. | order: 90 -->
+<p>The audit log is always on. It holds only your organization's events, and administrators cannot wipe it or turn it off. Owners and Security Admins can read and download it.</p>
+
+<h2 id="recorded">What is recorded</h2>
+<ul>
+<li>Sign-ins, sign-outs and security changes of accounts: passwords, recovery phrases, authenticator apps, security keys, sessions ended.</li>
+<li>Members added, invited, removed, disabled and enabled, and changes to their roles, storage and names; administrators signing in as a member or letting in a member's new device.</li>
+<li>Changes to settings and policies: two-factor requirement, single sign-on, sharing policy, watermark, allowed networks, session rules, retention, legal holds.</li>
+<li>Sharing and public links, and shares refused by a policy.</li>
+<li>Views, downloads and prints of files where a watermark applies.</li>
+<li>Permanent deletions, and requests refused by the two-factor requirement or by allowed networks.</li>
+<li>Downloads of reports and of the audit log itself ("Audit log downloaded").</li>
+<li>Actions the server operator took on your organization.</li>
+</ul>
+<p>Each event has who did it, when, from which network address, and on which items, by ID.</p>
+
+<h2 id="not-recorded">What is not recorded</h2>
+<ul>
+<li><strong>File and folder names and contents never appear.</strong> They are end-to-end encrypted, and the server cannot read them. An event names an item by its ID and its owner.</li>
+<li>Ordinary views and downloads of files with no watermark are not recorded one by one.</li>
+</ul>
+<aside class="secure">Because names are encrypted, finding which file an event is about takes someone who can open it: the owner, or a member of the share, can match the ID in their own app.</aside>
+
+<h2 id="read">Read the log</h2>
+<p>In the Account app, open <strong>Activity monitor</strong> in the organization settings.</p>
+<figure data-shot="admin-activity-monitor"><figcaption>The Activity monitor, with the organization's events.</figcaption></figure>
+<ul>
+<li>The <strong>Organization</strong> tab: what was done to members, sharing and settings. Filter by event type, person, text (which also matches the address of the member an event is about) and dates.</li>
+<li>The <strong>Accounts</strong> tab: sign-ins and security changes of the members you choose.</li>
+</ul>
+
+<h2 id="download">Download it</h2>
+<p><strong>Download</strong> gives a CSV file (Time, User, User name, Event, Details, IP) of up to <strong>10,000 rows</strong>. The IP address is left out for people outside the organization.</p>
+<p>A few recorded events have no name in the Activity monitor and are left out of the CSV, such as failed sign-ins. They are in the JSON export.</p>
+<p><strong>JSON export</strong> (API only): <code>GET /account/organization/events/export/organization?Format=jsonl</code> gives one line per event with its hashes, oldest first, with no row limit, and the chain's head on the last line. Only the date filters apply. Use it to send the log to your own log store.</p>
+
+<h2 id="integrity">Tamper evidence</h2>
+<p>Every event is sealed into a chain of hashes, so an event that was changed, removed or reordered shows up. API only: <code>GET /account/organization/events/integrity</code> checks the whole chain and says where it breaks. Trimming old events, by retention, keeps the chain checkable. Your server operator can give your IT team the steps to check a downloaded export independently.</p>
+<aside class="note">Recommended for government organizations: download the JSON export on a fixed schedule into your own log store, and check the chain at the same time.</aside>
+
+<h2 id="kept">How long it is kept</h2>
+<p>By default a year. You can choose a longer or shorter time, and a legal hold keeps the whole log. See <a href="admin/retention-and-holds#audit-retention">Audit log retention</a>.</p>

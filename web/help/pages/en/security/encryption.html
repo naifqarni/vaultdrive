@@ -1,0 +1,64 @@
+<!-- title: Encryption | summary: Key hierarchy, algorithms, SRP sign-in, post-quantum keys and key transparency, as they work today. | order: 20 -->
+<p>FSS uses the OpenPGP-based protocol of Proton's open-source clients. Every key is made in the client, and every name, key and file block is encrypted and signed there. The server checks the format of what it receives, verifies the owner's signature on signed key lists and recovery secrets, and stores the result. Signatures on file manifests and on shares are verified by the clients that read them.</p>
+
+<h2 id="hierarchy">Key hierarchy</h2>
+<ol>
+<li>The password, with a per-key salt and bcrypt (cost 10), gives the <em>key password</em>. The server stores the salt only.</li>
+<li>The key password unlocks the <strong>user key</strong>.</li>
+<li>The user key unlocks one <strong>address key</strong> per email address.</li>
+<li>An address key unlocks a <strong>share key</strong>: one per drive root, shared folder or public link.</li>
+<li>The share key unlocks the root folder key, which unlocks each <strong>folder key</strong> below it, down to each <strong>file key</strong>.</li>
+<li>The file key unlocks the <strong>content session key</strong> of each revision, an AES-256 key that encrypts the file's blocks and thumbnails.</li>
+</ol>
+<p>Every folder and file key is a fresh key with a random passphrase, encrypted to its parent. Access to a folder therefore gives access to everything below it and nothing above it. Names are encrypted to the parent folder's key; the server also stores an HMAC-SHA256 of each name, keyed per folder, so that it can refuse duplicate names without seeing them.</p>
+<p>Sharing re-encrypts the share passphrase to the invitee's address key. Removing a member stops the server from handing out the ciphertext, but does not re-key what was shared: a removed member who kept the key material could decrypt ciphertext obtained later by other means.</p>
+
+<h2 id="algorithms">Algorithms</h2>
+<table>
+<thead><tr><th>Use</th><th>Algorithm</th></tr></thead>
+<tbody>
+<tr><td>Sign-in</td><td>SRP-6a, 2048-bit group, password pre-hashed with bcrypt (cost 10)</td></tr>
+<tr><td>Account keys, default profile</td><td>OpenPGP v6: ML-DSA-65 + Ed25519 signing, ML-KEM-768 + X25519 encryption</td></tr>
+<tr><td>Account keys, <code>cnsa</code> profile</td><td>OpenPGP v6: ML-DSA-87 + ECDSA P-521 signing, ML-KEM-1024 + ECDH P-521 encryption</td></tr>
+<tr><td>Earlier keys, and keys made by other clients</td><td>OpenPGP v4: Ed25519 and X25519</td></tr>
+<tr><td>File contents</td><td>AES-256-GCM (OpenPGP SEIPD v2) for new files, 4 MiB blocks; names, passphrases and tokens use AES-256 in CFB mode (SEIPD v1)</td></tr>
+<tr><td>Content integrity</td><td>SHA-256 of each encrypted block, and a manifest of all block hashes signed by the uploader's address key, which clients verify; the server checks a per-block verification token at upload</td></tr>
+<tr><td>Public links</td><td>The share passphrase encrypted under the link password (bcrypt, 16-byte salt), with a separate SRP verifier for that password</td></tr>
+<tr><td>Docs and office co-editing</td><td>Messages encrypted in the browser and relayed as ciphertext; the office editor derives an AES-GCM key from the file's content key</td></tr>
+<tr><td>Transport</td><td>TLS at the proxy; with the default Caddy, hybrid X25519MLKEM768 key exchange where the browser offers it</td></tr>
+</tbody>
+</table>
+<p>The SRP group is fixed by the clients: they accept only a modulus signed by Proton's modulus key, so the server cannot choose a weaker group. The server's own checks of keys, signatures and SRP are tested against vectors produced by the clients' own code.</p>
+
+<h2 id="post-quantum">Post-quantum status</h2>
+<p>Post-quantum keys are <strong>on by default</strong> for accounts that use the FSS web apps:</p>
+<ul>
+<li>After a sign-in, the web apps give the account post-quantum user and address keys of the server's crypto profile. A new account gets them at its first sign-in, before Drive creates its first folder. The earlier v4 keys are kept, so older data still opens.</li>
+<li>The web apps also make every new share, folder and file key as a post-quantum key, so names, passphrases and content keys below it are encrypted with ML-KEM.</li>
+<li>The server enforces the profile as a floor for account keys, and refuses a new post-quantum node key that is weaker than the profile. Under the default profile it still accepts v4 node keys, which Proton's mobile and desktop apps make.</li>
+</ul>
+<p>What stays classical or unproven:</p>
+<ul>
+<li>Files and folders created before an account was upgraded, and shares made before it, keep their v4 keys. Nothing re-encrypts existing data.</li>
+<li>SRP sign-in is classical. It authenticates a session; it does not protect stored data.</li>
+<li>Proton's Android, iOS, Windows and macOS apps have not been tested with post-quantum node keys or with the <code>cnsa</code> algorithms. iOS has not been checked with an upgraded account at all.</li>
+<li>The <code>cnsa</code> profile uses code points from an IETF draft that may still change, and its OpenPGP patches have not had an external review. It follows the CNSA 2.0 algorithm choices; it is not a certification.</li>
+</ul>
+<p>An organization administrator can choose the stricter profile for the organization's new keys. A profile can be made stricter than the server's, not weaker.</p>
+
+<h2 id="key-transparency">Key transparency</h2>
+<p>When a user shares with a colleague, their client encrypts to the colleague's public key as the server returns it. A malicious server could return a key of its own. Key transparency is meant to make such a substitution detectable.</p>
+<p>The server implements Proton's key transparency format: every key change carries a list of the address's keys signed by its owner, the lists go into a Merkle tree, and every 8 hours the tree root (an epoch) can be put into a publicly trusted certificate, so it lands in the public Certificate Transparency logs. The web apps are patched to verify against this server's log.</p>
+<p>What that means in practice:</p>
+<ul>
+<li>It is <strong>off by default</strong>. The operator turns it on by setting a key transparency domain, which needs public DNS, port 80 and a public certificate authority (Let's Encrypt or ZeroSSL). An installation with no internet access cannot use it as built.</li>
+<li>Turned on, the web apps verify in log mode by default; warnings to users are a separate setting.</li>
+<li>The browser test covers the self-audit of a user's own addresses, including a server that lies about an epoch. A test that Drive refuses to share to a key missing from the log does not exist, so do not rely on key transparency to stop a substituted key at the moment of sharing.</li>
+<li>A server that also serves the web apps can serve them without key transparency. It is meaningful against the server only for a web build served from elsewhere with the domain and key compiled in.</li>
+<li>No independent monitor of the log is shipped yet.</li>
+</ul>
+<aside class="note">Where a substituted key is a concern, compare a colleague's key fingerprint over another channel before sharing sensitive material with them.</aside>
+
+<h2 id="server-secrets">The server's own secrets</h2>
+<p>The server holds no key to user data, but it has secrets of its own: HMAC keys that sign block download and upload URLs (valid for 1 and 2 hours), session refresh tokens and relay tokens, and the per-user secrets of authenticator apps and identity provider client secrets. These are stored <strong>in the database, unencrypted</strong>. The audit signing key is the exception: it is a file in the data directory, kept out of the database and out of backups. Session tokens are stored only as SHA-256 hashes.</p>
+<p>No FIPS 140-validated cryptographic module is used, on the server or in the browser.</p>
