@@ -774,6 +774,17 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	// The alarms of the calendar before its first change (most syncs
+	// change nothing), for the alarm entries of the event loop.
+	var alarms *alarmTracker
+	track := func() error {
+		if alarms != nil {
+			return nil
+		}
+		var err error
+		alarms, err = trackCalendarAlarms(tx, calID, "")
+		return err
+	}
 	seen := map[string]bool{}
 	for _, it := range items {
 		if seen[it.Key] {
@@ -793,6 +804,9 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 		meta, err := eventMeta([]syncCard{{Type: calCardClear, Data: it.SharedClear}}, nil)
 		if err != nil {
 			continue
+		}
+		if err := track(); err != nil {
+			return err
 		}
 		if exists {
 			if _, err := tx.Exec(`UPDATE calendar_events SET uid=?, start_time=?, start_timezone=?, end_time=?, end_timezone=?, full_day=?,
@@ -830,6 +844,9 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 		if seen[item] {
 			continue
 		}
+		if err := track(); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM calendar_events WHERE id=? AND calendar_id=?`, old[0], calID); err != nil {
 			return err
 		}
@@ -840,7 +857,7 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 			return err
 		}
 	}
-	return nil
+	return alarms.flush(tx)
 }
 
 type feedCards struct{ packet, shared, calendar string }

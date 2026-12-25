@@ -59,6 +59,43 @@
 	}
 }
 
+# The help pages (web/help/README.md): static guides at /help/ (English) and /help/ar/ (Arabic)
+# on the Drive host, built by web/help/build.mjs. They load nothing but their own styles, fonts
+# and screenshots, and run no script. Handled before the app's page fallback, so /help/ never
+# becomes Drive's index.html. {args[0]} is the directory that holds help/. deploy/Caddyfile and
+# deploy/proxy/Caddyfile carry the same snippets (deploy/caddyfile_test.go checks), and
+# e2e/scripts/serve-client.mjs and web/help/build.mjs --serve send the same headers, read from here.
+(help_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	}
+	# Pages are revalidated on every load; styles, fonts and screenshots have hashed names. A
+	# missing asset's 404 is revalidated too, so one asked for mid-upgrade is fetched again.
+	@helpassets {
+		path /help/assets/*
+		file
+	}
+	header @helpassets Cache-Control "public, max-age=1209600"
+	@helppages not {
+		path /help/assets/*
+		file
+	}
+	header @helppages Cache-Control "no-cache"
+}
+
+(help_pages) {
+	redir /help /help/ 308
+	handle /help/* {
+		root * {args[0]}
+		import help_headers
+		file_server
+	}
+}
+
 (office_headers) {
 	header {
 		Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; child-src 'self' blob:; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' {args[0]}"
@@ -308,6 +345,9 @@
 		}
 		root * /srv/web/drive
 		import drive_frames
+		# The guides (web/help), from ./web/help (package.sh builds them). After drive_frames,
+		# so their own policy is the one sent.
+		import help_pages /srv/web
 		handle /login* {
 			# An SSO build has no login.html: index.html takes the forked session.
 			try_files {path} /login.html /index.html

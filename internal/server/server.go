@@ -81,6 +81,21 @@ type Config struct {
 	// a private-network address (calendar_subscriptions.go).
 	CalendarFetchPrivate bool
 
+	// NextcloudURL is the Nextcloud server people move their files from by
+	// default (nextcloud.go, docs/nextcloud-migration.md); without it each
+	// person types theirs in. NextcloudAllowPrivate lets a typed-in address
+	// be on a private network, for a Nextcloud on the same LAN.
+	NextcloudURL          string
+	NextcloudAllowPrivate bool
+	// NextcloudUpstreams maps a Nextcloud host name people type in to where
+	// the server reaches it instead, e.g. "cloud.example.com" to
+	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
+	NextcloudUpstreams map[string]string
+	// NextcloudDemoLogin and NextcloudDemoPassword name a demo account on the
+	// default Nextcloud server, shown to everyone on the welcome screen so
+	// they can try the move. For demonstrations only.
+	NextcloudDemoLogin, NextcloudDemoPassword string
+
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
@@ -319,6 +334,8 @@ type Server struct {
 	srpPruned time.Time
 	// retentionRan is when the retention run last started (retention.go).
 	retentionRan time.Time
+	// sweepRan is when the collector's last full sweep started (gc.go).
+	sweepRan time.Time
 	// fails holds the failed sign-in counters (limit_srp.go), anon the
 	// anonymous rate-limit buckets (limit_client.go); each has its own locks.
 	fails *failTable
@@ -471,7 +488,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		s.m.panics.With(routeLabel(r)).Inc()
 		s.recordError(r, "panic", fmt.Sprint(p))
-		s.log.Error("handler panic", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
+		s.log.Error("handler panic", "request_id", requestID(r), "method", r.Method, "route", routeLabel(r), "path", redactPath(r.URL.Path), "panic", p, "stack", string(debug.Stack()))
 		writeJSON(w, http.StatusInternalServerError, J{"Code": 0, "Error": "Internal error"})
 	}()
 	// The certificate authority checking that this server holds a name
@@ -670,7 +687,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
 	if !errors.As(err, &ae) {
-		s.log.Error("internal error", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err)
+		s.log.Error("internal error", "request_id", requestID(r), "method", r.Method, "route", routeLabel(r), "path", redactPath(r.URL.Path), "err", err)
 		s.m.internalErrors.With(routeLabel(r)).Inc()
 		s.recordError(r, "error", err.Error())
 		ae = errf(http.StatusInternalServerError, 0, "Internal error")
@@ -897,7 +914,7 @@ func (s *Server) Routes() []string { return s.routes }
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		s.log.Warn("unimplemented endpoint", "method", r.Method, "path", r.URL.Path)
+		s.log.Warn("unimplemented endpoint", "method", r.Method, "path", redactPath(r.URL.Path))
 		writeJSON(w, http.StatusNotFound, J{"Code": codeNotExists, "Error": "Unknown endpoint"})
 	})
 	s.healthRoutes()
@@ -911,6 +928,7 @@ func (s *Server) registerRoutes() {
 	s.sharingRoutes()
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
+	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
 	s.deviceRoutes()
 	s.publicRoutes()
@@ -943,6 +961,7 @@ func (s *Server) registerRoutes() {
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
 	s.signedKeyListRoutes()
+	s.refusedWebRoutes()
 	s.ktRoutes()
 	s.ktClientRoutes()
 	s.orgDomainRoutes()

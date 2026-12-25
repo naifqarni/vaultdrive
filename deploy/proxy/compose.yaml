@@ -53,7 +53,8 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # The web app builds: web/drive, web/account, web/calendar,
-      # web/docs, web/docs-editor, and the landing page in web/landing.
+      # web/docs, web/docs-editor, the landing page in web/landing and the help
+      # pages in web/help (package.sh builds them; served at /help/).
       - ./web:/srv/web:ro
     networks:
       backend: {}

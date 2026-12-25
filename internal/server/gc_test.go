@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -345,5 +346,81 @@ func TestGCCustomTTLAndRun(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("RunGC did not stop")
+	}
+}
+
+// knownBlockFiles stores n block files that block rows know (half by ID,
+// half by storage key) on a live draft, back-dated past the draft TTL, and
+// returns their stored names. Only the local directory can back-date.
+func (e *gcEnv) knownBlockFiles(revID string, n int) []string {
+	e.t.Helper()
+	d, ok := e.blocks.(*blobstore.Dir)
+	if !ok {
+		e.t.Skip("only the local block directory lets the test back-date files")
+	}
+	past := e.start.Add(-4 * time.Hour)
+	var names []string
+	for i := range n {
+		id, key := fmt.Sprintf("known-%05d", i), ""
+		if i%2 == 1 {
+			key = fmt.Sprintf("key-%05d", i)
+		}
+		if _, err := e.st.SystemQ("test").Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,uploaded,storage_key) VALUES(?,?,?,0,?,1,?)`,
+			id, revID, e.v, 1000+i, key); err != nil {
+			e.t.Fatal(err)
+		}
+		name := id
+		if key != "" {
+			name = key
+		}
+		e.put(name)
+		os.Chtimes(d.Path(name), past, past)
+		names = append(names, name)
+	}
+	return names
+}
+
+func (e *gcEnv) oldStray(name string) {
+	e.t.Helper()
+	e.put(name)
+	past := e.clock.Now().Add(-4 * time.Hour)
+	os.Chtimes(e.blocks.(*blobstore.Dir).Path(name), past, past)
+}
+
+// The full sweeps for stray block files check the listed files a batch at a
+// time and run at most hourly: their cost grows with everything stored, and
+// they ran every ten minutes with one query per file.
+func TestGCStraySweepBatchedAndHourly(t *testing.T) {
+	e := newGCEnv(t)
+	linkID, revID, code, _ := e.draft("live")
+	e.upload(linkID, revID, code, randBytes(100))
+	known := e.knownBlockFiles(revID, 1203) // more than two batches
+	for _, s := range []string{"stray-a", "stray-b", "stray-c"} {
+		e.oldStray(s)
+	}
+
+	if st := e.gc(); st.StrayFiles != 3 {
+		t.Fatalf("first collection: %+v", st)
+	}
+	for _, name := range known {
+		if !e.stored(name) {
+			t.Fatalf("known block %s removed", name)
+		}
+	}
+	for _, s := range []string{"stray-a", "stray-b", "stray-c"} {
+		if e.stored(s) {
+			t.Fatalf("%s survived", s)
+		}
+	}
+
+	// Ten minutes later the drafts are collected again, but not the files.
+	e.at(10 * time.Minute)
+	e.oldStray("stray-d")
+	if st := e.gc(); st.StrayFiles != 0 || !e.stored("stray-d") {
+		t.Fatalf("swept again within the hour: %+v", st)
+	}
+	e.at(61 * time.Minute)
+	if st := e.gc(); st.StrayFiles != 1 || e.stored("stray-d") {
+		t.Fatalf("not swept after an hour: %+v", st)
 	}
 }

@@ -101,7 +101,7 @@ func TestExampleSettingsFilesUseKnownKeys(t *testing.T) {
 // server; a typo still does not.
 func TestConfigIgnoresRetiredKeys(t *testing.T) {
 	path := t.TempDir() + "/vd.conf"
-	if err := os.WriteFile(path, []byte("VAULTDRIVE_CHAT_SECRET=x\nVAULTDRIVE_LICENSE_FILE=/x\nVAULTDRIVE_NEXTCLOUD_URL=https://nc\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("VAULTDRIVE_CHAT_SECRET=x\nVAULTDRIVE_LICENSE_FILE=/x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := loadConfig(path); err != nil {

@@ -577,10 +577,11 @@ test('colleague declines an invitation', async () => {
     const item = row(bob.page, declined);
     await expect(item).toBeVisible({ timeout: 30_000 });
     await item.getByTestId('share-decline-button').click();
-    const confirm = bob.page.getByRole('dialog');
-    if (await confirm.isVisible().catch(() => false)) {
-        await confirm.getByRole('button', { name: /Decline/ }).last().click();
-    }
+    // The client always asks first. Wait for that question: checking for it right after the
+    // click raced the modal, which Firefox and WebKit draw a moment later than Chromium.
+    const confirm = bob.page.getByRole('dialog').filter({ hasText: 'Decline invitation?' });
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: 'Decline invite' }).click();
     await expect(item).toBeHidden({ timeout: 30_000 });
     await bob.page.reload();
     await expect(row(bob.page, folder)).toBeVisible({ timeout: 60_000 });

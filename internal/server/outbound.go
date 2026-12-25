@@ -75,3 +75,26 @@ func publicAddr(a netip.Addr) bool {
 	}
 	return true
 }
+
+// lanAddr allows private networks, for an operator who lets people reach
+// servers on the LAN, but never this machine, link-local addresses (cloud
+// metadata among them), multicast or unspecified ones.
+func lanAddr(a netip.Addr) bool {
+	if !a.IsValid() || a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsMulticast() || a.IsUnspecified() {
+		return false
+	}
+	for _, p := range lanRefused {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
+}
+
+// lanRefused are refused even where private networks are allowed: the
+// ranges that embed another address (specialRanges), "this network"
+// (0.0.0.0/8) and the cloud metadata addresses that are not link-local.
+var lanRefused = append([]netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.100.100.200/32"),
+	netip.MustParsePrefix("fd00:ec2::254/128"),
+}, specialRanges...)

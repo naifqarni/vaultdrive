@@ -1,0 +1,52 @@
+<!-- title: Logging and audit | summary: What is logged, how the audit log's integrity can be checked, export for an auditor, and retention. | order: 60 -->
+<p>FSS keeps three records: the organization's <strong>audit log</strong>, which its administrators read; the <strong>operator log</strong> of everything the server's operators do; and the server's own technical logs. None of them contains file contents or names, which reach the server encrypted.</p>
+
+<h2 id="audit-log">The organization audit log</h2>
+<p>Security-relevant actions are recorded after they succeed, from one central list of routes. A test checks that every route on the list exists, so an audited route that is renamed cannot drop out silently; a new route is audited only once it is added to the list. Each event holds the organization, the acting user and session, the action, the IDs it touched (never names), the client IP address, the time and a request ID. Examples:</p>
+<ul>
+<li>sign-in, sign-out, second-factor use, password and key changes, recovery phrase changes;</li>
+<li>session ends by the user, an administrator or the session policy;</li>
+<li>members added, removed, disabled, given roles or quota, and an administrator accessing a managed member's account;</li>
+<li>organization settings: two-factor requirement, single sign-on, SCIM, sharing policy, allowed networks, watermark, audit retention, legal holds;</li>
+<li>shares, invitations, public links, permanent deletions, and shared drives;</li>
+<li>refusals: blocked network, two-factor required, sharing outside the policy;</li>
+<li>views, downloads and prints of watermarked files, as reported by the client;</li>
+<li>actions by the server operator that touch the organization;</li>
+<li>every download of the audit log or of a report.</li>
+</ul>
+<p>Ordinary downloads of files that are not watermarked are not recorded as audit events.</p>
+
+<h2 id="integrity">Integrity</h2>
+<p>Each organization's log is a hash chain: every event carries the SHA-256 of its fields and of the event before it. Every two seconds the server signs the newest head of each chain that grew with an Ed25519 key kept in a file outside the database, and every hour it keeps a signed checkpoint. Before signing, it checks that the chain still links up to the head it signed last, and it records the heads it has signed in a witness file in its data directory, so a rollback is noticed.</p>
+<ul>
+<li>Someone who can write only to the database cannot change, remove or reorder events without the check failing.</li>
+<li>Someone who also has the server's data directory (the key and the witness) can rewrite and re-sign the chain. This is caught only by signed heads that an administrator saved somewhere the operator cannot reach.</li>
+<li>Administrators can run the check from the API, optionally against signed heads they saved, and the operator can run <code>vaultdrive audit verify</code>. A downloaded log can be checked independently with a public key saved earlier, not the one inside the file being checked.</li>
+<li>Events are written right after the action, in a transaction of their own. If the server stops between the two, the event can be lost; this is logged as an error.</li>
+</ul>
+<aside class="note">To keep the operator honest, save the signed head and the public key from the integrity check from time to time, outside FSS, and check against them later.</aside>
+
+<h2 id="export">Export</h2>
+<p>Administrators can download the log as CSV, or as JSON lines with every hashed field and a final line holding the signed head, retention anchor, checkpoints and public key, optionally narrowed to a time range. Members and sharing reports are available as CSV. There is no built-in streaming to a SIEM or syslog; a SIEM can pull the export through the API, and the server's technical logs can be collected from its standard output.</p>
+
+<h2 id="operator-log">The operator log</h2>
+<p>Every action taken in the operator panel, through its API or with the operator commands is appended with the operator's name, the action, the target, the time and the IP address, including failed sign-ins. The database refuses updates and deletions on that table, each entry is hash-chained to the one before, and retention never removes it. Someone with write access to the database could still rewrite the whole chain; the panel shows the latest number and hash to note elsewhere.</p>
+
+<h2 id="technical-logs">Technical logs and metrics</h2>
+<ul>
+<li>Server logs go to standard output as text or JSON. A per-request access log, with user ID, route pattern, status and IP address, is off unless the operator turns it on. Query strings and bodies are never logged.</li>
+<li>Prometheus metrics and health endpoints are served on a separate address, off unless configured. Metrics are labelled by route pattern, never by IDs.</li>
+</ul>
+
+<h2 id="retention">Retention</h2>
+<table>
+<thead><tr><th>Record</th><th>Kept by default</th></tr></thead>
+<tbody>
+<tr><td>Audit log</td><td>1 year; an organization can choose 90 days to 100 years, or forever. Shortening it asks for the password again and is itself recorded.</td></tr>
+<tr><td>Activity feed</td><td>1 year</td></tr>
+<tr><td>Sync events</td><td>90 days</td></tr>
+<tr><td>Ended sessions</td><td>Until past the idle or absolute limit</td></tr>
+<tr><td>Operator log</td><td>For the life of the server</td></tr>
+</tbody>
+</table>
+<p>Retention removes the oldest events through the chain and signs where the remaining chain starts, so the rest still verifies. While a legal hold is active, the organization's audit log is kept in full.</p>

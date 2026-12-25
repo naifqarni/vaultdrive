@@ -228,6 +228,12 @@ func TestSignedKeyLists(t *testing.T) {
 		t.Fatalf("revision 2: %v", l)
 	}
 	c.refused("GET", "/core/v4/keys/signedkeylist?Identifier="+email+"&Revision=9", nil, 422, 2501)
+	// The same route without the core/v4 prefix, as key transparency's
+	// self-audit in the web apps calls it.
+	if l := c.ok("GET", "/keys/signedkeylist?Identifier="+email+"&Revision=2", nil)["SignedKeyList"].(J); l["Data"] != skl2["Data"] {
+		t.Fatalf("unprefixed revision 2: %v", l)
+	}
+	c.refused("GET", "/keys/signedkeylist?Identifier="+email+"&Revision=9", nil, 422, 2501)
 	c.refused("GET", "/core/v4/keys/signedkeylist?Identifier="+email+"&Revision=0", nil, 422, 2001)
 
 	// Re-signing: only the latest revision, only by the primary key, over

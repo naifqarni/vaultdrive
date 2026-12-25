@@ -1201,6 +1201,10 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	if d.IsPersonalSingleEdit != nil && *d.IsPersonalSingleEdit {
 		single = 1
 	}
+	alarms, err := trackEventAlarms(tx, m.CalendarID, meta.UID)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(`INSERT INTO calendar_events(id, calendar_id, shared_event_id, uid, author, permissions, is_organizer,
 		is_personal_single_edit, start_time, start_timezone, end_time, end_timezone, full_day, rrule, recurrence_id, exdates,
 		series_end, calendar_key_packet, shared_key_packet, calendar_cards, shared_cards, attendees_cards,
@@ -1212,6 +1216,9 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	}
 	// The reminders and colour sent are the creator's own.
 	if err := savePersonalPart(tx, m, &calEvent{ID: id}, setN, notif, setC, color); err != nil {
+		return nil, err
+	}
+	if err := alarms.flush(tx); err != nil {
 		return nil, err
 	}
 	if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, id, calActionCreate, ""); err != nil {
@@ -1326,6 +1333,10 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 			e.IsPersonalSingleEdit = 1
 		}
 	}
+	alarms, err := trackEventAlarms(tx, m.CalendarID, e.UID, meta.UID)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(`UPDATE calendar_events SET uid=?, author=?, permissions=?, is_organizer=?, is_personal_single_edit=?,
 		start_time=?, start_timezone=?, end_time=?, end_timezone=?, full_day=?, rrule=?, recurrence_id=?, exdates=?, series_end=?,
 		calendar_key_packet=?, shared_key_packet=?, color=?, notifications=?, calendar_cards=?, shared_cards=?, attendees_cards=?,
@@ -1336,6 +1347,9 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 		return nil, err
 	}
 	if err := savePersonalPart(tx, m, e, setN, notif, setC, color); err != nil {
+		return nil, err
+	}
+	if err := alarms.flush(tx); err != nil {
 		return nil, err
 	}
 	if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
@@ -1351,6 +1365,10 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err != nil {
 		return err
 	}
+	alarms, err := trackEventAlarms(tx, m.CalendarID, e.UID)
+	if err != nil {
+		return err
+	}
 	if h := calendarSyncHooks.onEventDeleted; h != nil {
 		hook := calendarEventHook{CalendarID: m.CalendarID, EventID: e.ID, SharedEventID: e.SharedEventID, UID: e.UID, MemberID: m.ID}
 		if err := h(c, tx, hook); err != nil {
@@ -1363,15 +1381,19 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err := deletePersonalParts(tx, e.ID); err != nil {
 		return err
 	}
+	if err := alarms.flush(tx); err != nil {
+		return err
+	}
 	return addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, "")
 }
 
 // ---- The calendar's own event loop (modelevents) ----
 
 // calendarModelEventObjects describes the kinds of calendar loop entries
-// that other files serve (alarms, public links, subscriptions:
-// calendar_collab.go): the response field and the object of one entry,
-// merged into {ID, Action}. errNotFound reports the object deleted.
+// that other files serve (public links, subscriptions: calendar_collab.go),
+// with the response field and the object of one entry, merged into
+// {ID, Action}. errNotFound reports the object deleted. Alarms, which are
+// per member, are calendarAlarmEntries'.
 var calendarModelEventObjects = map[int]struct {
 	Field string
 	JSON  func(q querier, m *calMember, objectID string) (J, error)
@@ -1446,11 +1468,13 @@ func calendarModelSettingsJSON(q querier, calendarID, id string) (memberID strin
 // calendarModelEvents answers one page of a calendar's own event loop
 // (CalendarEventLoop): CalendarEvents [{ID, Action, Event}] with events
 // without their cards, CalendarKeys [{ID, Key}], and the caller's own
-// CalendarSettings [{CalendarSettings}]. A cursor this server never issued
+// CalendarSettings [{CalendarSettings}] and CalendarAlarms
+// [{ID, Action, Alarm}] (calendar_alarm_events.go). A cursor this server never issued
 // answers Refresh with the full-refresh bit.
 func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
+	self, err := c.calendarMember(c.db(), calID, 0)
+	if err != nil {
 		return nil, err
 	}
 	latest, err := s.latestCalendarModelEvent(c.db(), calID)
@@ -1481,8 +1505,17 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 			}
 		}
 	}
+	own[self.ID] = self
+	// Other members' entries (their settings and alarms) are left out in
+	// the query, so that they never take up the caller's page.
+	args := []any{calID, since}
+	for id := range own {
+		args = append(args, id)
+	}
+	args = append(args, calModelEventsPage+1)
 	rows, err := c.db().Query(`SELECT id, kind, object_id, action, member_id FROM calendar_model_events
-		WHERE calendar_id=? AND id>? ORDER BY id LIMIT ?`, calID, since, calModelEventsPage+1)
+		WHERE calendar_id=? AND id>? AND (member_id='' OR member_id IN (?`+strings.Repeat(",?", len(own)-1)+`))
+		ORDER BY id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1503,9 +1536,6 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 		}
 		n++
 		last = id
-		if member != "" && own[member] == nil {
-			continue // another member's settings
-		}
 		if kinds[kind] == nil {
 			kinds[kind] = &coalesced{}
 			order = append(order, kind)
@@ -1523,6 +1553,12 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	} else if since < floor {
 		res["CalendarModelEventID"], res["Refresh"] = latest, calRefreshAll
 		return res, nil
+	}
+	// Past the last page the cursor moves over the other members' entries
+	// too, up to the newest entry read before the page, so that it never
+	// lags behind retention for want of entries of the caller's.
+	if latestID, _ := strconv.ParseInt(latest, 10, 64); more == 0 && latestID > last {
+		last = latestID
 	}
 	res["CalendarModelEventID"], res["More"] = strconv.FormatInt(last, 10), more
 	sort.Ints(order)
@@ -1580,6 +1616,8 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 				out = append(out, J{"CalendarSettings": set})
 			}
 			res["CalendarSettings"] = out
+		case calModelAlarm:
+			res["CalendarAlarms"] = calendarAlarmEntries(calID, self, co)
 		default:
 			obj, ok := calendarModelEventObjects[kind]
 			if !ok || first == nil {

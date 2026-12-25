@@ -146,9 +146,9 @@ func main() {
 		switch base := strings.TrimSuffix(filepath.Base(file), "-api.txt"); base {
 		case "drive", "account":
 			return "SDK and CLI"
-		case "web-drive", "web-account", "web-shared", "web-organizations":
+		case "web-drive", "web-account", "web-shared", "web-organizations", "web-account-shared":
 			return "Web"
-		case "web-calendar":
+		case "web-calendar", "web-calendar-shared":
 			return "Calendar web"
 		default:
 			return strings.ToUpper(base[:1]) + base[1:]
