@@ -24,11 +24,11 @@ on:
 permissions:
   contents: read
 
-# As in ci.yml: a new push cancels the branch's older run, main included;
-# release branches, manual runs and the nightly are never cancelled.
+# As in ci.yml: a new push cancels a pull request's older run; a main run is
+# never cancelled (the newest waiting run replaces older waiting ones).
 concurrency:
   group: e2e-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Bump to throw away the cached client builds.
