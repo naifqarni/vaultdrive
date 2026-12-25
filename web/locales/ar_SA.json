@@ -16765,6 +16765,40 @@
 "That file was made in the previous Docs editor, which is no longer available, so it can't be opened here. It is still in your Drive, unchanged. New documents, spreadsheets and presentations are made below.": [
 "أُنشئ هذا الملف في محرر المستندات السابق، الذي لم يعد متاحًا، لذا لا يمكن فتحه هنا. لا يزال الملف في Drive دون تغيير. تُنشأ المستندات وجداول البيانات والعروض التقديمية الجديدة أدناه."
 ]
+},
+"vd:Ledger": {
+"Light": [
+"فاتح"
+],
+"Dark": [
+"داكن"
+],
+"High contrast": [
+"تباين عالٍ"
+],
+"High contrast dark": [
+"تباين عالٍ داكن"
+],
+"Calendar": [
+"التقويم"
+],
+"Settings": [
+"الإعدادات"
+],
+"Connected to ${ host }": [
+"متصل بالخادم ${ host }"
+],
+"All synced": [
+"كل شيء متزامن"
+],
+"Uploading ${ count } file": [
+"جارٍ رفع ${ count } ملف",
+"جارٍ رفع ملف واحد",
+"جارٍ رفع ملفين",
+"جارٍ رفع ${ count } ملفات",
+"جارٍ رفع ${ count } ملفًا",
+"جارٍ رفع ${ count } ملف"
+]
 }
 },
 "headers": {
