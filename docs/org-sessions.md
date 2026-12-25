@@ -52,3 +52,12 @@ so an idle timeout is exact to about a minute.
 Only administrators of the member's own organization can call these; any
 other caller gets "Member not found" or "not allowed", and a session UID
 that is not the member's is "Session not found".
+
+## Sessions an administrator opened as a member
+
+A session an Owner opens as a managed member (`POST
+/core/v4/members/{id}/auth`, "access account") is the administrator's, not
+the member's. It ends, with every session forked from it, when the
+administrator is demoted, loses the Owner role, is disabled, suspended,
+removed or leaves, when all of their sessions end, and when the member is
+made private.

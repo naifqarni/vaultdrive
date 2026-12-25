@@ -71,7 +71,12 @@ These gaps were found by a review of every route and closed:
    and other members' files) are removed too, so whoever they gave a link to
    loses it with them; neither the sharing policy nor the item's owner keeps
    such a link, and the owner can make a new one. Links on the leaver's own
-   files go with those files. Each removal is in the share's activity, under
+   files go with those files. Someone who leaves with an account of their
+   own also loses the addresses the organization gave them (on its domains,
+   or outside addresses an administrator added): those emails stop being
+   theirs, so they can no longer sign in, be found or pass an email check
+   with them, and the organization can give them to someone else. The
+   address keys stay, so what they encrypted with them still opens. Each removal is in the share's activity, under
    the person who left or the administrator who removed them.
 2. **An invitation reveals nothing about other organizations.** Inviting an
    address answers the same way whether the address is unknown, belongs to
