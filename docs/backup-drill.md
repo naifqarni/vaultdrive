@@ -83,9 +83,8 @@ three accounts a volume with nested folders, random files, a renamed and a trash
   scheduled drills; this file is the drill log.
 - After restoring an older snapshot onto the same data volume (the documented "after a mistake"
   path), organizations whose audit log had grown since were refused for signing, and the only
-  hint was a log line written once their log grew again. The runbook now has the step; a
-  separate pull request (in security review) makes `vaultdrive audit verify` print the exact
-  `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK` value.
+  hint was a log line written once their log grew again. `vaultdrive audit verify` now prints
+  the exact `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK` value, and the runbook has the step.
 - The restic restore in backup-restore.md gave a path that does not exist (restic keeps the
   absolute path of what it backed up): now `restic restore "latest:<path>"`.
 - No documented command to save the audit key or to put it back into a volume the server's
