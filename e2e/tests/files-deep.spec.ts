@@ -700,6 +700,7 @@ test('upload a folder over an existing one (merge)', async () => {
     // One folder with one file that conflicts: with conflicts in several subfolders at once
     // the client (pinned commit) sometimes leaves a file "Waiting" with no dialog, a race in
     // its ConflictManager, unrelated to the server.
+    test.setTimeout(240_000);
     await page.goto(folderUrl);
     const mergeName = `merge-${run}`;
     const root = path.join(work, mergeName);
@@ -714,30 +715,35 @@ test('upload a folder over an existing one (merge)', async () => {
     await (await openChooser('folder')).setFiles(root);
     // The folder conflicts (replace = merge into it), then the file in it (replace = new version).
     const dialog = page.getByRole('dialog').filter({ hasText: 'Duplicate found' });
-    let answered = 0;
     const asked: string[] = [];
-    let stuck = 0;
-    for (let i = 0; i < 100 && answered < 5 && (await dialog.waitFor({ timeout: 10_000 }).then(() => true, () => false)); i++) {
+    const current = async () =>
+        (await dialog.isVisible().catch(() => false)) ? ((await dialog.locator('strong').first().textContent({ timeout: 2_000 }).catch(() => null)) || '') : null;
+    const deadline = Date.now() + 90_000;
+    while (asked.length < 5 && Date.now() < deadline && (await dialog.waitFor({ timeout: 10_000 }).then(() => true, () => false))) {
         // The next question can reuse the same dialog: answer each name once.
-        const name = (await dialog.locator('strong').first().textContent().catch(() => null)) || '';
+        const name = await current();
         if (!name || asked.includes(name)) {
-            // Still the question just answered after a few seconds: the Continue click did not
-            // take (seen in Firefox), so answer it again.
-            if (name && name === asked[asked.length - 1] && ++stuck >= 15) {
-                stuck = 0;
-                await dialog.getByTestId('replace-existing').click();
-                await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-                continue;
-            }
             await page.waitForTimeout(200);
             continue;
         }
-        stuck = 0;
         asked.push(name);
         await dialog.getByTestId('replace-existing').click();
         await expect(dialog.getByTestId('strategy-replace')).toBeChecked();
         await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-        answered++;
+        // Answered once the dialog closes or asks about another name. In Firefox the Continue
+        // click sometimes does not take: click it again, as a person would.
+        for (let tries = 0; tries < 5; tries++) {
+            const gone = await expect
+                .poll(current, { timeout: 4_000 })
+                .not.toBe(name)
+                .then(() => true, () => false);
+            if (gone) {
+                break;
+            }
+            console.log(`::warning::files-deep merge: Continue for ${name} did not take, clicking again (${tries + 1})`);
+            await dialog.getByTestId('replace-existing').click().catch(() => {});
+            await dialog.getByRole('button', { name: 'Continue', exact: true }).click().catch(() => {});
+        }
     }
     expect(asked).toEqual([mergeName, 'keep.txt']);
     await waitForUploads();
