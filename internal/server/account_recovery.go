@@ -517,11 +517,35 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			return err
 		}
 		if removeFactors {
+			var factors int
+			if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + (SELECT COUNT(*) FROM fido2_keys WHERE user_id=?1)`,
+				c.userID).Scan(&factors); err != nil {
+				return err
+			}
 			if err := s.removeTOTP(tx, c.userID); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`DELETE FROM fido2_keys WHERE user_id=?`, c.userID); err != nil {
 				return err
+			}
+			// The route is audited as the reset; the factors it took away
+			// are recorded with it, in the same transaction, so the user's
+			// security log and their organization's show that the second
+			// factor went too.
+			if factors > 0 {
+				var tenant string
+				if err := tx.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, c.userID).Scan(&tenant); err != nil {
+					return err
+				}
+				if tenant == "" {
+					tenant = c.tenantID
+				}
+				if tenant != "" {
+					if err := appendAuditTx(tx, auditRecord{tenant: tenant, user: c.userID, session: c.uid,
+						action: "account.2fa_disable", target: "reason=recovery_reset", ip: s.clientIP(c.r)}); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		_, err := tx.Exec(`UPDATE users SET key_salt=?, srp_salt=?, srp_verifier=? WHERE id=?`, keySalt, salt, verifier, c.userID)

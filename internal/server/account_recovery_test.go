@@ -193,6 +193,11 @@ func TestRecoveryPhraseOverGuestSession(t *testing.T) {
 	if status != 200 || res["UID"] != guest["UID"] || !hasScope(res, "mnemonic") {
 		t.Fatalf("phrase sign-in over the guest session: %d %v", status, res)
 	}
+	// The upgraded session has new tokens: whoever knew the guest session's
+	// (planted it in the browser, say) does not get the phrase session.
+	if status, _ := c.as(guest["UID"].(string), guest["AccessToken"].(string)).call("GET", "/core/v4/settings/mnemonic/reset", nil); status != 401 {
+		t.Fatalf("the guest access token reaches the phrase session: %d", status)
+	}
 	if status, out := g.call("GET", "/core/v4/settings/mnemonic/reset", nil, nil); status != 200 || len(out["MnemonicUserKeys"].([]any)) != 1 {
 		t.Fatalf("key copies over the guest cookies: %d %v", status, out)
 	}
