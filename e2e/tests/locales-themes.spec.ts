@@ -57,7 +57,7 @@ const fixtures = join(here, 'fixtures');
 // The build's Arabic for Drive, Account and Calendar together (each app has its own catalogue).
 const contexts: Record<string, Record<string, string[]>> = {};
 for (const app of ['calendar', 'account', 'drive']) {
-    const file = join(clientDist, '..', '..', app, 'locales', 'ar_SA.json');
+    const file = join(process.env.E2E_LOCALES_ROOT || join(clientDist, '..', '..'), app, 'locales', 'ar_SA.json');
     if (existsSync(file)) {
         for (const [ctx, msgs] of Object.entries(JSON.parse(readFileSync(file, 'utf8')).contexts as Record<string, Record<string, string[]>>)) {
             Object.assign((contexts[ctx] ||= {}), msgs);
@@ -308,8 +308,13 @@ const reachable = async (cell: Cell, s: Session, where: string, name: string, ta
     } else {
         await page.keyboard.press('Escape');
     }
-    // Closed once its button reads "Open navigation" again and its animation is over.
-    await expect(open.first()).toBeVisible({ timeout: 10_000 }).catch(() => {});
+    // Closed once its button reads "Open navigation" again; if not, a tap beside the drawer
+    // (on its backdrop, the side away from it) closes it, as on a phone.
+    if (!(await open.first().waitFor({ timeout: 3_000 }).then(() => true, () => false))) {
+        const size = page.viewportSize()!;
+        await page.touchscreen.tap(cell.lang === 'ar' ? 10 : size.width - 10, size.height / 2);
+        await open.first().waitFor({ timeout: 5_000 }).catch(() => {});
+    }
     await page.waitForTimeout(500);
     return ok;
 };
@@ -382,7 +387,8 @@ const openDrive = async (s: Session, path = '/') => {
     const { page } = s;
     await page.goto(`${driveURL}${path}`);
     const list = page.getByTestId('drive-explorer-row').or(page.getByTestId('toolbar-new-folder')).or(page.getByTestId('vd-phone-new'));
-    await expect(list.first()).toBeVisible({ timeout: 90_000 });
+    // The first one shown (on a phone the toolbar's New folder is there but hidden).
+    await expect(list.filter({ visible: true }).first()).toBeVisible({ timeout: 90_000 });
 };
 
 const pdf = (): Buffer => {
@@ -465,10 +471,21 @@ const walkDrive = async (cell: Cell, s: Session) => {
     // Into the folder (a tap on a phone); the list may still be settling, so until its files show.
     await expect(async () => {
         if (!(await row(page, pdfName).isVisible())) {
-            await (phone ? row(page, folderName).tap({ timeout: 5_000 }) : row(page, folderName).dblclick({ timeout: 5_000 }));
+            if (phone) {
+                await row(page, folderName).tap({ timeout: 5_000 });
+            } else {
+                await row(page, folderName).dblclick({ timeout: 5_000 });
+            }
         }
         await expect(row(page, pdfName)).toBeVisible({ timeout: 10_000 });
-    }).toPass({ timeout: 60_000 });
+    }).toPass({ timeout: 45_000 }).catch(async (e) => {
+        const at = await row(page, folderName).first().evaluate((node) => {
+            const r = node.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return `row at ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}; centre is <${top?.tagName.toLowerCase()} class="${top?.getAttribute('class')?.slice(0, 50)}">; selected ${document.querySelectorAll('[data-testid="drive-explorer-row"] input:checked').length}`;
+        }).catch(() => 'no row');
+        throw new Error(`the folder did not open (${page.url()}; ${at}): ${String(e).split('\n')[0]}`);
+    });
     await recordDates(cell, 'Drive', page.getByTestId('drive-explorer-row').locator('[data-cell-id="modified"]'));
     if (phone) {
         // The phone's + sheet: upload and new folder are there and reachable.
@@ -503,14 +520,14 @@ const walkDrive = async (cell: Cell, s: Session) => {
 
     // The share dialog, from the selected file (a long press on a phone).
     const item = row(page, pdfName);
+    let share = page.getByTestId('toolbar-share-link').or(page.getByTestId('toolbar-share'));
     if (phone) {
-        await item.getByTestId('checkbox').locator('input').check({ force: true }).catch(async () => {
-            await item.click({ delay: 700 });
-        });
+        // A phone opens the item's menu (its ··· button, the row's last) and shares from there.
+        await item.getByRole('button').last().tap();
+        share = page.getByTestId('context-menu-share-link').or(page.getByTestId('context-menu-share'));
     } else {
         await item.click();
     }
-    const share = page.getByTestId('toolbar-share-link').or(page.getByTestId('toolbar-share'));
     if (await tappable(cell, s, 'Drive folder', 'Share', share)) {
         await share.filter({ visible: true }).first().click();
         const section = page.getByTestId('share-modal-shareWithAnyoneSection');
@@ -646,7 +663,9 @@ const guard = async (cell: Cell, device: Device, what: string, walk: () => Promi
         await walk();
     } catch (e) {
         const s = sessions.get(device);
-        const message = String((e as Error)?.message || e).split('\n')[0].slice(0, 300);
+        // The first line and the locator it waited for, without the terminal's colours.
+        const lines = String((e as Error)?.message || e).replace(/\u001b\[[0-9;]*m/g, '').split('\n');
+        const message = [lines[0], ...lines.filter((l) => /^Locator:/.test(l.trim()))].join(' ').slice(0, 400);
         findings.push({ cell: cellName(cell), device, page: what, problem: `stopped: ${message}` });
         if (s) {
             const file = `${cellName(cell)}-${device.replace(/\s+/g, '').toLowerCase()}-failed-${what.replace(/\W+/g, '-').toLowerCase()}.png`;
