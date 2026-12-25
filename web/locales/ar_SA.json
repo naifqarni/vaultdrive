@@ -3380,6 +3380,9 @@
 ]
 },
 "Info": {
+"Your files are being indexed on this device. Results will appear here as soon as it finishes.": [
+"تجري فهرسة ملفاتك على هذا الجهاز. ستظهر النتائج هنا فور انتهائها."
+],
 "Members from your organization see the team and can share with all of it.": [
 "يرى أعضاء مؤسستك الفريق ويمكنهم المشاركة معه كاملًا."
 ],
@@ -10388,6 +10391,9 @@
 ]
 },
 "Title": {
+"Still preparing search": [
+"لا يزال البحث قيد التجهيز"
+],
 "${ LUMO_APP_NAME } API": [
 "API لـ ${ LUMO_APP_NAME }"
 ],
