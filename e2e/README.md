@@ -351,8 +351,8 @@ left open, turns two-factor authentication off as the app says it will, and the 
 downloads byte for byte; the old password is refused. He downloads the recovery file the app
 offers. Another member signs in with a single-use recovery code (refused the second time); with
 no recovery phrase she cannot reset her password, and her administrator is offered no password
-change for her account. In Arabic, an outdated phrase is refused with the app's message, and ten
-wrong ones lock phrase sign-in for a while but not the password.
+change for her account. In Arabic, an outdated phrase is refused (the server's message, in English), and
+ten wrong ones lock phrase sign-in for a while but not the password.
 
 `tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
 Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,

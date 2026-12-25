@@ -18,9 +18,10 @@
  *      cannot be recovered that way, and her administrator's user list offers no password
  *      change for an account whose keys only she holds (the organization's managed members get
  *      one: org-admin.spec.ts, step f2);
- *   6. in Arabic: an outdated recovery phrase is refused with a clear message; after ten wrong
- *      ones from the same address even the right phrase is refused for a while, while his
- *      password still signs him in (the two are counted apart).
+ *   6. in Arabic: an outdated recovery phrase is refused, with the server's message (in English:
+ *      the server has no Arabic); after ten wrong ones from the same address even the right
+ *      phrase is refused for a while, while his password still signs him in (the two are
+ *      counted apart).
  *
  * bob and carol are members of alice's organization with keys of their own ("private"), as
  * scripts/sharing-users.sh makes them; `e2e/scripts/ci-run.sh account-recovery` sets it up.
@@ -107,10 +108,17 @@ const signInDrive = async (page: Page, user: string, pass: string, app?: Authent
     await expect(page.getByText(/^(My files|All files)$/).first()).toBeVisible({ timeout: 60_000 });
 };
 
-/** The Account app's password prompt before a sensitive change. */
+/**
+ * The Account app's password prompt before a sensitive change, if it shows: a password given a
+ * few minutes before still counts, and then the app asks for nothing.
+ */
 const confirmPassword = async (page: Page, pass: string, app?: Authenticator) => {
     const prompt = page.getByRole('dialog').filter({ hasText: 'confirm it’s really you' });
-    await prompt.getByPlaceholder('Password').fill(pass);
+    const field = prompt.getByPlaceholder('Password');
+    if (!(await field.waitFor({ timeout: 6000 }).then(() => true, () => false))) {
+        return;
+    }
+    await field.fill(pass);
     await prompt.getByRole('button', { name: /^(Authenticate|Continue)$/ }).click();
     if (app) {
         const code = page.getByRole('dialog').locator('#totp');
@@ -333,30 +341,38 @@ test('5. a member with no recovery phrase who forgot the password is told it can
     test.setTimeout(240_000);
     const page = await newPage();
     await forgotPassword(page, carol);
-    await page.waitForTimeout(3000);
+    // With no phrase, the one way left is a browser where she is still signed in (a signed-in
+    // reset, after a grace period). She has none: the app says it cannot recover the account,
+    // rather than sending a code that never comes.
+    await expect(page.getByText('Are you already signed in to Proton in a browser?')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'No', exact: true }).click();
+    await expect(page.getByText('Couldn’t recover your account')).toBeVisible({ timeout: 30_000 });
     await shot(page, '05-no-recovery-method');
-    // An honest answer, not a code that never comes.
-    await expect(page.locator('#username')).toBeHidden();
-    await expect(page.getByText(/recover|reset/i).first()).toBeVisible();
 
+    // Her administrator cannot set a new password for an account whose keys only she holds.
     const admins = await newPage();
     await handleOrgSetup(admins, password);
     await signInAccount(admins, admin, password);
-    await admins.goto(`${accountURL}/u/0/drive/users-addresses`);
     const carolRow = admins.getByRole('row').filter({ hasText: `${carol}@` });
-    await expect(carolRow).toBeVisible({ timeout: 60_000 });
+    // Setting up the organization (the first time the admin opens the app) ends on the dashboard.
+    await expect(async () => {
+        if (!(await carolRow.isVisible())) {
+            await admins.goto(`${accountURL}/u/0/drive/users-addresses`);
+        }
+        await expect(carolRow).toBeVisible({ timeout: 15_000 });
+    }).toPass({ timeout: 120_000 });
     await carolRow.getByRole('button', { name: /actions/i }).click();
     await shot(admins, '05-admin-member-actions');
     await expect(admins.getByRole('button', { name: /^Change password$/ })).toHaveCount(0);
 });
 
-test('6. in Arabic, a wrong recovery phrase is refused, and repeated ones lock phrase sign-in but not the password', async () => {
+test('6. in Arabic, a member who types an outdated recovery phrase is refused, and after ten tries is locked out of phrase sign-in but not the password', async () => {
     test.setTimeout(300_000);
     const page = await newPage();
     await forgotPassword(page, bob, 'ar');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(page.getByRole('heading', { name: ar('Title', 'Verify it’s you') })).toBeVisible({ timeout: 30_000 });
     const submit = page.getByRole('button', { name: ar('Action', 'Reset password'), exact: true });
-    const wrong = page.getByText(ar('Error', 'Wrong recovery phrase. Try again or use another recovery method.'));
     const attempt = async (words: string) => {
         await phraseField(page).fill(words);
         const answer = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/auth/v4/mnemonic'));
@@ -366,7 +382,9 @@ test('6. in Arabic, a wrong recovery phrase is refused, and repeated ones lock p
     // The phrase he wrote down first, before he made a new one.
     const first = await attempt(outdatedPhrase);
     expect(first.Code).toBe(8002);
-    await expect(wrong).toBeVisible({ timeout: 30_000 });
+    // The app shows the server's message in a notification. The server has no Arabic, so it
+    // is the English one ("Incorrect recovery phrase. Please try again").
+    await expect(page.getByText(first.Error || 'Incorrect recovery phrase').first()).toBeVisible({ timeout: 30_000 });
     await shot(page, '06-wrong-phrase-ar');
     // NIST SP 800-63B 5.2.2: a limit on failed attempts. The server allows ten per account and
     // address in 15 minutes (100 per account from everywhere).
@@ -375,7 +393,7 @@ test('6. in Arabic, a wrong recovery phrase is refused, and repeated ones lock p
     }
     const locked = await attempt(phrase);
     expect(locked.Code).toBe(2028);
-    await expect(page.getByText(locked.Error || 'Too many')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(locked.Error || 'Too many').first()).toBeVisible({ timeout: 30_000 });
     await shot(page, '06-locked-ar');
 
     // The password is counted apart: he still signs in.
