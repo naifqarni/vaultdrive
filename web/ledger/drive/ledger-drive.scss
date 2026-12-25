@@ -916,3 +916,24 @@
 		display: none;
 	}
 }
+
+// Faces of the people an item is shared with (VdSharingFaces.tsx).
+.vd-faces {
+	display: inline-flex;
+	flex: none;
+	padding-inline-end: 6px;
+}
+
+.vd-face {
+	display: inline-grid;
+	place-items: center;
+	inline-size: 24px;
+	block-size: 24px;
+	margin-inline-end: -6px;
+	border-radius: 50%;
+	box-shadow: 0 0 0 2px var(--bg);
+	background: var(--signal-soft);
+	color: var(--signal-text);
+	font-size: 11px;
+	font-weight: 600;
+}
