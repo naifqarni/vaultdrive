@@ -698,6 +698,28 @@ export function SizeCell(`,
 }
 
 // ---------------------------------------------------------------------------------------------
+// 11. Suggested (Calm Teal): the four most recent files as cards under the title of My files
+//     (VdSuggested.tsx, from GET /drive/v2/recent). Wide screens only.
+{
+    const browser = `${drive}/sections/folders/FolderView/FolderBrowser.tsx`;
+    if (has(browser)) {
+        copyFileSync(join(src, 'VdSuggested.tsx'), join(root, `${drive}/vaultdrive/VdSuggested.tsx`));
+    }
+    patch(
+        browser,
+        /( toolbar=\{toolbar\} \/>\n)(            <FolderContextMenu)/,
+        '$1            <VdSuggested />\n$2',
+        'suggested row'
+    );
+    patch(
+        browser,
+        "import { useFolderActions } from '../useFolderActions';",
+        "import { useFolderActions } from '../useFolderActions';\nimport { VdSuggested } from '../../../vaultdrive/VdSuggested';",
+        'suggested row import'
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
 // 4. The stylesheet: after Ledger's, in the same file every app uses (ledger.mjs copies it).
 {
     const file = 'packages/styles/scss/_ledger.scss';
