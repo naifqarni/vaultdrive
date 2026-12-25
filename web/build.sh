@@ -203,6 +203,8 @@ build_drive() {
     node "$repo/web/scripts/ledger.mjs" "$src"
     # Ledger in Drive's own pages: file-type icons, empty views, page titles (web/ledger/drive).
     node "$repo/web/scripts/ledger-drive.mjs" "$src"
+    # Ledger on the signed-out pages and in personal Settings (web/scripts/ledger-auth.mjs).
+    node "$repo/web/scripts/ledger-auth.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
