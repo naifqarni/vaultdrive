@@ -125,28 +125,42 @@
 	header @drivehost +Content-Security-Policy "frame-src 'self' blob: data: *.{re.drivebase.1}{re.drivebase.2}"
 }
 
-# The web apps' headers (docs/security/README.md, G9), on the hosts the apps and the API answer
-# on. Only what cannot break Proton's apps: HSTS for this host (a year; its subdomains are left
-# alone), no MIME sniffing, no full referrer to other sites, and frame-ancestors: only the apps
-# themselves (drive., account., calendar. under the same domain) may frame a page, so no other
-# site can lay Drive or Account under a click trap or embed the API's challenge frame. Only a
-# host whose first label is one of ours (orgHostLabels in internal/server/org_domains.go) has
-# app siblings: vault.duckdns.org's "drive.duckdns.org", or example.com's "drive.com", may be
-# anyone's, so those hosts get 'self' alone. The pages
-# that need a stricter policy (the office editor, the verify app, the landing page) set their own,
-# which replaces this one. A script-src policy is not sent: Proton's builds have inline scripts
-# and would need nonces or hashes. The policy is added (+) so that drive_frames' frame-src adds
-# to it in either order.
+# The web apps' headers (docs/security/README.md, G9; docs/security/web-headers.md), on the hosts
+# the apps and the API answer on, API answers included. For an end-to-end encrypted app the
+# JavaScript the browser runs holds the keys, so the policy says which script may run at all:
+# the apps' own files ('self'), WebAssembly (OpenPGP's and the sandboxed libraries'
+# 'wasm-unsafe-eval'), and two inline scripts by their hashes: Drive's "something went wrong"
+# script in its index.html and urls.html (web/scripts/csp-inline.mjs checks every build against
+# this list) and the API's challenge frame (internal/server/challenge.go). No 'unsafe-inline',
+# no 'unsafe-eval', no plugins, no <base> elsewhere, forms post only to the app itself. Styles
+# stay 'unsafe-inline': Proton's apps set style attributes and inline <style> everywhere.
+# Frames: blob: and data: (previews), and the apps' own hosts (the office editor, the
+# challenge frame on <app>-api., Account's storage frame), and only the apps themselves
+# (drive., account., calendar. under the same domain) may frame a page. Only a host whose first
+# label is one of ours (orgHostLabels in internal/server/org_domains.go) has app siblings:
+# vault.duckdns.org's "drive.duckdns.org", or example.com's "drive.com", may be anyone's, so
+# those hosts get 'self' alone. HSTS for this host (a year; its subdomains are left alone), no
+# MIME sniffing, no full referrer to other sites, a browsing context group of its own
+# (Cross-Origin-Opener-Policy; company sign-in's provider tab reports back over a
+# BroadcastChannel, as in Proton's ssoExternalLogin.ts), files readable by the same site only, and no
+# camera, microphone, location, payment or device access. The pages that need a stricter policy
+# (the office editor, the help pages, the verify app, the landing page) set their own, which
+# replaces this one. The policy is added (+) so that drive_frames' frame-src adds to it in
+# either order. e2e/scripts/serve-client.mjs sends the same headers, read from here, and the
+# browser tests fail on any violation of it (e2e/scripts/csp-check.ts).
 (app_headers) {
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-site"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), display-capture=()"
 	}
 	@appsibling header_regexp appbase Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
-	header @appsibling +Content-Security-Policy "frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}; base-uri 'self'"
+	header @appsibling +Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-4dPhf2YLC8vtxgJ/VT9Po7fl9rRnT+EDC5dpNiDASZI=' 'sha256-3yxPVaZ7WF2NUAMzW1ztj0ZPAo6N9s/QjBDXg9ZUFQo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob: data: drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2} office.{re.appbase.1}{re.appbase.2} drive-api.{re.appbase.1}{re.appbase.2} account-api.{re.appbase.1}{re.appbase.2} calendar-api.{re.appbase.1}{re.appbase.2}; child-src 'self' blob: data: drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2} office.{re.appbase.1}{re.appbase.2} drive-api.{re.appbase.1}{re.appbase.2} account-api.{re.appbase.1}{re.appbase.2} calendar-api.{re.appbase.1}{re.appbase.2}; frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}"
 	@appalone not header_regexp Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
-	header @appalone +Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'"
+	header @appalone +Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-4dPhf2YLC8vtxgJ/VT9Po7fl9rRnT+EDC5dpNiDASZI=' 'sha256-3yxPVaZ7WF2NUAMzW1ztj0ZPAo6N9s/QjBDXg9ZUFQo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob: data:; child-src 'self' blob: data:; frame-ancestors 'self'"
 }
 
 # A static app with the API under /api on its own host.
@@ -424,6 +438,8 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Content-Type-Options "nosniff"
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
 	}
 	@page path / /index.html
 	header @page Cache-Control "no-cache"

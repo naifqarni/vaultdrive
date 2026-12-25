@@ -304,6 +304,7 @@ jobs:
           SPECS: ${{ matrix.specs }}
           # The shards with a "browser" run in Firefox, WebKit or Edge (playwright.config.ts).
           E2E_BROWSER: ${{ matrix.browser }}
+          E2E_CSP: report # TEMPORARY: list what the policy would block
         # Word splitting on purpose: one argument per spec name.
         run: e2e/scripts/ci-run.sh $SPECS
       - name: Summary
