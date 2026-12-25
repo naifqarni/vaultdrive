@@ -344,7 +344,8 @@ test('j. sizes, dates and times read in Western digits in Drive, Calendar and Ac
     const select = account.locator('#time-format-select');
     await expect(select).toBeVisible({ timeout: 30_000 });
     await select.click();
-    const options = account.getByRole('option');
+    // Proton's SelectTwo: a list of buttons, one per choice.
+    const options = account.getByTestId('select-list').getByRole('button');
     await expect(options.first()).toBeVisible();
     const choices = (await options.allInnerTexts()).map((t) => t.trim());
     await account.keyboard.press('Escape');

@@ -574,7 +574,9 @@ const walkAccount = async (cell: Cell, s: Session) => {
     if (s.device === 'desktop') {
         // The time format choices name 1 pm in the interface's language: "1:00 م" in Arabic.
         await page.locator('#time-format-select').click();
-        const choices = (await page.getByRole('option').allInnerTexts().catch(() => [])).map((t) => t.trim());
+        const list = page.getByTestId('select-list').getByRole('button');
+        await list.first().waitFor({ timeout: 10_000 }).catch(() => {});
+        const choices = (await list.allInnerTexts().catch(() => [])).map((t) => t.trim());
         await page.keyboard.press('Escape');
         const want = cell.lang === 'ar' ? /1:00\s?\u0645/ : /1:00\s?pm/i;
         if (!choices.some((t) => want.test(t)) || (cell.lang === 'ar' && choices.some((t) => /[ap]m\b/i.test(t)))) {
