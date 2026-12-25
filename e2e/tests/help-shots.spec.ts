@@ -448,8 +448,11 @@ const setUpOrganization = async (browser: Browser, page: Page) => {
         {
             await signIn(other.page, outsiderName);
             // His organization's key is made on its Users page first, as for alice (handleOrgSetup).
-            await other.page.goto(`${accountURL}/u/0/drive/users-addresses`);
-            await expect(userRow(other.page, email(outsiderName)).first()).toBeVisible({ timeout: 90_000 });
+            // Once the key is made the app may move on to its dashboard: back to the Users page.
+            await expect(async () => {
+                await other.page.goto(`${accountURL}/u/0/drive/users-addresses`);
+                await expect(userRow(other.page, email(outsiderName)).first()).toBeVisible({ timeout: 30_000 });
+            }).toPass({ timeout: 150_000 });
             await other.page.goto(`${accountURL}/u/0/drive/outside-sharing`);
             await expect(other.page.getByTestId('outside-sharing-accept-code')).toBeVisible({ timeout: 60_000 });
             await other.page.getByTestId('outside-sharing-accept-code').fill(code);
