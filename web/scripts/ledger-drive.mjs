@@ -720,6 +720,48 @@ export function SizeCell(`,
 }
 
 // ---------------------------------------------------------------------------------------------
+// 12. The Sharing column (Calm Teal): an item shared with people shows their faces and who they
+//     are (VdSharingFaces.tsx), for items the caller manages. Builds on files-look.mjs's cell.
+{
+    const cells = `${drive}/sections/folders/FolderDriveExplorerCells.tsx`;
+    if (has(cells)) {
+        copyFileSync(join(src, 'VdSharingFaces.tsx'), join(root, `${drive}/vaultdrive/VdSharingFaces.tsx`));
+    }
+    patch(
+        cells,
+        `                        return { isShared: item?.isShared, isSharedPublicly: item?.isSharedPublicly, trashed: item?.trashed };`,
+        `                        return {
+                            isShared: item?.isShared,
+                            isSharedPublicly: item?.isSharedPublicly,
+                            trashed: item?.trashed,
+                            vdCanManage: state.role === MemberRole.Admin,
+                        };`,
+        'sharing faces: role'
+    );
+    patch(
+        cells,
+        `                const { isShared, isSharedPublicly, trashed } = useFolderStore(`,
+        `                const { isShared, isSharedPublicly, trashed, vdCanManage } = useFolderStore(`,
+        'sharing faces: fields'
+    );
+    patch(
+        cells,
+        `                return <VdSharingLabel isShared={isShared} isSharedPublicly={isSharedPublicly} />;`,
+        `                if (isShared && !isSharedPublicly) {
+                    return <VdSharingFaces uid={uid} canManage={!!vdCanManage} />;
+                }
+                return <VdSharingLabel isShared={isShared} isSharedPublicly={isSharedPublicly} />;`,
+        'sharing faces'
+    );
+    patch(
+        cells,
+        "import { useFolderStore } from './useFolder.store';",
+        "import { useFolderStore } from './useFolder.store';\nimport { VdSharingFaces } from '../../vaultdrive/VdSharingFaces';",
+        'sharing faces import'
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
 // 4. The stylesheet: after Ledger's, in the same file every app uses (ledger.mjs copies it).
 {
     const file = 'packages/styles/scss/_ledger.scss';
