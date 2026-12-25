@@ -70,10 +70,11 @@ patch(
     "import { DriveSidebarListItem } from './DriveSidebarListItem';\nimport { VdNextcloudMigrationIcon, VdNextcloudMigrationSidebarItem } from '../../containers/VdNextcloudMigration';",
     'sidebar import'
 );
-// After Shared drives, above Trash: files-look.mjs, run before this, has set the sidebar order.
+// After Shared drives, above Activity and Trash: files-look.mjs, run before this, has set the
+// sidebar order (Photos, Computers, Shared drives, Activity, Trash).
 patch(
     'sections/sidebar/DriveSidebarList.tsx',
-    '            <DriveSidebarListItem to="/trash"',
+    '            <DriveSidebarListItem to="/activity"',
     `            <VdNextcloudMigrationSidebarItem
                 render={(label) => (
                     <DriveSidebarListItem to="/migrate-nextcloud" icon={VdNextcloudMigrationIcon} collapsed={isCollapsed}>
@@ -84,7 +85,7 @@ patch(
                 )}
             />
 
-            <DriveSidebarListItem to="/trash"`,
+            <DriveSidebarListItem to="/activity"`,
     'sidebar entry'
 );
 
