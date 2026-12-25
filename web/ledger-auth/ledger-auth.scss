@@ -298,3 +298,48 @@ input[autocomplete='username'] {
 :root:lang(ar) .container-section-sticky-section h2 {
 	font: 600 var(--t-section) var(--font-sans);
 }
+
+// Two-choice settings: segmented control (Teal spec). Track --sunken, chosen option white with a small shadow and weight 500.
+// The radio input is sr-only, so focus is drawn on the option that holds it.
+.ledger-segmented {
+	display: inline-flex;
+	gap: 2px;
+	padding: 2px;
+	border-radius: var(--r-control);
+	background: var(--sunken);
+
+	> label {
+		margin: 0 !important;
+		padding: 6px 14px;
+		border-radius: calc(var(--r-control) - 2px);
+		color: var(--text-weak);
+		font-weight: 400;
+		cursor: pointer;
+
+		.radio-fakeradio {
+			display: none;
+		}
+
+		&:has(input:checked) {
+			background: var(--pop);
+			box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+			color: var(--text-norm);
+			font-weight: 500;
+		}
+
+		&:has(input:focus-visible) {
+			outline: 2px solid var(--focus);
+			outline-offset: 1px;
+		}
+
+		&:hover:not(:has(input:checked)) {
+			color: var(--text-norm);
+		}
+	}
+}
+
+@media (forced-colors: active) {
+	.ledger-segmented > label:has(input:checked) {
+		outline: 2px solid CanvasText;
+	}
+}

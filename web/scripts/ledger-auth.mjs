@@ -222,7 +222,7 @@ patch(
             ? c('vd:Ledger')
                   .t\`Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.\`
             : c('vd:Ledger')
-                  .t\`Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. If you forget your password, your administrator may be able to reset it.\`,`,
+                  .t\`Your files are end-to-end encrypted. Your organization manages your account and keeps a copy of your keys: its owner can sign in to your account, and administrators who manage users can restore your access if you forget your password. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.\`,`,
     'recovery intro'
 );
 // "Password reset options" held only the email address, which can't reset a password here.
@@ -254,5 +254,66 @@ patch(
     '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
     'reset option notice'
 );
+
+
+// ---------------------------------------------------------------------------
+// 5. Two-choice settings become a segmented control (Teal spec, Settings).
+// RadioGroup returned bare radios with no group, so a screen reader did not
+// hear the question ("Numbers: Optional, Required") and aria-labelledby passed
+// by callers was dropped. Now every RadioGroup is wrapped in role="radiogroup"
+// with that label; two-option groups also get the class that styles them as a
+// segmented control. The inputs stay native radios (sr-only), so Tab moves to
+// the group, the arrow keys change the choice, and the change handlers are the
+// same as before.
+{
+    const file = 'packages/components/components/input/RadioGroup.tsx';
+    patch(
+        file,
+        `    disableChange?: boolean;
+}`,
+        `    disableChange?: boolean;
+    'aria-labelledby'?: string;
+}`,
+        'RadioGroup: aria-labelledby prop'
+    );
+    patch(
+        file,
+        `    disableChange,
+}: RadioGroupProps<T>) => {`,
+        `    disableChange,
+    'aria-labelledby': ariaLabelledBy,
+}: RadioGroupProps<T>) => {
+    const vdSegmented = options.length === 2;`,
+        'RadioGroup: segmented flag'
+    );
+    patch(
+        file,
+        `    return options.map((option, i) => (`,
+        `    return (
+        <div
+            role="radiogroup"
+            aria-labelledby={ariaLabelledBy}
+            className={vdSegmented ? 'ledger-segmented' : undefined}
+            style={vdSegmented ? undefined : { display: 'contents' }}
+            data-testid="radio-group"
+        >
+            {options.map((option, i) => (`,
+        'RadioGroup: group wrapper'
+    );
+    patch(
+        file,
+        `            {option.label}
+        </Radio>
+    ));
+};`,
+        `            {option.label}
+        </Radio>
+            ))}
+        </div>
+    );
+};`,
+        'RadioGroup: close wrapper'
+    );
+}
 
 console.log(`ledger-auth: ${applied} changes, ${skipped} skipped`);
