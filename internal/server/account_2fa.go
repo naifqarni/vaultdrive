@@ -515,14 +515,14 @@ func (s *Server) disableTwoFactor(c *ctx) (J, error) {
 // administrator's way out for a user who lost the factor and has no
 // recovery phrase.
 func DisableTwoFactor(st *store.Store, userName string) error {
-	var userID string
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, userName).Scan(&userID); err != nil {
+	var userID, tenant string
+	if err := st.DB.QueryRow(`SELECT id, tenant_id FROM users WHERE name=?`, userName).Scan(&userID, &tenant); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("no user %q", userName)
 		}
 		return err
 	}
-	return st.Tx(func(tx *sql.Tx) error {
+	err := st.Tx(func(tx *sql.Tx) error {
 		for _, q := range []string{
 			`DELETE FROM totp WHERE user_id=?`,
 			`DELETE FROM totp_recovery_codes WHERE user_id=?`,
@@ -532,6 +532,15 @@ func DisableTwoFactor(st *store.Store, userName string) error {
 				return err
 			}
 		}
-		return nil
+		// In the account's audit log with the change, so its
+		// organization's administrators see it (operator_panel.go, record).
+		if tenant == "" {
+			return nil
+		}
+		return appendAuditTx(tx, auditRecord{tenant: tenant, user: "operator", action: "operator.user_2fa_disable", target: "user=" + userID})
 	})
+	if err != nil {
+		return err
+	}
+	return logCLIAction(st, tenant, "operator.user_2fa_disable", "user="+userID)
 }

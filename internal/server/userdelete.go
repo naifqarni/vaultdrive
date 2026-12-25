@@ -24,14 +24,17 @@ import (
 // among other things to clean up the throwaway accounts that client test
 // runs sign up.
 func DeleteUser(st *store.Store, userName string) error {
-	var userID string
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, userName).Scan(&userID); err != nil {
+	var userID, tenant string
+	if err := st.DB.QueryRow(`SELECT id, tenant_id FROM users WHERE name=?`, userName).Scan(&userID, &tenant); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("no user %q", userName)
 		}
 		return err
 	}
-	return st.TxContext(store.System(context.Background(), "operator: delete an account"), func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
+	if err := st.TxContext(store.System(context.Background(), "operator: delete an account"), func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) }); err != nil {
+		return err
+	}
+	return logCLIAction(st, tenant, "operator.user_delete", "user="+userID+",name="+logName(userName))
 }
 
 // errInOrganization refuses to delete a user who shares an organization with

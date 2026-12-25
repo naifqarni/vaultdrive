@@ -246,7 +246,7 @@ func (a *adminAPI) record(r *http.Request, tenant, action, target string) {
 		tenant = "operator"
 	}
 	ctx := context.WithoutCancel(r.Context())
-	a.s.appendAudit(ctx, auditRecord{tenant: tenant, user: "operator", action: action, target: target, ip: a.s.clientIP(r)})
+	a.s.appendAudit(ctx, auditRecord{tenant: tenant, user: "operator", action: action, target: target, ip: a.clientIP(r)})
 }
 
 func (a *adminAPI) overview(r *http.Request) (any, error) {

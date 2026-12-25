@@ -105,7 +105,7 @@ activity digests, calendar invitations, deletion notices) goes through the mail 
 it is stored first, sent in the background, and tried again with growing pauses (1, 5 and
 30 minutes, 2 and 6 hours) while the provider refuses it. The **Email** tab lists the
 outbox with each message's kind, recipient, subject, tries and the provider's last error,
-never its text (sign-up and shared-link codes are hidden from the subject too). A message given up after its last try stays as **Failed** for 7 days with
+never its text (sign-up and shared-link codes are hidden from the subject too, and so is the whole subject of a share or calendar invitation, which names the file, calendar or event). A message given up after its last try stays as **Failed** for 7 days with
 its text, so you can **Send again** once the provider works, or **Discard** it; a failed
 code is not kept, since it has expired by then. A waiting
 message can be sent at once. Sent messages are listed, without their text, for 7 days.
@@ -672,7 +672,10 @@ Browsers signed in with the token are signed out by the upgrade.
 
 - Separate listener, off unless configured; keep it off the internet. If you do put it
   behind your reverse proxy, use its own host name over HTTPS, and preferably restrict it
-  to your own addresses.
+  to your own addresses. The panel records and rate-limits the address each request
+  comes from; it believes `X-Forwarded-For` only from proxies named in
+  `-trusted-proxies` (`VAULTDRIVE_TRUSTED_PROXIES`), never from the default loopback and
+  private networks, so behind a proxy name it there.
 - Each person has their own account with a password (PBKDF2-SHA256, 600,000 rounds) and a
   TOTP second factor; a code works once. Ten failed sign-ins from one address, or for one
   name, (100 from everywhere) lock sign-in for 15 minutes. Setup codes and API tokens are

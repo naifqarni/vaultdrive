@@ -9,7 +9,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -133,22 +135,43 @@ func (a *adminAPI) logOperator(r *http.Request, op *operator, tenant, action, ta
 		tenant = "operator"
 	}
 	e := opEntry{OperatorID: op.id, OperatorName: op.name, Action: action, Target: target, Tenant: tenant,
-		ClientIP: a.s.clientIP(r), RequestID: obs.RequestID(r.Context())}
+		ClientIP: a.clientIP(r), RequestID: obs.RequestID(r.Context())}
 	if err := appendOperatorLog(r.Context(), a.s.st, e); err != nil {
 		a.s.log.Error("admin: operator log", "err", err, "action", action, "operator", op.name)
 	}
 }
 
+// clientIP is the address an admin request came from. The admin listener
+// normally has no reverse proxy in front of it (an SSH tunnel to loopback,
+// a published loopback port), so its peers are on loopback or a private
+// network, which the default proxy trust believes: any client could then
+// choose the address the operator log records and the sign-in limits count
+// by sending X-Forwarded-For. X-Forwarded-For is only read here when the
+// operator named the trusted proxies (-trusted-proxies).
+func (a *adminAPI) clientIP(r *http.Request) string {
+	if a.s.cfg.TrustedProxies != nil {
+		return a.s.clientIP(r)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().String()
+	}
+	return host
+}
+
 // limited reports whether sign-in attempts from r, or for name, are
 // blocked; fail counts one more failure.
 func (a *adminAPI) limited(r *http.Request, name string) bool {
-	ip := "admin-ip:" + a.s.clientIP(r)
+	ip := "admin-ip:" + a.clientIP(r)
 	return a.s.blocked(ip, adminFailsPerIP) || a.s.blocked("admin-all", adminFailsTotal) ||
 		(name != "" && a.s.blocked("admin-name:"+name, adminFailsPerName))
 }
 
 func (a *adminAPI) fail(r *http.Request, name string) {
-	a.s.failed("admin-ip:" + a.s.clientIP(r))
+	a.s.failed("admin-ip:" + a.clientIP(r))
 	a.s.failed("admin-all")
 	if name != "" {
 		a.s.failed("admin-name:" + name)
@@ -260,7 +283,7 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 		default:
 			reason = "wrong code"
 		}
-		a.s.log.Warn("admin: failed sign-in", "client_ip", a.s.clientIP(r), "name", name, "reason", reason)
+		a.s.log.Warn("admin: failed sign-in", "client_ip", a.clientIP(r), "name", name, "reason", reason)
 		a.logOperator(r, &operator{id: id, name: name}, "", "operator.sign_in_failed", "name="+name+",reason="+reason)
 		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong name, password or code"})
 		return
@@ -274,7 +297,7 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO operator_sessions(id,operator_id,created,expires,client_ip) VALUES(?,?,?,?,?)`,
-			sha256Hex(value), id, now.Unix(), now.Add(adminSessionTTL).Unix(), a.s.clientIP(r))
+			sha256Hex(value), id, now.Unix(), now.Add(adminSessionTTL).Unix(), a.clientIP(r))
 		return err
 	})
 	if err != nil {
@@ -324,7 +347,7 @@ func (a *adminAPI) bootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.tokenOK(req.Token) {
 		a.fail(r, "")
-		a.s.log.Warn("admin: wrong token", "client_ip", a.s.clientIP(r))
+		a.s.log.Warn("admin: wrong token", "client_ip", a.clientIP(r))
 		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong token"})
 		return
 	}
