@@ -30,6 +30,43 @@
 	respond /assets/office/oo/document_editor_service_worker.js 404
 }
 
+# The help pages (web/help/README.md): static guides at /help/ (English) and /help/ar/ (Arabic)
+# on the Drive host, built by web/help/build.mjs. They load nothing but their own styles, fonts
+# and screenshots, and run no script. Handled before the app's page fallback, so /help/ never
+# becomes Drive's index.html. {args[0]} is the directory that holds help/. deploy/Caddyfile and
+# deploy/proxy/Caddyfile carry the same snippets (deploy/caddyfile_test.go checks), and
+# e2e/scripts/serve-client.mjs and web/help/build.mjs --serve send the same headers, read from here.
+(help_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	}
+	# Pages are revalidated on every load; styles, fonts and screenshots have hashed names. A
+	# missing asset's 404 is revalidated too, so one asked for mid-upgrade is fetched again.
+	@helpassets {
+		path /help/assets/*
+		file
+	}
+	header @helpassets Cache-Control "public, max-age=1209600"
+	@helppages not {
+		path /help/assets/*
+		file
+	}
+	header @helppages Cache-Control "no-cache"
+}
+
+(help_pages) {
+	redir /help /help/ 308
+	handle /help/* {
+		root * {args[0]}
+		import help_headers
+		file_server
+	}
+}
+
 # The site: the API and the web client. Served on the main host and on
 # organizations' custom domains alike.
 (vaultdrive_site) {
@@ -48,6 +85,10 @@
 				flush_interval -1
 			}
 		}
+
+		# The guides (web/help), if ./web/help holds a build of them (node web/help/build.mjs
+		# --out deploy/web/help). Before the check below, so they never fall through to it.
+		import help_pages /srv/web
 
 		# Without a web client build in /srv/web, say what this host is.
 		@noweb not file {

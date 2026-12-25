@@ -9,7 +9,7 @@
 #
 # Output in dist/:
 #   vaultdrive-<version>-image.tar.gz   docker load < it
-#   vaultdrive-<version>-deploy.tar.gz  compose.yaml, Caddyfile, examples and web/
+#   vaultdrive-<version>-deploy.tar.gz  compose.yaml, Caddyfile, examples and web/ (the apps, landing, help)
 #
 # E2E_CACHE_DIR points at the build cache when it is not e2e/.cache.
 set -euo pipefail
@@ -43,6 +43,8 @@ for app in "${!apps[@]}"; do
 done
 # The landing page is plain files from the repository (web/landing).
 cp -r "$repo/web/landing" "$stage/vaultdrive/web/landing"
+# The help pages (web/help), checked and built from the repository; served at /help/.
+node "$repo/web/help/build.mjs" --strict --out "$stage/vaultdrive/web/help"
 cp "$here/compose.yaml" "$here/Caddyfile" "$here/nginx.conf.example" "$stage/vaultdrive/"
 cp "$repo/deploy/vaultdrive.env.example" "$stage/vaultdrive/vaultdrive.env.example"
 # The monitoring stack (docs/monitoring.md), without secrets.

@@ -295,7 +295,7 @@ jobs:
   # The Node test suites: the web client's search drop-in, the watermark SDK,
   # the web pages and the npm audit gate. One job, since each takes seconds.
   node:
-    name: Node tests (search drop-in, watermark SDK, web pages)
+    name: Node tests (search drop-in, watermark SDK, web pages, help pages)
     needs: changes
     if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
@@ -321,6 +321,12 @@ jobs:
       - name: npm audit gate (web/audit)
         if: success() || failure()
         run: node --test web/audit/audit.test.mjs
+      - name: help pages (web/help)
+        if: success() || failure()
+        # The checks' own tests, then the real pages as the image builds them (web/Dockerfile).
+        run: |
+          node --test web/help/test/*.test.mjs
+          node web/help/build.mjs --strict --out "$RUNNER_TEMP/help"
 
   docker:
     name: docker image and Caddyfile
