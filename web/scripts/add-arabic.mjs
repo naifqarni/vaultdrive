@@ -129,24 +129,41 @@ for (const app of apps) {
 
     // vaultdrive's own pages (context "vd:...", such as the Activity page from activity.mjs) are in
     // no Proton catalogue, so they are added as they are, each to the apps its page is in.
+    // ttag refuses two messages of a context that differ only in their placeholders' names
+    // ("Open ${ DRIVE_APP_NAME }", "Open ${ applicationName }") and finds either by its shape, so
+    // a message whose shape the context already has is left out.
+    const shape = (id) => {
+        let n = 0;
+        return id.replace(/\$\{[^}]*\}/g, () => `\${${n++}}`);
+    };
     for (const [ctx, msgs] of Object.entries(ours.contexts)) {
         if (ctx.startsWith('vd:') && appsOf(ctx).includes(app)) {
-            contexts[ctx] = msgs;
-            fromUs += Object.keys(msgs).length;
-            total += Object.keys(msgs).length;
+            const shapes = new Set();
+            contexts[ctx] = {};
+            for (const [id, forms] of Object.entries(msgs)) {
+                total++;
+                fromUs++;
+                if (!shapes.has(shape(id))) {
+                    shapes.add(shape(id));
+                    contexts[ctx][id] = forms;
+                }
+            }
         }
     }
 
     // Our components and patches also use Proton's own contexts ("Action", "Label", ...) for
     // messages no Proton catalogue has (the link email codes, Teams). Every such message of
     // web/locales goes to every app, or the app would show it in English.
+    // A message whose shape the app already has is left out (see above).
     for (const [ctx, msgs] of Object.entries(ours.contexts)) {
         if (ctx.startsWith('vd:')) {
             continue;
         }
+        const shapes = new Set(Object.keys(contexts[rebrand(ctx)] || {}).map(shape));
         for (const [id, forms] of Object.entries(msgs)) {
             const key = rebrand(id);
-            if (!contexts[rebrand(ctx)]?.[key]) {
+            if (!contexts[rebrand(ctx)]?.[key] && !shapes.has(shape(key))) {
+                shapes.add(shape(key));
                 (contexts[rebrand(ctx)] ||= {})[key] = forms.map(rebrand);
                 fromUs++;
                 total++;
