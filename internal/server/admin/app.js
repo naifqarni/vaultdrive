@@ -11,6 +11,81 @@ const state = { oplog: { offset: 0, q: "" }, setupCode: "", users: { offset: 0, 
 // ---- Language and theme ----------------------------------------------------
 
 const AR = {
+  "Give {email} ...": "امنح {email} ...",
+  "The two passwords are not the same": "كلمتا المرور غير متطابقتين",
+  "Your account is ready. Sign in with it now.": "حسابك جاهز. سجّل الدخول به الآن.",
+  "Signed in as {name}": "مسجّل الدخول باسم {name}",
+  "Operators": "المشغّلون",
+  "Waiting for setup until {when}": "بانتظار الإعداد حتى {when}",
+  "Waiting for setup": "بانتظار الإعداد",
+  "Disabled": "معطّل",
+  "you": "أنت",
+  "New setup code for {name}:": "رمز إعداد جديد لـ {name}:",
+  "It works once, until {when}. Their old password, app, sessions and tokens no longer work.": "يعمل مرة واحدة حتى {when}. لم تعد كلمة المرور القديمة والتطبيق والجلسات والرموز تعمل.",
+  "Enable": "تفعيل",
+  "Disable": "تعطيل",
+  "Disable {name}? They are signed out and their tokens stop working.": "تعطيل {name}؟ سيُسجَّل خروجه وتتوقف رموزه عن العمل.",
+  "Reset password and app": "إعادة تعيين كلمة المرور والتطبيق",
+  "Reset {name}? Their password and authenticator app stop working, and they get a new setup code.": "إعادة تعيين {name}؟ تتوقف كلمة المرور وتطبيق المصادقة عن العمل، ويحصل على رمز إعداد جديد.",
+  "added by {name}": "أضافه {name}",
+  "name, such as alice": "الاسم، مثل alice",
+  "Operator name": "اسم المشغّل",
+  "Setup code for {name}:": "رمز الإعداد لـ {name}:",
+  "Give it to them. It works once, until {when}: they open this panel, choose Set up an account, and add an authenticator app.": "سلّمه له. يعمل مرة واحدة حتى {when}: يفتح هذه اللوحة، ويختار إعداد حساب، ثم يضيف تطبيق مصادقة.",
+  "Add operator": "إضافة مشغّل",
+  "(no label)": "(بلا وصف)",
+  "Revoke": "إلغاء",
+  "label, such as backup script": "وصف، مثل نص النسخ الاحتياطي",
+  "Label": "الوصف",
+  "Days": "الأيام",
+  "Your new API token:": "رمز الواجهة البرمجية الجديد:",
+  "It is shown once. It works until {date}.": "يظهر مرة واحدة فقط. يعمل حتى {date}.",
+  "Make token": "إنشاء رمز",
+  "Everyone who runs this server has their own account, with a password and an authenticator app. What each of them does is in the operator log.": "لكل من يشغّل هذا الخادم حسابه الخاص بكلمة مرور وتطبيق مصادقة. ما يفعله كل منهم مسجّل في سجل المشغّلين.",
+  "No operators": "لا يوجد مشغّلون",
+  "Your API tokens": "رموز الواجهة البرمجية الخاصة بك",
+  "Scripts send a token as Authorization: Bearer … and act as you. A token can use the API, but cannot add operators or make tokens.": "ترسل النصوص البرمجية الرمز في ترويسة Authorization: Bearer … وتعمل باسمك. يستطيع الرمز استخدام الواجهة البرمجية، لكنه لا يستطيع إضافة مشغّلين أو إنشاء رموز.",
+  "Token": "الرمز",
+  "Expires": "ينتهي",
+  "Last used": "آخر استخدام",
+  "No tokens": "لا توجد رموز",
+  "Operator log": "سجل المشغّلين",
+  "Search by operator, action or ID": "ابحث بالمشغّل أو الإجراء أو المعرّف",
+  "Chain intact: {n} entries. Latest hash {hash}… (keep it elsewhere now and then to check later).": "السلسلة سليمة: {n} إدخال. آخر بصمة {hash}… (احفظها في مكان آخر من حين لآخر للتحقق لاحقًا).",
+  "The operator log does not check out: {problem}.": "سجل المشغّلين لا يجتاز التحقق: {problem}.",
+  "No entries": "لا توجد إدخالات",
+  "Sign in with your operator account.": "سجّل الدخول بحساب المشغّل الخاص بك.",
+  "Password": "كلمة المرور",
+  "Code from your authenticator app": "الرمز من تطبيق المصادقة",
+  "Two-factor sign-in is off on this server (a development setting). The code may be left empty.": "التحقق بخطوتين معطّل على هذا الخادم (إعداد للتطوير). يمكن ترك الرمز فارغًا.",
+  "Continue without an authenticator app (development server)": "المتابعة دون تطبيق مصادقة (خادم تطوير)",
+  "Two-factor sign-in is off": "التحقق بخطوتين معطّل",
+  "No operator account exists yet. On the server, run": "لا يوجد حساب مشغّل بعد. شغّل على الخادم",
+  "and use the setup code it prints.": "واستخدم رمز الإعداد الذي يطبعه.",
+  "Set up an account with a setup code": "إعداد حساب برمز إعداد",
+  "Set up the first operator with the shared admin token": "إعداد أول مشغّل برمز المشرف المشترك",
+  "First operator": "أول مشغّل",
+  "The shared admin token now only sets up the first operator account. Once that account is active, the token no longer signs in, and you can remove VAULTDRIVE_ADMIN_TOKEN from the server's settings.": "رمز المشرف المشترك يُعدّ الآن حساب المشغّل الأول فقط. بعد تفعيل ذلك الحساب لا يعود الرمز يسجّل الدخول، ويمكنك إزالة VAULTDRIVE_ADMIN_TOKEN من إعدادات الخادم.",
+  "Shared admin token": "رمز المشرف المشترك",
+  "Your operator name": "اسم المشغّل الخاص بك",
+  "Continue": "متابعة",
+  "Back to sign-in": "العودة إلى تسجيل الدخول",
+  "Set up your account": "إعداد حسابك",
+  "Setup code": "رمز الإعداد",
+  "Choose a password (at least 12 characters)": "اختر كلمة مرور (12 حرفًا على الأقل)",
+  "The password again": "كلمة المرور مرة أخرى",
+  "Add an authenticator app": "إضافة تطبيق مصادقة",
+  "In your authenticator app (such as 1Password, Google Authenticator or Microsoft Authenticator), add an account by entering this key by hand. The account is": "في تطبيق المصادقة (مثل 1Password أو Google Authenticator أو Microsoft Authenticator)، أضف حسابًا بإدخال هذا المفتاح يدويًا. اسم الحساب",
+  "Setup address, for apps that take one": "عنوان الإعداد، للتطبيقات التي تقبله",
+  "Then enter the code the app shows": "ثم أدخل الرمز الذي يعرضه التطبيق",
+  "Finish": "إنهاء",
+  "Server operator": "مشغّل الخادم",
+  "You run this server for every organization. Their files stay end-to-end encrypted: this console holds no key that opens them. What you do here is kept in the operator log.": "تشغّل هذا الخادم لكل المنظمات. تبقى ملفاتها مشفّرة من طرف إلى طرف: لا تملك هذه اللوحة أي مفتاح يفتحها. ما تفعله هنا يُحفظ في سجل المشغّلين.",
+  "Server": "الخادم",
+  "Operations": "التشغيل",
+  "Operator access": "وصول المشغّلين",
+  "High contrast": "تباين عالٍ",
+  "High contrast dark": "تباين عالٍ داكن",
   "Customer's realm {name}": "نطاق العميل {name}",
   "Admin group": "مجموعة المشرفين",
   "administrators: {n}": "المشرفون: {n}",
@@ -317,13 +392,18 @@ function t(s, vars) {
   return out;
 }
 
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+darkQuery.addEventListener("change", () => { if (prefs.theme === "auto") applyPrefs(); });
+
 function applyPrefs() {
   const lang = prefs.lang;
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  // Ledger's four themes (ledger-themes.css, a copy of the web apps' own); Automatic follows the system.
   const theme = prefs.theme;
-  if (theme === "auto") document.documentElement.removeAttribute("data-theme");
-  else document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.theme = theme === "auto" ? (darkQuery.matches ? "dark" : "light") : theme;
+  if ($("band-host")) $("band-host").textContent = location.hostname;
+  for (const l of document.querySelectorAll(".ledger-lockup")) l.setAttribute("aria-label", "FSS " + t("Operator"));
   for (const n of document.querySelectorAll("[data-t]")) {
     if (!n.dataset.en) n.dataset.en = n.textContent;
     n.textContent = t(n.dataset.en);
@@ -336,7 +416,8 @@ function prefControls() {
     el("option", { value: "en" }, "English"), el("option", { value: "ar" }, "عربي"));
   lang.value = prefs.lang;
   const theme = el("select", { "aria-label": t("Theme"), onchange: (ev) => { localStorage.setItem("vd-op-theme", ev.target.value); applyPrefs(); } },
-    el("option", { value: "auto" }, t("Automatic")), el("option", { value: "light" }, t("Light")), el("option", { value: "dark" }, t("Dark")));
+    el("option", { value: "auto" }, t("Automatic")), el("option", { value: "light" }, t("Light")), el("option", { value: "dark" }, t("Dark")),
+    el("option", { value: "hc" }, t("High contrast")), el("option", { value: "hc-dark" }, t("High contrast dark")));
   theme.value = prefs.theme;
   return [lang, theme];
 }
@@ -489,9 +570,20 @@ function pager(res, st, reload) {
 // ---- Shell, sign-in and routing -----------------------------------------
 
 const pages = [
-  ["overview", "Overview"], ["orgs", "Organizations"], ["users", "Users"], ["mail", "Email"], ["audit", "Audit log"], ["signup", "Sign-up"],
-  ["operators", "Operators"], ["oplog", "Operator log"],
+  ["overview", "Overview"], ["orgs", "Organizations", "Server"], ["users", "Users"], ["signup", "Sign-up"],
+  ["mail", "Email", "Operations"], ["audit", "Audit log"],
+  ["operators", "Operators", "Operator access"], ["oplog", "Operator log"],
 ];
+
+// The count beside a sidebar entry, from the overview the console already has.
+function navCount(p) {
+  const o = state.overview;
+  if (!o) return null;
+  if (p === "orgs") return el("span", { class: "count" }, String(o.Organizations));
+  if (p === "users") return el("span", { class: "count" }, String(o.Users));
+  if (p === "mail" && o.Mail && o.Mail.failed) return el("span", { class: "count warn", title: t("{n} failed", { n: o.Mail.failed }) }, String(o.Mail.failed));
+  return null;
+}
 
 // The sign-in page has four forms: sign-in, the first operator from the
 // shared token, a setup code with a new password, and the authenticator app.
@@ -510,6 +602,8 @@ async function showSignin() {
   const st = await api("GET", "api/state").catch(() => ({}));
   $("to-bootstrap").hidden = !st.Bootstrap;
   $("no-operators").hidden = st.Operators !== false || st.Bootstrap;
+  $("signin-password-only").hidden = !st.PasswordOnly;
+  $("op-code").required = !st.PasswordOnly;
 }
 
 const formError = (id, e) => { $(id).textContent = e.message; };
@@ -558,13 +652,13 @@ $("setup-form").addEventListener("submit", async (ev) => {
     $("totp-secret").textContent = res.Secret.replace(/(.{4})/g, "$1 ").trim();
     $("totp-uri").textContent = res.URI;
     $("op-name").value = res.Name;
+    $("totp-skip").hidden = !res.PasswordOnly;
   } catch (e) { formError("setup-error", e); }
 });
 
-$("totp-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+async function confirmSetup(code) {
   try {
-    await api("POST", "api/enroll/confirm", { SetupCode: state.setupCode, Code: $("totp-code").value });
+    await api("POST", "api/enroll/confirm", { SetupCode: state.setupCode, Code: code });
     state.setupCode = "";
     $("totp-code").value = "";
     $("su-code").value = "";
@@ -573,7 +667,10 @@ $("totp-form").addEventListener("submit", async (ev) => {
     $("signin-error").textContent = t("Your account is ready. Sign in with it now.");
     $("op-password").focus();
   } catch (e) { formError("totp-error", e); }
-});
+}
+
+$("totp-form").addEventListener("submit", (ev) => { ev.preventDefault(); confirmSetup($("totp-code").value); });
+$("totp-skip").addEventListener("click", () => confirmSetup(""));
 
 $("signout").addEventListener("click", async () => {
   await api("POST", "api/logout").catch(() => {});
@@ -583,7 +680,10 @@ $("signout").addEventListener("click", async () => {
 function start() {
   $("signin").hidden = true;
   $("app").hidden = false;
-  api("GET", "api/me").then((me) => { $("whoami").textContent = t("Signed in as {name}", { name: me.Name }); }, () => {});
+  api("GET", "api/me").then((me) => {
+    $("whoami").textContent = t("Signed in as {name}", { name: me.Name });
+    $("band-password-only").hidden = !me.PasswordOnly;
+  }, () => {});
   route();
 }
 
@@ -595,19 +695,29 @@ function go(hash) {
 }
 
 function setPage(id, title, crumbs, actions) {
-  $("nav").replaceChildren(...pages.map(([p, label]) =>
-    el("a", { href: "#/" + p, class: p === id ? "on" : "" }, svg(icons[p]), el("span", {}, t(label)))));
+  if (this && this.dataset && this.dataset.seq !== String(routeSeq)) return; // a page opened since
+  $("nav").replaceChildren(...pages.flatMap(([p, label, group]) => [
+    group ? el("div", { class: "nav-group" }, t(group)) : null,
+    el("a", { href: "#/" + p, class: p === id ? "on" : "", "aria-current": p === id ? "page" : null },
+      svg(icons[p]), el("span", {}, t(label)), navCount(p)),
+  ].filter(Boolean)));
   $("title").textContent = title;
   $("crumbs").replaceChildren(...(crumbs || []));
   $("top-actions").replaceChildren(...(actions || []));
   document.title = title + " · " + t("Operator console");
 }
 
+let routeSeq = 0;
+
 async function route() {
   if ($("app").hidden) return;
   showError("");
   const parts = location.hash.replace(/^#\/?/, "").split("/");
-  const page = $("page");
+  // Each visit renders into a page element of its own, put in place at once. A page still
+  // loading when another is opened then finishes into its own, detached element, and its title
+  // and sidebar are skipped (setPage), so it can no longer overwrite the page opened after it.
+  const page = el("div", { id: "page", "data-seq": String(++routeSeq) });
+  $("page").replaceWith(page);
   await run(async () => {
     state.overview = await api("GET", "api/overview");
     switch (parts[0]) {
@@ -632,7 +742,7 @@ const newOrgButton = () => el("button", { class: "primary", onclick: openCreateO
 
 async function overviewPage(page) {
   const o = state.overview;
-  setPage("overview", t("Overview"), null, [newOrgButton()]);
+  setPage.call(page, "overview", t("Overview"), null, [newOrgButton()]);
   const tile = (label, value, note) => el("div", { class: "tile" },
     el("div", { class: "label" }, label), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
   const modes = { open: t("open"), invite: t("invite only"), closed: t("closed") };
@@ -656,7 +766,7 @@ async function overviewPage(page) {
 // ---- Organizations list -------------------------------------------------
 
 async function orgsPage(page) {
-  setPage("orgs", t("Organizations"), null, [newOrgButton()]);
+  setPage.call(page, "orgs", t("Organizations"), null, [newOrgButton()]);
   const search = el("input", { type: "search", placeholder: t("Search by name or ID"), value: state.orgs.q, "aria-label": t("Search by name or ID") });
   const holder = el("div", {});
   search.addEventListener("input", debounce(() => { state.orgs = { offset: 0, q: search.value.trim() }; run(load); }, 250));
@@ -691,12 +801,12 @@ async function orgPage(page, id) {
   const o = res.Organizations.find((x) => x.ID === id);
   const back = el("a", { href: "#/orgs" }, t("Organizations"));
   if (!o) {
-    setPage("orgs", t("Organization not found."), [back]);
+    setPage.call(page, "orgs", t("Organization not found."), [back]);
     fill(page, el("a", { href: "#/orgs" }, t("Back to organizations")));
     return;
   }
   const name = o.Name || t("(unnamed)");
-  setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
+  setPage.call(page, "orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
   const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
   const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), danger = el("div", {});
@@ -1104,7 +1214,7 @@ function showDialogError(form, msg) {
 // ---- Users ----------------------------------------------------------------
 
 async function usersPage(page) {
-  setPage("users", t("Users"));
+  setPage.call(page, "users", t("Users"));
   const search = el("input", { type: "search", placeholder: t("Search by name or email"), value: state.users.q, "aria-label": t("Search by name or email") });
   const holder = el("div", {});
   search.addEventListener("input", debounce(() => { state.users = { offset: 0, q: search.value.trim() }; run(load); }, 250));
@@ -1186,7 +1296,7 @@ function auditTable(events) {
 }
 
 async function auditPage(page) {
-  setPage("audit", t("Audit log"));
+  setPage.call(page, "audit", t("Audit log"));
   const search = el("input", { type: "search", placeholder: t("Search by user, organization ID or action"), value: state.audit.q, "aria-label": t("Search by user, organization ID or action") });
   const holder = el("div", {});
   search.addEventListener("input", debounce(() => { state.audit = { offset: 0, q: search.value.trim() }; run(load); }, 250));
@@ -1205,7 +1315,7 @@ async function auditPage(page) {
 // sent this week, never the text. A failed message can be sent again.
 const mailTag = { waiting: ["Waiting", ""], sent: ["Sent", "ok"], failed: ["Failed", "bad"] };
 async function mailPage(page) {
-  setPage("mail", t("Email"));
+  setPage.call(page, "mail", t("Email"));
   const search = el("input", { type: "search", placeholder: t("Search by recipient"), value: state.mail.q, "aria-label": t("Search by recipient") });
   const filter = el("select", { "aria-label": t("All messages") },
     ...[["", "All messages"], ["failed", "Failed"], ["waiting", "Waiting"], ["sent", "Sent"]].map(([v, l]) => {
@@ -1255,7 +1365,7 @@ async function mailPage(page) {
 // ---- Sign-up --------------------------------------------------------------
 
 async function signupPage(page) {
-  setPage("signup", t("Sign-up"));
+  setPage.call(page, "signup", t("Sign-up"));
   const res = await api("GET", "api/signup");
   const mode = (value, title, text) => {
     const r = el("input", { type: "radio", name: "mode", value });
@@ -1298,7 +1408,7 @@ function showOnce(box, title, secret, note) {
 // ({ box: "code" | "token", title, secret, note }). Shown in the boxes of the new page: the
 // ones of the page before are no longer on screen.
 async function operatorsPage(page, shown) {
-  setPage("operators", t("Operators"));
+  setPage.call(page, "operators", t("Operators"));
   const me = await api("GET", "api/me");
   const res = await api("GET", "api/operators");
   const codeBox = el("div", {}), tokenBox = el("div", {});
@@ -1372,7 +1482,7 @@ async function operatorsPage(page, shown) {
 // ---- Operator log --------------------------------------------------------
 
 async function oplogPage(page) {
-  setPage("oplog", t("Operator log"));
+  setPage.call(page, "oplog", t("Operator log"));
   const search = el("input", { type: "search", placeholder: t("Search by operator, action or ID"), value: state.oplog.q, "aria-label": t("Search by operator, action or ID") });
   const check = el("div", {}), holder = el("div", {});
   search.addEventListener("input", debounce(() => { state.oplog = { offset: 0, q: search.value.trim() }; run(load); }, 250));

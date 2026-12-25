@@ -1,0 +1,400 @@
+// vaultdrive: Ledger on the signed-out pages and in personal Settings (Account app only).
+// Copied by web/scripts/ledger-auth.mjs to packages/styles/scss/_ledger-auth.scss and used after
+// the shared Ledger stylesheet (web/ledger/ledger.scss), whose tokens it uses. No hex values.
+
+// ---------------------------------------------------------------------------------------------
+// Signed-out pages: paper ground, one white card with a hairline, footer at the bottom.
+.sign-layout-bg,
+.signup-v2-bg,
+.signup-v2-wrapper {
+	background: var(--panel) !important;
+}
+
+.sign-layout-container {
+	flex: 1 0 auto;
+}
+
+.sign-layout {
+	--max-w-custom: 30rem;
+
+	padding: var(--s-10) var(--s-10) var(--s-8) !important;
+}
+
+// The headings and their sub line.
+.sign-layout-header .sign-layout-title {
+	margin-block-end: var(--s-1);
+}
+
+.sign-layout-header [data-testid='public-main-header:subtitle'] {
+	color: var(--text-weak);
+	font: var(--t-body) var(--font-sans);
+}
+
+// Controls at the large size: 44px fields, block primary button, control radius (no pills).
+.sign-layout .input:not(.input--textarea) {
+	min-block-size: 44px;
+}
+
+.sign-layout,
+.single-box {
+	.button-pill {
+		border-radius: var(--r-control);
+	}
+
+	.button-large {
+		min-block-size: 44px;
+	}
+}
+
+// Usernames and addresses are Latin: left to right and left-aligned in Arabic too (decision 14).
+#username,
+#email,
+input[type='email'],
+input[autocomplete='username'] {
+	direction: ltr;
+	text-align: start;
+
+	&:dir(rtl) {
+		text-align: left;
+	}
+}
+
+// The back button beside the card: a quiet hairline button, no lifted shadow.
+.sign-layout-backbutton .button,
+.sign-layout-backbutton button {
+	box-shadow: none !important;
+	border: var(--hair-w, 1px) solid var(--line-strong);
+	border-radius: var(--r-control);
+	background: var(--raised);
+}
+
+// Under the card: check the address before typing a password.
+.ledger-host-check {
+	display: flex;
+	gap: var(--s-2);
+	align-items: flex-start;
+	max-inline-size: 30rem;
+	margin: var(--s-5) auto 0;
+	padding-inline: var(--s-1);
+	color: var(--text-weak);
+	font: var(--t-meta) var(--font-sans);
+
+	svg {
+		margin-block-start: 1px;
+	}
+
+	.ledger-v {
+		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: 12.5px;
+		overflow-wrap: anywhere;
+	}
+}
+
+// The footer: a hairline, the claim at the start and Help and Source code at the end.
+.ledger-auth-footer {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: var(--s-2) var(--s-6);
+	inline-size: 100%;
+	margin-block-start: var(--s-12);
+	padding: var(--s-5) var(--s-12);
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+	color: var(--text-weak);
+	font: var(--t-meta) var(--font-sans);
+	text-align: start;
+
+	a {
+		color: var(--text-weak);
+		text-decoration: none;
+
+		&:hover,
+		&:focus-visible {
+			color: var(--text);
+			text-decoration: underline;
+		}
+	}
+}
+
+// The sign-up page in the same card as sign-in: no marketing headline, the form title is the page title.
+.single-signup-header-v2 {
+	display: none;
+}
+
+.signup-v2-wrapper .single-box:has(form) {
+	--max-w-custom: 30rem !important;
+
+	margin-block-start: var(--s-6) !important;
+	padding: var(--s-10) var(--s-10) var(--s-8);
+	border: var(--hair-w, 1px) solid var(--line);
+	border-radius: var(--r-dialog);
+	background: var(--bg);
+	box-shadow: none;
+
+	h2 {
+		font: 600 var(--t-page) var(--font-sans);
+	}
+
+	.pricing-box-content {
+		margin-block-start: var(--s-6) !important;
+	}
+
+	[data-testid='signup-submit'] {
+		inline-size: 100%;
+	}
+}
+
+// The footer runs edge to edge (the sign-up page's content has a side margin).
+.signup-v2-wrapper .ledger-auth-footer {
+	margin-inline: calc(-1 * var(--s-6));
+	inline-size: auto;
+}
+
+// Its own footer row (the Proton one) gives way to the Ledger footer.
+.signup-v2-wrapper footer:not(.ledger-auth-footer) {
+	min-block-size: 0 !important;
+	padding-block-end: 0 !important;
+}
+
+.signup-v2-wrapper .single-box:has(.ledger-auth-footer) {
+	--max-w-custom: none !important;
+
+	max-inline-size: none;
+}
+
+// Phones: the card is the page (no frame around it), with the page's own gutter.
+@media (max-width: 30em) {
+	.sign-layout,
+	.signup-v2-wrapper .single-box:has(form) {
+		padding: var(--s-2) var(--s-5) var(--s-6) !important;
+		border: 0 !important;
+		border-radius: 0;
+		background: transparent !important;
+	}
+
+	.ledger-host-check {
+		padding-inline: var(--s-5);
+	}
+
+	.ledger-auth-footer {
+		padding: var(--s-4) var(--s-5);
+		margin-block-start: var(--s-8);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings: hairline cards (no shadows), even rhythm between sections, one reading width.
+.settings-cards,
+.container-section-sticky {
+	.shadow-norm,
+	.shadow-lifted,
+	.shadow-raised {
+		box-shadow: none !important;
+	}
+
+	.rounded-xl {
+		border-radius: var(--r-surface);
+	}
+
+	.shadow-norm,
+	.DashboardCard {
+		border: var(--hair-w, 1px) solid var(--line);
+	}
+}
+
+.container-section-sticky-section {
+	margin-block-end: var(--s-10);
+}
+
+.container-section-sticky .sub-settings-section .DashboardGrid {
+	margin-block-end: 0;
+}
+
+// Tables (sessions, keys, logs): the ink rule under the header, hairlines between rows.
+.container-section-sticky .simple-table {
+	thead th {
+		border-block-end: var(--hair-w, 1px) solid var(--rule);
+		color: var(--text-weak);
+		font: 500 var(--t-label) var(--font-sans);
+		letter-spacing: var(--track-label);
+	}
+
+	tbody tr td {
+		border-block-end: var(--hair-w, 1px) solid var(--line);
+	}
+}
+
+// "This device" in the sessions table: the signal tag, not Proton's grey pill.
+.ledger-this-device {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px var(--s-2);
+	border-radius: var(--r-control);
+	background: var(--signal-soft);
+	color: var(--signal-text);
+	font: 500 var(--t-label) var(--font-sans);
+	white-space: nowrap;
+}
+
+// The recovery score: its action is the ink button like every other primary (Proton tints it
+// with the score's traffic-light colour); the score itself keeps its colour beside the shield.
+.recovery-score-banner-button.recovery-score-accent {
+	border-color: var(--ink) !important;
+	background: var(--ink) !important;
+	color: var(--text-on-ink) !important;
+
+	&:hover {
+		background: var(--ink-hover) !important;
+	}
+}
+
+// Toggles: off is a hairline track, on is the signal blue (a selection, like a ticked box).
+.toggle-label {
+	.toggle-container {
+		border-color: var(--line-control);
+	}
+}
+
+// Section headings in Arabic keep their own metrics.
+:root:lang(ar) .container-section-sticky-section h2 {
+	font: 600 var(--t-section) var(--font-sans);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Journey: every signed-out page and every sign-up step share one side panel on wide screens
+// (LedgerAuthAside). A deep teal sheet with the lockup, one sentence, and a field of sheets drawn
+// from the mark, one of them sealed. No gradient, no picture. On narrow screens the panel goes
+// and a thin teal edge at the top of the page keeps the thread.
+.ledger-auth-aside {
+	display: none;
+}
+
+.ledger-auth-split {
+	--auth-aside-w: clamp(22rem, 38vw, 36rem);
+	--auth-aside-bg: oklch(0.33 0.055 189);
+	--auth-aside-line: oklch(1 0 0 / 0.14);
+	--auth-aside-text: oklch(0.98 0.01 189);
+	--auth-aside-weak: oklch(0.86 0.03 189);
+	--auth-aside-seal: oklch(0.86 0.09 189);
+
+	border-block-start: 3px solid var(--ink);
+}
+
+[data-theme-mode='dark'] .ledger-auth-split {
+	--auth-aside-bg: var(--raised);
+	--auth-aside-line: var(--line-strong);
+	--auth-aside-text: var(--text);
+	--auth-aside-weak: var(--text-weak);
+	--auth-aside-seal: var(--ink);
+}
+
+@media (min-width: 64em) {
+	.ledger-auth-split {
+		padding-inline-start: var(--auth-aside-w);
+		border-block-start: 0;
+		background: var(--bg) !important;
+
+		// The lockup lives in the panel; the header keeps language and theme.
+		header .ledger-lockup,
+		header .logo.with-wordmark {
+			visibility: hidden;
+		}
+
+		// The form sits on the page beside the panel, not in a second box.
+		.sign-layout {
+			border: 0 !important;
+			background: transparent !important;
+		}
+
+		&.signup-v2-wrapper .single-box:has(form) {
+			border: 0;
+			background: transparent;
+		}
+	}
+
+	.ledger-auth-aside {
+		position: fixed;
+		inset-block: 0;
+		inset-inline-start: 0;
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		inline-size: var(--auth-aside-w);
+		padding: var(--s-8) var(--s-12) var(--s-10);
+		overflow: hidden;
+		background: var(--auth-aside-bg);
+		color: var(--auth-aside-text);
+		border-inline-end: var(--hair-w, 1px) solid var(--auth-aside-line);
+
+		.ledger-lockup {
+			color: var(--auth-aside-text);
+		}
+	}
+}
+
+.ledger-auth-aside-brand {
+	min-block-size: 36px;
+}
+
+// The field of sheets: hairline outlines, a few faintly filled, one whole with its fold lit.
+.ledger-sheets {
+	align-self: center;
+	inline-size: min(100%, 26rem);
+	block-size: auto;
+	margin-block: var(--s-8);
+
+	.ledger-sheets-sheet,
+	.ledger-sheets-fold {
+		fill: none;
+		stroke: var(--auth-aside-line);
+		stroke-width: 1.25;
+		stroke-linejoin: round;
+	}
+
+	.is-filled .ledger-sheets-sheet {
+		fill: var(--auth-aside-line);
+	}
+
+	.is-sealed {
+		.ledger-sheets-sheet {
+			fill: var(--auth-aside-text);
+			stroke: var(--auth-aside-text);
+		}
+
+		.ledger-sheets-fold {
+			fill: var(--auth-aside-seal);
+			stroke: var(--auth-aside-seal);
+		}
+	}
+}
+
+[dir='rtl'] .ledger-sheets {
+	transform: scaleX(-1);
+}
+
+.ledger-auth-aside-line {
+	max-inline-size: 22ch;
+	margin: 0;
+	font: 500 30px/38px var(--font-sans);
+	letter-spacing: -0.01em;
+	text-wrap: balance;
+}
+
+:root:lang(ar) .ledger-auth-aside-line {
+	font: 500 30px/46px var(--font-sans);
+	letter-spacing: 0;
+}
+
+.ledger-auth-aside-meta {
+	margin: var(--s-4) 0 0;
+	color: var(--auth-aside-weak);
+	font: var(--t-meta) var(--font-sans);
+}
+
+@media (forced-colors: active) {
+	.ledger-auth-aside {
+		border-inline-end: 1px solid CanvasText;
+	}
+}

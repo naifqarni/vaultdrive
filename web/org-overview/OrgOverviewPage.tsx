@@ -430,7 +430,7 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
                     <Card
                         testId="org-overview-storage"
                         title={c('vd:OrgOverview').t`Storage`}
-                        value={c('vd:OrgOverview').t`${usedSpace} of ${maxSpace}`}
+                        value={c('vd:OrgOverview storage').t`${usedSpace} of ${maxSpace}`}
                         note={c('vd:OrgOverview').t`${assigned} assigned to users`}
                     >
                         <Meter
@@ -501,7 +501,7 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
                             />
                         )}
                     </ul>
-                    <p className="color-weak text-sm mt-2 mb-0">
+                    <p className="color-weak text-sm mt-2 mb-8">
                         {c('vd:OrgOverview')
                             .t`To add seats or storage, or to renew, contact your provider: they manage your subscription.`}
                     </p>

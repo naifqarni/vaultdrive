@@ -592,9 +592,9 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 }
 
 // memberNotice is a security email to a member about something an
-// administrator did to their account: subject and body, given the brand,
-// the member's address, the administrator's address and the time.
-type memberNotice func(brand, member, admin, when string) (subject, body string)
+// administrator did to their account: subject and body, given the language,
+// the brand, the member's address, the administrator's address and the time.
+type memberNotice func(lang, brand, member, admin string, when time.Time) (subject, body string)
 
 // mailMemberNotice stores a memberNotice in tx for every address of the
 // member that receives mail, and for the address their identity provider
@@ -618,13 +618,14 @@ func (s *Server) mailMemberNotice(tx *sql.Tx, c *ctx, userID, kind string, n mem
 		admin = publicEmail(admin)
 	}
 	brand := s.brand()
-	when := time.Unix(store.Now(), 0).UTC().Format("2 January 2006, 15:04 UTC")
+	when := time.Unix(store.Now(), 0)
+	lang := s.userMailLang(tx, userID)
 	var ids []int64
 	for _, addr := range to {
 		if !s.outsideAddress(addr, s.cfg.PublicURL) {
 			continue
 		}
-		subject, body := n(brand, addr, admin, when)
+		subject, body := n(lang, brand, addr, admin, when)
 		id, err := s.enqueueMailTx(tx, kind, addr, subject, body)
 		if err != nil {
 			return nil, err
@@ -663,7 +664,19 @@ func memberNoticeRecipients(q querier, userID string) ([]string, error) {
 // device of theirs in. The administrator's browser gave that device the
 // member's keys, so whoever holds it can read everything the member can.
 func deviceAdminResetMail(deviceName string) memberNotice {
-	return func(brand, member, admin, when string) (string, string) {
+	return func(lang, brand, member, admin string, at time.Time) (string, string) {
+		when := mailDateTime(lang, at)
+		if lang == langArabic {
+			return fmt.Sprintf("سُمح لجهاز جديد بالدخول إلى حسابك على %s", brand), fmt.Sprintf(
+				`سمح %[1]s، أحد مسؤولي مؤسستك، لجهاز جديد بالدخول إلى حسابك على %[2]s (%[3]s) في %[4]s.
+
+اسم الجهاز كما أرسله الجهاز: "%[5]s"
+
+أصبح هذا الجهاز يحمل مفاتيحك ويستطيع فتح جميع ملفاتك. سُجّل خروجك من متصفحاتك الأخرى، وسيُطلب منك اختيار كلمة مرور احتياطية جديدة.
+
+إذا كنت قد طلبت هذا من مسؤولك، فلا حاجة لفعل شيء. وإن لم تطلبه، فأبلغ مسؤولي مؤسستك أو فريق الأمن فورًا: قد يكون أحدهم يسجّل الدخول باسمك.
+`, admin, brand, member, when, deviceLabel(deviceName))
+		}
 		return fmt.Sprintf("A new device was let in to your %s account", brand), fmt.Sprintf(
 			`%s, an administrator of your organization, let a new device in to your %s account (%s) on %s.
 
@@ -679,7 +692,17 @@ If you asked your administrator for this, there is nothing to do. If you did not
 // adminSignInMail tells a member that an administrator signed in to their
 // account. The administrator's app unlocks the member's keys with the
 // organization key, so this is as strong as letting a device in.
-func adminSignInMail(brand, member, admin, when string) (string, string) {
+func adminSignInMail(lang, brand, member, admin string, at time.Time) (string, string) {
+	when := mailDateTime(lang, at)
+	if lang == langArabic {
+		return fmt.Sprintf("سجّل أحد المسؤولين الدخول إلى حسابك على %s", brand), fmt.Sprintf(
+			`سجّل %[1]s، أحد مسؤولي مؤسستك، الدخول إلى حسابك على %[2]s (%[3]s) في %[4]s.
+
+أثناء تسجيل دخوله يستطيع فتح جميع ملفاتك.
+
+إذا كنت تتوقع هذا، فلا حاجة لفعل شيء. وإن لم تكن تتوقعه، فأبلغ مسؤولي مؤسستك أو فريق الأمن.
+`, admin, brand, member, when)
+	}
 	return fmt.Sprintf("An administrator signed in to your %s account", brand), fmt.Sprintf(
 		`%s, an administrator of your organization, signed in to your %s account (%s) on %s.
 
@@ -715,7 +738,7 @@ func deviceLabel(name string) string {
 // unlocked.
 func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, userID).Scan(&n); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND active=1`, userID).Scan(&n); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -723,7 +746,7 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 		// The same key under a new passphrase, never another key: whoever
 		// sends these could otherwise swap a member's keys for their own.
 		var stored string
-		err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, k.ID, userID).Scan(&stored)
+		err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=? AND active=1`, k.ID, userID).Scan(&stored)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
 		}

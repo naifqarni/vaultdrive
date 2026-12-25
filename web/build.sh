@@ -43,8 +43,12 @@
 #     the server's profile, Proton's standard one or CNSA 2.0 (ML-KEM-1024 / ML-DSA-87 with P-521).
 #     OpenPGP.js is rebuilt from source with those algorithms (web/scripts/crypto-profile.mjs,
 #     web/openpgp, docs/crypto-cnsa.md).
+#   - Recovery kit: the PDF with the recovery phrase is our own page, the FSS mark in the Ledger
+#     look, English and Arabic (web/scripts/recovery-kit.mjs, web/recovery-kit).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
+#   - Offboarding: the Users page offers "Disable user" for every member who joined, not only
+#     Proton's sub-users (web/scripts/member-disable.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
 #   - Separate apps: Drive, Docs, Calendar and Contacts are apps of their own on the same
@@ -66,6 +70,9 @@
 #     sign-in (web/scripts/org-sso.mjs, web/org-sso). On an organization's own address the sign-in
 #     page goes straight to its company sign-in (web/scripts/org-signin.mjs). An organization's
 #     administrator must set up the organization's key before using the apps (web/scripts/org-setup.mjs).
+#   - Guided first use: a walkthrough of what protects a person's files replaces Proton's
+#     onboarding dialog, with an organization step for admins; "Take the tour again" in the
+#     account menu (web/scripts/first-use.mjs, web/first-use).
 #   - Files look: Drive's file pages in the FSS look: one top bar, New and the places in the
 #     sidebar, Name, Sharing, Modified and Size in the list, Recent and Starred; Drive opens on
 #     My files (web/scripts/files-look.mjs, web/files-look).
@@ -80,6 +87,17 @@
 #   - Organization overview: the first Account app page for organization admins, with seats,
 #     storage, two-factor and recovery coverage and the setup steps left
 #     (web/scripts/org-overview.mjs, web/org-overview, internal/server/org_overview.go).
+#   - Ledger, the FSS design: four themes (light, dark and two high-contrast ones) mapped onto
+#     Proton's theme variables, IBM Plex fonts bundled with each app, the FSS lockup and the host
+#     chip in every app (web/scripts/ledger.mjs, web/ledger).
+#   - Organization admin pages in Ledger: an ink band naming the organization and what admins can
+#     open, ink-ruled compact tables and the overview's figures as one strip
+#     (web/scripts/admin-look.mjs, web/admin-look).
+#   - FSS parts: what replaces the Proton upsells and wording minimal.mjs hides: the organization
+#     and your role in the account menu with Help, storage-full and seat cards that point at
+#     Organization > Users or the FSS provider, FSS sign-in and sign-up wording, a report-to-
+#     administrator dialog, a data-collection statement, no Proton app downloads, and FSS product
+#     names (web/scripts/fss-parts.mjs, web/fss-parts).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Key transparency: the apps verify keys against this server's key transparency log
@@ -97,6 +115,9 @@
 #   - Accessibility: the upload status is announced to screen readers, and the search field no
 #     longer opens a popup that takes focus when it is tabbed to (web/scripts/a11y.mjs,
 #     e2e/tests/accessibility.spec.ts).
+#   - Search keeps up: an action in Drive has the in-browser index fetch the change at once, an
+#     empty result while indexing says search is still being prepared, and a search on screen runs
+#     again when the index changes (web/scripts/search-fresh.mjs, e2e/tests/search.spec.ts).
 #   - Docs makes one document per "New document", so the editor and the address bar never point
 #     at two different documents (web/scripts/docs-create-once.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
@@ -169,13 +190,18 @@ build_drive() {
     no_sentry "$src/applications/verify"
     brand "$src"
     minimal "$src" drive account calendar
+    if [ -n "${BRAND_DOMAIN:-}" ]; then
+        node "$repo/web/scripts/recovery-kit.mjs" "$src"
+    fi
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/pqc-default.mjs" "$src"
     node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/a11y.mjs" "$src"
+    node "$repo/web/scripts/search-fresh.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
+    node "$repo/web/scripts/member-disable.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"
@@ -184,6 +210,7 @@ build_drive() {
     node "$repo/web/scripts/org-sso.mjs" "$src"
     node "$repo/web/scripts/org-signin.mjs" "$src"
     node "$repo/web/scripts/org-setup.mjs" "$src"
+    node "$repo/web/scripts/first-use.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/app-switcher.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
@@ -191,6 +218,20 @@ build_drive() {
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"
     node "$repo/web/scripts/phone-layout.mjs" "$src"
+    # Ledger, the FSS design: themes, Plex fonts, lockup and host chip in every app. After the
+    # Files look and the phone layout, whose components it builds on (web/ledger/README.md).
+    node "$repo/web/scripts/ledger.mjs" "$src"
+    # Ledger in Drive's own pages: file-type icons, empty views, page titles (web/ledger/drive).
+    node "$repo/web/scripts/ledger-drive.mjs" "$src"
+    # The organization admin pages in Ledger: the admin band, tables and figures (web/admin-look).
+    node "$repo/web/scripts/admin-look.mjs" "$src"
+    # Ledger on the signed-out pages and in personal Settings (web/scripts/ledger-auth.mjs).
+    node "$repo/web/scripts/ledger-auth.mjs" "$src"
+    # The FSS parts in the places minimal.mjs empties: org identity and Help in the account menu,
+    # storage-full and seat cards, sign-in and sign-up wording, report and data-collection cards,
+    # FSS product names (web/scripts/fss-parts.mjs, web/fss-parts). After Ledger, whose components
+    # and tokens they use.
+    node "$repo/web/scripts/fss-parts.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 

@@ -1,6 +1,22 @@
-# Alertmanager for vaultdrive (docs/monitoring.md). Every alert goes to
+# Alertmanager for vaultdrive (docs/monitoring.md). Alerts go to
 # vaultdrive's /alerts receiver, which emails VAULTDRIVE_ALERT_EMAIL with the
 # server's own mail settings.
+#
+# Two parts are optional and switched on by settings in deploy/monitoring/.env;
+# start.sh removes each "begin"/"end" block whose setting is empty and puts the
+# values in the lines marked "env:" (so this file, as it is, shows every part):
+#
+#   direct    ALERT_SMTP_SMARTHOST (with ALERT_EMAIL_TO, ALERT_SMTP_FROM and,
+#             for a provider that wants a sign-in, ALERT_SMTP_USERNAME and
+#             ALERT_SMTP_PASSWORD; ALERT_SMTP_REQUIRE_TLS=false only for a
+#             relay on the same private network): the alerts labelled delivery="direct"
+#             (vaultdrive is down, its mail fails, alerts cannot be
+#             delivered) are emailed by Alertmanager itself, so they do not
+#             depend on the server they are about.
+#   heartbeat ALERT_HEARTBEAT_URL: the always-firing Watchdog alert is posted
+#             there every minute, for an outside dead man's switch
+#             (healthchecks.io, Uptime Kuma push monitor) that tells you when
+#             the posts stop: the machine or the monitoring itself is down.
 route:
   receiver: vaultdrive-email
   group_by: [alertname]
@@ -8,6 +24,21 @@ route:
   group_interval: 5m
   repeat_interval: 12h
   routes:
+    # begin heartbeat
+    - matchers: [alertname="Watchdog"]
+      receiver: heartbeat
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
+    # end heartbeat
+    # Without a heartbeat URL the Watchdog goes nowhere.
+    - matchers: [alertname="Watchdog"]
+      receiver: discard
+    # begin direct
+    - matchers: [delivery="direct"]
+      receiver: direct-email
+      repeat_interval: 2h
+    # end direct
     - matchers: [severity="critical"]
       receiver: vaultdrive-email
       repeat_interval: 2h
@@ -21,6 +52,26 @@ receivers:
           authorization:
             type: Bearer
             credentials_file: /etc/alertmanager/alert-token
+  - name: discard
+  # begin heartbeat
+  - name: heartbeat
+    webhook_configs:
+      - url: https://hc-ping.com/00000000-0000-0000-0000-000000000000 # env: ALERT_HEARTBEAT_URL
+        send_resolved: false
+  # end heartbeat
+  # begin direct
+  - name: direct-email
+    email_configs:
+      - to: ops@example.com # env: ALERT_EMAIL_TO
+        from: alerts@example.com # env: ALERT_SMTP_FROM
+        smarthost: smtp.example.com:587 # env: ALERT_SMTP_SMARTHOST
+        auth_username: alerts@example.com # env: ALERT_SMTP_USERNAME
+        auth_password: example # env: ALERT_SMTP_PASSWORD
+        require_tls: true # env: ALERT_SMTP_REQUIRE_TLS
+        send_resolved: true
+        headers:
+          Subject: '[vaultdrive monitoring] {{ .Status | toUpper }}: {{ .CommonLabels.alertname }}'
+  # end direct
 
 inhibit_rules:
   # When the server is down, its other alerts are noise.

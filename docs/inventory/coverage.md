@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 132 | 130 (98%) | 2 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 136 | 134 (98%) | 2 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 
 ## All routes
@@ -724,6 +724,7 @@ Routes the server implements that no client inventory lists.
 | `GET /core/v4/events/{id}` | yes | – |
 | `GET /core/v4/groups/members/internal` | yes | – |
 | `GET /core/v4/groups` | yes | – |
+| `POST /core/v4/keys/reset` | yes | – |
 | `PUT /core/v4/members/{id}/2fa-grace` | yes | – |
 | `DELETE /core/v4/members/{id}/sessions/{uid}` | yes | – |
 | `GET /core/v4/members/{id}/sessions` | yes | – |
@@ -758,6 +759,8 @@ Routes the server implements that no client inventory lists.
 | `GET /core/v4/organizations/storage-tiers` | yes | – |
 | `POST /core/v4/organizations/storage-tiers` | yes | – |
 | `GET /core/v4/referrals/info` | yes | – |
+| `GET /core/v4/reset/{username}/{token}` | yes | – |
+| `POST /core/v4/reset` | yes | – |
 | `GET /core/v4/tests/ping` | yes | – |
 | `POST /data/v1/telemetry` | yes | – |
 | `GET /domains/available` | yes | – |
@@ -827,6 +830,7 @@ Routes the server implements that no client inventory lists.
 | `PUT /scim/v2/Users/{id}` | yes | – |
 | `GET /scim/v2/Users` | yes | – |
 | `POST /scim/v2/Users` | yes | – |
+| `GET /source` | yes | – |
 
 ## Operator console API (admin port)
 

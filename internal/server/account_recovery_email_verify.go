@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -72,12 +71,9 @@ func (s *Server) sendRecoveryEmailLink(c *ctx) (J, error) {
 	}
 	s.failedAll(key)
 	token := s.recoveryEmailToken(c.userID, addr, time.Now().Add(recoveryEmailLinkTTL))
-	brand := s.brand()
-	s.queueMail(mailVerifyRecoveryEmail, addr, fmt.Sprintf("Verify your %s recovery email address", brand), fmt.Sprintf(
-		"This address was added as the recovery email of a %s account.\n\n"+
-			"To confirm it is yours, open this link within 24 hours:\n\n%s/verify-email#%s\n\n"+
-			"If you did not add it, you can ignore this email and the address stays unverified.\n",
-		brand, appURLFrom(s.orgSiteURLOrServerFor(c, c.tenantID), "account"), token))
+	subject, body := recoveryEmailMail(s.userMailLang(c.db(), c.userID), s.brand(),
+		appURLFrom(s.orgSiteURLOrServerFor(c, c.tenantID), "account")+"/verify-email#"+token)
+	s.queueMail(mailVerifyRecoveryEmail, addr, subject, body)
 	return J{}, nil
 }
 

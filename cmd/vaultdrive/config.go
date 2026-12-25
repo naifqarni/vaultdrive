@@ -33,6 +33,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BACKUP_KEEP_WEEKLY":            true,
 	"VAULTDRIVE_EVENT_RETENTION":               true,
 	"VAULTDRIVE_OIDC_ALLOW_PRIVATE":            true,
+	"VAULTDRIVE_SOURCE_URL":                    true,
 	"VAULTDRIVE_CALENDAR_FETCH_PRIVATE":        true,
 	"VAULTDRIVE_TWO_FACTOR_GRACE":              true,
 	"VAULTDRIVE_DATA":                          true,
@@ -56,6 +57,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_KT_ACME_EAB_HMAC":              true,
 	"VAULTDRIVE_TRUSTED_PROXIES":               true,
 	"VAULTDRIVE_RATE_LIMIT":                    true,
+	"VAULTDRIVE_SHARED_ADDRESSES":              true,
 	"VAULTDRIVE_SESSION_MAX_AGE":               true,
 	"VAULTDRIVE_MAX_LINKS":                     true,
 	"VAULTDRIVE_SESSION_RECOVERY_DELAY":        true,
@@ -67,10 +69,14 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SMTP_USERNAME":                 true,
 	"VAULTDRIVE_SMTP_PASSWORD":                 true,
 	"VAULTDRIVE_SMTP_FROM":                     true,
+	"VAULTDRIVE_EMAIL_PASSWORD_RESET":          true,
+	"VAULTDRIVE_SMTP_REPLY_TO":                 true,
+	"VAULTDRIVE_MAIL_LANGUAGE":                 true,
 	"VAULTDRIVE_SMTP_SECURITY":                 true,
 	"VAULTDRIVE_BRAND_NAME":                    true,
 	"VAULTDRIVE_ADMIN_ADDR":                    true,
 	"VAULTDRIVE_ADMIN_TRUSTED_PROXIES":         true,
+	"VAULTDRIVE_ADMIN_PASSWORD_ONLY":           true,
 	"VAULTDRIVE_ADMIN_TOKEN":                   true,
 	"VAULTDRIVE_DB":                            true,
 	"VAULTDRIVE_BLOCKS":                        true,
@@ -235,6 +241,47 @@ func graceConfig(d time.Duration) time.Duration {
 		return -1
 	}
 	return d
+}
+
+// maxSharedPeople bounds the people one shared address may stand for, so a
+// typo cannot turn the per-address limits off.
+const maxSharedPeople = 100000
+
+// parseSharedAddresses reads ADDRESS=PEOPLE and NETWORK=PEOPLE entries,
+// separated by commas: addresses that many people share, such as an
+// office's NAT (server.Config.SharedAddresses).
+func parseSharedAddresses(v string) ([]server.SharedAddress, error) {
+	var out []server.SharedAddress
+	for _, f := range strings.Split(v, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		where, people, ok := strings.Cut(f, "=")
+		n, err := strconv.Atoi(strings.TrimSpace(people))
+		if !ok || err != nil || n < 1 || n > maxSharedPeople {
+			return nil, fmt.Errorf("shared addresses: %q is not ADDRESS=PEOPLE, with 1 to %d people", f, maxSharedPeople)
+		}
+		where = strings.TrimSpace(where)
+		p, err := netip.ParsePrefix(where)
+		if err != nil {
+			a, err2 := netip.ParseAddr(where)
+			if err2 != nil {
+				return nil, fmt.Errorf("shared addresses: %q is not an address or network", where)
+			}
+			p = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
+		}
+		if p.Addr().Is4In6() {
+			// ::ffff:a.b.c.d/N would never match: client addresses are
+			// unmapped to IPv4 before they are compared.
+			if p.Bits() < 96 {
+				return nil, fmt.Errorf("shared addresses: %q mixes IPv4 and IPv6 addresses", where)
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
+		out = append(out, server.SharedAddress{Prefix: p.Masked(), People: n})
+	}
+	return out, nil
 }
 
 // parseUpstreams reads -nextcloud-upstreams: "host=URL,host=URL".

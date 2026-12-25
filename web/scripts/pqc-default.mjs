@@ -87,4 +87,32 @@ patch('applications/account/src/app/private-app/bootstrap.ts', 'start the post-q
     importLine,
 ]);
 
+// The first recovery phrase is made only once the post-quantum keys exist. A phrase holds copies of
+// the user keys it was made with, and a reset must include every user key, so a phrase made at
+// sign-up (v4 keys only) would stop covering the account as soon as the upgrade above adds the v6
+// user key, and the server would mark it outdated (internal/server/keys_pqc.go). Sign-up therefore
+// skips its recovery phrase step (both sign-up flows), and the Account app's recovery kit waits for
+// a running upgrade before it makes a phrase. The first-use guide sends new users to it.
+patch('applications/account/src/app/public-app/single-signup-v2/SingleSignupContainerV2.tsx', 'no recovery phrase at sign-up', [
+    ['        return generateMnemonic;\n    })();', '        return generateMnemonic && false;\n    })();'],
+]);
+patch('applications/account/src/app/public-app/signupCtx/context/helpers/handleSetupUser.ts', 'no recovery phrase at sign-up', [
+    ['        recoveryPhraseData = deferKeySetup\n            ? undefined', '        recoveryPhraseData = true || deferKeySetup\n            ? undefined'],
+]);
+patch('packages/account/recovery/recoveryKit/recoveryPhraseActions.ts', 'recovery phrase after the post-quantum keys', [
+    ['        const data = await generateDeferredMnemonicData({', '        // vaultdrive: a phrase covers only the keys that exist when it is made.\n        await waitForPqcUpgrade();\n        const data = await generateDeferredMnemonicData({'],
+    ["import { selectMnemonicData } from '../mnemonic';\n", "import { waitForPqcUpgrade } from '../../addressKeys/pqcAutoUpgrade';\nimport { selectMnemonicData } from '../mnemonic';\n"],
+]);
+
+// Members whose keys their organization manages don't get the opt-in either, as Proton's apps already
+// don't offer them a new user key (UserKeysSection's canGenerateUserKey): the apps send no copy of the
+// key for the organization, so an administrator could never change their password again. The server
+// refuses the key too (refuseKeyOrgCannotOpen in internal/server/keys_pqc.go).
+patch('packages/settings/src/containers/mail/routes.tsx', 'no post-quantum opt-in for managed members', [
+    [
+        '                        available: isCryptoPostQuantumOptInEnabled && user.isSelf,\n',
+        '                        available: isCryptoPostQuantumOptInEnabled && user.isSelf && user.isPrivate,\n',
+    ],
+]);
+
 console.log(`pqc-default: ${applied} patches applied${warnings ? `, ${warnings} warnings` : ''}`);

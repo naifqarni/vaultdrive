@@ -79,6 +79,11 @@ scenario() {
     watermark)
         users="alice bob carol"; org=1
         spec_env+=(E2E_WM_MEMBER=bob) ;;
+    password-reset-email)
+        # Changes alice's password: a server of its own. The spec writes the recovery email
+        # into the database (the address needs its mailbox to be verified).
+        server_env+=(VAULTDRIVE_EMAIL_PASSWORD_RESET=true VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2527 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@example.test)
+        spec_env+=(E2E_SMTP_PORT=2527 "E2E_RESET_SQL_DB=$data/drive.db") ;;
     link-email-codes | multi-user | org-admin)
         server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2525 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@example.test)
         spec_env+=(E2E_SMTP_PORT=2525) ;;
@@ -132,6 +137,13 @@ scenario() {
         users="alice bob carol"; org=1
         server_args+=(-domain example.test)
         spec_env+=(E2E_SHARE_MEMBER=bob) ;;
+    offboarding)
+        # The leaver (bob) invites carol to a Calendar event: addresses on the server's domain.
+        users="alice bob carol"; org=1
+        # The public URL is the rig's own address, so block and link URLs keep its port
+        # (0e33f99 drops a Host port that is not the server's).
+        server_args+=(-domain example.test -public-url http://127.0.0.1:4173)
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
     account-recovery)
@@ -142,6 +154,14 @@ scenario() {
     locales-themes)
         # alice is the admin of an organization (its Users page is part of the walk).
         org=1 ;;
+    help-shots)
+        # The help pages' screenshots (.github/workflows/help-shots.yml, HELP_SHOTS=1): alice
+        # owns the organization, bob and carol are in it, dave runs the one it links with.
+        # With the public URL, the links the server gives (block uploads, the single sign-on
+        # redirect) name the client's port, not the server's.
+        users="alice bob carol dave"; org=1
+        server_args+=(-public-url http://drive.vaultdrive.localhost:4173)
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol E2E_OUTSIDER=dave) ;;
     esac
 }
 

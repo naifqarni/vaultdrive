@@ -105,16 +105,9 @@ func (s *Server) mailInvitation(c *ctx, inviter, invitee string, d emailDetails)
 	if !s.mailable(c, invitee) {
 		return
 	}
-	brand := s.brand()
-	s.queueMail(mailShareInvite, invitee, fmt.Sprintf("%s shared %s with you", inviter, itemPhrase(d.ItemName)), fmt.Sprintf(
-		`%s shared %s with you on %s.
-%s
-Open it here, signed in as %s:
-
-%s/shared-with-me
-
-You received this because someone shared an item with your %s account.
-`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.mailAppURL("drive", invitee), brand))
+	subject, body := shareInviteMail(s.mailLang(c.db(), invitee, c.userID), s.brand(), inviter, d.ItemName, d.Message, invitee,
+		c.mailAppURL("drive", invitee)+"/shared-with-me")
+	s.queueMail(mailShareInvite, invitee, subject, body)
 }
 
 // mailExternalInvitation asks someone without an account to create one.
@@ -122,18 +115,9 @@ func (s *Server) mailExternalInvitation(c *ctx, inviter, invitee string, d email
 	if !s.mailable(c, invitee) {
 		return
 	}
-	brand := s.brand()
-	s.queueMail(mailExternalInvite, invitee, fmt.Sprintf("%s wants to share %s with you", inviter, itemPhrase(d.ItemName)), fmt.Sprintf(
-		`%s wants to share %s with you on %s, an end-to-end encrypted drive.
-%s
-To open it, create an account with this email address (%s):
-
-%s/drive/signup?email=%s
-
-Once you have an account, %s's app gives you access the next time it is open.
-
-If you did not expect this, you can ignore this email.
-`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.mailAppURL("account", invitee), url.QueryEscape(invitee), inviter))
+	subject, body := externalInviteMail(s.mailLang(c.db(), invitee, c.userID), s.brand(), inviter, d.ItemName, d.Message, invitee,
+		c.mailAppURL("account", invitee)+"/drive/signup?email="+url.QueryEscape(invitee))
+	s.queueMail(mailExternalInvite, invitee, subject, body)
 }
 
 // invitationEmails loads the inviter and invitee of an invitation of shareID.

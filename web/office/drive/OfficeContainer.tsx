@@ -21,6 +21,7 @@ import { useUser } from '@proton/account/user/hooks';
 import { useApi } from '@proton/app-context/useApi';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import { VdEditorBar } from '@proton/components/containers/app/vaultdrive/VdAppFrame';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
 import { getNodeEffectiveRole, getNodeName } from '@proton/drive/modules/nodes';
 import { recentlyAccessed } from '@proton/drive/modules/recentlyAccessed';
@@ -432,7 +433,7 @@ export function OfficeContainer() {
         loading: c('vd:Office').t`Opening…`,
         ready: readOnly ? c('vd:Office').t`Read only` : '',
         saving: c('vd:Office').t`Saving…`,
-        saved: c('vd:Office').t`Saved, end-to-end encrypted`,
+        saved: c('vd:Office').t`Saved · encrypted on this device`,
         unsaved: c('vd:Office').t`Unsaved changes`,
         reconnecting: c('vd:Office').t`Reconnecting…`,
         offline: c('vd:Office').t`Offline`,
@@ -441,47 +442,51 @@ export function OfficeContainer() {
 
     return (
         <div className="fixed inset-0 flex flex-column flex-nowrap bg-norm" style={{ zIndex: 10 }} data-testid="office-editor">
-            <div className="flex flex-nowrap items-center gap-2 px-3 py-1 border-bottom border-weak shrink-0">
-                <Button icon shape="ghost" size="small" onClick={onBack} title={c('Action').t`Close`} data-testid="office-close">
-                    <IcArrowLeft alt={c('Action').t`Close`} />
-                </Button>
-                <span className="text-ellipsis text-semibold" title={name}>
-                    {name}
-                </span>
-                <span className="color-weak text-sm text-ellipsis" data-testid="office-status" data-status={status}>
-                    {statusText}
-                </span>
-                {error && (
-                    <span className="color-danger text-sm text-ellipsis" title={error}>
-                        {error}
-                    </span>
-                )}
-                <span className="flex-1" />
-                {members.length > 1 && (
-                    <span className="flex flex-nowrap items-center gap-1" data-testid="office-members" title={members.map((m) => m.name).join(', ')}>
-                        {members.map((m) => (
-                            <span
-                                key={m.id}
-                                className="rounded-full bg-weak text-xs px-2 py-0.5 text-ellipsis"
-                                style={{ maxWidth: '8rem' }}
-                            >
-                                {m.me ? c('vd:Office').t`You` : m.name}
-                            </span>
-                        ))}
-                    </span>
-                )}
-                {!readOnly && status !== 'loading' && status !== 'error' && (
-                    <Button
-                        size="small"
-                        shape="outline"
-                        onClick={() => post({ vdOffice: 'save' })}
-                        disabled={status === 'saving'}
-                        data-testid="office-save"
-                    >
-                        {c('Action').t`Save`}
+            <VdEditorBar
+                back={
+                    <Button icon shape="ghost" size="small" onClick={onBack} title={c('Action').t`Close`} data-testid="office-close">
+                        <IcArrowLeft alt={c('Action').t`Close`} className="vd-flip-rtl" />
                     </Button>
-                )}
-            </div>
+                }
+                name={name}
+                status={
+                    <>
+                        <span data-testid="office-status" data-status={status}>
+                            {statusText}
+                        </span>
+                        {error && (
+                            <span className="color-danger" title={error}>
+                                {statusText ? ' · ' : ''}
+                                {error}
+                            </span>
+                        )}
+                    </>
+                }
+                tools={
+                    <>
+                        {members.length > 1 && (
+                            <span className="flex flex-nowrap items-center gap-1" data-testid="office-members" title={members.map((m) => m.name).join(', ')}>
+                                {members.map((m) => (
+                                    <span key={m.id} className="vd-editor-member">
+                                        {m.me ? c('vd:Office').t`You` : m.name}
+                                    </span>
+                                ))}
+                            </span>
+                        )}
+                        {!readOnly && status !== 'loading' && status !== 'error' && (
+                            <Button
+                                size="small"
+                                shape="outline"
+                                onClick={() => post({ vdOffice: 'save' })}
+                                disabled={status === 'saving'}
+                                data-testid="office-save"
+                            >
+                                {c('Action').t`Save`}
+                            </Button>
+                        )}
+                    </>
+                }
+            />
             <div className="relative flex-1" ref={editorArea}>
                 {status === 'loading' && <CircleLoader size="medium" className="absolute inset-center" />}
                 {status === 'error' ? (

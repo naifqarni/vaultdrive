@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 
-import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -188,7 +188,7 @@ const exactRow = (name: string) =>
     page.getByTestId('drive-explorer-row').filter({ has: page.getByText(name, { exact: true }) });
 
 const downloadSelected = async (name: string) => {
-    await exactRow(name).first().click();
+    await selectOnly(exactRow(name).first());
     return readDownload(page, () => page.getByTestId('toolbar-download').click());
 };
 
@@ -401,11 +401,11 @@ test('preview and details of an old version', async () => {
 });
 
 test('versions survive trash and restore', async () => {
-    await exactRow(docName).click();
+    await selectOnly(exactRow(docName));
     await page.getByTestId('toolbar-trash').click();
     await expect(exactRow(docName)).toHaveCount(0);
     await page.goto('/trash');
-    await exactRow(docName).click();
+    await selectOnly(exactRow(docName));
     await page.getByTestId('toolbar-restore').click();
     await expect(exactRow(docName)).toHaveCount(0);
     await page.goto(folderUrl);
@@ -418,7 +418,7 @@ test('versions survive trash and restore', async () => {
 
 test('details dialog', async () => {
     await page.reload();
-    await exactRow(docName).click();
+    await selectOnly(exactRow(docName));
     await page.getByTestId('toolbar-details').click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Advanced details' });
     await expect(dialog).toBeVisible();
@@ -492,7 +492,7 @@ test('unicode, Arabic and emoji names', async () => {
     }
     // Rename to another Arabic name and back through a reload.
     const renamed = `ملف معاد تسميته ${run} 🚀.txt`;
-    await exactRow(names[0]).click();
+    await selectOnly(exactRow(names[0]));
     await page.getByTestId('toolbar-rename').click();
     await page.getByTestId('input-rename').fill(renamed);
     await page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click();
@@ -605,7 +605,7 @@ test('copy a file and a folder', async () => {
     await expect(exactRow(target)).toBeVisible();
 
     const copyInto = async (name: string) => {
-        await exactRow(name).click();
+        await selectOnly(exactRow(name));
         await page.getByTestId('toolbar-copy').click();
         const dialog = page.getByRole('dialog').filter({ hasText: 'Select a folder to make the copy in' });
         const destination = dialog.getByTestId('directorytree-item-name').filter({ hasText: target });
@@ -648,7 +648,7 @@ test('copy a file and a folder', async () => {
 test('copy keeps the image thumbnail', async () => {
     await page.goto(folderUrl);
     const target = `copies-${run}`;
-    await exactRow(imageName).click();
+    await selectOnly(exactRow(imageName));
     await page.getByTestId('toolbar-copy').click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Select a folder to make the copy in' });
     for (const parent of ['My files', folderName]) {

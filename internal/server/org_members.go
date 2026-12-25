@@ -589,21 +589,21 @@ func (s *Server) memberJSON(q querier, r memberRow, selfUserID string, withAddre
 
 	// The user keys: the organization's copy for readable members, so that
 	// admins can unlock them; for private members only that keys exist.
-	rows, err := q.Query(`SELECT k.id, k.private_key, k.is_primary, mk.org_private_key, mk.org_token FROM user_keys k
-		LEFT JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=? ORDER BY k.is_primary DESC`, uid)
+	rows, err := q.Query(`SELECT k.id, k.private_key, k.is_primary, k.active, mk.org_private_key, mk.org_token FROM user_keys k
+		LEFT JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=? ORDER BY k.active DESC, k.is_primary DESC`, uid)
 	if err != nil {
 		return nil, err
 	}
 	keys := []J{}
 	for rows.Next() {
 		var id, pk string
-		var primary int
+		var primary, active int
 		var orgPK, orgToken sql.NullString
-		if err := rows.Scan(&id, &pk, &primary, &orgPK, &orgToken); err != nil {
+		if err := rows.Scan(&id, &pk, &primary, &active, &orgPK, &orgToken); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		k := J{"ID": id, "Primary": primary, "Active": 1, "Version": 3, "Flags": 3}
+		k := J{"ID": id, "Primary": primary, "Active": active, "Version": 3, "Flags": 3}
 		if r.private == 0 && orgPK.Valid {
 			k["PrivateKey"], k["Token"] = orgPK.String, orgToken.String
 		} else {
@@ -1140,7 +1140,7 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 		// As at sign-up: post-quantum (v6) keys come with the upgrade (keys_pqc.go).
 		return nil, errV6NotEnabled()
 	}
-	if _, err := parseLockedKey(req.UserKey.OrgPrivateKey); err != nil {
+	if err := sameKey(req.UserKey.OrgPrivateKey, req.UserKey.PrivateKey); err != nil {
 		return nil, err
 	}
 	if req.UserKey.OrgToken == "" {
@@ -1160,6 +1160,13 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 		}
 		if n > 0 {
 			return errf(http.StatusUnprocessableEntity, codeKeysAlreadySet, "Keys are already set up")
+		}
+		var private int
+		if err := tx.QueryRow(`SELECT private FROM org_members WHERE id=?`, r.id).Scan(&private); err != nil {
+			return err
+		}
+		if private == 1 {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Keys of this user are set up by the user")
 		}
 		keyID := store.NewID()
 		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary) VALUES(?,?,?,1)`, keyID, uid, req.UserKey.PrivateKey); err != nil {

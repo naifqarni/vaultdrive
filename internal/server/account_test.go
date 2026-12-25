@@ -621,12 +621,13 @@ func TestAccountMisc(t *testing.T) {
 	c.ok("PUT", "/core/v4/features/SomeFlag/value", J{"Value": true})
 	// Only the kill switches of what the server cannot offer (Sheets, Calendar
 	// booking pages), recently-accessed reporting (for Recent) and the
-	// post-quantum keys opt-in (keys_pqc.go) are on.
+	// post-quantum keys opt-in (keys_pqc.go) and the Users page's "Disable
+	// user" are on.
 	tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any)
-	if len(tg) != 4 {
+	if len(tg) != 5 {
 		t.Fatalf("toggles: %v", tg)
 	}
-	for i, name := range []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled"} {
+	for i, name := range []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled", "AccountSettingsUserDisableFE"} {
 		if g := tg[i].(J); g["name"] != name || g["enabled"] != true {
 			t.Fatalf("toggle: %v", g)
 		}
@@ -676,5 +677,21 @@ func TestUserSettingsAppleFields(t *testing.T) {
 	}
 	if set["PasswordMode"] != 1.0 || set["TOTP"] != 0.0 {
 		t.Errorf("PasswordMode %v, TOTP %v", set["PasswordMode"], set["TOTP"])
+	}
+}
+
+// New accounts get Sunday as the first day of the week and 24-hour times (the Ledger design), and
+// can change both.
+func TestUserSettingsWeekAndTimeDefaults(t *testing.T) {
+	c, _ := newAlice(t)
+	set := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
+	if set["WeekStart"] != 7.0 || set["TimeFormat"] != 1.0 {
+		t.Fatalf("WeekStart %v, TimeFormat %v; want 7 (Sunday) and 1 (24-hour)", set["WeekStart"], set["TimeFormat"])
+	}
+	c.ok("PUT", "/core/v4/settings/weekstart", J{"WeekStart": 1})
+	c.ok("PUT", "/core/v4/settings/timeformat", J{"TimeFormat": 2})
+	set = c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
+	if set["WeekStart"] != 1.0 || set["TimeFormat"] != 2.0 {
+		t.Fatalf("after changing: WeekStart %v, TimeFormat %v", set["WeekStart"], set["TimeFormat"])
 	}
 }

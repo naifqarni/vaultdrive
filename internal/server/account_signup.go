@@ -520,6 +520,12 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 		// Post-quantum (v6) keys come after an opt-in (keys_pqc.go), never at setup.
 		return nil, errV6NotEnabled()
 	}
+	// The organization's copy, when there is one, must be of this key.
+	if req.OrgPrimaryUserKey != "" {
+		if err := sameKey(req.OrgPrimaryUserKey, req.PrimaryKey); err != nil {
+			return nil, err
+		}
+	}
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
@@ -546,10 +552,19 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 			return err
 		}
 		// A user invited by email also chooses their password here.
-		if joined, err := s.finishJoin(tx, c.userID, req.joinRequest); err != nil || joined {
+		if joined, err := s.finishJoin(tx, c.userID, req.joinRequest); err != nil {
 			return err
+		} else if !joined {
+			if err := s.finishSSOJoin(tx, c.userID, req.joinRequest); err != nil {
+				return err
+			}
 		}
-		return s.finishSSOJoin(tx, c.userID, req.joinRequest)
+		// A member whose keys the organization manages ends setup with
+		// its copy waiting for an administrator's browser. Without one
+		// (an administrator made the account and their browser has not set
+		// its keys up yet), the administrator could never relock these
+		// keys: their own browser sets the keys up instead.
+		return refuseUncopiedSetup(tx, c.userID)
 	})
 	if err != nil {
 		return nil, err
@@ -576,6 +591,21 @@ func (s *Server) recordSetupSKLs(tx *sql.Tx, keys []addressKeyInput) error {
 		if err := s.recordSKL(tx, id, lists[id]); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// refuseUncopiedSetup refuses the first keys of a member whose keys the
+// organization manages unless the organization's copy waits for an
+// administrator (org_unprivatizations, ready).
+func refuseUncopiedSetup(q querier, userID string) error {
+	var managed, ready int
+	if err := q.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN p.state=? THEN 1 ELSE 0 END),0) FROM org_members m
+		LEFT JOIN org_unprivatizations p ON p.member_id=m.id WHERE m.user_id=? AND m.private=0`, unprivReady, userID).Scan(&managed, &ready); err != nil {
+		return err
+	}
+	if managed > 0 && ready == 0 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization sets up your account keys. Ask your administrator")
 	}
 	return nil
 }

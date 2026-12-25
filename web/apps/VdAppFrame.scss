@@ -1,0 +1,450 @@
+// vaultdrive: the Ledger frame for Docs and Contacts (VdAppFrame.tsx). Ledger tokens only
+// (web/ledger/README.md), with fallbacks for a build without the theme.
+.vd-frame {
+	display: flex;
+	flex-direction: column;
+	block-size: 100%;
+	inline-size: 100%;
+	background: var(--panel, var(--background-weak));
+	color: var(--text, var(--text-norm));
+	font-family: var(--font-sans, inherit);
+}
+
+.vd-frame-top {
+	display: grid;
+	grid-template-columns: var(--sidebar-w, 248px) minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: var(--s-4, 16px);
+	block-size: var(--topbar-h, 56px);
+	padding-inline: 20px var(--s-4, 16px);
+	border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+	flex: none;
+}
+
+.vd-frame-brand {
+	display: inline-flex;
+	align-items: center;
+	color: inherit;
+	text-decoration: none;
+	min-inline-size: 0;
+
+	&:hover {
+		color: inherit;
+		text-decoration: none;
+	}
+}
+
+.vd-frame-search {
+	min-inline-size: 0;
+	max-inline-size: 640px;
+}
+
+.vd-frame-tools {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2, 8px);
+	min-inline-size: 0;
+}
+
+// The search field, as Drive's: a bordered field on the paper.
+.vd-frame-field {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2, 8px);
+	block-size: var(--control-h, 36px);
+	padding-inline: var(--s-3, 12px);
+	border: var(--ctl-w, 1px) solid var(--line-strong, var(--border-norm));
+	border-radius: var(--r-control, 4px);
+	background: var(--bg, var(--background-norm));
+	color: var(--text-weak, var(--text-weak));
+
+	&:focus-within {
+		outline: var(--focus-w, 2px) solid var(--focus, var(--focus-outline));
+		outline-offset: -1px;
+	}
+
+	input {
+		flex: 1;
+		min-inline-size: 0;
+		border: 0;
+		background: transparent;
+		color: var(--text, var(--text-norm));
+		font: inherit;
+		outline: none;
+	}
+}
+
+.vd-frame-body {
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+}
+
+.vd-frame-side {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	inline-size: var(--sidebar-w, 248px);
+	flex: none;
+	padding: 20px var(--s-3, 12px) var(--s-4, 16px);
+	overflow-y: auto;
+}
+
+.vd-frame-sheet {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: auto;
+	background: var(--bg, var(--background-norm));
+	border-inline-start: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+}
+
+// The ink New button, like Drive's.
+.vd-frame-new {
+	display: inline-flex;
+	align-items: center;
+	align-self: flex-start;
+	gap: var(--s-2, 8px);
+	block-size: 40px;
+	margin-block-end: var(--s-5, 20px);
+	padding-inline: var(--s-4, 16px) 20px;
+	border: 0;
+	border-radius: var(--r-control, 4px);
+	background: var(--ink, var(--interaction-norm));
+	color: var(--text-on-ink, var(--interaction-norm-contrast));
+	font-weight: 500;
+
+	&:hover {
+		background: var(--ink-hover, var(--interaction-norm-hover));
+	}
+
+	&:active {
+		background: var(--ink-press, var(--interaction-norm-active));
+	}
+
+	&[disabled] {
+		opacity: 0.6;
+	}
+}
+
+.vd-side-item {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	inline-size: 100%;
+	min-block-size: var(--nav-h, 36px);
+	padding-inline: var(--s-3, 12px);
+	border: var(--hair-w, 1px) solid transparent;
+	border-radius: var(--r-control, 4px);
+	background: transparent;
+	color: var(--text, var(--text-norm));
+	text-align: start;
+	text-decoration: none;
+
+	&:hover {
+		background: var(--sunken, var(--background-strong));
+		color: var(--text, var(--text-norm));
+		text-decoration: none;
+	}
+
+	&.is-current {
+		border-color: var(--line, var(--border-weak));
+		background: var(--bg, var(--background-norm));
+		font-weight: 600;
+
+		&::before {
+			content: '';
+			position: absolute;
+			inset-block: 6px;
+			inset-inline-start: -1px;
+			inline-size: 2px;
+			background: var(--signal, var(--primary));
+		}
+	}
+}
+
+.vd-side-icon {
+	display: inline-flex;
+	color: var(--text-weak, var(--text-weak));
+	flex: none;
+}
+
+.vd-side-label {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.vd-side-end {
+	display: inline-flex;
+	color: var(--text-hint, var(--text-hint));
+	flex: none;
+}
+
+.vd-side-sep {
+	block-size: 0;
+	margin-block: var(--s-3, 12px);
+	margin-inline: var(--s-3, 12px);
+	border-block-start: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+}
+
+.vd-side-note {
+	margin-block-start: auto;
+	padding-inline: var(--s-3, 12px);
+	color: var(--text-weak, var(--text-weak));
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+}
+
+// The page head: title, actions at its end, a line under it.
+.vd-page-head {
+	padding-block: 28px var(--s-4, 16px);
+	padding-inline: var(--gutter, 32px);
+}
+
+.vd-page-head-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-3, 12px);
+
+	.ledger-page-title {
+		flex: 1;
+		min-inline-size: 0;
+	}
+}
+
+.vd-page-head-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-2, 8px);
+}
+
+.vd-page-head-sub {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	margin-block-start: var(--s-4, 16px);
+	color: var(--text-weak, var(--text-weak));
+}
+
+// A plain secondary button on the sheet.
+.vd-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--s-2, 8px);
+	block-size: var(--control-h, 36px);
+	padding-inline: var(--s-3, 12px) var(--s-4, 16px);
+	border: var(--ctl-w, 1px) solid var(--line-strong, var(--border-norm));
+	border-radius: var(--r-control, 4px);
+	background: var(--bg, var(--background-norm));
+	color: var(--text, var(--text-norm));
+	font-weight: 500;
+	white-space: nowrap;
+
+	&:hover {
+		background: var(--sunken, var(--background-weak));
+	}
+
+	&[disabled] {
+		opacity: 0.6;
+	}
+}
+
+// The editor's top bar (VdEditorBar).
+.vd-editor-bar {
+	display: flex;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	block-size: var(--topbar-h, 56px);
+	padding-inline: var(--s-2, 8px) var(--s-4, 16px);
+	border-block-end: var(--hair-w, 1px) solid var(--rule, var(--border-norm));
+	background: var(--panel, var(--background-weak));
+	color: var(--text, var(--text-norm));
+	font-family: var(--font-sans, inherit);
+	flex: none;
+}
+
+.vd-editor-mark,
+.vd-editor-icon {
+	display: inline-flex;
+	flex: none;
+}
+
+.vd-editor-file {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.vd-editor-name {
+	display: flex;
+	// It carries the name's own direction: kept at the bar's start, not stretched across it.
+	align-self: flex-start;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	font: 500 var(--t-section, 15px/22px) var(--font-sans, inherit);
+
+	.base {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		unicode-bidi: plaintext;
+	}
+
+	.ext {
+		flex: none;
+		color: var(--text-hint, var(--text-hint));
+	}
+}
+
+.vd-editor-status {
+	overflow: hidden;
+	color: var(--text-weak, var(--text-weak));
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.vd-editor-tools {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2, 8px);
+	flex: none;
+}
+
+.vd-editor-member {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	block-size: 28px;
+	max-inline-size: 8rem;
+	padding-inline: var(--s-2, 8px);
+	border-radius: var(--r-round, 999px);
+	background: var(--av-1, var(--background-strong));
+	color: var(--av-1-t, var(--text-norm));
+	font: 500 var(--t-label, 12px/16px) var(--font-sans, inherit);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+	.vd-editor-mark,
+	.vd-editor-bar .vd-frame-host,
+	.vd-editor-member {
+		display: none;
+	}
+}
+
+@media (max-width: 1400px) {
+	.vd-frame-top {
+		grid-template-columns: 220px minmax(0, 1fr) auto;
+	}
+
+	.vd-frame-side {
+		inline-size: 220px;
+	}
+
+	.vd-page-head {
+		padding-inline: var(--s-6, 24px);
+	}
+}
+
+// Phone: one line of top bar, the search under it, the places as a strip of chips.
+@media (max-width: 680px) {
+	.vd-frame-top {
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-rows: var(--topbar-h, 56px) auto;
+		block-size: auto;
+		padding-inline: var(--s-4, 16px) var(--s-2, 8px);
+		row-gap: 0;
+	}
+
+	.vd-frame-search {
+		grid-column: 1 / -1;
+		grid-row: 2;
+		max-inline-size: none;
+		padding-block-end: var(--s-3, 12px);
+		padding-inline-end: var(--s-2, 8px);
+
+		&:empty {
+			display: none;
+		}
+	}
+
+	.vd-frame-host {
+		display: none;
+	}
+
+	.vd-frame-body {
+		flex-direction: column;
+	}
+
+	.vd-frame-side {
+		flex-direction: row;
+		align-items: center;
+		gap: var(--s-2, 8px);
+		inline-size: auto;
+		padding: 0 var(--s-4, 16px) var(--s-3, 12px);
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: none;
+	}
+
+	.vd-frame-new {
+		margin-block-end: 0;
+		flex: none;
+	}
+
+	.vd-side-item {
+		inline-size: auto;
+		flex: none;
+		min-block-size: 40px;
+		border-color: var(--line-strong, var(--border-norm));
+
+		&.is-current::before {
+			display: none;
+		}
+
+		&.is-current {
+			border-color: var(--signal-line, var(--primary));
+			background: var(--signal-soft, var(--background-norm));
+		}
+	}
+
+	.vd-side-sep,
+	.vd-side-note,
+	.vd-side-end {
+		display: none;
+	}
+
+	.vd-frame-sheet {
+		border-inline-start: 0;
+		border-block-start: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+	}
+
+	.vd-page-head {
+		padding-block: 20px var(--s-3, 12px);
+		padding-inline: var(--s-4, 16px);
+	}
+}
+
+// Back arrows point the reading way.
+[dir='rtl'] .vd-flip-rtl {
+	transform: scaleX(-1);
+}
+
+// The account button shows the avatar only, as in Drive's top bar (the name stays for screen readers).
+.vd-frame-tools .user-dropdown-text {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}

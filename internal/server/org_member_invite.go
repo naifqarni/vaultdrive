@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -187,24 +186,9 @@ func (s *Server) mailJoinLink(c *ctx, orgID, invitee, token string) {
 	var orgName string
 	c.db().QueryRow(`SELECT name FROM organizations WHERE id=?`, orgID).Scan(&orgName)
 	inviter := primaryEmail(c.db(), c.userID)
-	brand := s.brand()
-	org := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(orgName))
-	if org == "" {
-		org = "an organization"
-	} else {
-		org = fmt.Sprintf("%q", org)
-	}
-	s.queueMail(mailOrgInvite, invitee, fmt.Sprintf("You are invited to join %s on %s", org, brand), fmt.Sprintf(
-		`%s invited you to join %s on %s.
-
-Choose your password here to activate your account:
-
-%s/join#token=%s
-
-The link works for 7 days. Your account is %s, and you sign in with this email address.
-
-If you did not expect this invitation, you can ignore this email.
-`, inviter, org, brand, appURLFrom(s.orgSiteURLOrServerFor(c, orgID), "account"), token, invitee))
+	link := appURLFrom(s.orgSiteURLOrServerFor(c, orgID), "account") + "/join#token=" + token
+	subject, body := orgJoinMail(s.mailLang(c.db(), invitee, c.userID), s.brand(), inviter, strings.TrimSpace(orgName), link, invitee)
+	s.queueMail(mailOrgInvite, invitee, subject, body)
 }
 
 // resendJoinLink emails a new link to an invited user who has not joined.
@@ -283,7 +267,9 @@ func (s *Server) finishJoin(tx *sql.Tx, userID string, req joinRequest) (bool, e
 	if _, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
 		return false, err
 	}
-	var private bool
+	// No request left (an administrator cancelled it): nothing asks for
+	// the organization's copy, so the keys are the user's own.
+	private := true
 	if err := tx.QueryRow(`SELECT private_intent FROM org_unprivatizations WHERE member_id=?`, memberID).Scan(&private); err != nil &&
 		!errors.Is(err, sql.ErrNoRows) {
 		return false, err
@@ -315,9 +301,15 @@ func storeOrgKeyCopy(tx *sql.Tx, memberID string, req joinRequest) error {
 		return err
 	}
 	keys, _ := json.Marshal([]string{req.OrgPrimaryUserKey})
-	_, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
+	res, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
 		unprivReady, string(keys), req.OrgActivationToken, memberID)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization's request to manage your keys is gone. Ask your administrator")
+	}
+	return nil
 }
 
 // finishSSOJoin completes the first key setup of a member who was created

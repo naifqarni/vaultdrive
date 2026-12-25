@@ -20,8 +20,20 @@ import clsx from '@proton/utils/clsx';
 
 import { useActiveShare } from '../legacy/hooks/drive/useActiveShare';
 import { ActionMenuButton } from '../sections/sidebar/ActionMenu/ActionMenuButton';
+import { VdHostChip } from './VdHostChip';
 
-type Section = 'files' | 'recent' | 'shared' | 'photos' | 'starred' | 'trash' | 'devices' | 'search' | 'other';
+type Section =
+    | 'files'
+    | 'recent'
+    | 'shared'
+    | 'photos'
+    | 'starred'
+    | 'trash'
+    | 'devices'
+    | 'search'
+    | 'activity'
+    | 'shared-drives'
+    | 'other';
 
 /** The section a path belongs to. Paths may carry Proton's /u/<n> session prefix. */
 export const vdPhoneSection = (pathname: string): Section => {
@@ -47,6 +59,13 @@ export const vdPhoneSection = (pathname: string): Section => {
     if (/^\/search(\/|$)/.test(path)) {
         return 'search';
     }
+    // Our own pages (web/scripts/activity.mjs, shared-drives.mjs).
+    if (/^\/activity(\/|$)/.test(path)) {
+        return 'activity';
+    }
+    if (/^\/shared-drives(\/|$)/.test(path)) {
+        return 'shared-drives';
+    }
     // A folder or file: /<shareId>/folder/<linkId>, /<shareId>/file/<linkId>, /<volumeId>/<linkId>.
     if (/^\/[^/]+\/(folder|file)\/[^/]+/.test(path) || /^\/[^/]+\/[^/]+\/?$/.test(path)) {
         return 'files';
@@ -70,12 +89,17 @@ const sectionTitle = (section: Section) => {
             return c('Title').t`Computers`;
         case 'search':
             return c('Title').t`Search results`;
+        case 'activity':
+            return c('vd:Activity').t`Activity`;
+        case 'shared-drives':
+            return c('vd:SharedDrives').t`Shared drives`;
         default:
             return c('Title').t`My files`;
     }
 };
 
-/** The phone top bar, in the header's action area: title, app switcher, account; search below. */
+/** The phone top bar, in the header's action area: title, app switcher, account; search below,
+ * then the server's host and the upload state (VdHostChip). */
 export const VdPhoneHeader = ({ search, switcher }: { search?: ReactNode; switcher?: ReactNode }) => {
     const { pathname } = useLocation();
     return (
@@ -86,6 +110,9 @@ export const VdPhoneHeader = ({ search, switcher }: { search?: ReactNode; switch
                 <UserDropdown app={APPS.PROTONDRIVE} />
             </div>
             {search ? <div className="vd-phone-search">{search}</div> : null}
+            <div className="vd-phone-host">
+                <VdHostChip className="vd-host-chip--plain" />
+            </div>
         </div>
     );
 };

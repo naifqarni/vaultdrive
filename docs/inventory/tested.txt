@@ -28,7 +28,10 @@ ADMIN GET /api/tokens
 ADMIN GET /api/users
 ADMIN GET /app.css
 ADMIN GET /app.js
-ADMIN GET /inter.woff2
+ADMIN GET /fonts/ibm-plex-mono-latin-400-normal.woff2
+ADMIN GET /fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2
+ADMIN GET /fonts/ibm-plex-sans-latin-400-normal.woff2
+ADMIN GET /ledger-themes.css
 ADMIN GET /{$}
 ADMIN POST /api/bootstrap
 ADMIN POST /api/enroll
@@ -245,6 +248,7 @@ GET /core/v4/organizations/sso
 GET /core/v4/organizations/storage-tiers
 GET /core/v4/pushes/active
 GET /core/v4/referrals/info
+GET /core/v4/reset/{username}/{token}
 GET /core/v4/saml/configs
 GET /core/v4/saml/sp/info
 GET /core/v4/settings
@@ -413,6 +417,7 @@ GET /scim/v2/Schemas
 GET /scim/v2/ServiceProviderConfig
 GET /scim/v2/Users
 GET /scim/v2/Users/{id}
+GET /source
 GET /tests/ping
 GET /users
 GET /users/available
@@ -461,6 +466,7 @@ POST /core/v4/keys
 POST /core/v4/keys/address
 POST /core/v4/keys/address/{keyID}/delete
 POST /core/v4/keys/migrate
+POST /core/v4/keys/reset
 POST /core/v4/keys/setup
 POST /core/v4/keys/signedkeylists
 POST /core/v4/keys/user
@@ -490,6 +496,7 @@ POST /core/v4/organizations/storage-tiers
 POST /core/v4/reports/bug
 POST /core/v4/reports/sentry/api/{projectID}/envelope
 POST /core/v4/reports/tls
+POST /core/v4/reset
 POST /core/v4/reset/username
 POST /core/v4/settings/2fa/register
 POST /core/v4/settings/2fa/totp

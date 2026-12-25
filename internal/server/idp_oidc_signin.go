@@ -332,7 +332,8 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 	// requires single sign-on.
 	var userID string
 	var sso bool
-	err = c.db().QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&userID, &sso)
+	err = c.db().QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1
+		UNION ALL SELECT u.id, u.sso FROM addresses a JOIN users u ON u.id=a.user_id WHERE a.email=?1 LIMIT 1`, email).Scan(&userID, &sso)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

@@ -278,6 +278,26 @@ func TestShareSuccessionOfSuspendedDriveHolder(t *testing.T) {
 	if got := orphaned(alice); len(got) != 0 {
 		t.Fatalf("orphaned shares after succession: %v", got)
 	}
+	// The Shared drives page offers the new manager the drive's Share
+	// button, which needs Manager; renaming and deleting stay the holder's.
+	if d := orgVolumeNames(carol, "/drive/organization/volumes")["Ops"]; d == nil || d["Manager"] != true || d["Holder"] != false {
+		t.Fatalf("the new manager's shared drives: %v", d)
+	}
+	if d := orgVolumeNames(dave, "/drive/organization/volumes")["Ops"]; d == nil || d["Manager"] != false {
+		t.Fatalf("a viewer's shared drives: %v", d)
+	}
+	// Manager only shows the button: the server still refuses a viewer
+	// who shares the drive, and lets the new manager.
+	invite := func(c *client, from string) (int, J) {
+		return c.call("POST", "/drive/v2/shares/"+share+"/invitations", J{"Invitation": J{"InviterEmail": from,
+			"InviteeEmail": "alice@example.test", "Permissions": 4, "KeyPacket": "a3A=", "KeyPacketSignature": "kps"}})
+	}
+	if status, res := invite(dave, "dave@example.test"); status == 200 {
+		t.Fatalf("a viewer shared the drive: %v", res)
+	}
+	if status, res := invite(carol, "carol@example.test"); status != 200 {
+		t.Fatalf("the new manager could not share the drive: %d %v", status, res)
+	}
 
 	// A suspended manager does not count: the drive is listed again, with
 	// nobody left who could take over.
@@ -288,4 +308,27 @@ func TestShareSuccessionOfSuspendedDriveHolder(t *testing.T) {
 		t.Fatalf("orphaned drive with its manager suspended: %v", s)
 	}
 	alice.refused("POST", succ(carolM), nil, 422, 2011) // suspended people cannot succeed
+}
+
+// A colleague who takes over a folder shared by a member the organization
+// removed still opens it, as Drive does from Shared with me, although the
+// closed account has no address left to name its owner by.
+func TestClosedAccountShareStillOpens(t *testing.T) {
+	alice, _, carol, _, st, orgID := newOrgWithMembers(t)
+	dave := addOrgMember(t, alice, st, orgID, "dave", 1)
+	v, root := carol.bootstrap()
+	withDave := newCarolShare(t, carol, st, v, root, "handover", dave, "dave@example.test", 6)
+
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	alice.ok("DELETE", "/core/v4/members/m-carol", nil)
+	if s := orphaned(alice)[withDave]; s == nil || len(candidates(t, s)) != 1 {
+		t.Fatalf("the closed account's share is not offered for succession: %v", s)
+	}
+	dave.ok("POST", "/drive/v2/shares/"+withDave+"/members/"+memberIDOf(t, st, withDave, "dave@example.test")+"/succession", nil)
+	folder := dave.ok("GET", "/drive/shares/"+withDave, nil)["LinkID"].(string)
+	links := dave.ok("POST", "/drive/v2/volumes/"+v+"/links", J{"LinkIDs": []string{folder}})["Links"].([]any)
+	if len(links) != 1 {
+		t.Fatalf("links of the closed account's folder: %v", links)
+	}
+	dave.ok("GET", "/drive/v2/sharedwithme", nil)
 }

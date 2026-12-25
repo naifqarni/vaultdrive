@@ -95,6 +95,9 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 			s.log.Warn("admin: VAULTDRIVE_ADMIN_TOKEN is set but no longer signs in, because operator accounts exist; remove it")
 		}
 	}
+	if s.cfg.AdminPasswordOnly {
+		s.log.Warn("admin: VAULTDRIVE_ADMIN_PASSWORD_ONLY is on: operators sign in to the admin panel with a password alone, without an authenticator code. Use this only on a development server")
+	}
 	static, err := fs.Sub(adminFiles, "admin")
 	if err != nil {
 		return nil, err
@@ -104,7 +107,15 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
 	mux.Handle("GET /app.css", files)
-	mux.Handle("GET /inter.woff2", files)
+	mux.Handle("GET /ledger-themes.css", files)
+	// The Ledger fonts, one route each, so that the folder itself is never listed.
+	fonts, err := fs.Glob(static, "fonts/*.woff2")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range fonts {
+		mux.Handle("GET /"+f, files)
+	}
 	a.operatorRoutes(mux)
 	a.handle(mux, "GET /api/overview", a.overview)
 	a.handle(mux, "GET /api/users", a.users)

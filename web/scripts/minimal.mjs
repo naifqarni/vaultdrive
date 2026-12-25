@@ -243,6 +243,12 @@ patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'recovery 
 patch('packages/components/containers/onboarding/useGenericSteps.tsx', 'discover all Proton services step', [
     ['        if (hideDiscoverApps) {', '        if (true || hideDiscoverApps) {'],
 ]);
+// Calendar's own welcome dialog ("Welcome to Proton Calendar", Proton's artwork and generic
+// steps): the account's one welcome is Drive's guided first use (web/first-use). Calendar shows no
+// dialog and leaves the welcome flag unset, so the first visit to Drive still opens the tour.
+patch('applications/calendar/src/app/containers/calendar/MainContainer.tsx', 'Proton Calendar welcome dialog', [
+    ['    if (!isDone) {\n        if (!isElectronMail && !drawerView) {', '    if (false && !isDone) {\n        if (!isElectronMail && !drawerView) {'],
+]);
 patch('packages/components/containers/heading/useUserDropdownInfo.ts', 'plan name and Upgrade in the account menu', [
     [/planNames: [^\n]*(?:\n[^\n]*){0,3}getSubscriptionPlanTitles[\s\S]*?,\n(\s+)name: nameToDisplay,/, 'planNames: [] as string[],\n$1name: nameToDisplay,'],
     ['display: displayUpgradeButton,', 'display: false,'],
@@ -326,22 +332,34 @@ patch('packages/components/containers/layout/helper.ts', 'settings pages the ser
     ],
 ]);
 
-// "Allow recovery by email": the server has no password reset by email (forgot password offers
-// the recovery phrase only, and PUT core/v4/settings/email/reset refuses Reset 1), so the switch
-// and the recovery score's "Enable email recovery" step go, a verified recovery email counts as
-// done, and the page says what the address is used for.
+// "Allow recovery by email": a server offers password reset by email only when it sends mail and
+// the operator left it on, and never to accounts that sign in through single sign-on or that an
+// organization manages (internal/server/account_reset_email.go). The server says so per account in
+// UserSettings.Email.VDResetAvailable: the switch shows only then, and the page says what the
+// address does either way. A reset by email gets the person back in, but not their old files.
 patch('packages/settings/src/containers/account/recovery/recoverySubpages/RecoveryEmailSubpage.tsx', 'allow recovery by email switch', [
-    [/\n {24}\{!!emailRecovery\.value && \(\s*<div className="fade-in">\s*<DashboardCardDivider \/>\s*<SettingsToggleRow\s+id="passwordEmailResetToggle"[\s\S]*?<\/div>\s*\)\}/, ''],
     [
-        /\.t`We can use your recovery email to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`/,
-        ".t`We use your recovery email to contact you about your account, for example if we notice suspicious activity. It can't be used to reset your password: keep your recovery phrase for that.`",
+        '                        {!!emailRecovery.value && (\n                            <div className="fade-in">\n                                <DashboardCardDivider />\n                                <SettingsToggleRow\n                                    id="passwordEmailResetToggle"',
+        '                        {!!emailRecovery.value && vdResetAvailable && (\n                            <div className="fade-in">\n                                <DashboardCardDivider />\n                                <SettingsToggleRow\n                                    id="passwordEmailResetToggle"',
     ],
-    ['DashboardCardContent, DashboardCardDivider }', 'DashboardCardContent }'],
-    [/\nimport \{ SettingsToggleRow \} from '[^']+';/, ''],
-    [/\nimport \{ BRAND_NAME \} from '@proton\/shared\/lib\/constants';/, ''],
+    [
+        '    const accountRecovery = useUpdateAccountRecovery();\n',
+        '    const accountRecovery = useUpdateAccountRecovery();\n    // vaultdrive: whether this server can reset this account by email (web/scripts/minimal.mjs).\n    const [vdUserSettings] = useUserSettings();\n    const vdResetAvailable = !!(vdUserSettings as any)?.Email?.VDResetAvailable;\n',
+    ],
+    ["import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\n", "import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\nimport { useUserSettings } from '@proton/account/userSettings/hooks';\n"],
+    [
+        /\{c\('Info'\)\s*\.t`We can use your recovery email to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`\}/,
+        "{vdResetAvailable\n                            ? c('vd:Ledger')\n                                  .t`We use your recovery email to contact you about your account. If you turn on recovery by email, it can also get a code to reset your password.`\n                            : c('vd:Ledger')\n                                  .t`We use your recovery email to contact you about your account, for example if we notice suspicious activity. On this account it can't reset your password: keep your recovery phrase for that.`}",
+    ],
+    [
+        /\.t`If disabled, \$\{BRAND_NAME\} will still use your recovery email to send security notifications\.`/,
+        ".t`A reset by email gets you back into your account, but not your files from before: they stay locked, and can't be opened for now. Your recovery phrase gets you back in and keeps your files.`",
+    ],
 ]);
 patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'email recovery in the recovery score', [
     ['isEnabled: accountRecoveryData.emailRecovery.perfect,', 'isEnabled: !!accountRecoveryData.emailRecovery.value && accountRecoveryData.emailRecovery.isVerified,'],
+    // The safety review's "Enable email recovery" card isn't offered: where the server can't
+    // reset by email it would ask for nothing, and where it can, the Recovery page has the switch.
     [/(id: 'enableRecoveryEmail',\s*recoveryItem: \{\s*\.\.\.recoveryItem,\s*)isAvailable: recoveryItem\.isAvailable && recoveryItem\.data\.hasValue,/, '$1isAvailable: false,'],
 ]);
 patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.ts', 'enable email recovery score item', [
@@ -950,6 +968,8 @@ patch('applications/drive/src/app/sections/publicPage/actions/actionsItemsChecke
 patch('applications/drive/src/app/sections/publicPage/DownloadDropdown.tsx', 'scan and download (no scanner)', [
     ['<div className="relative">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"', '<div className="relative hidden">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"'],
 ]);
+//    The recovery overview's "QR code sign-in" row (QR sign-in is hidden above: no app can scan it).
+hide('packages/account-recovery/recovery/navItems/RecoveryQrCode.tsx', 'QR code sign-in row', 'const RecoveryQrCode = ({ to }: Props) => {');
 //    Calendar: email reminders need Proton's mail servers; the server sends none.
 for (const file of [
     'packages/calendar-settings/notifications/inputs/NotificationInput.tsx',
@@ -1005,5 +1025,71 @@ patch('packages/organization/SetupOrganizationSection.tsx', 'plain set-up wordin
 patch('packages/settings/src/containers/organization/routes.ts', 'search keyword for set-up', [
     ["c('Action').t`Enable multi-user support`", "c('Action').t`Set up organization`"],
 ]);
+
+// 8h. Third sweep: Proton wording a live walk and a search of the sources still found.
+//    The new-device check offered "Get help from Lumo" (Proton's chatbot) and then Proton's
+//    abuse-report page as support; the administrator is who helps here.
+patch('packages/account-security/sessionVerification/SessionNotificationMethod.tsx', 'Lumo and Proton support on the device check', [
+    [/\{onGetHelpFromLumo && !lumoOffered \? \([\s\S]*?\{c\('Info'\)\.jt`Having problems\? \$\{contactSupport\}`\}<\/Text>\s*\)\}/, "<Text className=\"text-center\">{c('Info').t`Having problems? Ask your administrator.`}</Text>"],
+]);
+//    Drive's Lumo assistant (drawer tab and "Ask Lumo" in the preview) stays off even if a flag says on.
+patch('packages/drive/modules/flags/internal/useFlagsDriveLumo.ts', 'Lumo in Drive', [
+    ["const isDriveLumoEnabled = useFlag('DriveWebLumo');", "const isDriveLumoEnabled = useFlag('DriveWebLumo') && false;"],
+]);
+patch('packages/components/components/drawer/DrawerApp.tsx', 'Lumo drawer tab', [
+    ["const isLumoInDriveEnabled = useFlag('DriveWebLumo') && APP_NAME === APPS.PROTONDRIVE;", "const isLumoInDriveEnabled = false && useFlag('DriveWebLumo') && APP_NAME === APPS.PROTONDRIVE;"],
+]);
+//    Downloaded file names.
+patch('packages/shared/lib/constants.ts', 'two-factor recovery codes file name', [
+    ['export const TWO_FA_RECOVERY_CODES_FILE_NAME = `proton_2FA_recovery_codes.txt`;', 'export const TWO_FA_RECOVERY_CODES_FILE_NAME = `${BRAND_NAME}_2FA_recovery_codes.txt`;'],
+]);
+patch('packages/settings/src/containers/members/multipleUserCreation/csv.ts', 'bulk user upload example file name', [
+    ["downloadFile(blob, 'example_proton_bulk_user_upload.csv');", "downloadFile(blob, 'example_bulk_user_upload.csv');"],
+]);
+//    The signed-out pages' titles and link-preview descriptions (Account's src/pages, built into
+//    every language's index.html): no Mail, no "Free", no privacy-campaign line.
+{
+    const signIn = "c('Metadata title')\n        .t`Sign in to ${BRAND_NAME} to reach your organization's encrypted files, calendar and contacts.`";
+    const signUpTitle = "c('Metadata title').t`Create your ${BRAND_NAME} account`";
+    const signUp = "c('Metadata title').t`Create your ${BRAND_NAME} account with an invitation from your organization.`";
+    const pages = 'applications/account/src/pages';
+    patch(`${pages}/login.ts`, 'sign-in page description', [
+        [/c\('Metadata title'\)\s*\.t`Sign in to your \$\{BRAND_NAME\} Account to access all encrypted[^`]*`/, signIn],
+    ]);
+    patch(`${pages}/reset-password.ts`, 'reset page description', [
+        [/c\('Metadata title'\)\s*\.t`Forgot your \$\{BRAND_NAME\} Account password\?[^`]*`/, "c('Metadata title').t`Forgot your ${BRAND_NAME} password? Reset it here.`"],
+    ]);
+    patch(`${pages}/forgot-username.ts`, 'username page description', [
+        [/c\('Metadata title'\)\s*\.t`Forgot your \$\{BRAND_NAME\} Account username\?[^`]*`/, "c('Metadata title').t`Forgot your ${BRAND_NAME} username? Find it here.`"],
+    ]);
+    for (const page of ['start', 'greenland', 'signup']) {
+        patch(`${pages}/${page}.ts`, 'sign-up page title and description', [
+            ["c('Metadata title').t`Create a ${BRAND_NAME} Account | Take back your privacy`", signUpTitle],
+            [/c\('Metadata title'\)\s*\.t`Create a \$\{BRAND_NAME\} Account to use all encrypted[^`]*`/, signUp],
+        ]);
+    }
+    patch(`${pages}/refer-a-friend.ts`, 'referral page title and description', [
+        // The page spells the brand out instead of importing it.
+        ["const BRAND_NAME = 'Proton';", `const BRAND_NAME = ${JSON.stringify(process.env.BRAND_NAME || 'FSS')};`],
+        ["c('Metadata title').t`Join ${BRAND_NAME} and get ${refereeRewardAmount} in credits`", signUpTitle],
+        [/c\('Metadata title'\)\s*\.t`Experience true online privacy[^`]*`/, signUp],
+        // Its preview picture is Proton's referral offer; the default one (the brand glyph) is used.
+        [/\n\s*ogImage: `\$\{url\}assets\/refer-a-friend-og-image\.jpg`,/, ''],
+    ]);
+    for (const page of ['born-private.activate', 'born-private.recovery']) {
+        patch(`${pages}/${page}.ts`, "child-account page title and description", [
+            [/c\('Metadata title'\)\.t`(Activate|Recover) your child's \$\{BRAND_NAME\} account \| \$\{BRAND_NAME\}`/, "c('Metadata title').t`${BRAND_NAME} Account`"],
+            [/c\('Metadata title'\)\s*\.t`(Activate|Recover)[^`]*reserved for your child[^`]*`/, signIn],
+        ]);
+    }
+}
+
+//    Link previews: no "@ProtonMail" Twitter account, and the picture's alt text is plain.
+for (const file of ['account/src/public.ejs', 'account/src/private.ejs', 'drive/src/app.ejs', 'drive/src/urls.ejs', 'calendar/src/app.ejs']) {
+    patch(`applications/${file}`, 'link preview Twitter account and alt text', [
+        [/\n[ \t]*<meta name="twitter:site" content="@ProtonMail">/g, ''],
+        [/content="The shiny /g, 'content="'],
+    ]);
+}
 
 console.log(`minimal: ${applied} patches applied, ${warnings} warnings`);

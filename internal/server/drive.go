@@ -574,7 +574,7 @@ func (s *Server) volumeJSON(q querier, id string) (J, error) {
 // mainVolume returns the caller's active regular volume ID.
 func (s *Server) mainVolume(q querier, userID string) (string, error) {
 	var id string
-	err := q.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
+	err := q.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist")
 	}
@@ -619,7 +619,7 @@ func (s *Server) getMyFiles(c *ctx) (J, error) {
 }
 
 func (s *Server) listVolumes(c *ctx) (J, error) {
-	rows, err := c.db().Query(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' ORDER BY created`, c.userID)
+	rows, err := c.db().Query(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' ORDER BY created`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -692,7 +692,7 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 	volumeID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes)`, c.userID).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes)`, c.userID).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -841,7 +841,7 @@ func (s *Server) listShares(c *ctx) (J, error) {
 	// The shares of an organization's shared drives are not listed: clients
 	// take the one main share here to be "My files", and find shared drives
 	// through /drive/organization/volumes.
-	q, args := `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1 AND v.org_id=''`, []any{c.userID}
+	q, args := `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1 AND v.locked=0 AND v.org_id=''`, []any{c.userID}
 	if t := c.r.URL.Query().Get("ShareType"); t != "" {
 		n, err := strconv.Atoi(t)
 		if err != nil {
@@ -1928,14 +1928,19 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 // invitation whose invitee has since got an account (docs/server-behavior.md
 // 11.5). Only people who can manage the share are told, since they are the
 // ones who can turn it into a normal invitation.
+// convertibleExternalQuery lists a volume's invitations of people without an
+// account. Every volume event poll runs it, so it must find the volume's
+// shares by index (shares_volume), not read every share on the server.
+const convertibleExternalQuery = `SELECT s.id, s.link_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
+		JOIN volumes v ON v.id=s.volume_id
+		WHERE s.volume_id=? ORDER BY s.link_id LIMIT 2000`
+
 func (s *Server) convertibleExternal(q querier, a *access) ([]J, error) {
 	out := []J{}
 	if a.public {
 		return out, nil
 	}
-	rows, err := q.Query(`SELECT s.id, s.link_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
-		JOIN volumes v ON v.id=s.volume_id
-		WHERE s.volume_id=? ORDER BY s.link_id LIMIT 2000`, a.volumeID)
+	rows, err := q.Query(convertibleExternalQuery, a.volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -1991,7 +1996,18 @@ func (s *Server) ownerEmail(q querier, volumeID string) (string, error) {
 	if err := q.QueryRow(`SELECT user_id FROM volumes WHERE id=?`, volumeID).Scan(&userID); err != nil {
 		return "", err
 	}
-	return s.primaryEmail(userID)
+	email, err := s.primaryEmail(userID)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return email, err
+	}
+	// An account its organization closed has no address left, but its
+	// files stay, shared with colleagues (org_share_succession.go): name
+	// it by the address it made the volume with.
+	var creator string
+	if err := q.QueryRow(`SELECT s.creator FROM volumes v JOIN shares s ON s.id=v.share_id WHERE v.id=?`, volumeID).Scan(&creator); err != nil {
+		return "", err
+	}
+	return publicEmail(creator), nil
 }
 
 // lockVolume locks a volume for the rest of q's transaction when q is one

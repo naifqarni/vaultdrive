@@ -8,7 +8,7 @@ A self-hosted, end-to-end encrypted drive server that speaks the API used by the
 
 The server only ever stores ciphertext. Names, keys, passphrases, file attributes and file blocks are encrypted by the client before upload, and the login uses SRP, so the server never sees a password either.
 
-This is an independent project. It is not affiliated with or endorsed by Proton AG, and it contains no Proton client code.
+This is an independent project. It is not affiliated with or endorsed by Proton AG. The server contains no Proton client code; the web image (`web/`) builds Proton's GPLv3 web apps from their public source at a pinned commit and changes them with the scripts in `web/scripts/`.
 
 ## Status
 
@@ -65,7 +65,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 132 | 130 (98%) | 2 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 136 | 134 (98%) | 2 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 <!-- coverage:end -->
 
@@ -129,3 +129,9 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 | `tools/` | Inventory extraction and the coverage report |
 
 See [docs/system-map.md](docs/system-map.md) for how the parts fit together and where the design is going, [docs/code-map.md](docs/code-map.md) for where each part's code is, [docs/architecture.md](docs/architecture.md) for sessions, scale and the data layer, [docs/threat-model.md](docs/threat-model.md) for who the server protects people from and the known gaps (security changes add an RFC, [docs/rfcs](docs/rfcs/README.md)), and [docs/roadmap.md](docs/roadmap.md) for the plan.
+
+## License
+
+vaultdrive is free software under the [GNU Affero General Public License, version 3 or later](LICENSE). Parts that came from elsewhere keep their own licences: Proton's web apps (GPLv3), the office editor (AGPLv3 with ONLYOFFICE's additional terms), OpenPGP.js (LGPLv3) and others, listed in [NOTICE](NOTICE).
+
+A running server offers the source of its version at `/source`. If you run a modified version for other people, point `VAULTDRIVE_SOURCE_URL` at your modified source, as section 13 of the licence asks ([docs/configuration.md](docs/configuration.md)).

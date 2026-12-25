@@ -323,4 +323,14 @@ patch(
     'phone long press is not a context menu'
 );
 
+// Transfers: on phones the card starts minimised, a bar with the state and the progress above
+// the tabs, so the file list under it stays usable; its chevron opens the list (Proton's own
+// minimise). Wider screens keep Proton's open card.
+patch(
+    `${drive}/sections/transferManager/TransferManager.tsx`,
+    'const [isMinimized, setMinimized] = useState(false);',
+    "const [isMinimized, setMinimized] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 680px)').matches);",
+    'transfers minimised on phones'
+);
+
 console.log(`phone-layout: ${applied} patches applied${skipped ? `, ${skipped} skipped` : ''}`);

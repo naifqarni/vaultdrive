@@ -29,12 +29,17 @@ import (
 // user key; it encrypts the keys to it on the device, and the server only
 // keeps the secret and signature to hand them back.
 //
-// Email and SMS resets need a mail or SMS service, which a self-hosted
-// server does not have, so only the phrase is offered as a reset method.
+// Email reset needs the server to send mail (account_reset_email.go). SMS
+// reset needs a text message service, which this server does not have.
 
 const (
 	mnemonicDisabled = 0
 	mnemonicEnabled  = 1 // enabled but not set
+	// mnemonicOutdated: set, but a user key was added since, so the phrase's
+	// key copies lack it and the phrase cannot reset the account (the reset
+	// must name every user key). As on Proton, the apps show it as outdated
+	// and offer a new phrase; the old copies stay, to reactivate old keys.
+	mnemonicOutdated = 2
 	mnemonicSet      = 3
 
 	codeNoResetMethods = 2029
@@ -54,6 +59,7 @@ func (s *Server) accountRecoveryRoutes() {
 	s.handle("POST /core/v4/settings/recovery/secret", true, s.setRecoverySecret)
 	s.handle("DELETE /core/v4/settings/recovery/secret", true, s.deleteRecoverySecrets)
 	s.sessionRecoveryRoutes()
+	s.passwordResetRoutes()
 }
 
 func (s *Server) mnemonicStatus(userID string) (int, error) {
@@ -323,16 +329,29 @@ func (s *Server) getMnemonicReset(c *ctx) (J, error) {
 	return J{"MnemonicStatus": status, "MnemonicUserKeys": keys}, err
 }
 
+// markMnemonicOutdated is called in the transaction that adds a user key:
+// a phrase saved before it no longer covers every key.
+func markMnemonicOutdated(tx *sql.Tx, userID string) error {
+	_, err := tx.Exec(`UPDATE mnemonics SET status=? WHERE user_id=? AND status=?`, mnemonicOutdated, userID, mnemonicSet)
+	return err
+}
+
+// lockedReactivate reports whether a phrase in this state may be set with
+// the locked scope (setMnemonic): one not set yet or outdated.
+func lockedReactivate(status int) bool {
+	return status == mnemonicEnabled || status == mnemonicOutdated
+}
+
 // checkAllUserKeys checks that keys names every user key exactly once.
 func checkAllUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, userID).Scan(&n); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND active=1`, userID).Scan(&n); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
 		var owner string
-		err := tx.QueryRow(`SELECT user_id FROM user_keys WHERE id=?`, k.ID).Scan(&owner)
+		err := tx.QueryRow(`SELECT user_id FROM user_keys WHERE id=? AND active=1`, k.ID).Scan(&owner)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != userID) || seen[k.ID] {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
 		}
@@ -366,6 +385,20 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 		if err := c.body(&req); err != nil {
 			return nil, err
 		}
+		// The locked scope below is for a phrase that is not set yet (sign-up)
+		// or outdated, as Proton's apps call reactivate only then. Replacing a
+		// phrase that works, or turning on one that was switched off, needs
+		// the password and second factor, as PUT core/v4/settings/mnemonic
+		// does: otherwise a stolen session could swap in its own phrase and
+		// then reset the password with it.
+		locked := false
+		if reactivate && req.SRPSession == "" {
+			status, err := s.mnemonicStatus(c.userID)
+			if err != nil {
+				return nil, err
+			}
+			locked = lockedReactivate(status)
+		}
 		if !validKeySalt(req.MnemonicSalt) {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
 		}
@@ -379,7 +412,7 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			}
 		}
 		proof := ""
-		if reactivate && req.SRPSession == "" {
+		if locked {
 			// The locked scope is enough for an account without a second
 			// factor (the sign-up flow). With one, the phrase would be a
 			// way past it: signing in with the phrase asks for no second
@@ -393,6 +426,16 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			return nil, err
 		}
 		err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+			if locked {
+				// The phrase must still be unset or outdated when it is written.
+				status := mnemonicEnabled
+				if err := tx.QueryRow(`SELECT status FROM mnemonics WHERE user_id=?`, c.userID).Scan(&status); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if !lockedReactivate(status) {
+					return errNeedPassword()
+				}
+			}
 			if err := checkAllUserKeys(tx, c.userID, req.MnemonicUserKeys); err != nil {
 				return err
 			}
@@ -515,7 +558,7 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			// (as replaceUserKeys): a reset must not be a way past the
 			// checks new keys get, such as the crypto profile.
 			var stored string
-			if err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, k.ID, c.userID).Scan(&stored); err != nil {
+			if err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=? AND active=1`, k.ID, c.userID).Scan(&stored); err != nil {
 				return err
 			}
 			if err := sameKey(k.PrivateKey, stored); err != nil {
@@ -575,6 +618,9 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 
 func (s *Server) recoveryMethods(c *ctx) (J, error) {
 	name := c.r.URL.Query().Get("Username")
+	if s.emailResetEnabled() {
+		return s.recoveryMethodsWithEmail(name)
+	}
 	none := errf(http.StatusUnprocessableEntity, codeNoResetMethods, "This account has no recovery method that works on this server")
 	userID, _, _, err := s.lookupLogin(name)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -609,7 +655,7 @@ func (s *Server) setRecoverySecret(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid recovery secret")
 	}
 	var keyID, armored string
-	if err := c.db().QueryRow(`SELECT id, private_key FROM user_keys WHERE user_id=? AND is_primary=1`, c.userID).Scan(&keyID, &armored); err != nil {
+	if err := c.db().QueryRow(`SELECT id, private_key FROM user_keys WHERE user_id=? AND is_primary=1 AND active=1`, c.userID).Scan(&keyID, &armored); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "The account has no keys")
 		}

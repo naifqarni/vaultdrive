@@ -37,7 +37,10 @@ func defaultSettings() J {
 		"Password": J{"Mode": 1, "ExpirationTime": nil},
 		"2FA":      J{"Enabled": 0, "Allowed": 0, "ExpirationTime": nil, "RegisteredKeys": []any{}},
 		"News":     0, "Locale": "en_US", "LogAuth": 0, "InvoiceText": "", "Density": 0,
-		"Theme": nil, "ThemeType": 0, "WeekStart": 0, "DateFormat": 0, "TimeFormat": 0,
+		"Theme": nil, "ThemeType": 0, "DateFormat": 0,
+		// The Ledger design (FINAL.md 20, 24): weeks start on Sunday and times are 24-hour in
+		// both languages, as in Saudi government and business use. People can still change both.
+		"WeekStart": 7, "TimeFormat": 1,
 		"Welcome": 0, "WelcomeFlag": 0, "EarlyAccess": 0,
 		"Flags": J{"Welcomed": 0, "SupportPgpV6Keys": 0, "EdmOptOut": 0},
 		// The Apple clients decode Referral, TOTP and PasswordMode as required
@@ -79,13 +82,37 @@ func (s *Server) loadSettings(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	// No password reset by email or text message: a stored Reset of 1 from
-	// an older version is reported as 0, so the clients don't count the
-	// recovery email as a way back into the account (updateEmailReset).
-	for _, k := range []string{"Email", "Phone"} {
-		if m, ok := out[k].(map[string]any); ok {
-			m["Reset"] = 0
+	// No password reset by text message, nor by email on a server that
+	// cannot send it (account_reset_email.go): a stored Reset of 1 is then
+	// reported as 0, so the clients don't count the recovery address as a
+	// way back into the account (updateEmailReset).
+	// VDResetAvailable (our own field) tells the web app whether to offer the
+	// "Allow recovery by email" switch at all (web/scripts/minimal.mjs).
+	emailReset := s.emailResetEnabled()
+	if emailReset {
+		why, err := s.resetBlockedReason(s.st.DB, userID)
+		if err != nil {
+			return nil, err
 		}
+		emailReset = why == ""
+	}
+	optedIn := saved[emailResetOptInKey] == true
+	for _, k := range []string{"Email", "Phone"} {
+		m, ok := out[k].(map[string]any)
+		if !ok {
+			continue
+		}
+		if k == "Email" {
+			// An account that opted in and can't be reset any more (it now
+			// administers an organization, say) still sees the switch, to
+			// turn it off; turning it on is refused.
+			stored, _ := m["Reset"].(float64)
+			m["VDResetAvailable"] = emailReset || (optedIn && stored == 1)
+			if emailReset && optedIn {
+				continue
+			}
+		}
+		m["Reset"] = 0
 	}
 	out["2FA"] = tf
 	if e, ok := tf["Enabled"].(int); ok {
@@ -288,21 +315,35 @@ func (s *Server) updateEmailFlag(field string) handler {
 	}
 }
 
-// updateEmailReset is "Allow recovery by email". The server has no password
-// reset by email (recoveryMethods offers the recovery phrase only), so it
-// can only be turned off.
+// updateEmailReset is "Allow recovery by email" (account_reset_email.go).
+// Turning it on makes the recovery mailbox a way into the account, so it
+// needs the password and second factor; turning it off needs nothing.
 func (s *Server) updateEmailReset(c *ctx) (J, error) {
-	var req J
+	var req struct {
+		srpProof
+		Reset *int
+	}
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	switch req["Reset"] {
-	case float64(0):
-	case float64(1):
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
-			"This server cannot reset a password by email. Use your recovery phrase instead.")
-	default:
+	if req.Reset == nil || (*req.Reset != 0 && *req.Reset != 1) {
 		return nil, errBadInput
+	}
+	proof := ""
+	if *req.Reset == 1 {
+		if !s.emailResetEnabled() {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+				"This server cannot reset a password by email. Use your recovery phrase instead.")
+		}
+		if addr, err := s.resetBlockedReason(c.db(), c.userID); err != nil {
+			return nil, err
+		} else if addr != "" {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, addr)
+		}
+		var err error
+		if proof, err = s.requirePassword(c, req.srpProof); err != nil {
+			return nil, err
+		}
 	}
 	cur, err := s.loadSettings(c.userID)
 	if err != nil {
@@ -312,8 +353,19 @@ func (s *Server) updateEmailReset(c *ctx) (J, error) {
 	if email == nil {
 		email = J{}
 	}
-	email["Reset"] = 0
-	return s.saveSetting(c.userID, "Email", email)
+	email["Reset"] = *req.Reset
+	// Turning it off, or on again, voids any code sent before.
+	if _, err := c.db().Exec(`DELETE FROM password_reset_codes WHERE user_id=?`, c.userID); err != nil {
+		return nil, err
+	}
+	if _, err := s.saveSetting(c.userID, emailResetOptInKey, *req.Reset == 1); err != nil {
+		return nil, err
+	}
+	res, err := s.saveSetting(c.userID, "Email", email)
+	if res != nil && proof != "" {
+		res["ServerProof"] = proof
+	}
+	return res, err
 }
 
 // updateUsername gives an account that signed up with an external email
@@ -498,7 +550,14 @@ func (s *Server) accountMiscRoutes() {
 // CalendarBookingsDisabled is Proton's kill switch for Calendar booking
 // pages, which this server does not offer (calendar_core.go): with it on,
 // Calendar and Mail offer no booking pages and do not ask for them.
-var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled"}
+//
+// AccountSettingsUserDisableFE shows "Disable user" and "Enable user" in the
+// actions of a member on the Account app's Users page (PUT
+// core/v4/members/{id}/disable and /enable, org_members.go), together with
+// web/scripts/member-disable.mjs. Without it an administrator could only
+// remove someone who leaves, not suspend them first.
+var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled",
+	"AccountSettingsUserDisableFE"}
 
 func featureJSON(code string) J {
 	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,

@@ -286,12 +286,16 @@ func TestSingleSignOn(t *testing.T) {
 	pass, _ := account.KeyPassphrase([]byte("backup password"), salt)
 	userKey, userArm := lockedKey(t, "bob@acme.test", pass)
 	userKR, _ := crypto.NewKeyRing(userKey)
-	_, orgCopy := lockedKey(t, "bob@acme.test", randomToken())
+	// The copy for the organization: the same key under another passphrase.
+	orgLocked, _ := userKey.Lock(randomToken())
+	orgCopy, _ := orgLocked.Armor()
+	_, otherKey := lockedKey(t, "bob@acme.test", randomToken())
 	setup := J{"KeySalt": base64.StdEncoding.EncodeToString(salt), "PrimaryKey": userArm,
 		"AddressKeys": []J{addressKey(t, userKR, addr["ID"].(string), "bob@acme.test", 1)},
 		"Auth":        verifierFor(t, bob, "backup password")}
 	bob.refused("POST", "/core/v4/keys/setup", setup, 422, 2000)                                            // no ciphertext for the device
 	bob.refused("POST", "/core/v4/keys/setup", merge(setup, J{"EncryptedSecret": "ciphertext"}), 422, 2000) // no copy for the organization
+	bob.refused("POST", "/core/v4/keys/setup", merge(setup, J{"EncryptedSecret": "ciphertext", "OrgActivationToken": "activation", "OrgPrimaryUserKey": otherKey}), 422, 2001)
 	bob.ok("POST", "/core/v4/keys/setup", merge(setup, J{"EncryptedSecret": "ciphertext", "OrgActivationToken": "activation", "OrgPrimaryUserKey": orgCopy}))
 	if got := bob.ok("POST", "/auth/v4/devices/"+dev["ID"].(string)+"/associate", J{"DeviceToken": dev["DeviceToken"]})["AuthDevice"].(J); got["EncryptedSecret"] != "ciphertext" {
 		t.Fatalf("associate: %v", got)

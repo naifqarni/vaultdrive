@@ -67,6 +67,11 @@ func joinWith(t *testing.T, anon *client, token, password string, extra J) (int,
 	pass, _ := account.KeyPassphrase([]byte(password), salt)
 	userKey, userArm := lockedKey(t, addr["Email"].(string), pass)
 	userKR, _ := crypto.NewKeyRing(userKey)
+	if extra["OrgPrimaryUserKey"] == "same" {
+		copyLocked, _ := userKey.Lock(randomToken())
+		copyArm, _ := copyLocked.Armor()
+		extra = merge(extra, J{"OrgPrimaryUserKey": copyArm})
+	}
 	body := merge(J{
 		"KeySalt": base64.StdEncoding.EncodeToString(salt), "PrimaryKey": userArm,
 		"AddressKeys": []J{addressKey(t, userKR, addr["ID"].(string), addr["Email"].(string), 1)},
@@ -158,16 +163,21 @@ func TestMemberInvitationManaged(t *testing.T) {
 	if inv := u.ok("GET", "/core/v4/members/me/unprivatize", nil); inv["PrivateIntent"] != false || inv["OrgPublicKey"] == nil || inv["InvitationData"] == nil {
 		t.Fatalf("managed invitation as the user sees it: %v", inv)
 	}
+	// The request carries the organization's copy: the user cannot drop it
+	// and join as a private member.
+	u.refused("DELETE", "/core/v4/members/me/unprivatize", nil, 422, 2011)
 	if status, _ := joinWith(t, anon, token, "bo password", nil); status != 422 {
 		t.Fatal("joined without the organization's copy of the key")
 	}
-	orgCopy, orgArm := lockedKey(t, "bo", randomToken())
-	_ = orgCopy
-	if status, res := joinWith(t, anon, token, "bo password", J{"OrgActivationToken": "activation", "OrgPrimaryUserKey": orgArm}); status != 200 {
+	_, otherArm := lockedKey(t, "bo", randomToken())
+	if status, _ := joinWith(t, anon, token, "bo password", J{"OrgActivationToken": "activation", "OrgPrimaryUserKey": otherArm}); status != 422 {
+		t.Fatal("joined with a copy of another key")
+	}
+	if status, res := joinWith(t, anon, token, "bo password", J{"OrgActivationToken": "activation", "OrgPrimaryUserKey": "same"}); status != 200 {
 		t.Fatalf("join: %d %v", status, res)
 	}
 	un := alice.ok("GET", "/core/v4/members/"+id, nil)["Member"].(J)["Unprivatization"].(J)
-	if un["State"].(float64) != 2 || un["ActivationToken"] != "activation" || un["PrivateKeys"].([]any)[0] != orgArm {
+	if un["State"].(float64) != 2 || un["ActivationToken"] != "activation" || len(un["PrivateKeys"].([]any)) != 1 {
 		t.Fatalf("ready for the admin: %v", un)
 	}
 }
@@ -263,4 +273,22 @@ func TestMemberInvitationOutsideAddress(t *testing.T) {
 	}
 	gina.ok("GET", "/drive/urls/"+token, nil)
 	gina.ok("GET", "/drive/urls/"+token+"/info", nil)
+}
+
+// An admin who cancels a managed invitation leaves nothing to give the
+// organization a copy of the keys: the user joins as a private member.
+func TestManagedInvitationCancelledIsPrivate(t *testing.T) {
+	mails := make(fakeMailer, 8)
+	alice := newOrgAdmin(t, server.Config{Mailer: mails, Domain: "drive.test", InvitedUsers: server.InvitedUsersManaged})
+	m := alice.ok("POST", "/core/v4/members", J{"Name": "Bo", "MaxSpace": 1 << 20,
+		"Invitation": J{"Email": "bo@company.example", "Data": `{"Address":"bo@company.example","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})["Member"].(J)
+	id := m["ID"].(string)
+	token := joinToken(t, mails.next(t))
+	alice.ok("DELETE", "/core/v4/members/"+id+"/unprivatize", nil)
+	if m := alice.ok("GET", "/core/v4/members/"+id, nil)["Member"].(J); m["Private"].(float64) != 1 {
+		t.Fatalf("member after the cancelled request: %v", m)
+	}
+	if status, res := joinWith(t, alice.as("", ""), token, "bo password", nil); status != 200 {
+		t.Fatalf("join: %d %v", status, res)
+	}
 }

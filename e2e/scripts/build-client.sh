@@ -51,6 +51,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
     node "$here/scripts/brand.mjs" "$src"
     # A branded build is a deployment: take out Proton's other products, plans and support links.
     node "$here/../web/scripts/minimal.mjs" "$src" drive account calendar
+    # The recovery kit PDF: our page instead of Proton's (web/scripts/recovery-kit.mjs).
+    node "$here/../web/scripts/recovery-kit.mjs" "$src"
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"
@@ -72,6 +74,8 @@ node "$here/../web/scripts/org-sso.mjs" "$src"
 node "$here/../web/scripts/org-signin.mjs" "$src"
 # The administrator's required organization setup step (web/scripts/org-setup.mjs).
 node "$here/../web/scripts/org-setup.mjs" "$src"
+# The guided first use in place of Proton's welcome dialog (web/scripts/first-use.mjs).
+node "$here/../web/scripts/first-use.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
 # Post-quantum keys by default (web/scripts/pqc-default.mjs).
@@ -82,12 +86,16 @@ node "$here/../web/scripts/crypto-profile.mjs" "$src"
 node "$here/../web/scripts/link-email-codes.mjs" "$src"
 # Encryption and keys stays reachable in the Account app (web/scripts/account-settings.mjs).
 node "$here/../web/scripts/account-settings.mjs" "$src"
+# "Disable user" on the Users page for every member who joined (web/scripts/member-disable.mjs).
+node "$here/../web/scripts/member-disable.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 # A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).
 node "$here/../web/scripts/modal-reopen.mjs" "$src"
 # Accessibility fixes: a live upload status, no popup on focus (web/scripts/a11y.mjs).
 node "$here/../web/scripts/a11y.mjs" "$src"
+# Search that keeps up with uploads and renames, and says when it is still indexing (web/scripts/search-fresh.mjs).
+node "$here/../web/scripts/search-fresh.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # One app switcher for every app, and Contacts as an app of its own (web/scripts/app-switcher.mjs).
 node "$here/../web/scripts/app-switcher.mjs" "$src"
@@ -95,6 +103,14 @@ node "$here/../web/scripts/app-switcher.mjs" "$src"
 node "$here/../web/scripts/phone-layout.mjs" "$src"
 # No request to proton.me from the welcome dialog (web/scripts/no-desktop-check.mjs).
 node "$here/../web/scripts/no-desktop-check.mjs" "$src"
+# Ledger, the FSS design, as web/build.sh applies it: after the Files look and the phone layout,
+# whose components it builds on (web/ledger/README.md); the guided first use imports its parts.
+node "$here/../web/scripts/ledger.mjs" "$src"
+node "$here/../web/scripts/ledger-drive.mjs" "$src"
+# The admin pages in Ledger and the FSS parts, as web/build.sh applies them: what customers run.
+node "$here/../web/scripts/admin-look.mjs" "$src"
+node "$here/../web/scripts/ledger-auth.mjs" "$src"
+node "$here/../web/scripts/fss-parts.mjs" "$src"
 node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
 # Key transparency against this server's log (web/scripts/key-transparency.mjs). With E2E_KT_TEST=1
 # (CI's e2e build, and ci-run.sh key-transparency) the clients also trust a test authority's roots,
@@ -182,6 +198,9 @@ fi
 # session to the Drive app on the sibling host drive.<domain>), again in development mode and
 # with the API at /api. Unlike Drive, its webpack config needs the browser-support entries, so
 # no --handle-support-and-errors. serve-client.mjs serves it for hosts named account.*.
+# No --convert-logical-css either, as in web/build.sh: the Account app has Arabic, and converted
+# CSS keeps every inset on the left while Proton's [dir=rtl] rules still apply (a switch's knob
+# then slides out of its track over the label).
 if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
     cd "$src"
     CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-account...'
@@ -192,7 +211,6 @@ if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
     TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
         --app-mode=sso \
         --api /api \
-        --convert-logical-css \
         --no-sri
     test -f dist/index.html
     echo "build-client: built $(pwd)/dist"

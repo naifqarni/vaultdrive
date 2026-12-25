@@ -3,50 +3,50 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FSS (File Sharing System): the end-to-end encrypted drive your organization runs itself</title>
-<meta name="description" content="End-to-end encrypted files, documents and calendars for companies, on servers you control. Single sign-on, SCIM provisioning, isolated organizations, sharing policy, watermarks and an audit log.">
+<title>FSS: encrypted files for organizations, on servers you run</title>
+<meta name="description" content="Drive, documents, spreadsheets and calendars for companies and government bodies. Files and their names are encrypted on each person's device, on servers you run. Single sign-on, SCIM, sharing policy, watermarks and a tamper-evident audit log.">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#f8f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#181613" media="(prefers-color-scheme: dark)">
 <!-- Where "Request a demo" sends its email. Caddy fills it in from VAULTDRIVE_CONTACT_EMAIL (web/Caddyfile, templates). -->
 <meta name="vd-contact" content="{{env `VAULTDRIVE_CONTACT_EMAIL`}}">
-<!-- "Sign in" goes to account.<this domain>. Caddy fills it in from VAULTDRIVE_APPS_DOMAIN. -->
+<!-- "Sign in" goes to account.<this domain>, "Help" to drive.<this domain>/help/. Caddy fills it in from VAULTDRIVE_APPS_DOMAIN. -->
 <meta name="vd-apps-domain" content="{{env `VAULTDRIVE_APPS_DOMAIN`}}">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/ibm-plex-sans-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="landing.css">
 <script src="landing.js" defer></script>
 </head>
 <body>
 <svg width="0" height="0" class="sprite" aria-hidden="true">
-  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
-  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.75"/></symbol>
 </svg>
 
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 
-<header class="nav" id="top">
-  <div class="wrap nav-row">
-    <a class="brand" href="#top" aria-label="FSS">
-      <img src="favicon.svg" width="28" height="28" alt="">
-      <span>FSS</span>
+<header class="top" id="top">
+  <div class="wrap top-row">
+    <a class="lockup" href="#top" aria-label="FSS">
+      <svg class="mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true"><rect class="mark-tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mark-sheet" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mark-fold" d="M19.25 7v6.25h6.25z"/></svg>
+      <b>FSS</b>
     </a>
-    <nav class="nav-links" id="nav-links" aria-label="Sections">
+    <nav class="nav-links" id="nav-links" aria-label="Sections" data-i18n-aria="nav.label">
       <a href="#security" data-i18n="nav.security">Security</a>
       <a href="#admin" data-i18n="nav.admin">Administration</a>
       <a href="#workspace" data-i18n="nav.workspace">Workspace</a>
       <a href="#deploy" data-i18n="nav.deploy">Deployment</a>
-      <a href="#faq" data-i18n="nav.faq">FAQ</a>
+      <a href="#faq" data-i18n="nav.faq">Questions</a>
+      <a class="js-help" href="#faq" data-i18n="nav.help">Help</a>
     </nav>
-    <div class="nav-actions">
-      <button class="icon-btn" id="lang-toggle" type="button" lang="ar" aria-label="العربية">ع</button>
-      <button class="icon-btn" id="theme-toggle" type="button" data-i18n-aria="theme" aria-label="Switch between light and dark">
-        <svg class="ic show-light"><use href="#i-moon"/></svg>
-        <svg class="ic show-dark"><use href="#i-sun"/></svg>
-      </button>
-      <a class="btn btn-ghost hide-sm" id="signin" href="#" data-i18n="signin">Sign in</a>
-      <a class="btn btn-primary hide-xs" href="#demo" data-i18n="cta.demo">Request a demo</a>
-      <button class="icon-btn show-md" id="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links" data-i18n-aria="menu" aria-label="Menu">
+    <div class="top-actions">
+      <button class="btn btn-quiet" id="lang-toggle" type="button" lang="ar">العربية</button>
+      <a class="btn btn-secondary hide-sm" href="#demo" data-i18n="cta.demo">Request a demo</a>
+      <a class="btn btn-ink js-signin" href="#" data-i18n="signin">Sign in</a>
+      <button class="btn btn-quiet icon-only show-md" id="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links" data-i18n-aria="menu" aria-label="Menu">
         <svg class="ic"><use href="#i-menu"/></svg>
       </button>
     </div>
@@ -56,53 +56,79 @@
 <main id="main">
 
 <section class="hero">
-  <div class="wrap">
-    <h1 data-i18n="hero.title">The encrypted drive your organization runs itself</h1>
-    <p class="lead" data-i18n="hero.lead">Files, documents, spreadsheets and calendars for your whole company, end-to-end encrypted and on servers you control. Your identity provider signs people in, your policies decide who sees what, and the server only ever stores ciphertext.</p>
-    <div class="hero-ctas">
-      <a class="btn btn-primary btn-lg" href="#demo"><span data-i18n="cta.demo">Request a demo</span><svg class="ic flip-rtl"><use href="#i-arrow"/></svg></a>
-      <a class="btn btn-ghost btn-lg" href="#deploy" data-i18n="cta.deploy">See how it's deployed</a>
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="eyebrow" data-i18n="hero.eyebrow">For companies and government bodies</p>
+      <h1 data-i18n="hero.title">Your organization's files, encrypted on every device, on servers you run</h1>
+      <p class="lead" data-i18n="hero.lead">Drive, documents, spreadsheets and calendars for the whole organization. Files and their names are encrypted on each person's device before they are uploaded, and the server cannot open them: it never sees a password or an unlocked key.</p>
+      <div class="hero-ctas">
+        <a class="btn btn-ink btn-lg js-signin" href="#"><span data-i18n="signin">Sign in</span><svg class="ic flip-rtl"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn-secondary btn-lg" href="#demo" data-i18n="cta.demo">Request a demo</a>
+      </div>
+      <p class="hint js-signin-note" data-i18n="hero.note">Have an account? Sign in with your work email or your organization's single sign-on.</p>
     </div>
+    <dl class="facts" aria-label="In short" data-i18n-aria="facts.label">
+      <div><dt data-i18n="fact.1t">Encrypted on the device</dt><dd data-i18n="fact.1">Before anything leaves the browser or app.</dd></div>
+      <div><dt data-i18n="fact.2t">No password on the server</dt><dd data-i18n="fact.2">Sign-in uses SRP, so a password is never sent.</dd></div>
+      <div><dt data-i18n="fact.3t">On infrastructure you choose</dt><dd data-i18n="fact.3">Your data center or your private cloud, in your country.</dd></div>
+      <div><dt data-i18n="fact.4t">Every access on record</dt><dd data-i18n="fact.4">A signed, tamper-evident audit log you can export.</dd></div>
+    </dl>
   </div>
   <div class="wrap">
     <figure class="shot">
-      <img class="show-light" src="shot-light.png" width="1400" height="860" alt="">
-      <img class="show-dark" src="shot-dark.png" width="1400" height="860" alt="">
+      <div class="sheet">
+        <img class="s-light s-en" src="shots/drive-light-en.webp" width="1440" height="600" alt="FSS Drive: My files, with four files and the server chip in the top bar" data-i18n-alt="shot.alt">
+        <img class="s-dark s-en" src="shots/drive-dark-en.webp" width="1440" height="600" alt="" loading="lazy">
+        <img class="s-light s-ar" src="shots/drive-light-ar.webp" width="1440" height="600" alt="" loading="lazy">
+        <img class="s-dark s-ar" src="shots/drive-dark-ar.webp" width="1440" height="600" alt="" loading="lazy">
+      </div>
+      <figcaption data-i18n="shot.cap">FSS Drive in a browser. The chip in the top bar names the server you are connected to.</figcaption>
     </figure>
-  </div>
-</section>
-
-<section class="strip">
-  <div class="wrap strip-row">
-    <p data-i18n="strip.lead">Built on open standards and the open-source Proton Drive apps</p>
-    <ul>
-      <li>OpenPGP</li>
-      <li>SRP</li>
-      <li>OpenID Connect</li>
-      <li>SCIM 2.0</li>
-      <li>SQLite · PostgreSQL</li>
-      <li data-i18n="strip.s3">S3-compatible storage</li>
-    </ul>
   </div>
 </section>
 
 <section class="section" id="security">
   <div class="wrap">
     <div class="section-head">
-      <h2 data-i18n="sec.title">Your keys, your servers, your jurisdiction</h2>
-      <p data-i18n="sec.lead">Encryption happens on each person's device before anything is uploaded. Whoever runs the server, your IT team or a hosting partner, holds only ciphertext and cannot hand over what it cannot read.</p>
-    </div>
-    <div class="grid grid-4">
-      <article class="item"><h3 data-i18n="sec.c1t">End-to-end encrypted</h3><p data-i18n="sec.c1">File contents, names, keys, passphrases and attributes are encrypted with OpenPGP in the browser or app. Sign-in uses SRP, so the server never sees a password either.</p></article>
-      <article class="item"><h3 data-i18n="sec.c2t">Runs where you decide</h3><p data-i18n="sec.c2">Your data center, your private cloud, your country. The database and the encrypted blocks live on storage you choose: local disk or any S3-compatible store.</p></article>
-      <article class="item"><h3 data-i18n="sec.c3t">Isolated organizations</h3><p data-i18n="sec.c3">People in one organization cannot find or invite people in another unless both sides link up. Outsiders join as view-only guests with no storage and no sharing.</p></article>
-      <article class="item"><h3 data-i18n="sec.c4t">Strong accounts</h3><p data-i18n="sec.c4">Two-factor sign-in with an app or a security key, which administrators can require, a recovery phrase, lockout after repeated failed sign-ins, and sessions that expire. Each new browser of a single sign-on user is approved before it can unlock keys.</p></article>
+      <p class="eyebrow" data-i18n="sec.eyebrow">Security</p>
+      <h2 data-i18n="sec.title">What the server can and cannot see</h2>
+      <p data-i18n="sec.lead">Encryption happens on each person's device. The server keeps what it needs to run the service, and nothing it could read your work with. This is the exact line.</p>
     </div>
 
-    <ol class="steps" aria-label="How a file travels">
-      <li><span class="step-n">01</span><h4 data-i18n="flow.1t">Encrypted on the device</h4><p data-i18n="flow.1">A colleague drops a contract into a shared folder. Their browser encrypts it with keys only your people hold.</p></li>
-      <li><span class="step-n">02</span><h4 data-i18n="flow.2t">Stored as ciphertext</h4><p data-i18n="flow.2">Your server keeps encrypted blocks and encrypted names. A stolen disk or a curious administrator sees noise.</p></li>
-      <li><span class="step-n">03</span><h4 data-i18n="flow.3t">Decrypted by the right people</h4><p data-i18n="flow.3">Only the people it is shared with can open it, and your watermark and audit policies follow the file.</p></li>
+    <div class="line-table">
+      <div class="lt-col">
+        <h3 class="lt-head"><svg class="ic"><use href="#i-check"/></svg><span data-i18n="sec.encT">End-to-end encrypted on the device</span></h3>
+        <ul class="lt-list">
+          <li data-i18n="enc.1">File contents, and file and folder names</li>
+          <li data-i18n="enc.2">Documents and their comments, and Word, Excel and PowerPoint files</li>
+          <li data-i18n="enc.3">Photos and thumbnails</li>
+          <li data-i18n="enc.4">Calendar event titles, places and descriptions</li>
+          <li data-i18n="enc.5">Private keys: the server stores them only locked</li>
+          <li data-i18n="enc.6">Passwords: sign-in uses SRP, so a password is never sent</li>
+        </ul>
+      </div>
+      <div class="lt-col">
+        <h3 class="lt-head"><svg class="ic"><use href="#i-eye"/></svg><span data-i18n="sec.visT">Visible to the server, so it can run the service</span></h3>
+        <ul class="lt-list">
+          <li data-i18n="vis.1">File sizes, times and the shape of your folders</li>
+          <li data-i18n="vis.2">Who shares with whom, and email addresses</li>
+          <li data-i18n="vis.3">Calendar event times, repeats and attendees</li>
+          <li data-i18n="vis.4">The audit log: who did what, when, and from which network address</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 class="sub" data-i18n="who.title">Who can open a file</h3>
+    <dl class="who">
+      <div><dt data-i18n="who.1t">The people it is shared with</dt><dd data-i18n="who.1">They open it in their own browser or app, with their own keys.</dd></div>
+      <div><dt data-i18n="who.2t">Your administrators, only for accounts the organization manages</dt><dd data-i18n="who.2">An administrator can sign in to a managed account, for example to help someone who is locked out. It is a separate step, written to the audit log and emailed to the member. Members who keep their keys private are out of reach.</dd></div>
+      <div><dt data-i18n="who.3t">Whoever runs the server</dt><dd data-i18n="who.3">Never holds a key that opens files. A stolen disk or backup shows only encrypted blocks and names.</dd></div>
+    </dl>
+
+    <ol class="steps" aria-label="How a file travels" data-i18n-aria="flow.label">
+      <li><span class="step-n">1</span><h4 data-i18n="flow.1t">Encrypted on the device</h4><p data-i18n="flow.1">A colleague drops a contract into a shared folder. Their browser encrypts the file and its name before anything is uploaded.</p></li>
+      <li><span class="step-n">2</span><h4 data-i18n="flow.2t">Stored encrypted</h4><p data-i18n="flow.2">Your server keeps encrypted blocks and an encrypted name, with the size and times it needs to keep everyone in sync.</p></li>
+      <li><span class="step-n">3</span><h4 data-i18n="flow.3t">Opened by the right people</h4><p data-i18n="flow.3">The people it is shared with decrypt it on their own devices. Views and downloads in the apps are logged, and watermarked if your policy asks for it.</p></li>
     </ol>
   </div>
 </section>
@@ -110,83 +136,92 @@
 <section class="section" id="admin">
   <div class="wrap">
     <div class="section-head">
-      <h2 data-i18n="adm.title">Control without access to the content</h2>
-      <p data-i18n="adm.lead">Administrators set the rules for the whole organization: who can sign in, who can share with whom, and what gets recorded. They do all of it without ever being able to read anyone's files.</p>
+      <p class="eyebrow" data-i18n="adm.eyebrow">Administration</p>
+      <h2 data-i18n="adm.title">Control, with content access only where you allow it</h2>
+      <p data-i18n="adm.lead">Administrators decide who can sign in, who can share with whom and what is recorded. Content stays end-to-end encrypted: the only way an administrator opens someone's files is the logged sign-in above, and only for accounts the organization manages.</p>
     </div>
     <div class="grid grid-3">
       <article class="item"><h3 data-i18n="adm.f1t">Single sign-on</h3><p data-i18n="adm.f1">Sign people in through your identity provider over OpenID Connect, and require it for everyone on your domain. The owner keeps a way in if the provider is down.</p></article>
-      <article class="item"><h3 data-i18n="adm.f2t">SCIM provisioning</h3><p data-i18n="adm.f2">Let Okta, Microsoft Entra ID or another SCIM 2.0 directory assign and deactivate people. Deactivating someone ends their sessions at once.</p></article>
-      <article class="item"><h3 data-i18n="adm.f3t">Sharing policy</h3><p data-i18n="adm.f3">Allow sharing with guests and linked organizations, with linked organizations only, or with nobody outside. Every refused attempt is logged.</p></article>
-      <article class="item"><h3 data-i18n="adm.f4t">Watermarks and view reports</h3><p data-i18n="adm.f4">Stamp the viewer's name, time and address across files, documents and downloads, and record each view, download and print.</p></article>
-      <article class="item"><h3 data-i18n="adm.f5t">Audit log</h3><p data-i18n="adm.f5">See sign-ins, membership and role changes, provisioning, policy changes and refused shares for your organization in one place, and export it.</p></article>
-      <article class="item"><h3 data-i18n="adm.f6t">Public link controls</h3><p data-i18n="adm.f6">Limit a link to named email addresses that must enter a code sent to them, and give links a password and an expiry date.</p></article>
-      <article class="item"><h3 data-i18n="adm.f7t">Shared drives</h3><p data-i18n="adm.f7">Team drives owned by the organization, not by whoever created them, with their own storage allowance.</p></article>
-      <article class="item"><h3 data-i18n="adm.f8t">Your own domain</h3><p data-i18n="adm.f8">Serve the apps on your company's domain, such as drive.yourcompany.com, with certificates issued automatically.</p></article>
-      <article class="item"><h3 data-i18n="adm.f9t">Seats and storage pools</h3><p data-i18n="adm.f9">Divide the organization's storage between members, invite or remove people, and manage roles from one console.</p></article>
+      <article class="item"><h3 data-i18n="adm.f2t">SCIM provisioning</h3><p data-i18n="adm.f2">Let Okta, Microsoft Entra ID or another SCIM 2.0 directory add and deactivate people. Deactivating someone ends their sessions at once.</p></article>
+      <article class="item"><h3 data-i18n="adm.f3t">New browsers are approved</h3><p data-i18n="adm.f3">A single sign-on user's new browser must be approved before it can unlock their keys: from a browser they already use, by an administrator, or with a backup password.</p></article>
+      <article class="item"><h3 data-i18n="adm.f4t">Sharing policy</h3><p data-i18n="adm.f4">Allow sharing with guests and linked organizations, with linked organizations only, or with nobody outside. Every refused attempt is logged.</p></article>
+      <article class="item"><h3 data-i18n="adm.f5t">Public link controls</h3><p data-i18n="adm.f5">Limit a link to named email addresses that must enter a code sent to them, and give links a password and an end date.</p></article>
+      <article class="item"><h3 data-i18n="adm.f6t">Two-factor sign-in</h3><p data-i18n="adm.f6">Authenticator apps and security keys, which administrators can require. Repeated failed sign-ins are refused for a while.</p></article>
+      <article class="item"><h3 data-i18n="adm.f7t">Tamper-evident audit log</h3><p data-i18n="adm.f7">Sign-ins, membership and role changes, provisioning, policy changes and refused shares, in a hash chain the server signs. Export it, and an auditor can check that nothing was changed or removed.</p></article>
+      <article class="item"><h3 data-i18n="adm.f8t">Watermarks and view records</h3><p data-i18n="adm.f8">Stamp the viewer's name, time and address on previews, prints and image and PDF downloads, and record each view, download and print the apps report. Watermarks deter and trace leaks; they cannot stop a screenshot.</p></article>
+      <article class="item"><h3 data-i18n="adm.f9t">Shared drives</h3><p data-i18n="adm.f9">Team drives owned by the organization, not by whoever created them, with their own storage allowance.</p></article>
+      <article class="item"><h3 data-i18n="adm.f10t">Your own domain</h3><p data-i18n="adm.f10">Serve the apps on your organization's domain, such as drive.example.gov.sa, with certificates issued automatically.</p></article>
+      <article class="item"><h3 data-i18n="adm.f11t">Seats and storage</h3><p data-i18n="adm.f11">Divide the organization's storage between members, invite or remove people, and manage roles from one console.</p></article>
+      <article class="item"><h3 data-i18n="adm.f12t">More for security teams</h3><p data-i18n="adm.f12">Through the administration API: legal holds, allowed networks, session time limits, and usage and sharing reports.</p></article>
     </div>
   </div>
 </section>
 
 <section class="section" id="workspace">
-  <div class="wrap">
-    <div class="section-head">
-      <h2 data-i18n="ws.title">Everything your teams work on, in one place</h2>
-      <p data-i18n="ws.lead">People get familiar apps on the web, and their colleagues show up as contacts and teams. Nothing they create leaves the encryption.</p>
+  <div class="wrap ws-grid">
+    <div>
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="ws.eyebrow">Workspace</p>
+        <h2 data-i18n="ws.title">Everything your teams work on, in one place</h2>
+        <p data-i18n="ws.lead">People get familiar apps on the web, in Arabic or English, and their colleagues show up as contacts and teams. Everything they write stays end-to-end encrypted.</p>
+      </div>
+      <div class="grid grid-2">
+        <article class="item"><h3 data-i18n="ws.c1t">Drive and photos</h3><p data-i18n="ws.c1">Folders, version history, trash, Recent and Starred, and photo albums, with sharing to people and teams.</p></article>
+        <article class="item"><h3 data-i18n="ws.c2t">Documents in real time</h3><p data-i18n="ws.c2">Write together with live cursors and comments, encrypted end to end.</p></article>
+        <article class="item"><h3 data-i18n="ws.c3t">Word, Excel and PowerPoint files</h3><p data-i18n="ws.c3">Open and co-edit .docx, .xlsx and .pptx in an office editor that runs in the browser. Edits travel between editors encrypted.</p></article>
+        <article class="item"><h3 data-i18n="ws.c4t">Calendar</h3><p data-i18n="ws.c4">Calendars whose event titles, places and descriptions are end-to-end encrypted, shared with colleagues.</p></article>
+        <article class="item"><h3 data-i18n="ws.c5t">Activity</h3><p data-i18n="ws.c5">A feed of what changed in the folders you share, with email digests.</p></article>
+        <article class="item"><h3 data-i18n="ws.c6t">Arabic and English</h3><p data-i18n="ws.c6">Every app in both languages, with a full right-to-left layout in Arabic.</p></article>
+      </div>
     </div>
-    <div class="grid grid-3">
-      <article class="item"><h3 data-i18n="ws.c1t">Drive and photos</h3><p data-i18n="ws.c1">Folders, version history, trash, Recent and Favorites, and photo albums, with sharing to people and teams.</p></article>
-      <article class="item"><h3 data-i18n="ws.c2t">Documents in real time</h3><p data-i18n="ws.c2">Write together with live cursors and comments, encrypted end to end.</p></article>
-      <article class="item"><h3 data-i18n="ws.c3t">Word, Excel and PowerPoint files</h3><p data-i18n="ws.c3">Open and co-edit .docx, .xlsx and .pptx in an office editor that runs entirely in the browser, so the server never sees the file.</p></article>
-      <article class="item"><h3 data-i18n="ws.c4t">Calendar</h3><p data-i18n="ws.c4">Encrypted calendars and events that sync across the apps.</p></article>
-      <article class="item"><h3 data-i18n="ws.c5t">Activity</h3><p data-i18n="ws.c5">A feed of what changed in the folders you share, with email digests.</p></article>
-      <article class="item"><h3 data-i18n="ws.c6t">Move in from Nextcloud</h3><p data-i18n="ws.c6">People bring their files and shares over at their first sign-in. Everything is encrypted in their browser on the way.</p></article>
-    </div>
-    <p class="note" data-i18n="ws.lang">Arabic and English interfaces, with full right-to-left layout.</p>
+    <figure class="phone">
+      <img class="s-light s-en" src="shots/phone-light-en.webp" width="390" height="844" alt="FSS Drive on a phone" data-i18n-alt="phone.alt" loading="lazy">
+      <img class="s-dark s-en" src="shots/phone-dark-en.webp" width="390" height="844" alt="" loading="lazy">
+      <img class="s-light s-ar" src="shots/phone-light-ar.webp" width="390" height="844" alt="" loading="lazy">
+      <img class="s-dark s-ar" src="shots/phone-dark-ar.webp" width="390" height="844" alt="" loading="lazy">
+    </figure>
   </div>
 </section>
 
 <section class="section" id="deploy">
   <div class="wrap">
     <div class="section-head">
+      <p class="eyebrow" data-i18n="dep.eyebrow">Deployment</p>
       <h2 data-i18n="dep.title">Deploy it on infrastructure you trust</h2>
       <p data-i18n="dep.lead">FSS is one server program and a set of web apps. It runs on a single Linux machine to start and grows with your organization.</p>
     </div>
-    <div class="grid grid-3">
-      <article class="item"><p class="state" data-i18n="tag.ready">Available</p><h3 data-i18n="dep.c1t">Your data center</h3><p data-i18n="dep.c1">Run it on your own hardware with Docker Compose. Caddy issues TLS certificates, the database schema upgrades itself after a backup copy, and backups are one command.</p></article>
-      <article class="item"><p class="state" data-i18n="tag.ready">Available</p><h3 data-i18n="dep.c2t">Your private cloud</h3><p data-i18n="dep.c2">Any Linux virtual machine in the region you choose, with PostgreSQL and S3-compatible storage, and Prometheus and Grafana for monitoring and alerts.</p></article>
-      <article class="item"><p class="state state-soon" data-i18n="tag.soon">Coming</p><h3 data-i18n="dep.c3t">Offline and on-premises installer</h3><p data-i18n="dep.c3">A guided installer for networks with no internet access, with signed releases you can verify before you install.</p></article>
+    <div class="grid grid-2">
+      <article class="item"><h3 data-i18n="dep.c1t">Your data center</h3><p data-i18n="dep.c1">Run it on your own hardware with Docker Compose. Caddy issues TLS certificates, the database upgrades itself after taking a backup copy, and backups are one command.</p></article>
+      <article class="item"><h3 data-i18n="dep.c2t">Your private cloud</h3><p data-i18n="dep.c2">Any Linux virtual machine in the region you choose, with PostgreSQL and S3-compatible storage, and Prometheus and Grafana for monitoring and alerts.</p></article>
+      <article class="item"><h3 data-i18n="dep.c3t">Signed releases</h3><p data-i18n="dep.c3">Server and web images are signed with cosign and come with build provenance and a software bill of materials, so you can check what you run before you install it.</p></article>
+      <article class="item"><h3 data-i18n="dep.c4t">Post-quantum keys</h3><p data-i18n="dep.c4">New keys use post-quantum algorithms, ML-KEM and ML-DSA, each paired with a classic one. An optional profile follows the CNSA 2.0 algorithm suite; it is not a certification.</p></article>
     </div>
-  </div>
-</section>
 
-<section class="section" id="status">
-  <div class="wrap">
-    <div class="section-head">
-      <h2 data-i18n="st.title">Clear about what is ready and what is next</h2>
-      <p data-i18n="st.lead">FSS is in early access. Here is what organizations can use today and what we are building now.</p>
-    </div>
-    <div class="status-grid">
-      <div class="status-col">
-        <h3 class="state" data-i18n="tag.ready">Available</h3>
-        <ul class="plain">
-          <li data-i18n="st.r1">End-to-end encrypted Drive, Docs, office files, photos and Calendar on the web</li>
-          <li data-i18n="st.r2">Organizations, isolation, guests and linked organizations</li>
-          <li data-i18n="st.r3">Single sign-on over OpenID Connect, and SCIM 2.0 provisioning</li>
-          <li data-i18n="st.r4">Sharing policy, public link email codes, watermarks and the audit log</li>
-          <li data-i18n="st.r5">Custom domains, shared drives, storage pools</li>
-          <li data-i18n="st.r6">Self-hosting with Docker Compose, backups and monitoring</li>
-        </ul>
-      </div>
-      <div class="status-col">
-        <h3 class="state state-soon" data-i18n="tag.soon">Coming</h3>
-        <ul class="plain">
-          <li data-i18n="st.s1">Tamper-evident audit log with export</li>
-          <li data-i18n="st.s2">Post-quantum encryption keys for every new account</li>
-          <li data-i18n="st.s3">Offline installer and signed releases</li>
-          <li data-i18n="st.s4">Seat licensing for organizations</li>
-          <li data-i18n="st.s5">Compliance documentation pack</li>
-          <li data-i18n="st.s6">Desktop and mobile apps verified end to end</li>
-        </ul>
+    <div class="status" id="status">
+      <h3 class="sub" data-i18n="st.title">What is ready and what is next</h3>
+      <p class="muted" data-i18n="st.lead">FSS is in early access. This is what organizations can use today, and what we are working on.</p>
+      <div class="status-grid">
+        <div>
+          <p class="tag tag-ready" data-i18n="tag.ready">Available today</p>
+          <ul class="ruled">
+            <li data-i18n="st.r1">End-to-end encrypted Drive, Docs, office files, photos and Calendar on the web</li>
+            <li data-i18n="st.r2">Organizations, isolation, guests and linked organizations</li>
+            <li data-i18n="st.r3">Single sign-on over OpenID Connect, and SCIM 2.0 provisioning</li>
+            <li data-i18n="st.r4">Sharing policy, public link email codes and watermarks</li>
+            <li data-i18n="st.r5">Tamper-evident audit log with export</li>
+            <li data-i18n="st.r6">Post-quantum keys for new accounts</li>
+            <li data-i18n="st.r7">Signed releases with provenance</li>
+            <li data-i18n="st.r8">Custom domains, shared drives and storage pools</li>
+            <li data-i18n="st.r9">Self-hosting with Docker Compose, backups and monitoring</li>
+          </ul>
+        </div>
+        <div>
+          <p class="tag" data-i18n="tag.soon">Next</p>
+          <ul class="ruled">
+            <li data-i18n="st.s1">Compliance documentation pack</li>
+            <li data-i18n="st.s2">Desktop and phone apps checked end to end against FSS</li>
+          </ul>
+        </div>
       </div>
     </div>
   </div>
@@ -195,43 +230,54 @@
 <section class="section" id="faq">
   <div class="wrap narrow">
     <div class="section-head">
+      <p class="eyebrow" data-i18n="faq.eyebrow">Questions</p>
       <h2 data-i18n="faq.title">What security teams ask us</h2>
     </div>
     <div class="faq">
-      <details>
+      <details open>
         <summary data-i18n="faq.q1">Can the people who run the server read our files?</summary>
-        <p data-i18n="faq.a1">No. Files, file names and the keys that open them are encrypted on your people's devices, and passwords never reach the server. An administrator can manage accounts, storage and policies, but holds no key that opens content.</p>
+        <p data-i18n="faq.a1">No. Files, file names and the keys that open them are encrypted on your people's devices, and passwords never reach the server. The server does see what it needs to run the service: sizes, times, folder structure, who shares with whom, and calendar times.</p>
+      </details>
+      <details open>
+        <summary data-i18n="faq.q2">Can our own administrators open someone's files?</summary>
+        <p data-i18n="faq.a2">Only for accounts your organization manages, and only by signing in to that account, which is written to the audit log and emailed to the member. A member whose keys are private can be managed, suspended or removed, but their files cannot be opened by an administrator.</p>
       </details>
       <details>
-        <summary data-i18n="faq.q2">Can we use our existing identity provider?</summary>
-        <p data-i18n="faq.a2">Yes. Any provider that supports OpenID Connect works; we test against Keycloak. With SCIM 2.0, your directory decides who has an account, and removing someone there suspends them here at once.</p>
+        <summary data-i18n="faq.q3">The web apps come from the server. Does that matter?</summary>
+        <p data-i18n="faq.a3">Yes, as for every encrypted service used in a browser: the browser runs the code the server sends. That is why FSS runs on servers you control, and why releases are signed so you can check them before you install.</p>
       </details>
       <details>
-        <summary data-i18n="faq.q3">How do single sign-on and end-to-end encryption work together?</summary>
-        <p data-i18n="faq.a3">A single sign-on user has no password to unlock their keys, so each of their browsers holds a device secret. A new browser is approved from one they already use, by an administrator, or with a backup password. The server never sees that secret.</p>
+        <summary data-i18n="faq.q4">Can we use our existing identity provider?</summary>
+        <p data-i18n="faq.a4">Yes. Any provider that supports OpenID Connect works; we test against Keycloak. With SCIM 2.0, your directory decides who has an account, and removing someone there suspends them here at once.</p>
       </details>
       <details>
-        <summary data-i18n="faq.q4">What stops our data from reaching another organization?</summary>
-        <p data-i18n="faq.a4">Organizations are isolated by default. People outside yours cannot look your people up or invite them directly, and you decide whether anyone outside can receive shares at all.</p>
+        <summary data-i18n="faq.q5">How do single sign-on and end-to-end encryption work together?</summary>
+        <p data-i18n="faq.a5">A single sign-on user has no password to unlock their keys, so each of their browsers holds a device secret. A new browser is approved from one they already use, by an administrator, or with a backup password. The server never sees that secret. An administrator's approval gives that administrator access to the member's keys, so it is logged and the member is emailed.</p>
       </details>
       <details>
-        <summary data-i18n="faq.q5">Is FSS certified?</summary>
-        <p data-i18n="faq.a5">Not yet. We are preparing compliance documentation and will say exactly what is covered when it is ready. Because you host it, the data stays in the location and under the controls you already certify.</p>
+        <summary data-i18n="faq.q6">What stops our data from reaching another organization?</summary>
+        <p data-i18n="faq.a6">Organizations are isolated by default. People outside yours cannot look your people up or invite them directly, and you decide whether anyone outside can receive shares at all.</p>
       </details>
       <details>
-        <summary data-i18n="faq.q6">Is FSS part of Proton?</summary>
-        <p data-i18n="faq.a6">No. FSS is an independent server that speaks the API of Proton's open-source Drive apps. It is not affiliated with or endorsed by Proton AG.</p>
+        <summary data-i18n="faq.q7">Is FSS certified?</summary>
+        <p data-i18n="faq.a7">Not yet. We are preparing compliance documentation and will say exactly what it covers when it is ready. Because you host it, the data stays in the location and under the controls you already certify.</p>
+      </details>
+      <details>
+        <summary data-i18n="faq.q8">Is FSS part of Proton?</summary>
+        <p data-i18n="faq.a8">No. FSS is an independent server that works with the open-source Proton Drive apps. It is not affiliated with or endorsed by Proton AG.</p>
       </details>
     </div>
+    <p class="faq-more js-help-wrap"><span data-i18n="faq.more">Step-by-step guides for your people and administrators are in the help pages.</span> <a class="link js-help" href="#faq" data-i18n="faq.moreLink">Open help</a></p>
   </div>
 </section>
 
 <section class="section cta" id="demo">
   <div class="wrap cta-grid">
     <div class="cta-copy">
+      <p class="eyebrow" data-i18n="demo.eyebrow">Contact</p>
       <h2 data-i18n="demo.title">See FSS with your own policies</h2>
       <p data-i18n="demo.lead">Tell us about your organization. We will walk your team through the admin console, single sign-on and deployment on your infrastructure.</p>
-      <ul class="plain plain-cta">
+      <ul class="ruled">
         <li data-i18n="demo.p1">A walkthrough for your IT and security teams</li>
         <li data-i18n="demo.p2">A test organization to try with your identity provider</li>
         <li data-i18n="demo.p3">A deployment plan that fits your network</li>
@@ -240,7 +286,7 @@
     <form class="demo-form" id="demo-form" novalidate>
       <div class="row2">
         <label><span data-i18n="f.name">Full name</span><input name="name" autocomplete="name" required></label>
-        <label><span data-i18n="f.email">Work email</span><input name="email" type="email" autocomplete="email" required></label>
+        <label><span data-i18n="f.email">Work email</span><input name="email" type="email" autocomplete="email" dir="ltr" required></label>
       </div>
       <div class="row2">
         <label><span data-i18n="f.org">Organization</span><input name="org" autocomplete="organization" required></label>
@@ -257,12 +303,12 @@
         <select name="deploy">
           <option value="data center" data-i18n="f.d1">Our data center</option>
           <option value="private cloud" data-i18n="f.d2">Our private cloud</option>
-          <option value="offline" data-i18n="f.d3">An offline network</option>
+          <option value="offline" data-i18n="f.d3">A network with no internet access</option>
           <option value="not sure" data-i18n="f.d4">Not sure yet</option>
         </select>
       </label>
       <label><span data-i18n="f.msg">What should we know?</span><textarea name="message" rows="3"></textarea></label>
-      <button class="btn btn-primary btn-lg btn-block" type="submit" data-i18n="cta.demo">Request a demo</button>
+      <button class="btn btn-ink btn-lg btn-block" type="submit" data-i18n="cta.demo">Request a demo</button>
       <p class="form-note" id="form-note" data-i18n="f.note">This opens an email to our team with your details. Nothing is sent until you press Send.</p>
     </form>
   </div>
@@ -272,12 +318,12 @@
 
 <footer class="footer">
   <div class="wrap footer-row">
-    <div class="brand"><img src="favicon.svg" width="22" height="22" alt=""><span>FSS</span></div>
+    <span class="lockup lockup-sm"><svg class="mark" width="20" height="20" viewBox="0 0 36 36" aria-hidden="true"><rect class="mark-tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mark-sheet" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mark-fold" d="M19.25 7v6.25h6.25z"/></svg><b>FSS</b></span>
     <p data-i18n="foot.disclaimer">FSS is an independent project. It is not affiliated with or endorsed by Proton AG.</p>
-    <nav aria-label="Footer">
+    <nav aria-label="Footer" data-i18n-aria="foot.label">
       <a href="#security" data-i18n="nav.security">Security</a>
-      <a href="#admin" data-i18n="nav.admin">Administration</a>
       <a href="#deploy" data-i18n="nav.deploy">Deployment</a>
+      <a class="js-help" href="#faq" data-i18n="nav.help">Help</a>
       <a href="#demo" data-i18n="nav.contact">Contact</a>
     </nav>
   </div>
