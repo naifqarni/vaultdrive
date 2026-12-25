@@ -842,3 +842,76 @@
 		display: none !important;
 	}
 }
+
+// Suggested (VdSuggested.tsx): four cards above the list of My files.
+.vd-suggested {
+	padding-block: 4px 20px;
+	padding-inline: var(--s-4, 16px);
+}
+
+.vd-suggested-title {
+	margin: 0 0 10px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--text-weak);
+}
+
+.vd-suggested-cards {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 14px;
+
+	@media (max-width: 1100px) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+.vd-suggested-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px;
+	border: 0;
+	border-radius: 14px;
+	background: var(--signal-soft);
+	color: var(--text);
+	text-align: start;
+	cursor: pointer;
+
+	&:hover {
+		filter: brightness(0.98);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
+	}
+}
+
+.vd-suggested-preview {
+	display: grid;
+	place-items: center;
+	block-size: 84px;
+	border-radius: 9px;
+	background: var(--bg);
+	box-shadow: 0 0 0 1px var(--line);
+	margin-block-end: 4px;
+}
+
+.vd-suggested-name {
+	padding-inline: 4px;
+	font-size: 13.5px;
+	line-height: 18px;
+}
+
+.vd-suggested-when {
+	padding-inline: 4px;
+	font-size: 12px;
+	color: var(--text-weak);
+}
+
+@media (max-width: 680px) {
+	.vd-suggested {
+		display: none;
+	}
+}

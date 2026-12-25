@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // The organization admin pages of the Account app in Ledger (web/admin-look):
 //
-//   - An ink band at the top of every organization admin page: "Organization admin · <name>",
-//     one true line on what admins can and cannot open, and a link to the help page on identity
-//     and access (web/admin-look/LedgerAdminBand.tsx).
+//   - A quiet notice at the top of every organization admin page (Calm Teal): the organization,
+//     one true line on what admins can and cannot open, a link to the log (Activity monitor) and
+//     to the help page on identity and access (web/admin-look/LedgerAdminBand.tsx).
 //   - The organization pages' main area carries .ledger-admin: tables without a header fill, the
 //     ink rule under the header and hairlines between compact rows; the overview's figures as one
 //     strip between two ink rules; no green on a subscription that is merely in order
@@ -112,8 +112,10 @@ patch(
 patch(
     area,
     "            className={clsx(variant === 'card' && SETTINGS_CARD_MAIN_AREA_CLASS, mainAreaClass)}\n        >\n",
-    "            className={clsx(variant === 'card' && SETTINGS_CARD_MAIN_AREA_CLASS, mainAreaClass, ledgerAdmin && 'ledger-admin')}\n        >\n            <LedgerAdminBand />\n",
-    'band'
+    "            className={clsx(variant === 'card' && SETTINGS_CARD_MAIN_AREA_CLASS, mainAreaClass, ledgerAdmin && 'ledger-admin')}\n        >\n",
+    'admin class'
 );
+// The notice opens the page's own column, above the title (TEAL-SPEC.md, Settings).
+patch(area, '                <BackToMenuButton />\n', '                <BackToMenuButton />\n                <LedgerAdminBand />\n', 'notice');
 
 console.log(`admin-look: ${applied} changes, ${skipped} skipped`);
