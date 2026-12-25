@@ -76,6 +76,7 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_SESSION_MAX_AGE` | `-session-max-age` | `4320h` (180 days) | *duration.* A session ends this long after sign-in, however often it is refreshed. Many organizations choose `720h` (30 days) or less. |
 | `VAULTDRIVE_SESSION_RECOVERY_DELAY` | `-session-recovery-delay` | `72h` | *duration.* How long a signed-in session that started account recovery waits before it may set a new password. |
 | `VAULTDRIVE_RATE_LIMIT` | `-rate-limit` | `120` | Requests per minute one client address may send to routes that need no session (sign-in, sign-up, public links, session forks). `-1` turns it off. |
+| `VAULTDRIVE_SHARED_ADDRESSES` | `-shared-addresses` | empty | Addresses that many people share, as `ADDRESS=PEOPLE` or `NETWORK=PEOPLE`, comma-separated: an office's NAT or a VPN's exit, e.g. `203.0.113.7=400`. Each such address gets that many people's allowance of `VAULTDRIVE_RATE_LIMIT` and of failed sign-ins (30 per 15 minutes per person); limits per account stay as they are. An IPv6 entry covers at least the /64 it is in, as clients are counted by /64. The address is the client address found through `VAULTDRIVE_TRUSTED_PROXIES`, so set that first: an entry is never matched if the server sees the proxy's address, and any address trusted there (all private networks with `private`) can claim a listed address by sending `X-Forwarded-For`. Without it, an office of a few hundred people signing in at nine from one address is refused (docs/performance.md, "Many people behind one address"). |
 | `VAULTDRIVE_SESSION_RATE_LIMIT` | `-session-rate-limit` | `1200` | Requests per minute one signed-in session may send. `-1` turns it off. |
 | `VAULTDRIVE_TENANT_RATE_LIMIT` | `-tenant-rate-limit` | `30000` | Requests per minute all sessions of one organization may send to this server. `-1` turns it off. |
 
@@ -116,8 +117,41 @@ email invitations and sign-up email codes are unavailable. Check the settings wi
 | `VAULTDRIVE_SMTP_SECURITY` | | `starttls` (`tls` on port 465) | `starttls`, `tls` or `none`. |
 | `VAULTDRIVE_SMTP_USERNAME` | | | SMTP sign-in. |
 | `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP password. |
-| `VAULTDRIVE_SMTP_FROM` | | | Sender, such as `Drive <noreply@example.com>`. Required with a host. |
-| `VAULTDRIVE_BRAND_NAME` | | `vaultdrive` | Product name used in emails. |
+| `VAULTDRIVE_SMTP_FROM` | | | Sender, such as `Drive <noreply@example.com>`. Required with a host. Use an address on a domain whose SPF, DKIM and DMARC records allow the SMTP server (below). |
+| `VAULTDRIVE_SMTP_REPLY_TO` | | | Where replies to the server's emails go, such as `IT help desk <help@example.com>`. Without it replies go to the From address. |
+| `VAULTDRIVE_MAIL_LANGUAGE` | | `en` | `en` or `ar`: the language of emails to people whose own choice is not known. Someone with an account gets emails in the language they chose in the Account app; someone without one, in the language of whoever shared with or invited them, when that person chose one. Arabic emails are laid out right to left. |
+| `VAULTDRIVE_BRAND_NAME` | | `FSS` | Product name used in emails. |
+
+Every email carries a `Message-ID` on the From address's domain, `Auto-Submitted: auto-generated`
+(so out-of-office replies are not sent back), and is quoted-printable, so any relay takes it.
+Activity digests, the only emails people sign up for, carry `List-Unsubscribe` pointing to the
+Activity page where they are turned off. Links in emails are built from `VAULTDRIVE_PUBLIC_URL`
+(or an organization's own verified address). Without it, an email sent while answering a request
+takes its links from the request's host name, which the client chooses: set it on any server that
+sends email. Direction controls (U+202A to U+202E, U+2066 to U+2069) are taken out of every
+email, so a name someone chose cannot make an address read as another.
+
+### Delivery: SPF, DKIM and DMARC
+
+Mail from a domain without these records goes to spam or is refused (Gmail and Microsoft 365
+refuse unauthenticated bulk mail). For the domain of `VAULTDRIVE_SMTP_FROM`, say `example.com`:
+
+| Record | Name | Value (example) | Why |
+|---|---|---|---|
+| SPF (TXT) | `example.com` | `v=spf1 include:<your provider's SPF domain> -all` | says which servers may send for the domain; with your own relay, `v=spf1 ip4:<its address> -all` |
+| DKIM (TXT or CNAME) | `<selector>._domainkey.example.com` | the public key your provider or relay gives you | signs each message so it cannot be altered or forged |
+| DMARC (TXT) | `_dmarc.example.com` | `v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com` | tells receivers to reject mail that fails SPF and DKIM, and sends you reports; start with `p=none` for a week, read the reports, then tighten |
+| PTR | the relay's IP address | the relay's host name | receivers check that the sending address resolves back to a name |
+
+The server signs nothing itself: DKIM signing is done by the SMTP provider or relay
+(Microsoft 365, Google Workspace, Amazon SES, Postfix with OpenDKIM). A government or company
+network usually has a relay already; ask its mail team to allow the server's address and to sign
+for the From domain. Check a setup by sending `vaultdrive mail-test -to` to a Gmail address and
+opening "Show original": SPF, DKIM and DMARC must all say `PASS`.
+
+Calendar invitations to people outside the server are sent with the user's own address as From.
+For those to pass DMARC, the relay must be allowed to send for the users' address domain too
+(the organization's domain), or invitations to outside guests may land in spam.
 
 ## Operations
 
@@ -146,7 +180,7 @@ See [nextcloud-migration.md](nextcloud-migration.md).
 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
-| `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | | Pre-fills the Nextcloud address in "Move from old drive". |
+| `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | | Pre-fills the Nextcloud address in "Move from old cloud". |
 | `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead. |
 | `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
 | `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | | | With the password below: a throwaway Nextcloud account shown on the welcome screen. Demo servers only. |

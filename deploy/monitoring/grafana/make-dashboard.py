@@ -100,6 +100,17 @@ ts([
     ("Data disk", [('vaultdrive_data_disk_size_bytes - vaultdrive_data_disk_free_bytes', "used"), ('vaultdrive_data_disk_size_bytes', "size")], "bytes"),
     ("Files", [('vaultdrive_files', "files"), ('vaultdrive_volumes', "volumes")], "short"),
 ])
+row("Mail and backups")
+ts([
+    ("Emails", [('sum by (result) (increase(vaultdrive_mail_total[1h]))', "{{result}} per hour")], "short"),
+    ("Mail outbox", [('vaultdrive_mail_outbox_waiting', "waiting"), ('vaultdrive_mail_outbox_gave_up', "given up (last 7 days)")], "short"),
+    ("Oldest email waiting", [('vaultdrive_mail_outbox_oldest_waiting_seconds', "age")], "s"),
+])
+ts([
+    ("Age of the newest backup", [('time() - vaultdrive_backup_last_success_timestamp_seconds', "age")], "s"),
+    ("Backup runs", [('increase(vaultdrive_backup_runs_total[6h])', "{{result}} per 6 hours")], "short"),
+    ("Database size", [('vaultdrive_database_size_bytes', "database")], "bytes"),
+])
 row("Process and database")
 ts([
     ("Memory", [('vaultdrive_go_sys_bytes', "from OS"), ('vaultdrive_go_heap_bytes', "heap")], "bytes"),

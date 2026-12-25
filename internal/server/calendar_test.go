@@ -121,6 +121,15 @@ func TestCalendarLifecycle(t *testing.T) {
 	if us["PrimaryTimezone"] != "Asia/Riyadh" || us["DefaultCalendarID"] != id || us["Bogus"] != nil {
 		t.Fatalf("updated user settings: %v", us)
 	}
+	if us["DisplayHijri"] != float64(0) || us["DisplayWeekNumber"] != float64(0) {
+		t.Fatalf("Hijri dates or week numbers on by default: %v", us)
+	}
+	if us = alice.ok("PUT", "/calendar/v1/user-settings", J{"DisplayHijri": 1})["CalendarUserSettings"].(J); us["DisplayHijri"] != float64(1) {
+		t.Fatalf("Hijri dates setting not kept: %v", us)
+	}
+	for _, bad := range []any{2, -1, "1", true} {
+		alice.refused("PUT", "/calendar/v1/user-settings", J{"DisplayHijri": bad}, 422, 2001)
+	}
 
 	// The account event loop announces the calendar, its member and the settings.
 	ev := alice.ok("GET", "/core/v4/events/"+latest, nil)

@@ -15,7 +15,7 @@
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-import { ApiRecorder, deleteForever, handleOnboarding, readDownload } from './helpers';
+import { ApiRecorder, deleteForever, handleOnboarding, readDownload, selectOnly } from './helpers';
 
 // Rows by exact name: the trash and search lists show each item's location, which holds the
 // names of its parents.
@@ -23,7 +23,7 @@ const row = (page: Page, name: string) =>
     page.getByTestId('drive-explorer-row').filter({ has: page.getByText(name, { exact: true }) });
 const selectItem = async (page: Page, name: string) => {
     await expect(row(page, name)).toBeVisible();
-    await row(page, name).click();
+    await selectOnly(row(page, name));
 };
 const openFolder = async (page: Page, name: string) => {
     await expect(row(page, name)).toBeVisible();
@@ -448,7 +448,7 @@ test.describe.serial('public links', () => {
             await expect(row(guest, inner)).toBeVisible();
 
             // One file.
-            await row(guest, note).click();
+            await selectOnly(row(guest, note));
             const file = await downloadFromPublicPage(guest);
             expect(file.name).toBe(note);
             expect(readFileSync(file.path, 'utf8')).toBe(noteContent);
@@ -577,9 +577,9 @@ test.describe.serial('public links', () => {
         await selectItem(page, shared);
         await page.getByTestId('toolbar-share-link').click();
         const section = page.getByTestId('share-modal-shareWithAnyoneSection');
-        await section.getByRole('button', { name: /can view/ }).click();
+        await section.getByRole('button', { name: /can view/i }).click();
         await page.getByRole('button', { name: /^Editor/ }).click();
-        await expect(section.getByRole('button', { name: /can edit/ })).toBeVisible({ timeout: 30_000 });
+        await expect(section.getByRole('button', { name: /can edit/i })).toBeVisible({ timeout: 30_000 });
         await closeDialogs(page);
 
         const uploaded = `from-guest-${run}.txt`;

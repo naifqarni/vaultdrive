@@ -16833,6 +16833,9 @@
 ]
 },
 "vd:SharedDrives": {
+"No shared drives yet": ["لا توجد أقراص مشتركة بعد"],
+"A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.": ["القرص المشترك ملك لمؤسستك وليس لشخص واحد. أنشئ قرصًا وافتحه وشاركه مع من يحتاجه."],
+"Drives your organization shares with you show up here.": ["تظهر هنا الأقراص التي تشاركها مؤسستك معك."],
 "Shared drives": [
 "الأقراص المشتركة"
 ],
@@ -17179,7 +17182,7 @@
 "Looking through your old drive": [
 "جارٍ البحث في سحابتك القديمة"
 ],
-"Move from old drive": [
+"Move from old cloud": [
 "النقل من السحابة القديمة"
 ],
 "Move my files": [
@@ -17194,8 +17197,8 @@
 "Not now": [
 "ليس الآن"
 ],
-"Only you and the people you share with can open them. If your organization manages your account, its administrators can open it too, and that access is logged.": [
-"لا يفتحها إلا أنت ومن تشاركهم. إذا كانت مؤسستك تدير حسابك فيمكن لمسؤوليها فتحه أيضًا، ويُسجَّل ذلك."
+"Only you and the people you share with can open them. If your organization manages your keys, its owner can sign in to your account and open them too. Each time is recorded in the organization's audit log.": [
+"لا يفتحها إلا أنت ومن تشاركها معهم. وإن كانت مؤسستك تدير مفاتيحك، فيستطيع مالكها تسجيل الدخول إلى حسابك وفتحها أيضًا. وتُسجَّل كل مرة في سجل التدقيق الخاص بالمؤسسة."
 ],
 "Password": [
 "كلمة المرور"
@@ -17263,8 +17266,8 @@
 "Your drive is now end-to-end encrypted": [
 "أصبحت ملفاتك مشفّرة من طرف إلى طرف"
 ],
-"Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they may be lost, unless your organization manages your keys.": [
-"ملفاتك مشفّرة على أجهزتك. إذا نسيت كلمة المرور ولم تكن لديك عبارة استرداد فقد تضيع، إلا إذا كانت مؤسستك تدير مفاتيحك."
+"Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they cannot be recovered, unless your organization manages your keys.": [
+"ملفاتك مشفّرة على أجهزتك. إذا نسيت كلمة المرور ولم تكن لديك عبارة استرداد، فلا يمكن استعادتها، ما لم تكن مؤسستك تدير مفاتيحك."
 ],
 "Your files are here": [
 "ملفاتك هنا"
@@ -19065,12 +19068,181 @@
 "تم التحقق من بريد الاسترداد"
 ]
 },
+"vd:Parts": {
+"Administrator": [
+"مسؤول"
+],
+"Member": [
+"عضو"
+],
+"Help": [
+"المساعدة"
+],
+"Take the tour": [
+"جولة تعريفية"
+],
+"Source code": [
+"الشيفرة المصدرية"
+],
+"raise the quota in Organization › Users": [
+"ارفع الحصة من المؤسسة › المستخدمون"
+],
+"contact your administrator": [
+"تواصل مع المسؤول"
+],
+"Out of storage space": [
+"نفدت مساحة التخزين"
+],
+"Free up space, or raise the quota in Organization › Users.": [
+"أفرغ بعض المساحة، أو ارفع الحصة من المؤسسة › المستخدمون."
+],
+"Free up space, or contact your administrator for more.": [
+"أفرغ بعض المساحة، أو اطلب من المسؤول مساحة إضافية."
+],
+"Raise quota": [
+"رفع الحصة"
+],
+"Add, remove and manage the accounts in your organization.": [
+"أضف حسابات مؤسستك واحذفها وأدِرها."
+],
+"${ used } of ${ max } seat in use": [
+"${ used } من ${ max } مقعد قيد الاستخدام",
+"${ used } من ${ max } مقعد قيد الاستخدام",
+"${ used } من مقعدين قيد الاستخدام",
+"${ used } من ${ max } مقاعد قيد الاستخدام",
+"${ used } من ${ max } مقعدًا قيد الاستخدام",
+"${ used } من ${ max } مقعد قيد الاستخدام"
+],
+"For more seats, contact your FSS provider.": [
+"لمزيد من المقاعد، تواصل مع مزوّد خدمة FSS."
+],
+"Seats in use": [
+"المقاعد المستخدمة"
+],
+"Usage statistics": [
+"إحصاءات الاستخدام"
+],
+"The apps send them only to ${ hostValue }, which discards them without storing them.": [
+"لا ترسلها التطبيقات إلا إلى ${ hostValue }، الذي يتجاهلها دون أن يخزّنها."
+],
+"Crash reports": [
+"تقارير الأعطال"
+],
+"Not sent anywhere. The apps on this server are built without an error-reporting service.": [
+"لا تُرسَل إلى أي جهة. بُنيت التطبيقات على هذا الخادم دون خدمة للإبلاغ عن الأخطاء."
+],
+"Outside companies": [
+"الشركات الخارجية"
+],
+"None. No usage data from these apps goes to an outside company.": [
+"لا شيء. لا تذهب أي بيانات استخدام من هذه التطبيقات إلى أي شركة خارجية."
+],
+"Audit log": [
+"سجل التدقيق"
+],
+"Sign-ins, sharing changes, and file views, downloads and prints in the apps are recorded for your organization, with the device's network address. Entries name files by ID: file names are encrypted and never in the log.": [
+"تُسجَّل لمؤسستك عمليات تسجيل الدخول وتغييرات المشاركة، وعرض الملفات وتنزيلها وطباعتها في التطبيقات، مع عنوان الشبكة للجهاز. تشير السجلات إلى الملفات بمعرّفها: أسماء الملفات مشفّرة ولا تظهر في السجل أبدًا."
+],
+"There is nothing to turn on or off here.": [
+"لا يوجد هنا ما يمكن تشغيله أو إيقافه."
+],
+"FSS works in an up-to-date browser on any computer, tablet or phone, at ${ host }.": [
+"يعمل FSS في أي متصفح حديث على الكمبيوتر أو الجهاز اللوحي أو الهاتف، على ${ host }."
+],
+"No synced computers": [
+"لا توجد أجهزة كمبيوتر متزامنة"
+],
+"There is no desktop sync app for this server. Add files from your browser with New, then Upload.": [
+"لا يتوفر تطبيق مزامنة لسطح المكتب لهذا الخادم. أضف الملفات من المتصفح عبر «جديد» ثم «رفع»."
+],
+"Apps": [
+"التطبيقات"
+],
+"There are no desktop or mobile apps for this server. Use FSS in your browser.": [
+"لا تتوفر تطبيقات لسطح المكتب أو للهاتف لهذا الخادم. استخدم FSS في المتصفح."
+],
+"To keep uploading and saving files, free up space or ${ upgrade }": [
+"لمواصلة رفع الملفات وحفظها، أفرغ بعض المساحة أو ${ upgrade }"
+],
+"Contact your FSS provider": [
+"تواصل مع مزوّد خدمة FSS"
+],
+"Have an invitation? ${ signUp }": [
+"لديك دعوة؟ ${ signUp }"
+],
+"Stay signed in": [
+"البقاء مسجّلًا الدخول"
+],
+"Only on a device that is yours. Leave it off on a shared computer.": [
+"على جهازك الخاص فقط. اتركه غير مفعّل على أي كمبيوتر مشترك."
+],
+"FSS · Files are encrypted on your device before they are uploaded.": [
+"FSS · تُشفَّر الملفات على جهازك قبل رفعها."
+],
+"Create your FSS account to open the shared file": [
+"أنشئ حسابك في FSS لفتح الملف المشترك"
+],
+"Join your organization on FSS": [
+"انضم إلى مؤسستك على FSS"
+],
+"Tell the administrators who run this server about a file that should not be here. The report names this file and the reason you choose.": [
+"أبلغ المسؤولين الذين يديرون هذا الخادم عن ملف لا ينبغي أن يكون هنا. يتضمن البلاغ هذا الملف والسبب الذي تختاره."
+],
+"Report to server administrator": [
+"إبلاغ مسؤول الخادم"
+],
+"Choose a reason": [
+"اختر سببًا"
+],
+"Report this file": [
+"الإبلاغ عن هذا الملف"
+],
+"Organization profile": [
+"ملف المؤسسة"
+],
+"Password rules": [
+"قواعد كلمة المرور"
+],
+"Use your organization account.": [
+"استخدم حساب مؤسستك."
+],
+"Your files are end-to-end encrypted, so a forgotten password can lock you out of them. Set up a way to recover them now.": [
+"ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين، لذا قد يحرمك نسيان كلمة المرور من الوصول إليها. جهّز طريقة لاستعادتها الآن."
+],
+"Your account has no recovery options set up. If you lose your password, you'll permanently lose access to your files.": [
+"لم تُعدّ أي خيارات للاستعادة في حسابك. إذا فقدت كلمة المرور، فستفقد الوصول إلى ملفاتك نهائيًا."
+],
+"Your recovery setup is barely there. If you lose your password, you could permanently lose access to your files.": [
+"إعدادات الاستعادة لديك شبه معدومة. إذا فقدت كلمة المرور، فقد تفقد الوصول إلى ملفاتك نهائيًا."
+],
+"You're still at high risk. If you forget your password, you could permanently lose your files.": [
+"ما زلت معرّضًا لخطر كبير. إذا نسيت كلمة المرور، فقد تفقد ملفاتك نهائيًا."
+],
+"Your recovery setup is incomplete. A forgotten password could still mean losing access to your files.": [
+"إعدادات الاستعادة لديك غير مكتملة. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك."
+],
+"Your account isn't fully protected. A forgotten password could still mean losing access to your files.": [
+"حسابك غير محميّ بالكامل. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك."
+],
+"You're partly there, but not safe yet. A forgotten password could still mean losing your files.": [
+"قطعت جزءًا من الطريق، لكنك لست في أمان بعد. قد يعني نسيان كلمة المرور فقدان ملفاتك."
+],
+"Enabling the data backup on this device will restore access to your files, contacts, calendars and any other encrypted data on your account after a password reset, simply by signing in on this device.": [
+"يؤدي تفعيل النسخة الاحتياطية للبيانات على هذا الجهاز إلى استعادة الوصول إلى ملفاتك وجهات الاتصال والتقويمات وأي بيانات مشفّرة أخرى في حسابك بعد إعادة تعيين كلمة المرور، بمجرد تسجيل الدخول على هذا الجهاز."
+],
+"Your recovery file will restore access to your files, contacts, calendars and any other encrypted data on your account after a password reset.": [
+"يستعيد ملف الاستعادة الوصول إلى ملفاتك وجهات الاتصال والتقويمات وأي بيانات مشفّرة أخرى في حسابك بعد إعادة تعيين كلمة المرور."
+],
+"Reason": [
+"السبب"
+]
+},
 "vd:Ledger": {
 "Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.": [
 "ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين ولا يملك مفاتيحها غيرك، لذا لا يستطيع أحد إعادة تعيين كلمة المرور نيابةً عنك. أعدّ عبارة الاسترداد الآن: بها تعود إلى حسابك إذا نسيت كلمة المرور."
 ],
-"Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. Set up your recovery phrase so you can get back in yourself if you forget your password.": [
-"ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين. تدير مؤسستك حسابك، لذا يستطيع مسؤولوها فتحه أيضًا، ويُسجَّل ذلك في كل مرة وتصلك رسالة بريد إلكتروني. أعدّ عبارة الاسترداد لتتمكن من العودة إلى حسابك بنفسك إذا نسيت كلمة المرور."
+"Your files are end-to-end encrypted. Your organization manages your account and keeps a copy of your keys: its owner can sign in to your account, and administrators who manage users can restore your access if you forget your password. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.": [
+"ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين. تدير مؤسستك حسابك وتحتفظ بنسخة من مفاتيحك: يستطيع مالكها تسجيل الدخول إلى حسابك، ويستطيع المشرفون الذين يديرون المستخدمين استعادة وصولك إذا نسيت كلمة المرور. وتُسجَّل كل مرة في سجل تدقيق المؤسسة، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
 ],
 "Contact email": [
 "البريد الإلكتروني للتواصل"
@@ -19169,6 +19341,208 @@
 ],
 "Contacts": [
 "جهات الاتصال"
+],
+"Also show Hijri dates": [
+"إظهار التاريخ الهجري أيضًا"
+],
+"Umm al-Qura calendar": [
+"تقويم أم القرى"
+],
+"The title, location and description are encrypted on this device. The time, repeat and guests are not.": [
+"يُشفَّر العنوان والمكان والوصف على هذا الجهاز. أما الوقت والتكرار والمدعوون فلا تُشفَّر."
+]
+},
+"vd:Drive": {
+"Anyone who has the link, and its password if you set one, can open it, inside or outside your organization, unless you require an email code.": ["يستطيع أي شخص لديه الرابط، وكلمة مروره إن عيّنتها، فتحه من داخل مؤسستك أو خارجها، ما لم تطلب رمز البريد الإلكتروني."],
+"This link could not be opened": ["تعذّر فتح هذا الرابط"],
+"Something went wrong while opening the link. Try again in a few minutes. If it keeps happening, ask the person who sent it for a new link.": ["حدث خطأ أثناء فتح الرابط. حاول مرة أخرى بعد بضع دقائق. وإن تكرر ذلك، فاطلب رابطًا جديدًا ممن أرسله."],
+"Decrypted in your browser. The part of the link after # and the password you typed are never sent to ${ host }.": [
+"فُكّ التشفير في متصفحك. الجزء الذي بعد # في الرابط وكلمة المرور التي أدخلتها لا يُرسَلان أبدًا إلى ${ host }."
+],
+"Decrypted in your browser. The key is in the part of the link after #, and that part never reaches ${ host }.": [
+"فُكّ التشفير في متصفحك. المفتاح في الجزء الذي بعد # في الرابط، وهذا الجزء لا يصل أبدًا إلى ${ host }."
+],
+"Check that the address bar shows ${ host } before you download anything.": [
+"تأكد أن شريط العنوان يعرض ${ host } قبل أن تنزّل أي شيء."
+],
+"Code": [
+"الرمز"
+],
+"Time": [
+"الوقت"
+],
+"Server": [
+"الخادم"
+],
+"Copied": [
+"نُسخ"
+],
+"Copy for support": [
+"نسخ للدعم"
+],
+"These lines contain nothing from the file. Send them to your IT team if you need help.": [
+"لا تحتوي هذه الأسطر على شيء من الملف. أرسلها إلى فريق تقنية المعلومات إن احتجت إلى مساعدة."
+],
+"Upload files or drag them here. They're encrypted on this device before they leave it.": [
+"ارفع الملفات أو اسحبها إلى هنا. تُشفَّر على هذا الجهاز قبل أن تغادره."
+],
+"This folder is empty": [
+"هذا المجلد فارغ"
+],
+"Nothing has been added here yet.": [
+"لم يُضَف شيء هنا بعد."
+],
+"Nothing in My files yet": [
+"لا شيء في ملفاتي بعد"
+],
+"Items you move to the trash stay here until you delete them for good.": [
+"تبقى العناصر التي تنقلها إلى سلة المهملات هنا حتى تحذفها نهائيًا."
+],
+"Nothing shared yet": [
+"لا شيء مُشارَك بعد"
+],
+"Files and folders you share with people or by link are listed here.": [
+"تظهر هنا الملفات والمجلدات التي تشاركها مع أشخاص أو برابط."
+],
+"Nothing shared with you yet": [
+"لم يشارك أحد شيئًا معك بعد"
+],
+"Files and folders people share with you show up here.": [
+"تظهر هنا الملفات والمجلدات التي يشاركها الآخرون معك."
+],
+"No computers": [
+"لا توجد أجهزة كمبيوتر"
+],
+"This server has no desktop sync app yet. Upload from the browser into My files.": [
+"لا يوفّر هذا الخادم تطبيق مزامنة لسطح المكتب بعد. ارفع من المتصفح إلى ملفاتي."
+],
+"No photos yet": [
+"لا صور بعد"
+],
+"Photos and videos you upload here are encrypted on this device first.": [
+"تُشفَّر الصور ومقاطع الفيديو التي ترفعها هنا على هذا الجهاز أولًا."
+],
+"No results": [
+"لا نتائج"
+],
+"Search looks through file and folder names, on this device. Items in the trash are not searched.": [
+"يبحث البحث في أسماء الملفات والمجلدات، على هذا الجهاز. لا يشمل البحث سلة المهملات."
+],
+"Drop files here or upload them. They're encrypted in your browser first.": [
+"أفلت الملفات هنا أو ارفعها. تُشفَّر في متصفحك أولًا."
+],
+"Encrypting on this device, then uploading": [
+"يُشفَّر على هذا الجهاز، ثم يُرفَع"
+],
+"Encrypted on your device. The key travels inside the link, so share it like a password.": [
+"مُشفَّر على جهازك. يسافر المفتاح داخل الرابط، فشاركه كما تشارك كلمة مرور."
+],
+"Encrypted on your device. The link and its password together open it: send the password another way.": [
+"مُشفَّر على جهازك. الرابط وكلمة مروره معًا يفتحانه: أرسل كلمة المرور بطريقة أخرى."
+],
+"Encrypted on your device. People you add open it with their own keys.": [
+"مُشفَّر على جهازك. يفتحه من تضيفهم بمفاتيحهم الخاصة."
+],
+"People with access": [
+"من لديهم وصول"
+],
+"Link access": [
+"الوصول عبر الرابط"
+],
+"Anyone with the link": [
+"أي شخص لديه الرابط"
+],
+"Public": [
+"عام"
+],
+"Anyone who has the link can open it, inside or outside your organization, unless you require an email code.": [
+"يستطيع أي شخص لديه الرابط فتحه، من داخل مؤسستك أو خارجها، ما لم تطلب رمزًا عبر البريد الإلكتروني."
+],
+"Can view": [
+"عرض فقط"
+],
+"Can edit": [
+"تعديل"
+],
+"Owner": [
+"المالك"
+],
+"This link is no longer available": [
+"هذا الرابط لم يعد متاحًا"
+],
+"The link has ended, the person who shared it stopped sharing, or the address is incomplete. Ask the person who sent it for a new link.": [
+"انتهى الرابط، أو أوقف من شاركه المشاركة، أو أن العنوان غير مكتمل. اطلب رابطًا جديدًا ممن أرسله."
+],
+"Refreshing this page will not fix it.": [
+"لن يحلّ تحديث هذه الصفحة المشكلة."
+],
+"Sign in": [
+"تسجيل الدخول"
+]
+},
+"vd:LinkEmailCodes": {
+"If ${ shownEmail } may open this link, a 6-digit code is on its way. It expires in 10 minutes.": [
+"إذا كان مسموحًا لـ ${ shownEmail } بفتح هذا الرابط، فرمز من 6 أرقام في طريقه إليك. تنتهي صلاحيته خلال 10 دقائق."
+],
+"Anyone with the link can open it": [
+"يستطيع أي شخص لديه الرابط فتحه"
+],
+"Check your inbox": [
+"تحقق من بريدك الوارد"
+],
+"Code": [
+"الرمز"
+],
+"Could not save the email addresses": [
+"تعذّر حفظ عناوين البريد الإلكتروني"
+],
+"Email address": [
+"عنوان البريد الإلكتروني"
+],
+"Files stay end-to-end encrypted. The code only proves who you are.": [
+"تبقى الملفات مشفّرة من طرف إلى طرف. الرمز يثبت هويتك فقط."
+],
+"Needs a mail server on this drive": [
+"يتطلب ربط خادم بريد بهذا النظام"
+],
+"Only people you list can open the link": [
+"لا يفتح الرابط إلا من تضيفهم إلى القائمة"
+],
+"Only the listed email addresses can open the link": [
+"لا تفتح الرابط إلا عناوين البريد المدرجة"
+],
+"Require an email code": [
+"طلب رمز عبر البريد الإلكتروني"
+],
+"Save": [
+"حفظ"
+],
+"Send a new code": [
+"إرسال رمز جديد"
+],
+"Send code": [
+"إرسال الرمز"
+],
+"Something went wrong. Please try again.": [
+"حدث خطأ ما. حاول مرة أخرى."
+],
+"The owner shared this link with specific people. Enter your email address to get a code.": [
+"شارك المالك هذا الرابط مع أشخاص محددين. أدخل عنوان بريدك الإلكتروني ليصلك رمز."
+],
+"Use another email": [
+"استخدام بريد آخر"
+],
+"Verify and open": [
+"تحقّق وافتح"
+],
+"Verify your email": [
+"تحقّق من بريدك الإلكتروني"
+],
+"Visitors enter their email and a code we send them. Files stay end-to-end encrypted.": [
+"يُدخل الزائر بريده الإلكتروني ورمزًا نرسله إليه. تبقى الملفات مشفّرة من طرف إلى طرف."
+],
+"name@example.com, one per line": [
+"name@example.com، عنوان في كل سطر"
 ]
 },
 "vd:LedgerDrive": {
@@ -19340,8 +19714,8 @@
 "Your organization manages this account": [
 "مؤسستك تدير هذا الحساب"
 ],
-"Its administrators can open your account if they need to, for example to restore your access. Each time is recorded in the audit log, and you are emailed at any outside address on your account.": [
-"يستطيع مسؤولو المؤسسة فتح حسابك عند الحاجة، مثلًا لاستعادة وصولك. وتُسجَّل كل مرة في سجل التدقيق، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
+"It keeps a copy of your keys: its owner can sign in to your account, and administrators who manage users can restore your access. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.": [
+"تحتفظ المؤسسة بنسخة من مفاتيحك: يستطيع مالكها تسجيل الدخول إلى حسابك، ويستطيع المسؤولون عن إدارة المستخدمين استعادة وصولك. وتُسجَّل كل مرة في سجل تدقيق المؤسسة، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
 ],
 "Only your account holds your keys": [
 "مفاتيحك في حسابك وحده"

@@ -76,7 +76,10 @@ const NodeTable = ({ rows, starred }: { rows: Row[]; starred?: boolean }) => {
                 {rows.map((r) => {
                     const isFile = r.type !== NodeType.Folder;
                     const Icon = getFileIcon(isFile ? r.mediaType || '' : 'Folder');
-                    const [base, ext] = isFile ? splitExtension(r.name) : [r.name, ''];
+                    const [splitBase, splitExt] = isFile ? splitExtension(r.name) : [r.name, ''];
+                    // Only a real extension (with a letter in it) is dimmed: not ".02" in a time.
+                    const real = splitExt.length <= 10 && /[a-z]/i.test(splitExt);
+                    const [base, ext] = real ? [splitBase, splitExt] : [r.name, ''];
                     const open = () => void navigateToNodeUid(r.uid, getDrive()).catch(() => undefined);
                     return (
                         <tr

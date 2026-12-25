@@ -15,7 +15,7 @@ tests:
       - eval_time: 5m
         alertname: VaultdriveDown
         exp_alerts:
-          - exp_labels: { severity: critical, job: vaultdrive, instance: "vaultdrive:9090" }
+          - exp_labels: { severity: critical, delivery: direct, job: vaultdrive, instance: "vaultdrive:9090" }
             exp_annotations:
               summary: vaultdrive is not answering
               description: Prometheus could not scrape the vaultdrive container for 2 minutes. Check `docker compose ps` and `docker compose logs vaultdrive` in /opt/vaultdrive.
@@ -91,7 +91,7 @@ tests:
       - eval_time: 8m
         alertname: ProbeFailing
         exp_alerts:
-          - exp_labels: { severity: critical, job: probe, service: sso, instance: "https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration" }
+          - exp_labels: { severity: critical, delivery: direct, job: probe, service: sso, instance: "https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration" }
             exp_annotations:
               summary: https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration is not answering
               description: The check of this URL from the outside has failed for 5 minutes (no answer, an error status, or a bad certificate). If it is the sign-in provider, people cannot sign in through it.
@@ -130,3 +130,163 @@ tests:
             exp_annotations:
               summary: Scheduled backups keep failing
               description: The scheduled backup failed 2 times in 6 hours. The log line "scheduled backup failed" has the error.
+
+  - name: an email waiting more than fifteen minutes
+    interval: 1m
+    input_series:
+      # One email waits from minute 0; the oldest age grows by 60 s a minute.
+      - series: 'vaultdrive_mail_outbox_oldest_waiting_seconds{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 0+60x30
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: VaultdriveMailStuck
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: VaultdriveMailStuck
+        exp_alerts:
+          - exp_labels: { severity: warning, delivery: direct, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: "An email has waited 22m 0s in the outbox"
+              description: The mail provider has refused or not answered several tries, so people are not getting invitations and verification codes. The log line "email not sent, will try again" has the provider's answer; `vaultdrive mail-test -to you@example.com` checks the settings.
+
+  - name: an email given up
+    interval: 5m
+    input_series:
+      - series: 'vaultdrive_mail_total{kind="share_invitation",result="gave_up"}'
+        values: 0 0 1 1 1
+      - series: 'vaultdrive_mail_total{kind="share_invitation",result="sent"}'
+        values: 0 5 10 15 20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: VaultdriveMailFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: VaultdriveMailFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, delivery: direct }
+            exp_annotations:
+              summary: "Emails given up in the last hour: 1"
+              description: The mail provider refused these emails six times over about 9 hours, so invitations, codes or digests did not arrive. The log line "email given up" has the provider's answer; once mail works, send them again from the operator panel (Email).
+
+  - name: the server runs without scheduled backups
+    interval: 5m
+    input_series:
+      - series: 'up{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 1x30
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: VaultdriveBackupsOff
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: VaultdriveBackupsOff
+        exp_alerts:
+          - exp_labels: { severity: warning, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: vaultdrive takes no scheduled backups
+              description: VAULTDRIVE_BACKUP_DIR is not set, so nothing here knows whether a backup exists. Turn on scheduled backups (docs/backup-restore.md); if you back up another way and check it yourself, silence this alert in Alertmanager.
+
+  - name: backups on, no BackupsOff alert
+    interval: 5m
+    input_series:
+      - series: 'up{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 1x30
+      - series: 'vaultdrive_backup_last_success_timestamp_seconds{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: VaultdriveBackupsOff
+        exp_alerts: []
+
+  - name: the data disk filling up within four days
+    interval: 5m
+    input_series:
+      # 20% free of 100 GB, losing 1 GB an hour: empty in under a day.
+      - series: 'vaultdrive_data_disk_free_bytes{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 20000000000-83333333x120
+      - series: 'vaultdrive_data_disk_size_bytes{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 100000000000x120
+    alert_rule_test:
+      - eval_time: 8h
+        alertname: VaultdriveDataDiskFillingUp
+        exp_alerts:
+          - exp_labels: { severity: warning, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: The data disk fills up within 4 days at this rate
+              description: Free space on the data disk has fallen steadily for 6 hours and runs out in under 4 days if it goes on. Add space or move blocks to S3 (docs/storage.md) before uploads fail.
+
+  - name: a disk with steady free space does not warn
+    interval: 5m
+    input_series:
+      - series: 'vaultdrive_data_disk_free_bytes{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 20000000000x120
+      - series: 'vaultdrive_data_disk_size_bytes{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 100000000000x120
+    alert_rule_test:
+      - eval_time: 8h
+        alertname: VaultdriveDataDiskFillingUp
+        exp_alerts: []
+
+  - name: a crash loop
+    interval: 5m
+    input_series:
+      - series: 'vaultdrive_start_time_seconds{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 100 400 700 1000 1000 1000
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VaultdriveRestarting
+        exp_alerts:
+          - exp_labels: { severity: warning, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: vaultdrive restarted 3 times in an hour
+              description: The process keeps restarting (a crash, or the container is killed for memory). `docker compose logs vaultdrive` shows why.
+
+  - name: Alertmanager failing to deliver
+    interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{job="alertmanager",integration="webhook"}'
+        values: 0 0 1 2 3 4 5 6 7 8 9 10
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AlertmanagerNotificationsFailing
+        exp_alerts:
+          - exp_labels: { severity: critical, delivery: direct, integration: webhook }
+            exp_annotations:
+              summary: "Alertmanager cannot deliver alerts by webhook"
+              description: Notifications are failing, so other alerts may never reach you. `docker compose logs alertmanager` in deploy/monitoring says why (vaultdrive down, a wrong alert token, or the mail provider).
+
+  - name: certificate expiring
+    interval: 5m
+    input_series:
+      # Expires 10 days after the start.
+      - series: 'probe_ssl_earliest_cert_expiry{job="probe",instance="https://drive.example.com"}'
+        values: 864000x3000
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ProbeCertificateExpiring
+        exp_alerts:
+          - exp_labels: { severity: warning, job: probe, instance: "https://drive.example.com" }
+            exp_annotations:
+              summary: "The certificate of https://drive.example.com expires in 9d 22h 0m 0s"
+              description: Certificates from Let's Encrypt are renewed 30 days before they expire, so the proxy should have renewed this one. Check the proxy's logs; a certificate you install by hand must be replaced by then.
+      - eval_time: 2h
+        alertname: ProbeCertificateExpiresSoon
+        exp_alerts: []
+      - eval_time: 8d
+        alertname: ProbeCertificateExpiresSoon
+        exp_alerts:
+          - exp_labels: { severity: critical, delivery: direct, job: probe, instance: "https://drive.example.com" }
+            exp_annotations:
+              summary: "The certificate of https://drive.example.com expires in 2d 0h 0m 0s"
+              description: Once it expires, browsers refuse the site and the apps stop working. Renew or replace it now.
+
+  - name: the watchdog always fires
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: { severity: none }
+            exp_annotations:
+              summary: The alerting pipeline works
+              description: This alert always fires. It is sent to the heartbeat URL, never by email.

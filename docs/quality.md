@@ -47,16 +47,17 @@ a branch, to run the full suite before merging) run everything.
 | npm audits | Their lockfiles, or the web client pins |
 | Pinned actions | Always |
 | Race detector, statement coverage, one database connection, Postgres and S3 backends, upgrade from the previous release, against a real Keycloak, source tree and server image scans | Never: `main`, nightly and manual runs only |
-| Browser tests (`e2e.yml`), load test (`load.yml`), web apps image (`web.yml`) | Never: `main` (web image: when its inputs change), nightly and manual runs only. On `main` the browser tests run every shard |
+| Browser tests (`e2e.yml`), load test (`load.yml`), web apps image (`web.yml`) | Never. They run on `main` every three hours when `main` changed since their last finished run (each workflow's `fresh` job), and on demand. Then the browser tests run every shard |
 
 Main and the nightly run every shard and every backend. When one of those
 runs fails, `.github/workflows/main-red.yml` opens an issue titled "main is
 red" (or comments on the open one): fix main before merging more, then close
 it. On a pull request, a change to `.github/workflows/` or `.github/ci/` turns on every quick job. A new
-commit cancels its branch's older CI and browser test runs, on `main` as well
-(so the newest merge is the one checked in full, and runners stay free for
-pull requests). Release branches, manual runs and the nightly are never
-cancelled; the nightly is the backstop for a failure in a cancelled main run. Markdown files change
+commit cancels a pull request's older CI and browser test runs. A `main` run is
+never cancelled: while one runs, only the newest waiting run is kept, so the
+newest merge is checked in full even when merges land faster than a run takes,
+and main holds at most one running and one waiting run per workflow. Release
+branches, manual runs and the nightly have their own groups. Markdown files change
 no test, wherever they are.
 
 A nightly workflow (`.github/workflows/quality-nightly.yml`, also runnable by
