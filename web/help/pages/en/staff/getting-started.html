@@ -1,0 +1,61 @@
+<!-- title: Getting started | summary: Sign in for the first time, protect your account and choose your language. | order: 10 -->
+<p>FSS is your organization's system for storing and sharing files. Your files, documents, calendar and contacts are encrypted on your own device before they are sent, so the server keeps only encrypted data.</p>
+<p>One account opens every app. Use <strong>Apps</strong> in the top bar to move between <strong>Drive</strong>, <strong>Docs</strong>, <strong>Calendar</strong> and <strong>Contacts</strong>, and <strong>Manage account</strong> for your account settings.</p>
+<figure data-shot="staff-app-switcher"><figcaption>The app switcher in the top bar.</figcaption></figure>
+
+<h2 id="first-sign-in">Sign in for the first time</h2>
+<p>How you sign in the first time depends on how your administrator added you.</p>
+<h3>From an invitation email</h3>
+<ol class="steps">
+<li>Open the link in the invitation email. It works for 7 days.</li>
+<li>The page shows your email address. Choose a password and type it a second time.</li>
+<li>Confirm. Your account and your encryption keys are created in your browser, and Drive opens.</li>
+</ol>
+<p>If the link has expired, ask your administrator to send the invitation again. A new invitation stops the old link.</p>
+<h3>With a password from your administrator</h3>
+<p>Sign in with your email address and the password your administrator gave you. Then change it to one only you know, in <strong>Manage account</strong>.</p>
+<h3>With single sign-on</h3>
+<p>If your organization uses single sign-on, type your work email address. You are taken to your organization's own sign-in page, and come back to FSS once you have signed in there. On your organization's own FSS address this happens straight away.</p>
+<p>The first time, you may be asked to choose a backup password. Keep it: it lets you open your files on a new device by yourself (see <a href="staff/getting-started#new-device">A new device</a>).</p>
+
+<h2 id="password">Why your password matters</h2>
+<p>Your password does two things. It proves who you are, and it unlocks the keys that decrypt your files.</p>
+<ul>
+<li>The password never leaves your device. Sign-in uses a protocol called SRP: your browser proves that it knows the password without sending it, and the server keeps only a value it cannot turn back into the password.</li>
+<li>Nobody can look up your password: not your administrator, not the people who run the server.</li>
+<li>Choose a long password that you use nowhere else, and never give it to anyone, including someone who says they are from IT.</li>
+</ul>
+<aside class="secure">Your keys are created on your device and stored on the server only in locked form. Your password, or your backup password with single sign-on, is what unlocks them, and the server never receives it.</aside>
+
+<h2 id="two-factor">Turn on two-factor authentication</h2>
+<p>With two-factor authentication, a stolen password is not enough to sign in: you also need a code from an app on your phone, or a security key.</p>
+<ol class="steps">
+<li>Open <strong>Manage account</strong> and go to the page with your password and two-factor settings.</li>
+<li>Switch on two-factor authentication and confirm with your password.</li>
+<li>In <strong>Set up authenticator app</strong>, scan the code with an authenticator app on your phone, or type the key it shows.</li>
+<li>Enter the 6-digit code from the app.</li>
+<li>Save the ten recovery codes it shows in a safe place. Each one works once if you lose your phone.</li>
+</ol>
+<p>You can also add a security key (FIDO2) on the same page.</p>
+<p>Your organization may require two-factor authentication. You then have a grace period, 14 days unless your organization chose otherwise. After it, you can only set up a second factor until you have one. If you sign in through single sign-on, two-factor authentication is handled by your organization's sign-in page instead.</p>
+
+<h2 id="recovery">Save your recovery phrase</h2>
+<p>If you forget your password, a recovery phrase is how you get back in with your files. It is 12 words.</p>
+<ol class="steps">
+<li>In <strong>Manage account</strong>, open the recovery settings and create a recovery phrase.</li>
+<li>Confirm with your password. Copy or download the phrase and keep it somewhere safe and offline.</li>
+<li>Use <strong>Verify recovery phrase</strong> to check that what you saved works.</li>
+</ol>
+<p>If your organization can recover your account itself, the app may not offer you a recovery phrase. Ask your administrator. See <a href="staff/security-for-you#forgot-password">If you forget your password</a> for what each case means.</p>
+
+<h2 id="new-device">A new device</h2>
+<p>With a password, you sign in on a new device as usual, with your second factor if you have one.</p>
+<p>With single sign-on, a new browser must be let in before it can open your files. You can:</p>
+<ul>
+<li>enter your backup password;</li>
+<li>approve it from a browser where you are already signed in, after checking that both show the same four-character code;</li>
+<li>ask your administrator, if your organization allows it. This gives you new keys: you are signed out on your other devices, they are removed, you choose a new backup password, and you get an email saying a new device was let in.</li>
+</ul>
+
+<h2 id="language">Choose your language</h2>
+<p>FSS is available in Arabic and English. On the sign-in page, use the language menu and choose <strong>English</strong> or <strong>عربي</strong>. Once signed in, change it in <strong>Manage account</strong>, on the language and time page. In Arabic the apps are laid out right to left.</p>

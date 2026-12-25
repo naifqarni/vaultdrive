@@ -30,24 +30,91 @@
 	respond /assets/office/oo/document_editor_service_worker.js 404
 }
 
+# The help pages (web/help/README.md): static guides at /help/ (English) and /help/ar/ (Arabic)
+# on the Drive host, built by web/help/build.mjs. They load nothing but their own styles, fonts
+# and screenshots, and run no script. Handled before the app's page fallback, so /help/ never
+# becomes Drive's index.html. {args[0]} is the directory that holds help/. deploy/Caddyfile and
+# deploy/proxy/Caddyfile carry the same snippets (deploy/caddyfile_test.go checks), and
+# e2e/scripts/serve-client.mjs and web/help/build.mjs --serve send the same headers, read from here.
+(help_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	}
+	# Pages are revalidated on every load; styles, fonts and screenshots have hashed names. A
+	# missing asset's 404 is revalidated too, so one asked for mid-upgrade is fetched again.
+	@helpassets {
+		path /help/assets/*
+		file
+	}
+	header @helpassets Cache-Control "public, max-age=1209600"
+	@helppages not {
+		path /help/assets/*
+		file
+	}
+	header @helppages Cache-Control "no-cache"
+}
+
+(help_pages) {
+	redir /help /help/ 308
+	handle /help/* {
+		root * {args[0]}
+		import help_headers
+		file_server
+	}
+}
+
+# The web apps' headers (docs/security/README.md, G9), on the hosts the apps and the API answer
+# on. Only what cannot break Proton's apps: HSTS for this host (a year; its subdomains are left
+# alone), no MIME sniffing, no full referrer to other sites, and frame-ancestors: only the apps
+# themselves (drive., account., calendar. under the same domain) may frame a page, so no other
+# site can lay Drive or Account under a click trap or embed the API's challenge frame. Only a
+# host whose first label is one of ours (orgHostLabels in internal/server/org_domains.go) has
+# app siblings: vault.duckdns.org's "drive.duckdns.org", or example.com's "drive.com", may be
+# anyone's, so those hosts get 'self' alone. The pages
+# that need a stricter policy (the office editor, the verify app, the landing page) set their own,
+# which replaces this one. A script-src policy is not sent: Proton's builds have inline scripts
+# and would need nonces or hashes. The policy is added (+) so that drive_frames' frame-src adds
+# to it in either order.
+(app_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	@appsibling header_regexp appbase Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
+	header @appsibling +Content-Security-Policy "frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}; base-uri 'self'"
+	@appalone not header_regexp Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
+	header @appalone +Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'"
+}
+
 # The site: the API and the web client. Served on the main host and on
 # organizations' custom domains alike.
 (vaultdrive_site) {
 	encode zstd gzip
+	import app_headers
 
 	# The API. The web client calls it under /api; the native apps, the SDK
 	# and the CLI call it at the root. deploy/caddyfile_test.go checks that
 	# every route the server registers and every route a client calls is
 	# covered by one of these prefixes.
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /source /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
 	route {
 		handle @api {
 			reverse_proxy vaultdrive:8080 {
+				header_up X-Forwarded-For {client_ip}
 				# Block uploads and downloads stream; do not buffer them.
 				flush_interval -1
 			}
 		}
+
+		# The guides (web/help), if ./web/help holds a build of them (node web/help/build.mjs
+		# --out deploy/web/help). Before the check below, so they never fall through to it.
+		import help_pages /srv/web
 
 		# Without a web client build in /srv/web, say what this host is.
 		@noweb not file {
@@ -110,5 +177,7 @@ https:// {
 # with its first label replaced (docs.example.com -> docs-rts.example.com).
 # Set VAULTDRIVE_DOCS_RTS_HOST to that name and point its DNS here.
 {$VAULTDRIVE_DOCS_RTS_HOST:docs-rts.localhost} {
-	reverse_proxy vaultdrive:8080
+	reverse_proxy vaultdrive:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }

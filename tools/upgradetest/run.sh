@@ -69,14 +69,20 @@ common=(-data "$data")
 [ -n "$db" ] && common+=(-db "$db")
 
 serve() { # binary log
+	# Something else answering on the port (another test server) would be
+	# seeded and checked in place of this one.
+	if curl -fs "$url/core/v4/tests/ping" >/dev/null 2>&1; then
+		echo "upgradetest: something already answers on $url; stop it or set PORT" >&2
+		return 1
+	fi
 	# Rate limits are set in the environment, which releases that predate a
 	# setting ignore (an unknown flag would stop them).
 	VAULTDRIVE_RATE_LIMIT=-1 VAULTDRIVE_SESSION_RATE_LIMIT=-1 VAULTDRIVE_TENANT_RATE_LIMIT=-1 \
 		"$1" serve "${common[@]}" -listen "127.0.0.1:$port" -public-url "$url" >"$2" 2>&1 &
 	pid=$!
 	for _ in $(seq 60); do
-		curl -fs "$url/core/v4/tests/ping" >/dev/null 2>&1 && return 0
 		kill -0 "$pid" 2>/dev/null || break
+		curl -fs "$url/core/v4/tests/ping" >/dev/null 2>&1 && return 0
 		sleep 0.5
 	done
 	echo "upgradetest: the server did not start; its log:" >&2

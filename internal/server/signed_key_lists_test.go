@@ -228,6 +228,12 @@ func TestSignedKeyLists(t *testing.T) {
 		t.Fatalf("revision 2: %v", l)
 	}
 	c.refused("GET", "/core/v4/keys/signedkeylist?Identifier="+email+"&Revision=9", nil, 422, 2501)
+	// The same route without the core/v4 prefix, as key transparency's
+	// self-audit in the web apps calls it.
+	if l := c.ok("GET", "/keys/signedkeylist?Identifier="+email+"&Revision=2", nil)["SignedKeyList"].(J); l["Data"] != skl2["Data"] {
+		t.Fatalf("unprefixed revision 2: %v", l)
+	}
+	c.refused("GET", "/keys/signedkeylist?Identifier="+email+"&Revision=9", nil, 422, 2501)
 	c.refused("GET", "/core/v4/keys/signedkeylist?Identifier="+email+"&Revision=0", nil, 422, 2001)
 
 	// Re-signing: only the latest revision, only by the primary key, over
@@ -254,6 +260,8 @@ func TestSignedKeyLists(t *testing.T) {
 	skl4 := signedKeyListOf(t, two, first)
 	c.ok("PUT", "/core/v4/keys/address/"+secondID, J{"PrivateKey": arm, "Token": token, "Signature": tsig, "SignedKeyList": skl4})
 	arm, token, tsig = tokenFor(t, userKR, second)
+	// Replacing a token that exists needs the password (account_keys.go).
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
 	c.refused("POST", "/core/v4/keys/migrate", J{
 		"AddressKeys":    []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": tsig}},
 		"SignedKeyLists": J{addrID: skl3},

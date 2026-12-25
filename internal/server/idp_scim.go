@@ -484,10 +484,7 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser, tier bool) error {
 		// mistaken provider.
 		return scimErr(http.StatusBadRequest, "mutability", "The organization's owner cannot be deactivated through SCIM")
 	case !u.active && suspended == 0:
-		if err := suspendUserTx(tx, userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE users SET scim_suspended=1 WHERE id=?`, userID); err != nil {
+		if err := deactivateByIdPTx(tx, userID); err != nil {
 			return err
 		}
 	case u.active && bySCIM:
@@ -519,6 +516,26 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser, tier bool) error {
 	if errors.As(err, &ae) {
 		return scimErr(http.StatusForbidden, "", ae.Message)
 	}
+	return err
+}
+
+// deactivateByIdPTx is how an identity provider offboards someone, over
+// SCIM (apply) or through the realm sync (syncRealm): the account is
+// suspended, reversibly, and marked as suspended by the provider, so that
+// reactivating there lifts it. Suspension is the whole leaver cleanup
+// such a person needs while they stay a member: every session of theirs
+// ends, with those they opened as other members (endUserSessionsTx,
+// endSessionsOpenedAsMembers), sign-in is refused (signInRefusal), and the
+// public links they hold or made stop opening (linkHolderOff). What only
+// removal does (handing over shared drives, detaching organization
+// addresses, closing the account and deleting its links) is left to an
+// administrator deleting the member, which a mistaken provider must not
+// be able to do.
+func deactivateByIdPTx(tx *sql.Tx, userID string) error {
+	if err := suspendUserTx(tx, userID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE users SET scim_suspended=1 WHERE id=?`, userID)
 	return err
 }
 

@@ -79,6 +79,7 @@ npm run report                       # prints results/flows.md
 | `PORT` | `4173` | Port the client is served on. |
 | `CLIENT_DIST` | `.cache/WebClients/applications/drive/dist` | A client build to serve instead. |
 | `E2E_CHROMIUM_PATH` | unset | Use this Chromium binary instead of Playwright's own download. |
+| `E2E_BROWSER` | `chromium` | `firefox`, `webkit` (Safari's engine) or `msedge` (an installed Microsoft Edge) runs the specs in that browser instead (`npx playwright install firefox webkit` first). |
 | `E2E_BASE_URL` | unset | Test a client that is already served somewhere; nothing is started. |
 | `E2E_ALLOW_REMOTE` | unset | `1` allows a non-loopback `API_TARGET` or `E2E_BASE_URL`. |
 | `E2E_KEEP` | unset | `1` keeps the run's `e2e-<run>` folder instead of deleting it at the end. |
@@ -117,6 +118,14 @@ Results go to `ci-out/<name>/`: the server log, `results/` (flows.md and the spe
 screenshots), `test-results/` (failure screenshots and Playwright traces, open them with
 `npx playwright show-trace`), `junit.xml` and an HTML report (`report/index.html`). CI keeps
 them as the artifact `e2e-<shard>` and puts each shard's flow table on the run's summary page.
+
+Customers use Chrome, Edge, Firefox and Safari. The `firefox` and `webkit` shards run the key
+journeys (drive-flows, files-deep, trash-links, sharing, calendar, docs-flows, arabic) in Firefox and in WebKit,
+Safari's engine, and `edge` runs drive-flows, files-deep and calendar in the runner's Microsoft
+Edge; the shard's `browser` in `.github/ci/e2e-shards.json` becomes `E2E_BROWSER`. They run
+for every change to `web/`, `sdk/`, the rig or its specs, and on main and nightly. A test that
+cannot work in one browser for a reason of the rig, not the product, is skipped for that
+browser only, with the reason in `test.skip`.
 
 `upload-speed.spec.ts` runs on main and nightly only. The Nextcloud spec starts a
 `nextcloud:stable` container on the runner.
@@ -173,6 +182,28 @@ docker run -d -p 127.0.0.1:8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
     -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4 start-dev
 eval "$(scripts/keycloak-setup.sh)"
 scripts/ci-run.sh operator-console
+```
+
+`tests/company-signin.spec.ts` is single sign-on through a customer's own identity provider, in
+the real Account, Drive and Calendar apps and a real Keycloak (realms made per run, deleted at the
+end): the operator creates the organization and sets its email domain; its administrator, invited
+by mail, sets up the organization's key, copies the redirect URI from the Single sign-on page into
+Keycloak, enters the issuer, client and secret there and turns sign-in on. A staff member types
+their company address on the normal sign-in page, signs in on Keycloak's page, chooses a backup
+password, and uploads and downloads a file; on a fresh browser they sign in again with the backup
+password and the file decrypts; Calendar and Docs open from that session through the app
+switcher. A callback with a made-up state, an error from the provider, a code from another
+organization's realm and a code from another sign-in are refused with "Sign-in failed" and no
+session. Disabled and signed out in Keycloak, the staff member's open session ends (back-channel
+logout) and Keycloak refuses their next sign-in. Keycloak has to reach the server for the
+back-channel logout, so locally run it on the host network (or from its release tarball,
+`bin/kc.sh start-dev --http-host 127.0.0.1 --http-port 8180`):
+
+```sh
+docker run -d --network host -e KC_HTTP_HOST=127.0.0.1 -e KC_HTTP_PORT=8180 \
+    -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4 start-dev
+eval "$(scripts/keycloak-setup.sh)"
+scripts/ci-run.sh company-signin
 ```
 
 `tests/calendar-feeds.spec.ts` is Calendar to and from outside the server, with one user: A
@@ -349,6 +380,34 @@ trash and restore work with Arabic names; then it switches back to English. Butt
 from the build's own `ar_SA.json`. `results/arabic.md` lists interface text still in English.
 Chromium names a download "download" when the system has no UTF-8 locale, so the spec sets
 `LC_ALL=C.UTF-8` for the browser if needed.
+
+`tests/locales-themes.spec.ts` walks the apps in English and Arabic, light and dark, on a
+1440x900 desktop and on phones (Playwright's 'iPhone 15' and 'Pixel 7' in Chromium), as the
+admin of an organization. The language and the theme are chosen in the Account app; Drive (file
+list, New and upload, a PDF and an image preview, the share dialog), the public link page signed
+out, the Account app (Language and time, the organization's Users), Calendar (week view, a new
+event) and Docs must follow them, also after a reload. Each page is checked for page errors,
+console errors and 5xx, `<html lang>`/`dir` (right to left in Arabic, dialogs and previews too),
+the theme mode, sideways scrolling on phones, and primary actions that something covers
+(`elementFromPoint` at their centre). `results/locales-themes.md` lists the problems, the
+interface text still in English in Arabic and the dates as shown; `results/locales-themes/` has a
+screenshot of every page in every cell and `index.html`, a contact sheet of them.
+`E2E_LT_CELLS=en-light,ar-dark` runs only those cells.
+
+`tests/accessibility.spec.ts` checks WCAG 2.2 AA (the base of the Saudi DGA web accessibility
+rules) in English and in Arabic. axe-core (`@axe-core/playwright`) scans sign-in and sign-up,
+the file list, an upload in progress, the share dialog, a public link logged out (and its
+password prompt), the Account settings pages (password and two-factor, recovery, organization
+users), Calendar's week view and event editor, and the Docs home. A keyboard-only journey (no
+mouse) signs in, uses the skip link and the sidebar, makes a folder, uploads, renames from the
+row's menu, makes and copies a public link and closes the dialog with Escape, with focus visible,
+never trapped and back where it was. It also checks what a screen reader gets: landmarks, named
+buttons, rows announced with name and type, upload progress in a live region, named modal
+dialogs, `lang` and `dir`. It fails on serious or critical WCAG violations that
+`tests/fixtures/accessibility-baseline.json` does not list for the page; color contrast is only
+reported (the design is changing). `results/accessibility.md` lists every violation,
+`results/accessibility-keyboard.md` the journey, `results/accessibility-baseline.json` what the
+baseline would be now.
 
 ## Report
 

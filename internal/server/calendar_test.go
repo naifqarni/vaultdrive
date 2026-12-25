@@ -81,6 +81,8 @@ func TestCalendarLifecycle(t *testing.T) {
 	addr := alice.firstAddressID()
 	alice.refused("POST", "/calendar/v1", J{"Name": " ", "AddressID": addr}, 422, 2001)
 	alice.refused("POST", "/calendar/v1", J{"Name": "x", "AddressID": "nope"}, 422, 2001)
+	alice.refused("POST", "/calendar/v1", J{"Name": "x", "Color": "red;background:url(x)", "AddressID": addr}, 422, 2001)
+	alice.refused("POST", "/calendar/v1", J{"Name": "x", "Color": "#8080FF", "Display": 7, "AddressID": addr}, 422, 2001)
 
 	cal := alice.ok("POST", "/calendar/v1", J{"Name": "My calendar", "Description": "d", "Color": "#8080FF", "Display": 1, "AddressID": addr})["Calendar"].(J)
 	id := cal["ID"].(string)
