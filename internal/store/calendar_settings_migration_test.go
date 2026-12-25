@@ -74,6 +74,9 @@ func TestCalendarSettingsDefaultsMigration(t *testing.T) {
 		}
 		got = append(got, fmt.Sprintf("%s %d %s %s %d", id, dur, part, full, busy))
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	want := []string{`s1 60 [] [] 1`, `s2 30 [{"Type":1,"Trigger":"-PT5M"}] [] 0`}
 	if len(got) != len(want) {
@@ -95,6 +98,9 @@ func TestCalendarSettingsDefaultsMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		defaults[name] = def
+	}
+	if err := cols.Err(); err != nil {
+		t.Fatal(err)
 	}
 	cols.Close()
 	if defaults["default_part_day_notifications"] != `'[{"Type":1,"Trigger":"-PT15M"},{"Type":0,"Trigger":"-PT15M"}]'` ||

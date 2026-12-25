@@ -68,6 +68,9 @@ func TestSessionAdminUserBackfill(t *testing.T) {
 		}
 		plan = append(plan, detail)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if p := strings.Join(plan, "; "); !strings.Contains(p, "session_info_admin_user") {
 		t.Errorf("admin_user_id=? does not use the index: %s", p)
 	}

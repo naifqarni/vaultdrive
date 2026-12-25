@@ -197,7 +197,7 @@ func redactPath(p string) string {
 	for i, seg := range segs {
 		plain := len(seg) <= 24
 		for _, ch := range seg {
-			if !(ch >= 'a' && ch <= 'z' || ch == '-' || ch == '_') {
+			if (ch < 'a' || ch > 'z') && ch != '-' && ch != '_' {
 				plain = false
 				break
 			}

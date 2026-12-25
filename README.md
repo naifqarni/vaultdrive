@@ -34,26 +34,26 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
 | Android | 202 | 201 (99%) | 190 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
-| Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
+| Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 299 | 299 (100%) | 291 (97%) | 8 |
+| Web | 355 | 355 (100%) | 332 (93%) | 23 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 597 | 587 (98%) | 562 (94%) | 25 |
+| **All clients (distinct routes)** | 639 | 630 (98%) | 589 (92%) | 41 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 171 | 169 (98%) | 165 (96%) | 4 |
-| Calendar | 63 | 62 (98%) | 55 (87%) | 7 |
+| Account (login, keys, sessions) | 204 | 202 (99%) | 184 (90%) | 18 |
+| Calendar | 63 | 63 (100%) | 55 (87%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
+| Organizations and multi-user | 79 | 79 (100%) | 79 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 46 (79%) | 12 |
+| Other services (payments, feature flags, telemetry, ...) | 60 | 60 (100%) | 47 (78%) | 13 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 37 (100%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -65,7 +65,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 154 | 153 (99%) | 1 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 132 | 130 (98%) | 2 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 <!-- coverage:end -->
 

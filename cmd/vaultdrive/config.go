@@ -275,13 +275,13 @@ func parseProxies(v string) ([]netip.Prefix, []string, error) {
 	var hosts []string
 	for _, f := range strings.Split(v, ",") {
 		f = strings.TrimSpace(f)
-		switch {
-		case f == "":
+		switch f {
+		case "":
 			continue
-		case f == "private":
+		case "private":
 			out = append(out, server.PrivateNetworks...)
 			continue
-		case f == "loopback":
+		case "loopback":
 			out = append(out, server.DefaultTrustedProxies...)
 			continue
 		}
@@ -312,7 +312,7 @@ func proxyHostName(f string) bool {
 			return false
 		}
 		for _, r := range l {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
 				return false
 			}
 		}
