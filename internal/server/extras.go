@@ -38,6 +38,15 @@ func (s *Server) extraRoutes() {
 	s.handle("POST /drive/unauth/report/share", false, s.reportAbuse)
 }
 
+// publicUID is the request's public-link session, or "" for a signed-in
+// user's.
+func (c *ctx) publicUID() string {
+	if c.publicURL == "" {
+		return ""
+	}
+	return c.uid
+}
+
 // recordCreator remembers which public-link session created a node, so that
 // the visitor can later remove it with remove-mine.
 func (s *Server) recordCreator(h handler) handler {

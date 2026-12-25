@@ -85,7 +85,9 @@ app. What protects that plaintext:
   reach. The office host serves only `/assets/office/*` and the co-editing relay's websocket;
   everything else there is a 404. A host that has no office host (the single-host
   `deploy/Caddyfile`, Drive on an IP address) frames the editor from Drive's own origin; the
-  network rules below still hold there, the storage separation does not.
+  network rules below still hold there, the separation does not: the frame is then same-origin
+  with Drive, so script in it (an exploit in the editor, or a malicious editor build) can reach
+  Drive's page, its storage and its keys, and call the API as the user.
 - **No way out.** Every response for `/assets/office/*` carries a Content-Security-Policy
   (`office_headers` in `web/Caddyfile`, the same in `deploy/Caddyfile` and
   `deploy/proxy/Caddyfile`, checked by `deploy/caddyfile_test.go`; `editor.html` repeats it in a
@@ -156,7 +158,10 @@ Known limits:
 - **Who is there.** Everyone connected to a file's room, viewers included, sees the others'
   display names (or email addresses, for people with no display name).
 - **Clipboard.** Copying from a document puts its text on the system clipboard, as in any editor.
-- **The single-host setup** (one host for everything) has no storage separation, as above.
+- **The single-host setup** (one host for everything, `deploy/Caddyfile`, or Drive on an IP
+  address) has no origin separation, as above: there an editor exploit is a Drive exploit. Give
+  the editor its own `office.<domain>` host (`web/Caddyfile` or `deploy/proxy/Caddyfile`) wherever
+  untrusted documents are opened.
 
 ## Updating the editor
 
