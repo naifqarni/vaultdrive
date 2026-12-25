@@ -1,13 +1,13 @@
-// vaultdrive: the app frame ("one template for every app") for the app pages that live outside
-// Drive's own window: Docs (/docs) and Contacts (/people), in the calm "Teal" look
-// (/mnt/project-files/calm-design/TEAL-SPEC.md). The same 64px top bar as Drive (lockup, search,
-// app switcher, account), a sidebar of pill places, and the sheet with a 22px page title followed
-// by its buttons. Top bar, sidebar and sheet are one white surface with no lines between them.
+// vaultdrive: the Ledger frame (decision 4, "one template for every app") for the app pages that
+// live outside Drive's own window: Docs (/docs) and Contacts (/people). The same 56px paper top bar
+// as Drive (lockup, search, host chip, app switcher, account), a paper sidebar with the ink New
+// button, and the white sheet with a 24px page title on the one ink rule.
 // Copied by web/scripts/app-switcher.mjs to packages/components/containers/app/vaultdrive, next to
 // the switcher; the look is VdAppFrame.scss. Colours, type and sizes are Ledger tokens
 // (web/ledger/README.md), so the four themes, Arabic and phone sizes follow.
 import type { ReactNode } from 'react';
 
+import { LedgerHostChip } from '../../../components/ledger/LedgerHostChip';
 import { LedgerLockup, LedgerMark } from '../../../components/ledger/LedgerLockup';
 import UserDropdown from '../../heading/UserDropdown';
 import { APPS } from '@proton/shared/lib/constants';
@@ -38,6 +38,7 @@ export const VdAppFrame = ({ app, home, search, sidebar, children, className, ..
             </a>
             <div className="vd-frame-search">{search}</div>
             <div className="vd-frame-tools">
+                <LedgerHostChip className="vd-frame-host" />
                 <VdAppSwitcher />
                 <UserDropdown app={APPS.PROTONDRIVE} />
             </div>
@@ -49,29 +50,18 @@ export const VdAppFrame = ({ app, home, search, sidebar, children, className, ..
     </div>
 );
 
-/** The page title, its buttons right after it (New, Upload), the page's own controls at the end. */
-export const VdPageHead = ({
-    title,
-    buttons,
-    actions,
-    sub,
-}: {
-    title: ReactNode;
-    buttons?: ReactNode;
-    actions?: ReactNode;
-    sub?: ReactNode;
-}) => (
+/** The page title on the ink rule, with optional actions at its end and a line under it. */
+export const VdPageHead = ({ title, actions, sub }: { title: ReactNode; actions?: ReactNode; sub?: ReactNode }) => (
     <div className="vd-page-head">
         <div className="vd-page-head-row">
             <h1 className="ledger-page-title m-0">{title}</h1>
-            {buttons && <div className="vd-page-head-buttons">{buttons}</div>}
             {actions && <div className="vd-page-head-actions">{actions}</div>}
         </div>
         {sub && <div className="vd-page-head-sub">{sub}</div>}
     </div>
 );
 
-/** A sidebar place: the current one is a soft accent pill. */
+/** A sidebar place: the current one gets Ledger's signal marker. */
 export const VdSideItem = ({
     icon,
     label,
@@ -157,6 +147,7 @@ export const VdEditorBar = ({
                 {status && <span className="vd-editor-status">{status}</span>}
             </span>
             <span className="vd-editor-tools">
+                <LedgerHostChip className="vd-frame-host" />
                 {tools}
             </span>
         </header>

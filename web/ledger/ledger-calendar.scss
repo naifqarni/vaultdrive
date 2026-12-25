@@ -1,7 +1,7 @@
-// vaultdrive: Calendar in the calm "Teal" look (/mnt/project-files/calm-design/TEAL-SPEC.md).
-// Proton's calendar keeps its layout; this puts it on the same template as Drive: one white
-// surface with no lines between bar, sidebar and sheet, pill controls, the range title at page-title
-// size, today as a filled accent circle, and events as soft fills with a 3px edge at their start. 24-hour times and the Sunday week
+// vaultdrive: Calendar in the Ledger frame (FINAL.md decisions 4, 20, 24). Proton's calendar keeps
+// its layout; this puts it on the same template as Drive: the paper top bar and sidebar, the white
+// sheet with a hairline at its start, the range title at page-title weight, the week header on the
+// one ink rule, today as an ink tile, and hairline hour lines. 24-hour times and the Sunday week
 // start are the server's defaults (internal/server/account_settings.go).
 // Copied by web/scripts/ledger.mjs to packages/styles/scss/_ledger-calendar.scss and used by the
 // Calendar app's stylesheet only. Ledger tokens only (web/ledger/README.md).
@@ -16,47 +16,48 @@
 }
 
 .toolbar-button {
-	border-radius: 20px;
+	border-radius: var(--r-control);
 }
 
-// The range ("December 2026"): the page title's size.
+// The range ("December 2026"): the page title's weight, a step smaller to fit the bar.
 .toolbar .current-range {
-	font: 500 22px/30px var(--font-sans);
+	font: 600 var(--t-title) var(--font-sans);
+	letter-spacing: -0.005em;
 }
 
-// Today: an outlined pill.
+// Today: a secondary button with a visible edge, like the mockup's.
 .toolbar .button-outline-weak,
 .toolbar .button-ghost-weak[data-testid*='today'] {
 	border-color: var(--line-strong);
-	border-radius: 20px;
 	background: var(--bg);
 }
 
-// The sheet: the same white as the bar and sidebar, no line or card around it.
+// The sheet: white, a hairline at its start (no rounded floating card on the paper).
 .main.main--bordered,
 .main {
 	border-radius: 0;
 	border: 0;
+	border-inline-start: var(--hair-w) solid var(--line);
 	box-shadow: none;
 	background: var(--bg);
 }
 
-// The week header: day names small and weak, the numbers large and light.
+// The week header on the one ink rule.
 .calendar-grid-heading {
 	color: var(--text-weak);
-	font-weight: 400;
+	font-weight: 500;
 }
 
 .calendar-row-heading,
 .calendar-grid-heading-container,
 .calendar-daygrid-header {
-	border-block-end-color: var(--line);
+	border-block-end-color: var(--rule);
 }
 
 .calendar-grid-heading-number {
 	color: var(--text);
-	font-weight: 400;
-	border-radius: 50%;
+	font-weight: 600;
+	border-radius: var(--r-control);
 }
 
 @media screen {
@@ -64,13 +65,7 @@
 		color: var(--text);
 
 		.calendar-grid-heading-number {
-			display: inline-flex;
-			align-items: center;
-			justify-content: center;
-			min-inline-size: 34px;
-			block-size: 34px;
 			border-color: var(--ink);
-			border-radius: 50%;
 			background-color: var(--ink);
 			color: var(--text-on-ink);
 		}
@@ -93,17 +88,17 @@
 	font-variant-numeric: tabular-nums;
 }
 
-// The mini calendar: today a filled accent circle, the selected week a soft band.
+// The mini calendar: today an ink tile, the selected week a paper band, the signal for focus only.
 .minicalendar {
 	.minicalendar-day {
-		border-radius: 50%;
+		border-radius: var(--r-control);
 	}
 
 	.minicalendar-day[aria-current='date'],
 	.minicalendar-day--today {
 		background-color: var(--ink);
 		color: var(--text-on-ink);
-		font-weight: 500;
+		font-weight: 600;
 	}
 
 	.minicalendar-day[aria-pressed='true']:not([aria-current='date']) {
@@ -112,39 +107,39 @@
 	}
 }
 
-// Events: a soft fill with a 3px edge at their start, radius 8, no outline. The fill, edge and
-// text come from the calendar's own colour mixed into the sheet, so a colour saved before (or one
-// from an import) gets the same quiet look, in dark themes too. Proton's states (past, declined,
-// unanswered) keep their own rules, which win.
+// Events: tinted blocks with a full border (decision 24), radius 4, no left-border cards. The
+// tint, border and text come from the calendar's own colour mixed into the sheet, so a colour saved
+// before the Ledger palette (or one from an import) gets the same quiet look, in dark themes too.
+// Proton's states (past, declined, unanswered, selected) keep their own rules, which win.
 .calendar-eventcell,
 .calendar-dayeventcell-inner {
-	border-width: 0;
-	border-inline-start: 3px solid var(--alt-border-color, color-mix(in oklab, var(--color-alt) 80%, var(--bg)));
-	border-radius: var(--alt-border-radius, 8px);
-	background-color: color-mix(in oklab, var(--color-main) 14%, var(--bg));
+	border-width: var(--alt-border-width, 1px);
+	border-color: var(--alt-border-color, color-mix(in oklab, var(--color-alt) 55%, var(--bg)));
+	border-radius: var(--alt-border-radius, var(--r-control));
+	background-color: color-mix(in oklab, var(--color-main) 16%, var(--bg));
 	color: color-mix(in oklab, var(--color-main) 45%, var(--text));
 	--foreground: color-mix(in oklab, var(--color-main) 45%, var(--text));
 }
 
 .calendar-eventcell.isSelected,
 .calendar-dayeventcell-inner.isSelected {
-	border-inline-start-color: var(--color-alt);
+	border-color: var(--color-alt);
 	box-shadow: var(--shadow-pop);
 }
 
 .calendar-eventcell.isPast,
 .calendar-dayeventcell-inner.isPast {
-	border-inline-start-color: var(--line-strong);
+	border-color: var(--line);
 	background: var(--panel);
 	color: var(--text-weak);
 }
 
-// The weekend: Friday and Saturday (web/scripts/ledger.mjs section 9), a faint shade.
+// The weekend: Friday and Saturday (web/scripts/ledger.mjs section 9), shaded on the paper.
 .calendar-grid-gridcell[data-vd-weekday='5'],
 .calendar-grid-gridcell[data-vd-weekday='6'],
 .calendar-daygrid-column[data-vd-weekday='5'],
 .calendar-daygrid-column[data-vd-weekday='6'] {
-	background-color: color-mix(in srgb, var(--sunken) 55%, var(--bg));
+	background-color: var(--panel);
 }
 
 // The sidebar's calendar list: the density's row height, labels in the body size.
@@ -152,11 +147,11 @@
 	min-block-size: var(--nav-h);
 }
 
-// The floating + on phones: the accent.
+// The floating + on phones: the ink.
 .floating-button {
 	background-color: var(--ink);
 	color: var(--text-on-ink);
-	border-radius: 18px;
+	border-radius: var(--r-surface);
 }
 
 // The account button shows the avatar only, as in Drive's top bar (the name stays for screen readers).
@@ -177,8 +172,8 @@
 
 .vd-hijri-day {
 	flex-basis: 100%;
-	color: var(--text-hint);
-	font: 400 11.5px/16px var(--font-sans);
+	color: var(--text-weak);
+	font: 400 var(--t-meta) var(--font-sans);
 	text-align: center;
 	white-space: nowrap;
 }
@@ -205,7 +200,7 @@
 
 // The event form's line on what is encrypted (web/scripts/ledger.mjs §11).
 .vd-cal-event-note {
-	margin-block: var(--s-2, 8px) 0;
-	color: var(--text-weak);
-	font-size: 13px;
+    margin-block: var(--s-2, 8px) 0;
+    color: var(--text-weak);
+    font-size: var(--t-small, 13px);
 }
