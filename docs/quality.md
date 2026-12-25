@@ -43,7 +43,7 @@ everything.
 | Against a real Keycloak | `internal/keycloak`, the server's Keycloak and realm files, or `e2e/scripts/keycloak-setup.sh` |
 | Monitoring config | `deploy/monitoring` |
 | Node tests | `web/`, `sdk/`, `e2e/packages/` |
-| Browser tests (`e2e.yml`) | Only the shards (`.github/ci/e2e-shards.json`) the change can affect: "drive", the smoke test, for any server change, plus the shards for the areas it touches (for example `org_*.go` runs "organizations", `web/office/` runs "photos-office", an edited spec runs its own shard). A change to `go.mod`, the storage layer, the rig or shared web code runs them all. A test-only Go change runs none |
+| Browser tests (`e2e.yml`) | Only the shards (`.github/ci/e2e-shards.json`) the change can affect: "drive", the smoke test, for any server change, plus the shards for the areas it touches (for example `org_*.go` runs "organizations", `web/office/` runs "photos-office", an edited spec runs its own shard; a change to `web/` or `sdk/` also runs "firefox", "webkit" and "edge", the key journeys in those browsers). A change to `go.mod`, the storage layer, the rig or shared web code runs them all. A test-only Go change runs none |
 | npm audits, server image scan | Their lockfiles, or the web client pins; the image scan with Go code or the Dockerfile |
 | Source tree scan, pinned actions | Always |
 

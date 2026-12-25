@@ -127,6 +127,12 @@ while IFS= read -r f; do
 	web/audit/*) ;; # the npm audit gate, run by the Node tests and security.yml
 	web/* | sdk/* | e2e/packages/*) add_shards all ;;
 	esac
+	# Any change to what the apps run gets the key journeys in Firefox, WebKit
+	# (Safari) and Edge as well as Chromium.
+	case "$f" in
+	web/audit/*) ;;
+	web/* | sdk/* | e2e/packages/*) add_shards firefox webkit edge ;;
+	esac
 	case "$f" in
 	web/* | e2e/webclients.lock | e2e/docs-webclients.lock | e2e/scripts/*deps*.mjs) on[webdeps]=true ;;
 	esac

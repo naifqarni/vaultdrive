@@ -8,5 +8,8 @@
   { "shard": "watermark-mail", "specs": "watermark link-email-codes" },
   { "shard": "apps", "specs": "arabic calendar docs-flows app-switcher" },
   { "shard": "account", "specs": "account-settings post-quantum calendar-collab key-transparency" },
-  { "shard": "operator", "specs": "operator-console", "keycloak": true }
+  { "shard": "operator", "specs": "operator-console", "keycloak": true },
+  { "shard": "firefox", "browser": "firefox", "specs": "drive-flows files-deep trash-links sharing calendar docs-flows arabic" },
+  { "shard": "webkit", "browser": "webkit", "specs": "drive-flows files-deep trash-links sharing calendar docs-flows arabic" },
+  { "shard": "edge", "browser": "msedge", "specs": "drive-flows files-deep calendar" }
 ]

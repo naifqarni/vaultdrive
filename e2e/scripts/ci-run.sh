@@ -17,6 +17,10 @@
 #
 #   E2E_SERVER_BIN   a built cmd/vaultdrive to use instead of building it here
 #   E2E_RETRIES      Playwright --retries (default 0)
+#   E2E_BROWSER      chromium (default), firefox, webkit or msedge (playwright.config.ts)
+#
+# On GitHub Actions, Playwright's github reporter also turns each failed test into an
+# annotation (its title, file, line and error), readable without the job's log.
 set -uo pipefail
 
 e2e="$(cd "$(dirname "$0")/.." && pwd)"
@@ -248,7 +252,7 @@ for item in "$@"; do
                 PLAYWRIGHT_JUNIT_OUTPUT_NAME="$dir/junit.xml" PLAYWRIGHT_HTML_OUTPUT_DIR="$dir/report" PLAYWRIGHT_HTML_OPEN=never \
                 "${spec_env[@]}" \
                 npx playwright test "${files[@]}" --retries "${E2E_RETRIES:-0}" --trace retain-on-failure \
-                --reporter=list,./reporter/flow-reporter.ts,junit,html
+                --reporter="list,./reporter/flow-reporter.ts,junit,html${GITHUB_ACTIONS:+,github}"
         ) 2>&1 | tee "$dir/playwright.log"
         item_status=${PIPESTATUS[0]}
     fi
@@ -281,7 +285,7 @@ for item in "$@"; do
         echo "| $item | pass | $counts |" >>"$summary"
     else
         echo "| $item | **fail** | $counts |" >>"$summary"
-        echo "::error::browser spec $item failed (its logs, screenshots and traces are in ci-out/$item/ of this shard's e2e-* artifact)"
+        echo "::error::browser spec $item failed${E2E_BROWSER:+ in $E2E_BROWSER} (its logs, screenshots and traces are in ci-out/$item/ of this shard's e2e-* artifact)"
         status=1
     fi
 done

@@ -79,6 +79,7 @@ npm run report                       # prints results/flows.md
 | `PORT` | `4173` | Port the client is served on. |
 | `CLIENT_DIST` | `.cache/WebClients/applications/drive/dist` | A client build to serve instead. |
 | `E2E_CHROMIUM_PATH` | unset | Use this Chromium binary instead of Playwright's own download. |
+| `E2E_BROWSER` | `chromium` | `firefox`, `webkit` (Safari's engine) or `msedge` (an installed Microsoft Edge) runs the specs in that browser instead (`npx playwright install firefox webkit` first). |
 | `E2E_BASE_URL` | unset | Test a client that is already served somewhere; nothing is started. |
 | `E2E_ALLOW_REMOTE` | unset | `1` allows a non-loopback `API_TARGET` or `E2E_BASE_URL`. |
 | `E2E_KEEP` | unset | `1` keeps the run's `e2e-<run>` folder instead of deleting it at the end. |
@@ -117,6 +118,14 @@ Results go to `ci-out/<name>/`: the server log, `results/` (flows.md and the spe
 screenshots), `test-results/` (failure screenshots and Playwright traces, open them with
 `npx playwright show-trace`), `junit.xml` and an HTML report (`report/index.html`). CI keeps
 them as the artifact `e2e-<shard>` and puts each shard's flow table on the run's summary page.
+
+Customers use Chrome, Edge, Firefox and Safari. The `firefox` and `webkit` shards run the key
+journeys (drive-flows, files-deep, trash-links, sharing, calendar, docs-flows, arabic) in Firefox and in WebKit,
+Safari's engine, and `edge` runs drive-flows, files-deep and calendar in the runner's Microsoft
+Edge; the shard's `browser` in `.github/ci/e2e-shards.json` becomes `E2E_BROWSER`. They run
+for every change to `web/`, `sdk/`, the rig or its specs, and on main and nightly. A test that
+cannot work in one browser for a reason of the rig, not the product, is skipped for that
+browser only, with the reason in `test.skip`.
 
 `upload-speed.spec.ts` runs on main and nightly only. The Nextcloud spec starts a
 `nextcloud:stable` container on the runner.

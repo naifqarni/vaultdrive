@@ -242,8 +242,10 @@ jobs:
         with:
           path: ~/.cache/playwright-debs
           key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
-      - name: Install Playwright and Chromium
+      - name: Install Playwright and ${{ matrix.browser || 'Chromium' }}
         working-directory: e2e
+        env:
+          E2E_BROWSER: ${{ matrix.browser }}
         run: ../.github/ci/playwright-install.sh
       # Saved from main and the nightly only, by one job, so a pull request
       # never writes a cache that other runs read.
@@ -264,13 +266,15 @@ jobs:
       - name: Run ${{ matrix.specs }}
         env:
           SPECS: ${{ matrix.specs }}
+          # The shards with a "browser" run in Firefox, WebKit or Edge (playwright.config.ts).
+          E2E_BROWSER: ${{ matrix.browser }}
         # Word splitting on purpose: one argument per spec name.
         run: e2e/scripts/ci-run.sh $SPECS
       - name: Summary
         if: always()
         run: |
           {
-            echo "### e2e ${{ matrix.shard }}"
+            echo "### e2e ${{ matrix.shard }} (${{ matrix.browser || 'chromium' }})"
             echo
             echo "| Spec | Result | Tests |"
             echo "| --- | --- | --- |"
