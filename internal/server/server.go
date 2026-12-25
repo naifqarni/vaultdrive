@@ -205,6 +205,9 @@ type Config struct {
 	Mailer mail.Sender
 	// BrandName is the product name used in emails; empty means FSS.
 	BrandName string
+	// MailLanguage is the language of emails to people whose own choice is
+	// not known (mail_lang.go): "en" (the default) or "ar".
+	MailLanguage string
 
 	// AccessLog writes one log line per request (docs/architecture.md,
 	// section 4).

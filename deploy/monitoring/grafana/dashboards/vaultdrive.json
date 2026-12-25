@@ -1541,7 +1541,7 @@
     },
     {
       "type": "row",
-      "title": "Process and database",
+      "title": "Mail and backups",
       "id": 34,
       "collapsed": false,
       "gridPos": {
@@ -1554,7 +1554,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Memory",
+      "title": "Emails",
       "id": 35,
       "datasource": {
         "type": "prometheus",
@@ -1565,6 +1565,310 @@
         "w": 8,
         "x": 0,
         "y": 70
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (increase(vaultdrive_mail_total[1h]))",
+          "legendFormat": "{{result}} per hour",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Mail outbox",
+      "id": 36,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 70
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "vaultdrive_mail_outbox_waiting",
+          "legendFormat": "waiting",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "vaultdrive_mail_outbox_gave_up",
+          "legendFormat": "given up (last 7 days)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Oldest email waiting",
+      "id": 37,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 70
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "vaultdrive_mail_outbox_oldest_waiting_seconds",
+          "legendFormat": "age",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Age of the newest backup",
+      "id": 38,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 78
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - vaultdrive_backup_last_success_timestamp_seconds",
+          "legendFormat": "age",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Backup runs",
+      "id": 39,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 78
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(vaultdrive_backup_runs_total[6h])",
+          "legendFormat": "{{result}} per 6 hours",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Database size",
+      "id": 40,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 78
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "vaultdrive_database_size_bytes",
+          "legendFormat": "database",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "Process and database",
+      "id": 41,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 86
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory",
+      "id": 42,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 87
       },
       "targets": [
         {
@@ -1611,7 +1915,7 @@
     {
       "type": "timeseries",
       "title": "Goroutines and in-flight requests",
-      "id": 36,
+      "id": 43,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1620,7 +1924,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 70
+        "y": 87
       },
       "targets": [
         {
@@ -1667,7 +1971,7 @@
     {
       "type": "timeseries",
       "title": "Database connections",
-      "id": 37,
+      "id": 44,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1676,7 +1980,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 70
+        "y": 87
       },
       "targets": [
         {
@@ -1741,7 +2045,7 @@
     {
       "type": "timeseries",
       "title": "Garbage collection",
-      "id": 38,
+      "id": 45,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1750,7 +2054,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 78
+        "y": 95
       },
       "targets": [
         {
@@ -1797,20 +2101,20 @@
     {
       "type": "row",
       "title": "Server",
-      "id": 39,
+      "id": 46,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 86
+        "y": 103
       },
       "panels": []
     },
     {
       "type": "timeseries",
       "title": "CPU",
-      "id": 40,
+      "id": 47,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1819,7 +2123,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 87
+        "y": 104
       },
       "targets": [
         {
@@ -1857,7 +2161,7 @@
     {
       "type": "timeseries",
       "title": "Memory available",
-      "id": 41,
+      "id": 48,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1866,7 +2170,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 87
+        "y": 104
       },
       "targets": [
         {
@@ -1913,7 +2217,7 @@
     {
       "type": "timeseries",
       "title": "Root disk free",
-      "id": 42,
+      "id": 49,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1922,7 +2226,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 87
+        "y": 104
       },
       "targets": [
         {
@@ -1960,7 +2264,7 @@
     {
       "type": "timeseries",
       "title": "Network",
-      "id": 43,
+      "id": 50,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1969,7 +2273,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 87
+        "y": 104
       },
       "targets": [
         {

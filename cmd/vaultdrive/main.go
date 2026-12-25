@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -268,6 +269,10 @@ func serve(args []string) error {
 	if smtpSender != nil {
 		mailer = smtpSender
 	}
+	mailLang := strings.ToLower(envString("VAULTDRIVE_MAIL_LANGUAGE", "en"))
+	if !slices.Contains(server.MailLanguages, mailLang) {
+		return fmt.Errorf("VAULTDRIVE_MAIL_LANGUAGE is %q: use en or ar", mailLang)
+	}
 
 	st, err := openStore(*data, *db)
 	if err != nil {
@@ -319,6 +324,7 @@ func serve(args []string) error {
 		NextcloudUpstreams:      upstreams,
 		NextcloudDemoLogin:      envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword:   envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
+		MailLanguage:            mailLang,
 		OIDCAllowPrivate:        *oidcPrivate,
 		SourceURL:               *sourceURL,
 		CalendarFetchPrivate:    *calendarPrivate,
