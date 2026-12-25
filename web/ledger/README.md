@@ -105,13 +105,19 @@ hex values.
 | `--optional-border-radius` | 4 (so Proton's sm/md/lg/xl = 2/4/6/8) |
 | `--optional-font-family` | `--font-sans` |
 
-### Classes from `ledger.scss`
+### Classes and components
 
-- `.ledger-page-title`: 24/32 (Arabic 24/36) weight 600; `.ledger-page-head` draws the one ink
-  rule (`--rule`) under the title block. Proton settings pages (`.settings-page-title`, h1 of
-  `SettingsPageTitle`) get the same look automatically.
-- `.ledger-v`: a real value in mono, LTR isolate (`dir` not needed).
-- `.ledger-lockup` with `.ledger-mark`, `.ledger-wm` (`<b>FSS</b><span>Drive</span>`): the
-  lockup. React: `VdLogo` (web/files-look/components/VdLogo.tsx) for Drive; `VdLockup` exported
-  from the same file for other apps.
-- `.vd-host-chip`: the host chip (`files.example.sa | All synced`); `VdHostChip` in VdLogo.tsx.
+- `.ledger-page-title`: 24/32 (Arabic 24/36) weight 600. `.ledger-rule`: the one ink rule
+  (`--rule`), put it under a page's title block. Proton's settings pages get both automatically
+  (SettingsPageTitle and PrivateMainSettingsArea are patched).
+- `.ledger-v`: a real value in mono, an LTR isolate.
+- The lockup: `LedgerLockup` / `LedgerMark` from `@proton/components/components/ledger/LedgerLockup`
+  (`<LedgerLockup app={APPS.PROTONDRIVE} />`, no `app` for the bare "FSS"). Proton's `Logo`
+  renders it everywhere; Drive's `VdLogo` wraps it in a link.
+- The host chip: `LedgerHostChip` from `@proton/components/components/ledger/LedgerHostChip`
+  (`status` optional), `.vd-host-chip`. Proton's `PrivateHeader` shows it in every signed-in app;
+  Drive passes `VdHostChip` (web/files-look/components) with the upload state.
+- `.ledger-loader`: the mark on Proton's loading page.
+- Theme-specific structure (HC: 2px controls, 3px focus) is written into the hc theme files, so
+  it applies only there; `[data-theme-mode='dark']` (set by Proton) selects both dark themes.
+- Translations: context `vd:Ledger` (web/locales/ar_SA.json), shown in every app.
