@@ -138,8 +138,9 @@ addresses, networks (`10.0.4.0/24`) or host names (`caddy`), and the keywords `l
 - `deploy/compose.yaml` sets `caddy`, and `deploy/proxy/compose.yaml` sets `web`: the Caddy
   container, by its name, because Docker chooses its address. vaultdrive resolves the name
   again every 30 seconds and when a peer it does not know appears, so a recreated container
-  is picked up. The admin listener's published port arrives from Docker's gateway, which is
-  not the proxy, so its operator log keeps the real peer.
+  is picked up. The admin listener does not use this list: it believes `X-Forwarded-For`
+  only from `VAULTDRIVE_ADMIN_TRUSTED_PROXIES`, unset by default, so its operator log keeps
+  the real peer (through the published port, Docker's gateway) whatever this lists.
 - Anything else (a load balancer, an ingress controller, a proxy on another machine) must
   be listed, by its address or the smallest network that holds it. Listing a whole private
   network (`private`) lets every client on it, such as staff on the VPN, choose the address

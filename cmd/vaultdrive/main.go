@@ -220,6 +220,7 @@ func serve(args []string) error {
 	backupInterval := fs.Duration("backup-interval", envDuration("VAULTDRIVE_BACKUP_INTERVAL", 24*time.Hour), "with -backup-dir: time between backups (env VAULTDRIVE_BACKUP_INTERVAL)")
 	backupKeep := fs.Int("backup-keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -backup-dir: newest backups to keep (env VAULTDRIVE_BACKUP_KEEP)")
 	backupWeekly := fs.Int("backup-keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -backup-dir: also keep the newest backup of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
+	adminProxies := fs.String("admin-trusted-proxies", envString("VAULTDRIVE_ADMIN_TRUSTED_PROXIES", ""), "comma-separated addresses or networks of proxies in front of the admin listener whose X-Forwarded-For it believes; by default it believes none, not even -trusted-proxies (env VAULTDRIVE_ADMIN_TRUSTED_PROXIES)")
 	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; operators sign in with their own accounts, see vaultdrive operator (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
@@ -238,6 +239,13 @@ func serve(args []string) error {
 	trusted, trustedHosts, err := parseProxies(*proxies)
 	if err != nil {
 		return err
+	}
+	adminTrusted, adminHosts, err := parseProxies(*adminProxies)
+	if err != nil {
+		return fmt.Errorf("-admin-trusted-proxies: %w", err)
+	}
+	if len(adminHosts) > 0 {
+		return fmt.Errorf("-admin-trusted-proxies takes addresses and networks, not host names such as %q", adminHosts[0])
 	}
 	smtpSender, err := smtpFromEnv()
 	if err != nil {
@@ -277,6 +285,7 @@ func serve(args []string) error {
 		SessionRecoveryDelay:    *recoveryDelay,
 		TrustedProxies:          trusted,
 		TrustedProxyHosts:       trustedHosts,
+		AdminTrustedProxies:     adminTrusted,
 		AnonRateLimit:           *rateLimit,
 		SessionMaxAge:           *sessionMaxAge,
 		TwoFactorGrace:          graceConfig(*twoFactorGrace),

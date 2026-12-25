@@ -146,20 +146,28 @@ func (a *adminAPI) logOperator(r *http.Request, op *operator, tenant, action, ta
 // a published loopback port), so its peers are on loopback or, through a
 // Docker port, the network's gateway: any client could then choose the
 // address the operator log records and the sign-in limits count by sending
-// X-Forwarded-For. X-Forwarded-For is only read here when the operator named
-// the trusted proxies (-trusted-proxies), never from the loopback default.
+// X-Forwarded-For. The proxies trusted for the API (-trusted-proxies) are
+// not trusted here either: the public proxy, or a container in the network
+// they name, could otherwise do the same. X-Forwarded-For is read only from
+// the proxies named for this listener (-admin-trusted-proxies).
 func (a *adminAPI) clientIP(r *http.Request) string {
-	if a.s.proxiesNamed() {
-		return a.s.clientIP(r)
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.Unmap().String()
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
 	}
-	return host
+	proxies := a.s.cfg.AdminTrustedProxies
+	return forwardedAddr(r, addr.Unmap(), func(x netip.Addr) bool {
+		for _, p := range proxies {
+			if p.Contains(x) {
+				return true
+			}
+		}
+		return false
+	}).String()
 }
 
 // limited reports whether sign-in attempts from r, or for name, are

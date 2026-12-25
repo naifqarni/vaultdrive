@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -286,31 +287,45 @@ func TestOperatorLogAppendOnly(t *testing.T) {
 }
 
 // The admin listener has no reverse proxy in front of it by default (an SSH
-// tunnel to loopback), so with the default proxy trust a client's own
-// X-Forwarded-For must not choose the address that the operator log records
-// and that sign-in limits count.
+// tunnel to loopback), so a client's own X-Forwarded-For must not choose the
+// address that the operator log records and that sign-in limits count: not
+// with the default proxy trust, nor with the API's trusted proxies named
+// (the public proxy, or a container on its network, is not the admin
+// listener's). Only proxies named for the admin listener are believed.
 func TestAdminIgnoresForwardedForByDefault(t *testing.T) {
-	_, st, srv := newServerWith(t, server.Config{})
-	a := newAdminNoToken(t, srv)
-	req, err := http.NewRequest("POST", a.base+"/api/login", strings.NewReader(`{"Name":"nobody","Password":"x","Code":"000000"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("X-Vaultdrive-Admin", "1")
-	req.Header.Set("X-Forwarded-For", "203.0.113.7")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != 401 {
-		t.Fatalf("status %d", res.StatusCode)
-	}
-	var ip string
-	if err := st.DB.QueryRow(`SELECT client_ip FROM operator_audit WHERE action='operator.sign_in_failed'`).Scan(&ip); err != nil {
-		t.Fatal(err)
-	}
-	if ip == "203.0.113.7" {
-		t.Fatalf("the operator log took the address from the client's X-Forwarded-For")
+	loopback := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+	for name, tc := range map[string]struct {
+		cfg     server.Config
+		believe bool
+	}{
+		"default":           {server.Config{}, false},
+		"api proxies named": {server.Config{TrustedProxies: loopback}, false},
+		"admin proxies":     {server.Config{AdminTrustedProxies: loopback}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, st, srv := newServerWith(t, tc.cfg)
+			a := newAdminNoToken(t, srv)
+			req, err := http.NewRequest("POST", a.base+"/api/login", strings.NewReader(`{"Name":"nobody","Password":"x","Code":"000000"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Vaultdrive-Admin", "1")
+			req.Header.Set("X-Forwarded-For", "203.0.113.7")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != 401 {
+				t.Fatalf("status %d", res.StatusCode)
+			}
+			var ip string
+			if err := st.DB.QueryRow(`SELECT client_ip FROM operator_audit WHERE action='operator.sign_in_failed'`).Scan(&ip); err != nil {
+				t.Fatal(err)
+			}
+			if (ip == "203.0.113.7") != tc.believe {
+				t.Fatalf("the operator log recorded %s; X-Forwarded-For believed: %v, want %v", ip, ip == "203.0.113.7", tc.believe)
+			}
+		})
 	}
 }

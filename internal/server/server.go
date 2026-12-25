@@ -109,6 +109,12 @@ type Config struct {
 	// container whose address Docker assigns. They are resolved again
 	// regularly (limit_client.go, proxyHosts).
 	TrustedProxyHosts []string
+	// AdminTrustedProxies are the proxies whose X-Forwarded-For the admin
+	// listener believes, for the operator log and its sign-in limits.
+	// Empty, the default, it believes none: the admin listener normally has
+	// no proxy in front of it, and the public proxy, or another container
+	// on its network, must not be able to choose the address it records.
+	AdminTrustedProxies []netip.Prefix
 	// AnonRateLimit is how many requests without a session one client
 	// address may send per minute. Zero means 120; negative turns it off.
 	AnonRateLimit int

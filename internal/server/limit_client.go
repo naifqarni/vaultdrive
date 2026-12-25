@@ -198,8 +198,14 @@ func (s *Server) clientAddr(r *http.Request) (netip.Addr, bool) {
 	if err != nil {
 		return netip.Addr{}, false
 	}
-	addr = addr.Unmap()
-	if s.trusted(addr) {
+	return forwardedAddr(r, addr.Unmap(), s.trusted), true
+}
+
+// forwardedAddr is the client address behind peer: the last address in
+// X-Forwarded-For that is not a trusted proxy's, when peer is one.
+func forwardedAddr(r *http.Request, peer netip.Addr, trusted func(netip.Addr) bool) netip.Addr {
+	addr := peer
+	if trusted(addr) {
 		hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 		for i := len(hops) - 1; i >= 0; i-- {
 			a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
@@ -207,12 +213,12 @@ func (s *Server) clientAddr(r *http.Request) (netip.Addr, bool) {
 				break
 			}
 			addr = a.Unmap()
-			if !s.trusted(addr) {
+			if !trusted(addr) {
 				break
 			}
 		}
 	}
-	return addr, true
+	return addr
 }
 
 type bucket struct {
