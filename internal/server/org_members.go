@@ -1476,6 +1476,13 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	if r.owner || r.id == org.memberID {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot delete yourself or the organization's owner")
 	}
+	// A legal hold refuses before anything changes, in the realm too; it is
+	// checked again in the transaction.
+	if r.userID.Valid {
+		if err := refuseIfUserHeld(c.db(), r.userID.String); err != nil {
+			return nil, err
+		}
+	}
 	// Out of our single sign-on first, so they cannot sign in again and come
 	// back as a new member (idp_realm_members.go).
 	if err := s.realmFollowMember(c, org.id, r, "delete"); err != nil {

@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
+
+	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
@@ -129,5 +132,62 @@ func TestAdminSessionAsMemberEndsWithAdminRights(t *testing.T) {
 				bob.ok("GET", "/core/v4/users", nil)
 			}
 		})
+	}
+}
+
+// Removing a member who is under a legal hold is refused before anything
+// changes: their sign-in in the organization's realm is not deleted either.
+func TestRemovingHeldMemberLeavesTheRealmAlone(t *testing.T) {
+	kc := newFakeKeycloak(t)
+	kcClient := kc.client()
+	kcClient.SMTP = map[string]string{"host": "mail.vault.test"}
+	c, st, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20, PublicURL: "https://drive.vault.test", Keycloak: kcClient, Mailer: make(fakeMailer, 16)})
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@acme.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	alice := c
+	if status, _ := alice.login("alice", "correct horse"); status != 200 {
+		t.Fatal("alice login")
+	}
+	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Acme"})
+	aliceKey, err := alice.unlockUserKey("correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceKR, _ := crypto.NewKeyRing(aliceKey)
+	orgToken := randomToken()
+	_, orgArm := lockedKey(t, "org", orgToken)
+	tokenArm, tokenSig := encryptSigned(t, aliceKR, aliceKR, orgToken)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	alice.ok("POST", "/core/v4/organizations/keys", J{"PrivateKey": orgArm, "Signature": tokenSig, "Token": tokenArm, "Members": []J{},
+		"AdminInvitations": []J{}, "AdminActivations": []J{}, "GroupAddressKeyTokens": []J{}, "IsKeyReset": false})
+	alice.ok("PUT", "/core/v4/organizations/keys/signature", J{"AddressID": alice.primaryAddressID(), "Signature": "fp-signature"})
+	orgID := admin.ok("GET", "/api/organizations", nil)["Organizations"].([]any)[0].(J)["ID"].(string)
+	admin.ok("POST", "/api/organizations/"+orgID+"/realm", J{"EmailDomain": "acme.test"})
+	rm := kc.realms["acme"]
+	inRealm := func(email string) bool {
+		kc.mu.Lock()
+		defer kc.mu.Unlock()
+		for _, u := range rm.users {
+			if u.Email == email {
+				return true
+			}
+		}
+		return false
+	}
+	bob := alice.ok("POST", "/core/v4/members", J{"Name": "Bob", "MaxSpace": 1 << 20, "Invitation": J{"Email": "bob@acme.test",
+		"Data": `{"Address":"bob@acme.test","Revision":1}`, "Signature": "sig"}})["Member"].(J)["ID"].(string)
+	if !inRealm("bob@acme.test") {
+		t.Fatal("bob is not in the realm")
+	}
+	hold := alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Matter 7", "MemberID": bob})["LegalHold"].(J)["ID"].(string)
+	alice.refused("DELETE", "/core/v4/members/"+bob, nil, 422, 2011)
+	if !inRealm("bob@acme.test") {
+		t.Fatal("a refused removal deleted bob from the realm")
+	}
+	alice.ok("DELETE", "/core/v4/organizations/legal-holds/"+hold, nil)
+	alice.ok("DELETE", "/core/v4/members/"+bob, nil)
+	if inRealm("bob@acme.test") {
+		t.Fatal("bob is still in the realm")
 	}
 }
