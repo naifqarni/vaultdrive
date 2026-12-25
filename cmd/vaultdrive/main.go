@@ -197,7 +197,7 @@ func serve(args []string) error {
 	ktEABKeyID := fs.String("kt-acme-eab-kid", envString("VAULTDRIVE_KT_ACME_EAB_KID", ""), "ACME external account binding key ID, which ZeroSSL needs; its HMAC key goes in VAULTDRIVE_KT_ACME_EAB_HMAC (env VAULTDRIVE_KT_ACME_EAB_KID)")
 	ktEpochInterval := fs.Duration("kt-epoch-interval", envDuration("VAULTDRIVE_KT_EPOCH_INTERVAL", server.KTEpochEvery), "how often to start a key transparency epoch (env VAULTDRIVE_KT_EPOCH_INTERVAL; 0 turns epochs off)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
-	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
+	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated addresses, networks or host names of proxies whose X-Forwarded-For is believed; \"default\" is loopback only, \"private\" the private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
@@ -235,7 +235,7 @@ func serve(args []string) error {
 	if *invitedUsers != "private" && *invitedUsers != server.InvitedUsersManaged {
 		return fmt.Errorf("-invited-users must be private or managed, not %q", *invitedUsers)
 	}
-	trusted, err := parseProxies(*proxies)
+	trusted, trustedHosts, err := parseProxies(*proxies)
 	if err != nil {
 		return err
 	}
@@ -276,6 +276,7 @@ func serve(args []string) error {
 		EventRetention:          *eventRetention,
 		SessionRecoveryDelay:    *recoveryDelay,
 		TrustedProxies:          trusted,
+		TrustedProxyHosts:       trustedHosts,
 		AnonRateLimit:           *rateLimit,
 		SessionMaxAge:           *sessionMaxAge,
 		TwoFactorGrace:          graceConfig(*twoFactorGrace),
@@ -306,7 +307,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
+	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "trusted_proxies", *proxies, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 

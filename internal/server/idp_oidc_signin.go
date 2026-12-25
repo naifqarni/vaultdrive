@@ -6,7 +6,9 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -240,10 +242,55 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 }
 
 func (s *Server) ssoRoutes() {
-	s.rawRoute("GET /auth/sso/callback", s.ssoCallback)
-	s.rawRoute("GET /auth/sso/{token}", s.ssoStart)
-	s.rawRoute("GET /auth/sso/org", s.ssoOrgStart)
-	s.rawRoute("POST /auth/sso/backchannel-logout", s.ssoBackchannelLogout)
+	s.anonRawRoute("GET /auth/sso/callback", s.ssoCallback)
+	s.anonRawRoute("GET /auth/sso/{token}", s.ssoStart)
+	s.anonRawRoute("GET /auth/sso/org", s.ssoOrgStart)
+	s.rawRoute("POST /auth/sso/backchannel-logout", s.limitBackchannel(s.ssoBackchannelLogout))
+}
+
+// anonRawRoute is rawRoute for a route anyone may open: each request is
+// charged to its client address, as the API's routes without a session are
+// (allowAnon), so the routes that look up providers and challenges, and
+// reach identity providers, cannot be called without limit.
+func (s *Server) anonRawRoute(pattern string, h func(c *ctx)) {
+	s.rawRoute(pattern, func(c *ctx) {
+		if err := s.allowAnon(c.r); err != nil {
+			// The web proxy's question before it serves the Account app
+			// (?direct=1, ssoOrgStart): the page is served, with the
+			// password form, rather than an error in place of the page.
+			if c.r.URL.Query().Get("direct") == "1" {
+				c.w.Header().Set("Cache-Control", "no-store")
+				c.w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			s.writeErr(c.w, c.r, err)
+			return
+		}
+		h(c)
+	})
+}
+
+// backchannelRate is how many back-channel logouts one address may send per
+// minute. Identity providers send one per session they end, all from their
+// own address, and a refused logout leaves a session open, so it is well
+// above the browser routes' allowance.
+const backchannelRate = 1200
+
+// limitBackchannel limits back-channel logouts per client address. A
+// refusal is 429 with Retry-After, which a provider can act on.
+func (s *Server) limitBackchannel(h func(c *ctx)) func(c *ctx) {
+	l := newLimiter(backchannelRate)
+	return func(c *ctx) {
+		if ok, wait := l.take(s.clientIP(c.r), time.Now()); !ok {
+			s.m.rateLimited.With("backchannel").Inc()
+			c.w.Header().Set("Content-Type", "application/json")
+			c.w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+			c.w.WriteHeader(http.StatusTooManyRequests)
+			json.NewEncoder(c.w).Encode(J{"error": "temporarily_unavailable", "error_description": "too many requests"})
+			return
+		}
+		h(c)
+	}
 }
 
 // rawRoute registers a route a browser navigates to: no JSON, no session.
@@ -331,6 +378,10 @@ func (c *ctx) requestOrigin() string {
 		if _, _, ok := c.s.hostOrgBase(c.r); !ok {
 			return strings.TrimRight(c.s.cfg.PublicURL, "/")
 		}
+	}
+	// Without a public URL, the same rule as serverBaseURL.
+	if c.s.cfg.PublicURL == "" && !c.s.requestHostAllowed(c.r) {
+		return scheme + "://" + c.s.fallbackHost(c.r)
 	}
 	return scheme + "://" + c.r.Host
 }

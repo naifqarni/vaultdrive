@@ -143,13 +143,13 @@ func (a *adminAPI) logOperator(r *http.Request, op *operator, tenant, action, ta
 
 // clientIP is the address an admin request came from. The admin listener
 // normally has no reverse proxy in front of it (an SSH tunnel to loopback,
-// a published loopback port), so its peers are on loopback or a private
-// network, which the default proxy trust believes: any client could then
-// choose the address the operator log records and the sign-in limits count
-// by sending X-Forwarded-For. X-Forwarded-For is only read here when the
-// operator named the trusted proxies (-trusted-proxies).
+// a published loopback port), so its peers are on loopback or, through a
+// Docker port, the network's gateway: any client could then choose the
+// address the operator log records and the sign-in limits count by sending
+// X-Forwarded-For. X-Forwarded-For is only read here when the operator named
+// the trusted proxies (-trusted-proxies), never from the loopback default.
 func (a *adminAPI) clientIP(r *http.Request) string {
-	if a.s.cfg.TrustedProxies != nil {
+	if a.s.proxiesNamed() {
 		return a.s.clientIP(r)
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
