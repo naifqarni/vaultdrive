@@ -106,7 +106,9 @@ const keycloakRealmExists = async (realm: string): Promise<boolean> => {
     return res.status === 200;
 };
 
-const tab = (name: string) => page.locator('#nav').getByRole('link', { name, exact: true });
+// A sidebar link; Organizations and Users end with their count ("Users 3"), Mail with failures.
+const tab = (name: string) =>
+    page.locator('#nav').getByRole('link', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s*\\d+)?$`) });
 const userRow = () => page.locator('#page tr.link', { hasText: username }).first();
 const detail = () => page.locator('#page tr.detail');
 /** A card of the organization's page, by its heading. */

@@ -112,7 +112,8 @@ const startSmtp = () =>
 const waitForJoinToken = async (to: string) => {
     for (let i = 0; i < 60; i++) {
         const mail = [...inbox].reverse().find((m) => m.toLowerCase().includes(`to: <${to.toLowerCase()}>`) || m.toLowerCase().includes(`to: ${to.toLowerCase()}`));
-        const token = mail?.match(/\/join#token=([A-Za-z0-9_-]+)/)?.[1];
+        // The message is quoted-printable: "=3D" for "=", and "=\r\n" where a long line wraps.
+        const token = mail?.replace(/=\r\n/g, '').match(/\/join#token=(?:3D)?([A-Za-z0-9_-]+)/)?.[1];
         if (token) {
             return token;
         }
@@ -339,7 +340,7 @@ test('c. add a user', async () => {
     await dialog.getByRole('button', { name: 'Save' }).click();
     await reauth(page);
     await expect(memberRow(page)).toBeVisible({ timeout: 60_000 });
-    await expect(memberRow(page)).toContainText('2.00 GB');
+    await expect(memberRow(page)).toContainText(/\/ 2 GB/);
 });
 
 test('d. edit the user (name, storage, admin and back)', async () => {
@@ -357,7 +358,7 @@ test('d. edit the user (name, storage, admin and back)', async () => {
     await expect(dialog).toBeHidden({ timeout: 30_000 });
     await expect(memberRow(page)).toContainText('Admin', { timeout: 30_000 });
     await expect(memberRow(page)).toContainText(member.renamed);
-    await expect(memberRow(page)).toContainText('3.00 GB');
+    await expect(memberRow(page)).toContainText(/\/ 3 GB/);
     // The user's own email is their address: "External", not "Orphan".
     await memberAction(page, /^Edit/);
     dialog = page.getByRole('dialog').filter({ hasText: 'Edit user' });

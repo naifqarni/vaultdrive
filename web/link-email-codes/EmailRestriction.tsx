@@ -114,7 +114,7 @@ export const EmailRestriction = ({ url, disabled }: { url: string; disabled?: bo
                         <IcEnvelope className={enabled ? 'color-norm' : 'color-weak'} />
                     </div>
                     <div className="flex flex-column">
-                        <span>{c('vd:LinkEmailCodes').t`Require an email code`}</span>
+                        <label htmlFor="link-email-restriction-toggle">{c('vd:LinkEmailCodes').t`Require an email code`}</label>
                         <span className="text-sm color-weak">
                             {available
                                 ? c('vd:LinkEmailCodes').t`Only people you list can open the link`

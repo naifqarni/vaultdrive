@@ -126,7 +126,8 @@ test.afterAll(async () => {
             await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
             const item = row(page, folderName);
             if (await item.isVisible({ timeout: 15_000 }).catch(() => false)) {
-                await item.click();
+                // A plain click opens a row now (helpers.ts, selectOnly): tick it instead.
+                await selectItem(page, folderName);
                 await page.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
                 await page.getByRole('link', { name: 'Trash', exact: true }).click();

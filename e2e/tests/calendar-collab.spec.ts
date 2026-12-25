@@ -225,7 +225,7 @@ test('calendar settings load', async () => {
     await noErrorToast(page);
     // The calendar's own page: its members and invitations, and sharing.
     await page.getByRole('link', { name: 'Open settings' }).first().click();
-    await expect(page.getByRole('heading', { name: 'Share with Proton users' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'Share with FSS users' })).toBeVisible({ timeout: 30_000 });
     await noErrorToast(page);
     // The app loaded the members, the invitations and the holidays directory.
     expect(alice.recorder.find('GET', '/calendar/v1/{id}/members').length, 'members').toBeGreaterThan(0);
@@ -248,8 +248,8 @@ test('share a calendar, the colleague accepts and sees its events', async () => 
     // Settings > Calendars > My calendar > Share with Proton users.
     await a.goto(calendarSettings);
     await a.getByRole('link', { name: 'Open settings' }).first().click();
-    await expect(a.getByRole('heading', { name: 'Share with Proton users' })).toBeVisible({ timeout: 30_000 });
-    await a.getByRole('button', { name: 'Share with Proton users' }).click();
+    await expect(a.getByRole('heading', { name: 'Share with FSS users' })).toBeVisible({ timeout: 30_000 });
+    await a.getByRole('button', { name: 'Share with FSS users' }).click();
     const modal = a.getByTestId('share-calendar-privately');
     await expect(modal).toBeVisible();
     const input = modal.locator('input').first();
