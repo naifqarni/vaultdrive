@@ -304,6 +304,108 @@ const AR = {
   "Not sent: {error}. It will be tried again.": "لم تُرسل: {error}. ستُعاد المحاولة.",
   "{n} failed": "{n} فشلت",
   "{n} waiting": "{n} بالانتظار",
+  // Ledger: the band, the overview, the error block and strings that had no Arabic yet.
+  "Server operator": "مشغّل الخادم",
+  "Operators run this server for every organization. Files, file names and keys stay encrypted; this console cannot open them.": "يشغّل المشغّلون هذا الخادم لكل المؤسسات. تبقى الملفات وأسماؤها والمفاتيح مشفّرة، ولا تستطيع هذه اللوحة فتحها.",
+  "What this console can see": "ما تراه هذه اللوحة",
+  "Signing in takes your password and a code from your authenticator app.": "يتطلب الدخول كلمة مرورك ورمزًا من تطبيق المصادقة.",
+  "This console runs the server. File contents, file names and keys stay encrypted, and nothing here can decrypt them.": "هذه اللوحة لتشغيل الخادم. تبقى محتويات الملفات وأسماؤها والمفاتيح مشفّرة، ولا شيء هنا يستطيع فك تشفيرها.",
+  "Sign in with your operator account.": "سجّل الدخول بحساب المشغّل.",
+  "Operator name": "اسم المشغّل",
+  "Password": "كلمة المرور",
+  "Code from your authenticator app": "الرمز من تطبيق المصادقة",
+  "No operator account exists yet. On the server, run": "لا يوجد حساب مشغّل بعد. على الخادم، شغّل",
+  "and use the setup code it prints.": "واستخدم رمز الإعداد الذي يطبعه.",
+  "Set up an account with a setup code": "إعداد حساب برمز إعداد",
+  "Set up the first operator with the shared admin token": "إعداد المشغّل الأول برمز المسؤول المشترك",
+  "First operator": "المشغّل الأول",
+  "The shared admin token now only sets up the first operator account. Once that account is active, the token no longer signs in, and you can remove VAULTDRIVE_ADMIN_TOKEN from the server's settings.": "صار رمز المسؤول المشترك يُعدّ حساب المشغّل الأول فقط. بعد تفعيل ذلك الحساب لا يُدخل الرمز أحدًا، ويمكنك إزالة VAULTDRIVE_ADMIN_TOKEN من إعدادات الخادم.",
+  "Shared admin token": "رمز المسؤول المشترك",
+  "Your operator name": "اسمك كمشغّل",
+  "Continue": "متابعة",
+  "Back to sign-in": "العودة إلى تسجيل الدخول",
+  "Set up your account": "إعداد حسابك",
+  "Setup code": "رمز الإعداد",
+  "Choose a password (at least 12 characters)": "اختر كلمة مرور (12 حرفًا على الأقل)",
+  "The password again": "كلمة المرور مرة أخرى",
+  "Add an authenticator app": "إضافة تطبيق مصادقة",
+  "In your authenticator app (such as 1Password, Google Authenticator or Microsoft Authenticator), add an account by entering this key by hand. The account is": "في تطبيق المصادقة (مثل 1Password أو Google Authenticator أو Microsoft Authenticator) أضف حسابًا بإدخال هذا المفتاح يدويًا. اسم الحساب",
+  "Setup address, for apps that take one": "عنوان الإعداد، للتطبيقات التي تقبله",
+  "Then enter the code the app shows": "ثم أدخل الرمز الذي يعرضه التطبيق",
+  "Finish": "إنهاء",
+  "The two passwords are not the same": "كلمتا المرور غير متطابقتين",
+  "Your account is ready. Sign in with it now.": "حسابك جاهز. سجّل الدخول به الآن.",
+  "Signed in as {name}": "مسجّل باسم {name}",
+  "Operators": "المشغّلون",
+  "Operator log": "سجل المشغّلين",
+  "Customers": "العملاء",
+  "Server": "الخادم",
+  "Server overview": "نظرة عامة على الخادم",
+  "Connected to {host}.": "متصل بـ {host}.",
+  "Customer addresses under {domain}.": "عناوين العملاء تحت {domain}.",
+  "Sign-up invitations: {n}": "دعوات التسجيل: {n}",
+  "Health": "الحالة",
+  "Recent operator actions": "آخر إجراءات المشغّلين",
+  "No entries": "لا توجد إدخالات",
+  "Operator log intact": "سجل المشغّلين سليم",
+  "{n} entries · checked {time}": "{n} إدخال · فُحص {time}",
+  "The operator log does not check out": "سجل المشغّلين لا يتطابق",
+  "Email delivery": "إرسال البريد",
+  "Email is not set up (SMTP)": "البريد غير مُعدّ (SMTP)",
+  "Invitations and sign-in codes wait in the outbox until it is.": "تنتظر الدعوات ورموز الدخول في صندوق الصادر حتى يُعدّ.",
+  "{s} sent · {w} waiting · {f} failed in the outbox": "{s} أُرسلت · {w} بالانتظار · {f} فشلت في صندوق الصادر",
+  "Single sign-on": "الدخول الموحّد",
+  "Our sign-in (Keycloak) is connected.": "تسجيل الدخول لدينا (Keycloak) متصل.",
+  "Not set up on this server.": "غير مُعدّ على هذا الخادم.",
+  "Sign-up is open": "التسجيل مفتوح",
+  "Sign-up is invite only": "التسجيل بالدعوة فقط",
+  "Sign-up is closed": "التسجيل مغلق",
+  "Organization admins can still add users.": "لا يزال بإمكان مسؤولي المؤسسات إضافة مستخدمين.",
+  "Only invited addresses and domains.": "العناوين والنطاقات المدعوّة فقط.",
+  "How this console works": "كيف تعمل هذه اللوحة",
+  "You run the server, not the data": "أنت تشغّل الخادم، لا البيانات",
+  "People's apps encrypt file contents, file and folder names and keys before they reach this server. Nothing in this console can decrypt them, and it has no way to sign in as a user.": "تشفّر تطبيقات الأشخاص محتويات الملفات وأسماء الملفات والمجلدات والمفاتيح قبل وصولها إلى هذا الخادم. لا شيء في هذه اللوحة يستطيع فك تشفيرها، ولا تملك طريقة للدخول باسم مستخدم.",
+  "What you see here": "ما تراه هنا",
+  "What the server stores in the clear: login names, email addresses, sizes, dates, organization names, and audit events by ID.": "ما يحفظه الخادم دون تشفير: أسماء الدخول وعناوين البريد والأحجام والتواريخ وأسماء المؤسسات وأحداث التدقيق بالمعرّفات.",
+  "Every action is recorded": "كل إجراء يُسجَّل",
+  "What operators do here goes into the operator log, a hash chain you can check at any time.": "ما يفعله المشغّلون هنا يدخل سجل المشغّلين، وهو سلسلة تجزئة يمكنك فحصها في أي وقت.",
+  "Got it": "فهمت",
+  "Something went wrong": "حدث خطأ",
+  "Code": "الرمز",
+  "Time": "الوقت",
+  "Request": "الطلب",
+  "Copy for support": "نسخ للدعم",
+  "Waiting for setup": "بانتظار الإعداد",
+  "Waiting for setup until {when}": "بانتظار الإعداد حتى {when}",
+  "Disabled": "معطّل",
+  "you": "أنت",
+  "Enable": "تفعيل",
+  "Disable": "تعطيل",
+  "Reset password and app": "إعادة تعيين كلمة المرور والتطبيق",
+  "added by {name}": "أضافه {name}",
+  "name, such as alice": "الاسم، مثل alice",
+  "Add operator": "إضافة مشغّل",
+  "Your API tokens": "رموز API الخاصة بك",
+  "Token": "الرمز",
+  "Expires": "ينتهي",
+  "Last used": "آخر استخدام",
+  "Revoke": "إلغاء",
+  "label, such as backup script": "وصف، مثل سكربت النسخ الاحتياطي",
+  "Label": "الوصف",
+  "Days": "الأيام",
+  "Make token": "إنشاء رمز",
+  "(no label)": "(بدون وصف)",
+  "No operators": "لا يوجد مشغّلون",
+  "No tokens": "لا توجد رموز",
+  "Your new API token:": "رمز API الجديد:",
+  "It is shown once. It works until {date}.": "يظهر مرة واحدة. يعمل حتى {date}.",
+  "Search by operator, action or ID": "ابحث بالمشغّل أو الإجراء أو المعرّف",
+  "Everyone who runs this server has their own account, with a password and an authenticator app. What each of them does is in the operator log.": "لكل من يشغّل هذا الخادم حسابه الخاص، بكلمة مرور وتطبيق مصادقة. ما يفعله كل منهم في سجل المشغّلين.",
+  "Scripts send a token as Authorization: Bearer … and act as you. A token can use the API, but cannot add operators or make tokens.": "ترسل السكربتات الرمز في Authorization: Bearer … وتعمل باسمك. يمكن للرمز استخدام API، لكنه لا يضيف مشغّلين ولا ينشئ رموزًا.",
+  "Chain intact: {n} entries. Latest hash {hash}… (keep it elsewhere now and then to check later).": "السلسلة سليمة: {n} إدخال. آخر تجزئة {hash}… (احفظها في مكان آخر من حين لآخر للتحقق لاحقًا).",
+  "The operator log does not check out: {problem}.": "سجل المشغّلين لا يتطابق: {problem}.",
+  "Setup code for {name}:": "رمز الإعداد لـ {name}:",
+  "New setup code for {name}:": "رمز إعداد جديد لـ {name}:",
 };
 
 const prefs = {
@@ -329,7 +431,28 @@ function applyPrefs() {
     n.textContent = t(n.dataset.en);
   }
   for (const box of [$("prefs"), $("signin-prefs")]) fill(box, ...prefControls());
+  // The band names the server this console is connected to: the address in the browser.
+  $("band-host").textContent = location.host;
+  const tag = location.hostname.split(".")[0];
+  $("srv-tag").textContent = tag;
+  $("srv-tag").hidden = !tag || /^[0-9[]/.test(tag);
 }
+
+// What the console can and cannot see (docs/admin.md, "What it can and cannot see").
+const consoleFacts = () => [
+  ["You run the server, not the data", "People's apps encrypt file contents, file and folder names and keys before they reach this server. Nothing in this console can decrypt them, and it has no way to sign in as a user."],
+  ["What you see here", "What the server stores in the clear: login names, email addresses, sizes, dates, organization names, and audit events by ID."],
+  ["Every action is recorded", "What operators do here goes into the operator log, a hash chain you can check at any time."],
+];
+function openFacts() {
+  const dlg = $("dialog");
+  fill(dlg, el("div", {},
+    el("div", { class: "head" }, el("h2", {}, t("What this console can see")), el("button", { type: "button", class: "ghost", onclick: () => dlg.close(), "aria-label": t("Close") }, "✕")),
+    el("div", { class: "body" }, el("ul", { class: "facts-list" }, consoleFacts().map(([h, p]) => el("li", {}, el("b", {}, t(h)), el("span", {}, t(p)))))),
+    el("div", { class: "foot" }, el("button", { type: "button", class: "primary", onclick: () => dlg.close() }, t("Close")))));
+  dlg.showModal();
+}
+$("band-what").addEventListener("click", openFacts);
 
 function prefControls() {
   const lang = el("select", { "aria-label": t("Language"), onchange: (ev) => { localStorage.setItem("vd-op-lang", ev.target.value); applyPrefs(); route(); } },
@@ -355,7 +478,12 @@ async function api(method, path, body) {
     showSignin();
     throw new Error("Signed out");
   }
-  if (!res.ok) throw new Error(data.Error || t("Request failed ({status})", { status: res.status }));
+  if (!res.ok) {
+    const e = new Error(data.Error || t("Request failed ({status})", { status: res.status }));
+    e.status = data.Code ? res.status + " · " + data.Code : String(res.status);
+    e.request = method + " " + path.split("?")[0];
+    throw e;
+  }
   return data;
 }
 
@@ -422,9 +550,11 @@ function size(n) {
   do { n /= 1024; i++; } while (n >= 1024 && i < units.length - 1);
   return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)).replace(/\.0+$/, "") + " " + units[i];
 }
-const locale = () => (prefs.lang === "ar" ? "ar" : undefined);
+// 24-hour time and Western digits in both languages (Ledger, decisions 20).
+const locale = () => (prefs.lang === "ar" ? "ar-u-nu-latn" : "en-GB");
 const date = (s) => (s ? new Date(s * 1000).toLocaleDateString(locale(), { year: "numeric", month: "short", day: "numeric" }) : t("never"));
-const when = (s) => (s ? new Date(s * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" }) : "—");
+const when = (s) => (s ? new Date(s * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }) : "—");
+const clock = (d) => d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 
 function bar(used, max) {
   const pct = max > 0 ? Math.min(100, (used / max) * 100) : 100;
@@ -456,14 +586,31 @@ function debounce(fn, ms) {
   return (...a) => { clearTimeout(tm); tm = setTimeout(() => fn(...a), ms); };
 }
 
-function showError(msg) {
+// The error block (Ledger, decision 15): the message, then Code / Time / Request as a
+// key-value list, and Copy for support. Takes an Error from api() or a sentence.
+function showError(err) {
   const b = $("error");
-  b.textContent = msg || "";
+  const msg = typeof err === "string" ? err : err && err.message;
   b.hidden = !msg;
+  if (!msg) { b.replaceChildren(); return; }
+  const time = clock(new Date()) + " " + utcOffset();
+  const rows = [[t("Code"), err.status], [t("Time"), time], [t("Request"), err.request]].filter(([, v]) => v);
+  const copy = el("button", { type: "button", class: "small" }, t("Copy for support"));
+  copy.addEventListener("click", () => {
+    navigator.clipboard?.writeText([msg, ...rows.map(([k, v]) => k + ": " + v), "Host: " + location.host].join("\n"));
+    copy.textContent = t("Copied");
+  });
+  fill(b, el("p", { class: "msg" }, msg),
+    el("dl", {}, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, el("bdi", { class: "v" }, v))])), copy);
+}
+function utcOffset() {
+  const m = -new Date().getTimezoneOffset();
+  const h = Math.trunc(Math.abs(m) / 60), r = Math.abs(m) % 60;
+  return (m < 0 ? "-" : "+") + String(h).padStart(2, "0") + (r ? ":" + String(r).padStart(2, "0") : "");
 }
 async function run(fn) {
   showError("");
-  try { await fn(); } catch (e) { if (e.message !== "Signed out") showError(e.message); }
+  try { await fn(); } catch (e) { if (e.message !== "Signed out") showError(e); }
 }
 
 // A button that runs an action once at a time.
@@ -492,6 +639,8 @@ const pages = [
   ["overview", "Overview"], ["orgs", "Organizations"], ["users", "Users"], ["mail", "Email"], ["audit", "Audit log"], ["signup", "Sign-up"],
   ["operators", "Operators"], ["oplog", "Operator log"],
 ];
+// The sidebar's groups, in order; a null heading has none.
+const navGroups = [[null, ["overview"]], ["Customers", ["orgs", "users", "signup"]], ["Server", ["mail", "audit"]], ["Operators", ["operators", "oplog"]]];
 
 // The sign-in page has four forms: sign-in, the first operator from the
 // shared token, a setup code with a new password, and the authenticator app.
@@ -594,10 +743,17 @@ function go(hash) {
   else location.hash = hash;
 }
 
-function setPage(id, title, crumbs, actions) {
-  $("nav").replaceChildren(...pages.map(([p, label]) =>
-    el("a", { href: "#/" + p, class: p === id ? "on" : "" }, svg(icons[p]), el("span", {}, t(label)))));
+function setPage(id, title, crumbs, actions, lead) {
+  const o = state.overview || {};
+  const counts = { orgs: o.Organizations, users: o.Users };
+  const label = Object.fromEntries(pages);
+  $("nav").replaceChildren(...navGroups.flatMap(([group, ids]) => [
+    group ? el("div", { class: "group", "aria-hidden": "true" }, t(group)) : null,
+    ...ids.map((p) => el("a", { href: "#/" + p, class: p === id ? "on" : "", "aria-current": p === id ? "page" : null },
+      svg(icons[p]), el("span", {}, t(label[p])), counts[p] !== undefined ? el("span", { class: "count", "aria-hidden": "true" }, String(counts[p])) : null)),
+  ]).filter(Boolean));
   $("title").textContent = title;
+  fill($("lead"), ...(lead ? [lead].flat() : []));
   $("crumbs").replaceChildren(...(crumbs || []));
   $("top-actions").replaceChildren(...(actions || []));
   document.title = title + " · " + t("Operator console");
@@ -632,25 +788,83 @@ const newOrgButton = () => el("button", { class: "primary", onclick: openCreateO
 
 async function overviewPage(page) {
   const o = state.overview;
-  setPage("overview", t("Overview"), null, [newOrgButton()]);
+  const lead = [rich("Connected to {host}.", { host: el("bdi", { class: "v" }, location.host) }),
+    o.CustomerDomain ? [" ", rich("Customer addresses under {domain}.", { domain: el("bdi", { class: "v" }, o.CustomerDomain) })] : null].flat(2);
+  setPage("overview", t("Server overview"), null, [newOrgButton()], lead);
   const tile = (label, value, note) => el("div", { class: "tile" },
     el("div", { class: "label" }, label), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
   const modes = { open: t("open"), invite: t("invite only"), closed: t("closed") };
-  const audit = await api("GET", "api/audit?offset=0&q=");
+  const [orgs, oplog, chain] = await Promise.all([
+    api("GET", "api/organizations?offset=0&q="),
+    api("GET", "api/operator-log?offset=0&q="),
+    api("GET", "api/operator-log/verify"),
+  ]);
+  const checked = clock(new Date());
+  // Another page was opened while these loaded: leave the page to it.
+  const now = location.hash.replace(/^#\/?/, "").split("/")[0];
+  if (now && now !== "overview" && pages.some(([p]) => p === now)) return;
+
+  // First use: what the console is, in three facts, until the operator says Got it.
+  let intro = null;
+  if (!localStorage.getItem("vd-op-intro")) {
+    intro = el("section", { class: "intro", "aria-labelledby": "intro-h" },
+      el("h2", { id: "intro-h" }, t("How this console works")),
+      el("ul", {}, consoleFacts().map(([h, p]) => el("li", {}, el("b", {}, t(h)), el("span", {}, t(p))))),
+      el("div", { class: "row" }, el("button", { type: "button", onclick: () => { localStorage.setItem("vd-op-intro", "1"); intro.remove(); } }, t("Got it"))));
+  }
+
+  const mail = o.Mail || {};
+  const health = [];
+  health.push(chain.Intact
+    ? ["seal", t("Operator log intact"), t("{n} entries · checked {time}", { n: chain.Entries, time: checked })]
+    : ["bad", t("The operator log does not check out"), chain.Problem || ""]);
+  health.push(!o.MailConfigured
+    ? ["warn", t("Email is not set up (SMTP)"), t("Invitations and sign-in codes wait in the outbox until it is.")]
+    : [mail.failed ? "bad" : "", t("Email delivery"), t("{s} sent · {w} waiting · {f} failed in the outbox", { s: mail.sent || 0, w: mail.waiting || 0, f: mail.failed || 0 })]);
+  health.push(["", t("Single sign-on"), o.SingleSignOnService ? t("Our sign-in (Keycloak) is connected.") : t("Not set up on this server.")]);
+  health.push(["", t("Customer web addresses"), o.CustomerDomain ? el("bdi", { class: "v" }, "*." + o.CustomerDomain) : t("Not set up on this server.")]);
+  health.push(o.SignupMode === "open" ? ["warn", t("Sign-up is open"), t("Anyone who can reach the server can create an account.")]
+    : o.SignupMode === "invite" ? ["", t("Sign-up is invite only"), t("Only invited addresses and domains.")]
+    : ["", t("Sign-up is closed"), t("Organization admins can still add users.")]);
+
+  const orgRows = orgs.Organizations.slice(0, 8).map((x) => {
+    const tr = el("tr", { class: "link" },
+      el("td", {}, el("span", { class: "name" }, el("bdi", {}, x.Name || t("(unnamed)"))), " ",
+        x.DeleteTime ? chip(t("Deleting on {date}", { date: date(x.DeleteTime) }), "bad") : x.Suspended ? chip(t("Suspended"), "bad") : null),
+      el("td", { class: "num" }, t("{used} of {max}", { used: x.Members, max: x.MaxMembers })),
+      el("td", { class: "num" }, size(x.UsedSpace)),
+      el("td", { class: "wide sub" }, el("bdi", {}, x.Owner || "—")));
+    tr.addEventListener("click", () => go("#/orgs/" + encodeURIComponent(x.ID)));
+    return tr;
+  });
+  const opRows = oplog.Entries.slice(0, 6).map((e) => el("tr", {},
+    el("td", { class: "sub" }, when(e.Time)),
+    el("td", {}, e.Operator),
+    el("td", {}, el("code", {}, e.Action)),
+    el("td", { class: "wide sub" }, (e.Target || "").replaceAll(",", ", "))));
+
   fill(page,
     el("div", { class: "tiles" },
-      tile(t("Organizations served"), String(o.Organizations)),
-      tile(t("Users in total"), String(o.Users), o.Suspended ? t("{n} suspended", { n: o.Suspended }) : null),
+      tile(t("Organizations served"), String(o.Organizations), t("Sign-up is {mode}", { mode: modes[o.SignupMode] || o.SignupMode })),
+      tile(t("Users in total"), String(o.Users), [o.Suspended ? t("{n} suspended", { n: o.Suspended }) : null, o.Invites ? t("Sign-up invitations: {n}", { n: o.Invites }) : null].filter(Boolean).join(" · ") || null),
       tile(t("Stored"), size(o.UsedSpace), t("{size} allotted", { size: size(o.AllocatedSpace) })),
-      tile(t("Sign-in sessions"), String(o.Sessions)),
-      tile(t("Email"), o.MailConfigured ? (o.Mail && o.Mail.failed ? t("{n} failed", { n: o.Mail.failed }) : t("On")) : t("not set up"),
-        o.Mail && o.Mail.waiting ? t("{n} waiting", { n: o.Mail.waiting }) : null),
-      tile(t("Our sign-in"), o.SingleSignOnService ? t("On") : t("Off")),
-      tile(t("Customer web addresses"), o.CustomerDomain ? "*." + o.CustomerDomain : t("not set up"),
-        t("Sign-up is {mode}", { mode: modes[o.SignupMode] || o.SignupMode }))),
-    el("section", { class: "card" },
-      el("div", { class: "head" }, el("h2", {}, t("Recent activity")), el("a", { href: "#/audit" }, t("See all"))),
-      el("div", { class: "body flush" }, auditTable(audit.Events.slice(0, 8)))));
+      tile(t("Sign-in sessions"), String(o.Sessions))),
+    intro,
+    el("div", { class: "twocol" },
+      el("div", {},
+        el("section", { class: "plain" },
+          el("div", { class: "sec-h" }, el("h2", {}, t("Organizations")), el("a", { href: "#/orgs" }, t("See all"))),
+          orgRows.length ? el("table", {},
+            el("thead", {}, el("tr", {}, el("th", {}, t("Organization")), el("th", { class: "num" }, t("Members")), el("th", { class: "num" }, t("Stored")), el("th", { class: "wide" }, t("Owner")))),
+            el("tbody", {}, orgRows)) : el("div", { class: "empty" }, t("No organizations yet"))),
+        el("section", { class: "plain" },
+          el("div", { class: "sec-h" }, el("h2", {}, t("Recent operator actions")), el("a", { href: "#/oplog" }, t("Operator log"))),
+          opRows.length ? el("table", {},
+            el("thead", {}, el("tr", {}, el("th", {}, t("When")), el("th", {}, t("Operator")), el("th", {}, t("Action")), el("th", { class: "wide" }, t("Details")))),
+            el("tbody", {}, opRows)) : el("div", { class: "empty" }, t("No entries")))),
+      el("section", {},
+        el("div", { class: "sec-h" }, el("h2", {}, t("Health"))),
+        el("ul", { class: "health" }, health.map(([k, h, p]) => el("li", {}, el("span", { class: "dot " + k }), el("div", { class: "t" }, h, p ? el("small", {}, p) : null)))))));
 }
 
 // ---- Organizations list -------------------------------------------------
@@ -839,7 +1053,7 @@ async function signinSection(o, box, reload) {
       el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
         await api("DELETE", path + "?confirm=" + encodeURIComponent(confirmRealm.value.trim()));
         await signinSection(o, box, reload);
-      }); } }, field(t("Type {name} to confirm", { name: r.Name }), confirmRealm), el("button", { type: "submit", class: "danger" }, t(r.Attached ? "Detach the realm" : "Delete the realm")))));
+      }); } }, field(t("Type {name} to confirm", { name: r.Name }), confirmRealm), el("button", { type: "submit", class: "danger solid" }, t(r.Attached ? "Detach the realm" : "Delete the realm")))));
   } else if (res.Available) {
     const domain = el("input", { placeholder: "acme.com", required: true, "aria-label": t("Email domain") });
     const realm = el("input", { placeholder: slug(o.Name || "") || "acme", "aria-label": t("Realm name (optional)") });

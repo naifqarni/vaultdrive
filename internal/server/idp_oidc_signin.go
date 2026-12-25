@@ -342,9 +342,8 @@ func (s *Server) ssoFail(c *ctx, status int, msg string) {
 	c.w.Header().Set("Cache-Control", "no-store")
 	c.w.WriteHeader(status)
 	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(msg)
-	c.w.Write([]byte(`<!DOCTYPE html><meta charset="utf-8"><title>Sign-in failed</title>` +
-		`<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem">` +
-		`<h1 style="font-size:1.25rem">Sign-in failed</h1><p>` + esc + `</p><p>Close this tab and try again.</p>`))
+	c.w.Write([]byte(ledgerErrorPage("Sign-in failed", esc, "Close this tab and try again from the sign-in page.",
+		strconv.Itoa(status), s.now().UTC().Format("2006-01-02 15:04:05")+" UTC")))
 }
 
 // ssoOrgStart serves GET /api/auth/sso/org on an organization's own host:

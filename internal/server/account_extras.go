@@ -83,7 +83,7 @@ func (s *Server) accountExtraRoutes() {
 	s.routes = append(s.routes, "GET /core/v4/captcha")
 	s.mux.HandleFunc("GET /core/v4/captcha", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte("<!DOCTYPE html><title>Verification</title><p>This server does not use human verification.</p>"))
+		w.Write([]byte(ledgerPage("Verification", `<h1>Verification</h1><p>This server does not use human verification.</p>`)))
 		if s.OnSuccess != nil {
 			s.OnSuccess("GET /core/v4/captcha")
 		}

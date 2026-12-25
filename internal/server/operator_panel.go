@@ -104,7 +104,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
 	mux.Handle("GET /app.css", files)
-	mux.Handle("GET /inter.woff2", files)
+	mux.Handle("GET /fonts/{file}", files) // IBM Plex, admin/fonts (SIL Open Font License)
 	a.operatorRoutes(mux)
 	a.handle(mux, "GET /api/overview", a.overview)
 	a.handle(mux, "GET /api/users", a.users)
