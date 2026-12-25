@@ -498,35 +498,40 @@ docker compose run --rm --no-deps vaultdrive restore -from /backups/set -replace
 docker compose start vaultdrive
 ```
 
-[backup-restore.md](backup-restore.md) is the runbook: what a backup holds, the schedule and
-its settings, copying it off the machine, restoring onto a new machine or onto other
-backends, the alerts, and what a backup does not cover.
+[runbook.md](runbook.md) is the step-by-step procedure (install, back up, restore, update and
+roll back, with RPO/RTO and the off-site copy). [backup-restore.md](backup-restore.md) explains
+what a backup holds, the schedule and its settings, restoring onto other backends, the alerts,
+and what a backup does not cover. The audit signing key is not in backups: save it once
+(runbook.md, 2.4).
 
 To also keep certificates, back up the `caddy-data` volume; Caddy can always get new ones, so
 it is optional.
 
-A tested backup runbook, with a test restore beside a live server and measured restore times, is in
+Each drill of the runbook, with measured restore times, is recorded in
 [backup-drill.md](backup-drill.md).
 
 ## Upgrades
 
+Follow [runbook.md, section 4](runbook.md#4-update--roll-back). In short, from a release tag
+rather than a branch:
+
 ```sh
-cd vaultdrive
-git pull
-cd deploy
+cd vaultdrive/deploy
 docker compose exec vaultdrive vaultdrive backup -out /backups/before-upgrade
-docker compose up -d --build
-docker compose ps                                    # wait for (healthy)
+git fetch --tags && git checkout <new tag>
+docker compose up -d --build --wait                  # returns when (healthy)
+docker compose exec vaultdrive vaultdrive migrate    # every migration applied
 ```
 
 On start, the new version migrates the database schema if it needs to. Before it changes
 anything it writes a copy of the old database to `/data/migration-backups/` and logs the path;
 see [storage.md](storage.md#schema-migrations). `docker compose exec vaultdrive vaultdrive
 migrate` shows the schema version. Going back to an older version is not supported, and an
-older version refuses to open a database a newer one has migrated: restore the backup taken
-before the upgrade instead.
+older version refuses to open a database a newer one has migrated: put the backup taken
+before the upgrade back into an empty database instead (runbook.md, 4.2).
 
-Update Caddy with `docker compose pull caddy && docker compose up -d caddy`.
+Caddy's image is pinned by digest in `compose.yaml` and moves with vaultdrive's releases;
+`docker compose pull caddy && docker compose up -d caddy` after an update fetches it.
 
 ## Running without Docker
 

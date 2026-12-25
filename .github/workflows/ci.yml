@@ -383,6 +383,20 @@ jobs:
           for i in $(seq 30); do docker exec vd vaultdrive verify-backup -from /backups/scheduled && break; sleep 1; done
           docker exec vd vaultdrive verify-backup -from /backups/scheduled
           curl -fsS http://127.0.0.1:9091/metrics | grep -q '^vaultdrive_backup_last_success_timestamp_seconds'
+      # The runbook itself (docs/runbook.md) on the compose stack:
+      # install, accounts and files, back up, copy off, destroy every
+      # volume, restore into a fresh install, sign in and read every file.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Runbook drill on the compose stack (SQLite, then Postgres)
+        run: |
+          docker tag vaultdrive:ci vaultdrive:local
+          echo "127.0.0.1 drive.vaultdrive.localhost" | sudo tee -a /etc/hosts
+          tools/drill/compose-drill.sh
+          DB=postgres tools/drill/compose-drill.sh
+      - name: Keycloak backup and restore scripts
+        run: tools/drill/keycloak-scripts-test.sh
       - name: Operations listener serves metrics and stats
         run: |
           docker run -d --name vdops -e VAULTDRIVE_METRICS_ADDR=0.0.0.0:9090 -p 9090:9090 vaultdrive:ci
