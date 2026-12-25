@@ -19037,6 +19037,254 @@
 "Encrypted on your device. Unless you add a password, the link carries its key, so share it like a password.": [
 "مشفّر على جهازك. ما لم تضف كلمة مرور، يحمل الرابط مفتاحه، فشاركه كما تشارك كلمة مرور."
 ]
+},
+"vd:FirstUse": {
+"How a file is stored": [
+"كيف يُخزَّن الملف"
+],
+"This device": [
+"هذا الجهاز"
+],
+"Encrypted here, before anything is sent": [
+"يُشفَّر هنا، قبل إرسال أي شيء"
+],
+"On the way": [
+"في الطريق"
+],
+"Already encrypted, inside a secure connection": [
+"مشفَّر مسبقًا، داخل اتصال آمن"
+],
+"Stored encrypted, its name too. The server has no key to open it.": [
+"يُخزَّن مشفَّرًا، واسمه كذلك. لا يملك الخادم مفتاحًا لفتحه."
+],
+"Save a recovery phrase": [
+"احفظ عبارة الاسترداد"
+],
+"Your files are locked before they leave this device": [
+"ملفاتك تُقفَل قبل أن تغادر هذا الجهاز"
+],
+"Encrypted on your device": [
+"التشفير على جهازك"
+],
+"Every file and file name is encrypted in this browser before it is uploaded. The server stores only the encrypted copy and never holds the keys to open it.": [
+"يُشفَّر كل ملف واسمه في هذا المتصفح قبل رفعه. لا يخزّن الخادم إلا النسخة المشفَّرة، ولا يملك أبدًا المفاتيح التي تفتحها."
+],
+"Your password stays with you": [
+"كلمة مرورك تبقى معك"
+],
+"The server checks your password without ever receiving it, so it cannot leak from there.": [
+"يتحقق الخادم من كلمة مرورك دون أن يستلمها أبدًا، فلا يمكن أن تتسرّب منه."
+],
+"Your organization manages this account": [
+"مؤسستك تدير هذا الحساب"
+],
+"Its administrators can open your account if they need to, for example to restore your access. Each time is recorded in the audit log, and you are emailed at any outside address on your account.": [
+"يستطيع مسؤولو المؤسسة فتح حسابك عند الحاجة، مثلًا لاستعادة وصولك. وتُسجَّل كل مرة في سجل التدقيق، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
+],
+"Only your account holds your keys": [
+"مفاتيحك في حسابك وحده"
+],
+"Not the server, and not your organization's administrators: nobody can open your files unless you share them.": [
+"لا الخادم ولا مسؤولو مؤسستك: لا أحد يستطيع فتح ملفاتك ما لم تشاركها."
+],
+"See it happen": [
+"شاهِد ذلك بنفسك"
+],
+"Upload a first file and watch it being encrypted": [
+"ارفع ملفك الأول وشاهده يُشفَّر"
+],
+"Upload another file": [
+"رفع ملف آخر"
+],
+"Choose a file to upload": [
+"اختر ملفًا لرفعه"
+],
+"Encrypting on this device, then uploading to My files:": [
+"يجري التشفير على هذا الجهاز ثم الرفع إلى ملفاتي:"
+],
+"The transfer panel shows each step. Every upload works this way.": [
+"تعرض لوحة النقل كل خطوة. وكل رفع يجري بالطريقة نفسها."
+],
+"Or skip this and upload later: every upload works the same way.": [
+"أو تخطَّ هذه الخطوة وارفع لاحقًا: كل رفع يجري بالطريقة نفسها."
+],
+"To work, the server does see a few details: file sizes and types, dates, the folder layout and who you share with. Never what is inside your files or what they are called.": [
+"ليعمل الخادم، يرى بعض التفاصيل: أحجام الملفات وأنواعها وتواريخها وترتيب المجلدات ومن تشارك معهم. ولا يرى أبدًا محتوى ملفاتك ولا أسماءها."
+],
+"Your keys": [
+"مفاتيحك"
+],
+"Keep a way back into your files": [
+"احتفظ بطريق للعودة إلى ملفاتك"
+],
+"Your password unlocks your keys": [
+"كلمة مرورك تفتح مفاتيحك"
+],
+"Because the server cannot open your files, it cannot reset your way into them either. A recovery phrase is how you get back in if you forget your password.": [
+"لأن الخادم لا يستطيع فتح ملفاتك، فهو لا يستطيع أيضًا أن يعيد لك الوصول إليها. عبارة الاسترداد هي طريق عودتك إن نسيت كلمة المرور."
+],
+"Your organization can help too": [
+"ويمكن لمؤسستك المساعدة أيضًا"
+],
+"Your organization manages this account, so an administrator can also restore your access.": [
+"مؤسستك تدير هذا الحساب، لذا يستطيع أحد المسؤولين أيضًا استعادة وصولك."
+],
+"Only you can restore access": [
+"أنت وحدك من يستطيع استعادة الوصول"
+],
+"Your keys are yours alone, so without a recovery phrase a forgotten password can mean losing your files.": [
+"مفاتيحك لك وحدك، فبدون عبارة استرداد قد يعني نسيان كلمة المرور فقدان ملفاتك."
+],
+"Your account also unlocks the organization": [
+"حسابك يفتح المؤسسة أيضًا"
+],
+"As an administrator you hold the organization's key, so save your recovery phrase before anything else.": [
+"بصفتك مسؤولًا تحمل مفتاح المؤسسة، لذا احفظ عبارة الاسترداد قبل أي شيء آخر."
+],
+"You have saved a recovery phrase.": [
+"حفظتَ عبارة استرداد."
+],
+"Not saved yet. It opens in a new tab; write it down or keep it in a password manager, not in this drive.": [
+"لم تُحفَظ بعد. تُفتح في علامة تبويب جديدة؛ اكتبها على ورق أو احفظها في مدير كلمات مرور، لا في هذا الدرايف."
+],
+"Set up ${ orgName }": [
+"إعداد ${ orgName }"
+],
+"Set up your organization": [
+"إعداد مؤسستك"
+],
+"You set the rules. The content stays encrypted.": [
+"أنت تضع القواعد، والمحتوى يبقى مشفَّرًا."
+],
+"What administrators can do": [
+"ما يستطيعه المسؤولون"
+],
+"Add and remove people, require two-step sign-in, decide what can be shared outside, and read the audit log.": [
+"إضافة الأشخاص وإزالتهم، وفرض التحقق بخطوتين، وتحديد ما يمكن مشاركته خارج المؤسسة، وقراءة سجل التدقيق."
+],
+"What they cannot": [
+"ما لا يستطيعونه"
+],
+"Open the files of members who keep their own keys. For accounts the organization manages, opening one is a deliberate step, recorded in the audit log each time.": [
+"فتح ملفات الأعضاء الذين يحتفظون بمفاتيحهم بأنفسهم. أما الحسابات التي تديرها المؤسسة فيتطلب فتح أحدها خطوة مقصودة تُسجَّل في سجل التدقيق كل مرة."
+],
+"See what is left to set up": [
+"عرض ما تبقّى من الإعداد"
+],
+"Invite people": [
+"دعوة الأشخاص"
+],
+"Require two-step sign-in": [
+"فرض التحقق بخطوتين"
+],
+"Choose what can be shared outside": [
+"تحديد ما يمكن مشاركته خارج المؤسسة"
+],
+"Connect single sign-on": [
+"ربط تسجيل الدخول الموحّد"
+],
+"Each opens in a new tab, so you can come back here.": [
+"يُفتح كلٌّ منها في علامة تبويب جديدة، لتعود إلى هنا."
+],
+"Sharing": [
+"المشاركة"
+],
+"You decide who can open what, and for how long": [
+"أنت تقرر من يفتح ماذا، ولأي مدة"
+],
+"Share with people by name": [
+"شارك مع أشخاص بأسمائهم"
+],
+"Each person gets their own access, and the file stays encrypted for everyone else. Share shows exactly who can open it.": [
+"يحصل كل شخص على وصوله الخاص، ويبقى الملف مشفَّرًا لكل من سواه. وتعرض نافذة المشاركة بدقة من يستطيع فتحه."
+],
+"Links carry their own key": [
+"الروابط تحمل مفتاحها معها"
+],
+"The key sits in the part of the link after #, which never reaches the server. Send a link like a password, and give it an end date.": [
+"يقع المفتاح في جزء الرابط الذي يلي علامة #، وهو جزء لا يصل إلى الخادم أبدًا. أرسل الرابط كما ترسل كلمة مرور، وحدّد له تاريخ انتهاء."
+],
+"Take access back at any time": [
+"اسحب الوصول متى شئت"
+],
+"Remove a person or stop sharing, and they can no longer open it. Copies already downloaded stay with whoever downloaded them.": [
+"أزِل شخصًا أو أوقف المشاركة فلا يعود قادرًا على فتحه. أما النسخ التي نُزّلت مسبقًا فتبقى لدى من نزّلها."
+],
+"Your organization's rules apply": [
+"قواعد مؤسستك هي المرجع"
+],
+"Sharing outside your organization follows the policy your administrators set.": [
+"المشاركة خارج مؤسستك تتبع السياسة التي يحددها المسؤولون."
+],
+"You're set up": [
+"كل شيء جاهز"
+],
+"What is protecting you now": [
+"ما يحميك الآن"
+],
+"Files and their names are encrypted on your device before upload.": [
+"الملفات وأسماؤها تُشفَّر على جهازك قبل الرفع."
+],
+"The server never receives your password, and keeps your keys only in encrypted form.": [
+"لا يستلم الخادم كلمة مرورك أبدًا، ولا يحفظ مفاتيحك إلا مشفَّرة."
+],
+"A recovery phrase is saved.": [
+"عبارة الاسترداد محفوظة."
+],
+"No recovery phrase yet.": [
+"لا توجد عبارة استرداد بعد."
+],
+"Turn on": [
+"تفعيل"
+],
+"Two-step sign-in is on.": [
+"التحقق بخطوتين مفعَّل."
+],
+"Two-step sign-in is off.": [
+"التحقق بخطوتين غير مفعَّل."
+],
+"Bring your files with you": [
+"أحضِر ملفاتك معك"
+],
+"Move from your old cloud: files are encrypted here as they arrive.": [
+"انتقل من سحابتك القديمة: تُشفَّر الملفات هنا فور وصولها."
+],
+"Move from old cloud": [
+"الانتقال من السحابة القديمة"
+],
+"You can take this tour again from your account menu.": [
+"يمكنك إعادة هذه الجولة من قائمة حسابك."
+],
+"Step ${ stepNumber } of ${ stepCount }": [
+"الخطوة ${ stepNumber } من ${ stepCount }"
+],
+"Skip the tour": [
+"تخطّي الجولة"
+],
+"Back": [
+"رجوع"
+],
+"Start using Drive": [
+"ابدأ استخدام Drive"
+],
+"Show me": [
+"أرِني"
+],
+"Next": [
+"التالي"
+],
+"Take the tour again": [
+"إعادة الجولة"
+],
+"Because your organization manages this account, its administrators can too.": [
+"ولأن مؤسستك تدير هذا الحساب، يستطيع مسؤولوها ذلك أيضًا."
+],
+"Your recovery phrase is out of date: your keys changed since you saved it. Save a new one; it opens in a new tab.": [
+"عبارة الاسترداد قديمة: تغيّرت مفاتيحك منذ حفظتها. احفظ عبارة جديدة؛ تُفتح في علامة تبويب جديدة."
+],
+"Your recovery phrase is out of date.": [
+"عبارة الاسترداد قديمة."
+]
 }
 },
 "headers": {

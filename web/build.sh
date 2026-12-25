@@ -66,6 +66,9 @@
 #     sign-in (web/scripts/org-sso.mjs, web/org-sso). On an organization's own address the sign-in
 #     page goes straight to its company sign-in (web/scripts/org-signin.mjs). An organization's
 #     administrator must set up the organization's key before using the apps (web/scripts/org-setup.mjs).
+#   - Guided first use: a walkthrough of what protects a person's files replaces Proton's
+#     onboarding dialog, with an organization step for admins; "Take the tour again" in the
+#     account menu (web/scripts/first-use.mjs, web/first-use).
 #   - Files look: Drive's file pages in the FSS look: one top bar, New and the places in the
 #     sidebar, Name, Sharing, Modified and Size in the list, Recent and Starred; Drive opens on
 #     My files (web/scripts/files-look.mjs, web/files-look).
@@ -187,6 +190,7 @@ build_drive() {
     node "$repo/web/scripts/org-sso.mjs" "$src"
     node "$repo/web/scripts/org-signin.mjs" "$src"
     node "$repo/web/scripts/org-setup.mjs" "$src"
+    node "$repo/web/scripts/first-use.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/app-switcher.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
