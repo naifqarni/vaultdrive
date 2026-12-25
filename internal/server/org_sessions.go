@@ -316,8 +316,12 @@ func (s *Server) revokeMemberSession(c *ctx) (J, error) {
 // session is the administrator's, not the member's, and must not outlive
 // the rights it was opened with.
 func endSessionsOpenedAsMembers(tx querier, adminUserID string) error {
-	return endSessionTrees(tx, `SELECT i.uid FROM session_info i JOIN sessions p ON p.uid=i.parent_uid
-		WHERE p.user_id=? AND i.by_admin=1 AND i.uid NOT IN (SELECT uid FROM sessions WHERE user_id=?)`, adminUserID, adminUserID)
+	// admin_user_id finds them even after the administrator's own session,
+	// their parent, ended by itself; the parent finds the ones opened
+	// before that column was kept.
+	return endSessionTrees(tx, `SELECT i.uid FROM session_info i WHERE i.by_admin=1 AND i.admin_user_id=?
+		UNION SELECT i.uid FROM session_info i JOIN sessions p ON p.uid=i.parent_uid
+		WHERE p.user_id=? AND i.by_admin=1 AND i.uid NOT IN (SELECT uid FROM sessions WHERE user_id=?)`, adminUserID, adminUserID, adminUserID)
 }
 
 // endAdminSessionsOf ends the sessions administrators opened as this

@@ -871,8 +871,9 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	// by_admin marks the session as the admin's, not the member's own, for
-	// good: it is never cleared and every fork of it carries it (pullFork).
-	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1 WHERE uid=?`, c.uid, uid); err != nil {
+	// good: it is never cleared and every fork of it carries it (pullFork),
+	// with admin_user_id, who opened it (endSessionsOpenedAsMembers).
+	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1, admin_user_id=? WHERE uid=?`, c.uid, c.userID, uid); err != nil {
 		return nil, err
 	}
 	if _, err := c.db().Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {

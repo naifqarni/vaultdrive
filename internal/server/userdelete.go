@@ -268,6 +268,10 @@ var userColumnsIgnored = map[string]bool{
 	"audit_checkpoints.key_id":        true,
 	"audit_signing_key.key_id":        true,
 	"org_members.user_id":             true, // refused below
+	// The administrator who opened a member's session (authAsMember): an
+	// account still in an organization is not deleted (above), and leaving
+	// it or being removed ended those sessions (endSessionsOpenedAsMembers).
+	"session_info.admin_user_id": true, "session_forks.admin_user_id": true,
 	// A hold on the account refuses the delete (org_holds.go); the hold
 	// itself stays in the organization's list.
 	"legal_holds.member_user_id": true,

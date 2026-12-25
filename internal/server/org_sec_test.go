@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // A member who joined with their own account and leaves, or is removed,
@@ -189,5 +191,44 @@ func TestRemovingHeldMemberLeavesTheRealmAlone(t *testing.T) {
 	alice.ok("DELETE", "/core/v4/members/"+bob, nil)
 	if inRealm("bob@acme.test") {
 		t.Fatal("bob is still in the realm")
+	}
+}
+
+// The administrator's own session can end by itself (it expires, or idles
+// out) before they are demoted. The session they opened as a member ends
+// with it, and one that survived anyway (opened before admin_user_id was
+// kept, or forked off independently) still ends when they are demoted.
+func TestAdminSessionAsMemberOutlivesNoAdminSession(t *testing.T) {
+	for _, how := range []string{"expired", "orphaned"} {
+		t.Run(how, func(t *testing.T) {
+			alice, bob, _, _, st, _, srv := newOrgWithMembersServer(t)
+			alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+			ali := alice.ok("POST", "/core/v4/members", J{"Name": "Ali", "Private": 0, "MaxSpace": 1 << 10, "Auth": verifierFor(t, alice, "ali password")})["Member"].(J)["ID"].(string)
+			sess := bob.ok("POST", "/core/v4/members/"+ali+"/auth", J{})
+			asAli := bob.as(sess["UID"].(string), sess["AccessToken"].(string))
+			asAli.ok("GET", "/core/v4/users", nil)
+
+			switch how {
+			case "expired":
+				// Bob's own session runs out; retention ends it by itself.
+				old := store.Now() - 91*24*3600
+				execSQL(t, st, `UPDATE sessions SET created=?, rotated_at=?, access_expires=? WHERE uid=?`, old, old, old+3600, bob.uid)
+				if _, err := srv.Retain(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if status, _ := asAli.call("GET", "/core/v4/users", nil); status != 401 {
+					t.Errorf("bob's session as Ali outlived his own: %d", status)
+				}
+			case "orphaned":
+				// As a session that ended by itself left its forks.
+				execSQL(t, st, `DELETE FROM sessions WHERE uid=?`, bob.uid)
+				execSQL(t, st, `UPDATE session_info SET parent_uid=NULL WHERE parent_uid=?`, bob.uid)
+				asAli.ok("GET", "/core/v4/users", nil)
+				alice.ok("PUT", "/core/v4/members/m-bob/role", J{"Role": 1})
+				if status, _ := asAli.call("GET", "/core/v4/users", nil); status != 401 {
+					t.Errorf("bob's session as Ali still works after he was demoted: %d", status)
+				}
+			}
+		})
 	}
 }

@@ -43,7 +43,20 @@ func orgVolumeNames(c *client, path string) map[string]J {
 // administers an organization of her own.
 func newOrgWithMembers(t *testing.T) (alice, bob, carol, mallory *client, st *store.Store, orgID string) {
 	t.Helper()
-	alice, st = newAliceWith(t, server.Config{})
+	alice, bob, carol, mallory, st, orgID, _ = newOrgWithMembersServer(t)
+	return
+}
+
+// newOrgWithMembersServer is newOrgWithMembers with the server.
+func newOrgWithMembersServer(t *testing.T) (alice, bob, carol, mallory *client, st *store.Store, orgID string, srv *server.Server) {
+	t.Helper()
+	alice, st, srv = newServerWith(t, server.Config{})
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := alice.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
 	alice.ok("GET", "/core/v4/organizations", nil)
 	if err := st.SystemQ("test").QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&orgID); err != nil {
 		t.Fatal(err)
@@ -64,7 +77,7 @@ func newOrgWithMembers(t *testing.T) (alice, bob, carol, mallory *client, st *st
 		}
 		return c
 	}
-	return alice, join("bob", 2), join("carol", 1), join("mallory", 0), st, orgID
+	return alice, join("bob", 2), join("carol", 1), join("mallory", 0), st, orgID, srv
 }
 
 // An administrator makes a shared drive for the organization. It is not
