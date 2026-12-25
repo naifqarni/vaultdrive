@@ -234,6 +234,9 @@ signed release binaries you downloaded with `OLD_BIN=... NEW_BIN=...`.
 
 ## Upgrading a deployment
 
+The operator's step-by-step version, with the compose commands, is
+[runbook.md, section 4](runbook.md#4-update--roll-back).
+
 1. **Read the release notes** of every version between yours and the target,
    especially **Upgrade notes**. Skipping versions is fine: migrations run in
    order, and the upgrade test covers the jump from the previous release.
@@ -262,7 +265,11 @@ signed release binaries you downloaded with `OLD_BIN=... NEW_BIN=...`.
 6. **Check**: `vaultdrive migrate` says all migrations are applied, sign in
    with the web app, open a file.
 
-**Rolling back.** Older versions refuse a database a newer one migrated, so a
-rollback is a restore: stop the server, restore the backup from step 3 (or the
-`migration-backups/` copy as `drive.db`), and start the old version. Anything
-written after the upgrade is lost, so decide quickly.
+**Rolling back.** Older versions refuse a database a newer one migrated, and
+`restore` refuses a database at another schema version, so a rollback puts the
+backup from step 3 into an **empty** database: stop the server, move `drive.db`,
+`drive.db-wal` and `drive.db-shm` aside (on Postgres, drop and create the
+database and `pg_restore` the dump), copy the backup's `drive.db` in (or the
+`migration-backups/` copy), and start the old version. The full commands, tried
+in the drill of 2026-12-25, are in [runbook.md](runbook.md#42-roll-back).
+Anything written after the upgrade is lost, so decide quickly.

@@ -1,0 +1,30 @@
+<!-- title: Compliance | summary: What has and has not been assessed, the self-assessed control mapping, and how FSS relates to Saudi data rules. | order: 110 -->
+<p>This page states plainly where FSS stands on certification and assessment, so that your compliance team can plan its own work.</p>
+
+<h2 id="status">Status</h2>
+<aside class="warn">No certification, accreditation, third-party audit or penetration test of FSS has been completed. FSS does not claim compliance with any standard or regulation.</aside>
+<p>Compliance is a property of a deployment and of the organizations that run and use it, not of software alone. FSS provides technical controls that can support a deployer's compliance; the deployer, and the provider where FSS is hosted, remain responsible for policies, staff, physical security, operations and assessment.</p>
+
+<h2 id="mapping">Self-assessed control mapping</h2>
+<p>A self-assessed mapping of the product's controls, written from the code with references to it, exists for:</p>
+<ul>
+<li>NCA Essential Cybersecurity Controls (ECC-2:2024)</li>
+<li>NCA Cloud Cybersecurity Controls (CCC-2:2024)</li>
+<li>NCA Data Cybersecurity Controls (DCC-1:2022)</li>
+<li>ISO/IEC 27001:2022, Annex A</li>
+<li>SOC 2 Common Criteria</li>
+</ul>
+<p>Each row says whether the software meets the control, partly meets it or does not, and which rows fall on the deployer or the provider. The mapping is at subdomain level for the NCA frameworks and has not been checked against the NCA's authoritative Arabic texts or by an assessor. Some rows predate recent changes, such as personal operator accounts and post-quantum keys by default; check it against the release you evaluate. It can be provided on request, together with a draft security questionnaire. Contact your provider.</p>
+
+<h2 id="pdpl">Personal Data Protection Law</h2>
+<p>For the Saudi Personal Data Protection Law (PDPL), the facts that matter are:</p>
+<ul>
+<li>Data is stored on the servers and storage the deployer chooses, which can be inside the Kingdom and on the deployer's own premises.</li>
+<li>File contents, names and documents are encrypted on users' devices, so the operator does not process their content.</li>
+<li>The operator does process personal metadata: names, email addresses, IP addresses, membership, sharing and activity records. See <a href="security/what-the-server-sees">What the server sees</a>.</li>
+<li>Retention of logs is configurable, and legal holds are available. See <a href="security/data-location-and-backups">Data location and backups</a>.</li>
+</ul>
+<p>Whether a particular deployment meets PDPL, NDMO or sector rules is for the deployer to assess.</p>
+
+<h2 id="cryptography">Cryptographic standards</h2>
+<p>The algorithms are listed in <a href="security/encryption#algorithms">Encryption</a>. They have not been assessed against the NCA's National Cryptographic Standards, and no FIPS 140-validated module is used. The <code>cnsa</code> profile follows the CNSA 2.0 algorithm choices; it is not a CNSA certification.</p>

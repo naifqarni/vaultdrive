@@ -149,7 +149,7 @@ func TestCaddyForwardsInventoryRoutes(t *testing.T) {
 // The web client's pages must not be swallowed by the API matcher.
 func TestCaddyLeavesWebPagesAlone(t *testing.T) {
 	prefixes := apiPrefixes(t)
-	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js", "/office/vol/link", "/assets/office/editor.html"} {
+	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js", "/office/vol/link", "/assets/office/editor.html", "/help", "/help/", "/help/ar/staff/sharing/", "/help/assets/help.css"} {
 		if proxied(prefixes, page) {
 			t.Errorf("web page %q would be forwarded to the API", page)
 		}
@@ -290,5 +290,224 @@ func TestCaddyOffersPostQuantumTLS(t *testing.T) {
 				t.Errorf("%s: %q drops x25519mlkem768", file, strings.TrimSpace(line))
 			}
 		}
+	}
+}
+
+// The help pages (web/help) are served on the Drive host at /help/ by every Caddyfile, with the
+// same headers, and before the app's page fallback: /help/... must never answer with Drive's
+// index.html, and a missing guide is a 404.
+func TestHelpPagesAreServedEverywhere(t *testing.T) {
+	headers := snippet(t, "../web/Caddyfile", "help_headers")
+	pages := snippet(t, "../web/Caddyfile", "help_pages")
+	roots := map[string]string{"../web/Caddyfile": "/srv/apps", "Caddyfile": "/srv/web", "proxy/Caddyfile": "/srv/web"}
+	for file, root := range roots {
+		if file != "../web/Caddyfile" {
+			if got := snippet(t, file, "help_headers"); got != headers {
+				t.Errorf("%s: (help_headers) differs from web/Caddyfile's:\n%s\nwant:\n%s", file, got, headers)
+			}
+			if got := snippet(t, file, "help_pages"); got != pages {
+				t.Errorf("%s: (help_pages) differs from web/Caddyfile's:\n%s\nwant:\n%s", file, got, pages)
+			}
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		imp := "import help_pages " + root + "\n"
+		at := strings.Index(text, imp)
+		if at < 0 || strings.Count(text, "import help_pages ") != 1 {
+			t.Errorf("%s: want exactly one %q", file, strings.TrimSpace(imp))
+			continue
+		}
+		// The Drive app's page fallback comes after it, in the same route.
+		route := strings.LastIndex(text[:at], "route {")
+		if route < 0 || strings.Contains(text[route:at], "/index.html") || !strings.Contains(text[at:], "try_files {path} /index.html") {
+			t.Errorf("%s: %q must come before the Drive page fallback, in its route", file, strings.TrimSpace(imp))
+		}
+		if api := strings.Index(text, "handle @api {"); api < 0 || api > at {
+			t.Errorf("%s: the help pages must come after the API's handle", file)
+		}
+	}
+	for _, want := range []string{"redir /help /help/ 308", "handle /help/* {", "root * {args[0]}", "import help_headers", "file_server"} {
+		if !strings.Contains(pages, want) {
+			t.Errorf("(help_pages) lacks %q", want)
+		}
+	}
+	if strings.Contains(pages, "try_files") {
+		t.Error("(help_pages) must not fall back to another page: a missing guide is a 404")
+	}
+	csp := headers[strings.Index(headers, "Content-Security-Policy"):]
+	csp = csp[:strings.Index(csp, "\n")]
+	for _, directive := range []string{"default-src 'none'", "style-src 'self'", "font-src 'self'", "img-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, directive) {
+			t.Errorf("(help_headers) lacks %q", directive)
+		}
+	}
+	for _, field := range strings.Fields(csp) {
+		if strings.Contains(field, "://") || strings.HasPrefix(field, "http") || strings.HasPrefix(field, "*") || strings.Contains(field, "unsafe") || strings.Contains(field, "script-src") {
+			t.Errorf("(help_headers) allows more than its own files: %q", field)
+		}
+	}
+	for _, want := range []string{`X-Content-Type-Options "nosniff"`, `Referrer-Policy "no-referrer"`} {
+		if !strings.Contains(headers, want) {
+			t.Errorf("(help_headers) lacks %s", want)
+		}
+	}
+	// Only an asset that exists is cached for long: a 404 under /help/assets/ (a page asking for
+	// an asset another replica has not got yet, mid-upgrade) must be revalidated, not kept.
+	for _, want := range []string{"@helpassets {\n\t\tpath /help/assets/*\n\t\tfile\n\t}", "@helppages not {\n\t\tpath /help/assets/*\n\t\tfile\n\t}", `header @helppages Cache-Control "no-cache"`} {
+		if !strings.Contains(headers, want) {
+			t.Errorf("(help_headers) lacks %q", want)
+		}
+	}
+	docker, err := os.ReadFile("../web/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"RUN node web/help/build.mjs --strict", "COPY --from=help /src/web/help/dist /srv/apps/help"} {
+		if !strings.Contains(string(docker), want) {
+			t.Errorf("web/Dockerfile lacks %q", want)
+		}
+	}
+}
+
+// The web apps' own headers (docs/security/README.md, G9) are the same in every Caddyfile and
+// reach every app: HSTS, no sniffing, and a frame-ancestors list of the apps themselves.
+func TestAppHeadersEverywhere(t *testing.T) {
+	want := snippet(t, "../web/Caddyfile", "app_headers")
+	for _, s := range []string{`Strict-Transport-Security "max-age=31536000"`, `X-Content-Type-Options "nosniff"`,
+		"frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2};",
+		"frame-ancestors 'self';", "+Content-Security-Policy"} {
+		if !strings.Contains(want, s) {
+			t.Errorf("(app_headers) lacks %q", s)
+		}
+	}
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile"} {
+		if got := snippet(t, file, "app_headers"); got != want {
+			t.Errorf("%s: (app_headers) differs from web/Caddyfile's:\n%s\nwant:\n%s", file, got, want)
+		}
+	}
+	// Where it is imported: the snippets that serve the apps.
+	for file, snippets := range map[string][]string{
+		"../web/Caddyfile": {"drive_site", "app", "office_site"},
+		"Caddyfile":        {"vaultdrive_site"},
+	} {
+		for _, name := range snippets {
+			if !strings.Contains(snippet(t, file, name), "\timport app_headers\n") {
+				t.Errorf("%s: (%s) does not import app_headers", file, name)
+			}
+		}
+	}
+	b, err := os.ReadFile("proxy/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), ":80 {\n\tencode zstd gzip\n\timport app_headers\n") {
+		t.Error("proxy/Caddyfile: the :80 site does not import app_headers")
+	}
+	// drive_frames adds its frame-src (+), so that neither policy replaces the other.
+	if !strings.Contains(snippet(t, "../web/Caddyfile", "drive_frames"), "+Content-Security-Policy") {
+		t.Error("(drive_frames) replaces the apps' policy instead of adding to it")
+	}
+}
+
+// Only an app or API host (drive.x, drive-api.x) has app siblings that may frame it: a host
+// whose first label is not ours (vault.duckdns.org, example.com) gets frame-ancestors 'self'
+// alone, or whoever registers drive.duckdns.org or drive.com could frame its pages, the API's
+// challenge frame among them, and run script in our origin.
+func TestAppHeadersSiblingsOnlyOfAppHosts(t *testing.T) {
+	text := snippet(t, "../web/Caddyfile", "app_headers")
+	find := func(prefix string) *regexp.Regexp {
+		for _, line := range strings.Split(text, "\n") {
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
+				return regexp.MustCompile(rest)
+			}
+		}
+		t.Fatalf("(app_headers) has no %q line", prefix)
+		return nil
+	}
+	// Organizations' API hosts (drive-api.acme.com) get them as the main domain's do.
+	web, err := os.ReadFile("../web/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(web), "\thandle {\n\t\timport api\n\t}") {
+		t.Error("web/Caddyfile: a catch-all handle serves the API without app_headers")
+	}
+	sibling := find("@appsibling header_regexp appbase Host ")
+	alone := find("@appalone not header_regexp Host ")
+	for host, base := range map[string]string{
+		"drive.example.com":      "example.com",
+		"drive-api.example.com":  "example.com",
+		"account.acme.test:8443": "acme.test",
+		"docs-rts.example.com":   "example.com",
+		"drive.localhost:8080":   "localhost",
+		"vault.duckdns.org":      "",
+		"example.com":            "",
+		"drive.com":              "",
+		"localhost":              "",
+		"evildrive.example.com":  "",
+	} {
+		m := sibling.FindStringSubmatch(host)
+		got := ""
+		if m != nil {
+			got = m[1]
+		}
+		if got != base {
+			t.Errorf("%s: app siblings under %q, want %q", host, got, base)
+		}
+		if alone.MatchString(host) == (base == "") {
+			t.Errorf("%s: 'self'-only policy %v, want %v", host, !alone.MatchString(host), base == "")
+		}
+	}
+}
+
+// Every upstream to vaultdrive hands it exactly one client address, the one Caddy resolved
+// through its own trusted_proxies (header_up X-Forwarded-For {client_ip}). vaultdrive believes
+// X-Forwarded-For only from the Caddy container (VAULTDRIVE_TRUSTED_PROXIES=caddy / web) and
+// takes the last address in it; behind a front proxy Caddy would otherwise append the front
+// proxy's address, and every client would share its rate limits and sign-in lockout.
+func TestCaddyPassesOneClientAddressToVaultdrive(t *testing.T) {
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile", "../web/Caddyfile"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		upstreams := 0
+		for i, line := range lines {
+			f := strings.Fields(line)
+			if len(f) == 0 || (f[0] != "reverse_proxy" && f[0] != "forward_auth") || !strings.Contains(line, "vaultdrive:8080") {
+				continue
+			}
+			upstreams++
+			if f[len(f)-1] != "{" {
+				t.Errorf("%s:%d: %q has no block with header_up X-Forwarded-For {client_ip}", file, i+1, strings.TrimSpace(line))
+				continue
+			}
+			found := false
+			for depth, j := 1, i+1; j < len(lines) && depth > 0; j++ {
+				s := strings.TrimSpace(lines[j])
+				if depth == 1 && strings.Join(strings.Fields(s), " ") == "header_up X-Forwarded-For {client_ip}" {
+					found = true
+				}
+				// Placeholders ({client_ip}) open and close on the same line.
+				depth += strings.Count(s, "{") - strings.Count(s, "}")
+			}
+			if !found {
+				t.Errorf("%s:%d: %q does not set header_up X-Forwarded-For {client_ip}", file, i+1, strings.TrimSpace(line))
+			}
+		}
+		if upstreams == 0 {
+			t.Errorf("%s: no upstream to vaultdrive found", file)
+		}
+	}
+	proxy, err := os.ReadFile("proxy/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(proxy), "\t\ttrusted_proxies_strict\n") {
+		t.Error("proxy/Caddyfile: trusted_proxies without trusted_proxies_strict lets a client choose its address with its own X-Forwarded-For")
 	}
 }

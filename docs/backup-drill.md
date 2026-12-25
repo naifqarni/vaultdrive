@@ -1,242 +1,115 @@
-> Chat (Conversations) was taken out in December 2026; its rows below are history.
+# Backup, restore and update drills
 
-# Backup and restore drill
+The record of each drill of [runbook.md](runbook.md): what was run, where, how long each
+step took, and what was wrong. Run one every 3 months and after every change to the runbook
+(runbook section 5), on a test machine, never on a production host. Older drills, including
+the ones with chat (since removed), are in [history/](history/backup-drill-2026-12-11-ranlab.md).
 
-A tested runbook for backing up a vaultdrive install with Conversations (chat) and restoring it,
-plus a record of each drill. The commands are the ones that ran on ranlab.dev. General backup
-documentation is in [self-hosting.md](self-hosting.md#backups).
+## How long a restore takes
 
-## What has to be saved
+| Step | 2026-12-25 (small data set) | 2026-12-11, ranlab.dev (3.0 GB of blocks) |
+|---|---|---|
+| Snapshot (`backup -dir`) | 0.3 s | 16.7 s (`backup -out`, 1028 blocks) |
+| `verify-backup -deep` | 0.3 s | |
+| Off-site copy (restic, first run) | 0.8 s | |
+| Restore on a new machine: restic restore, verify, `restore`, audit key, start until healthy | about 10 s (start 5.9 s) | about 20 s per 3 GB to copy the blocks back (168 MB/s) |
+| Restore on the same machine (`restore -replace`, stop to healthy) | 9.2 s | |
+| Restore onto Postgres (empty database ready 5.9 s, then restore and start) | 14.1 s | |
+| Keycloak: backup | 0.3 s (240 KB) | 1.0 s |
+| Keycloak: restore into an empty Postgres and start until ready | 43 s | 65 s |
+| Update from v0.1.0-alpha.2 to main, start until healthy (58 migrations) | 6.4 s | |
+| Roll back to v0.1.0-alpha.2 (SQLite, file copy / Postgres, `pg_restore`) | 7.0 s / 7.6 s | |
 
-| Part | Where (Docker Compose) | How |
-| --- | --- | --- |
-| Drive database and encrypted blocks | volume `vaultdrive_vaultdrive-data`: `drive.db`, `blocks/` | `vaultdrive backup -out DIR` |
-| Drive settings | `deploy/vaultdrive.env` on the host | copy the file; it is not in the backup |
-| Chat database | volume `vaultdrive-chat_db` (Postgres) | `deploy/chat/scripts/backup.sh` (pg_dump) |
-| Chat signing key, bot token, media, homeserver.yaml | `deploy/chat/data/` | the same script (`data.tar`) |
-| Chat settings | `deploy/chat/.env` | the same script (`chat.env`) |
-| Keycloak (company sign-in: realms, users, password hashes, clients, signing keys) | its Postgres (`nextcloud-kcdb-1` on ranlab.dev) | `deploy/keycloak/backup.sh` (pg_dump) |
-| Keycloak login theme | `/opt/nextcloud/zt/keycloak-themes` on ranlab.dev | the same script (`themes.tar`, with `KC_THEMES`) |
-| Keycloak settings (`KC_DB_PASSWORD`, admin user) | `/opt/nextcloud/.env` on ranlab.dev, shared with other services | keep these values with your other secrets; the script does not copy that file |
-
-The Drive server's signing secrets and every user's locked keys are in `drive.db`, so a server
-started on a restored copy needs no secrets from `vaultdrive.env` to sign people in and serve
-their files: the drill below ran with only `VAULTDRIVE_DATA` and `VAULTDRIVE_LISTEN` set. The one
-file it needs beside the backup is the audit signing key (`audit-signing.key`), which backups
-leave out on purpose ([backup-restore.md](backup-restore.md)). You still
-want `vaultdrive.env` back for mail, the domain, chat and Keycloak links.
-
-## Back up
-
-On the host, as root:
-
-```sh
-# Drive: a consistent snapshot while the server runs (about 17 s for 3 GB on ranlab.dev)
-docker exec vaultdrive vaultdrive backup -out /backups/$(date -u +%Y%m%d)
-cp /opt/vaultdrive/vaultdrive.env /safe/place/
-
-# Chat (about 2 s; under 1 MB today)
-cd /opt/vaultdrive-chat && ./scripts/backup.sh /root/backups/chat/$(date -u +%Y%m%dT%H%M%SZ)
-
-# Keycloak (about 1 s; 350 KB today)
-KC_DB_CONTAINER=nextcloud-kcdb-1 KC_THEMES=/opt/nextcloud/zt/keycloak-themes \
-  deploy/keycloak/backup.sh /root/backups/keycloak/$(date -u +%Y%m%dT%H%M%SZ)
-```
-
-`backup -out` writes a full copy of the blocks the first time and only new blocks when run again
-into the same directory. Copy both outputs off the machine; a backup on the server's own disk
-does not survive losing that disk.
-
-## Restore
-
-### Drive, onto a fresh data volume
-
-```sh
-cd /opt/vaultdrive
-docker compose stop vaultdrive
-docker run --rm -v vaultdrive_vaultdrive-data:/data -v /path/to/backup:/backup:ro \
-  alpine sh -c 'rm -rf /data/* && cp -a /backup/. /data/ && chown -R 65532:65532 /data'
-docker compose up -d
-```
-
-Use the same image (or a newer one) that took the backup: a newer server migrates the database
-on start, an older one refuses it.
-
-### Chat
-
-```sh
-cd /opt/vaultdrive-chat
-./scripts/restore.sh /root/backups/chat/20261211T154430Z            # empty database
-./scripts/restore.sh /root/backups/chat/20261211T154430Z -replace   # over the current one
-```
-
-It checks the SHA-256 sums, restores the database (refusing one that already has Synapse
-tables unless given `-replace`), puts `data/` back with its owners, starts the stack and prints
-room and event counts.
-
-### Keycloak
-
-Sign-in for Drive, chat and every other app on the same Keycloak is down from the stop until
-Keycloak is ready again (about 25 s after the start). Take a fresh backup first: a failed restore
-leaves an empty database.
-
-```sh
-docker stop nextcloud-keycloak-1
-KC_DB_CONTAINER=nextcloud-kcdb-1 deploy/keycloak/restore.sh /root/backups/keycloak/<dir> -replace
-tar -C /opt/nextcloud/zt/keycloak-themes -xpf /root/backups/keycloak/<dir>/themes.tar
-docker start nextcloud-keycloak-1
-```
-
-`KC_DB_CONTAINER` has no default in `restore.sh`, so a test restore cannot land on the live
-database by mistake. Run the same Keycloak version (26.0.7 on ranlab.dev) or a newer one, which
-migrates the database on start.
-
-## Test restore beside the live server
-
-This is the drill. It proves the backup restores without touching the live stack. Everything
-lives in `/root/drill` and in containers named `drill-*`. Keep 2 GB free on the disk throughout.
-
-```sh
-B=/var/lib/docker/volumes/vaultdrive_vaultdrive-backups/_data/drill
-docker exec vaultdrive vaultdrive backup -out /backups/drill
-
-# Drive: hard-link the blocks (they never change) and copy the database
-mkdir -p /root/drill/drive-data && chmod 700 /root/drill
-cp -al $B/blocks /root/drill/drive-data/blocks && cp $B/drive.db /root/drill/drive-data/
-# the audit signing key is never in a backup: bring it from the live data volume
-docker cp vaultdrive:/data/audit-signing.key /root/drill/drive-data/
-chown -R 65532:65532 /root/drill/drive-data
-printf 'VAULTDRIVE_DATA=/data\nVAULTDRIVE_LISTEN=0.0.0.0:8080\n' > /root/drill/scratch.env
-docker network create drill-net
-docker run -d --name drill-vaultdrive --network drill-net --memory 384m \
-  --env-file /root/drill/scratch.env -v /root/drill/drive-data:/data \
-  -p 127.0.0.1:18080:8080 vaultdrive:<live tag> serve
-docker exec drill-vaultdrive vaultdrive healthcheck
-```
-
-The scratch server has no mail, chat, Keycloak or public URL settings, so it cannot email anyone
-or change the chat server, and it is reachable only from the host. To use it with the web client,
-tunnel the port (`ssh -N -L 18080:127.0.0.1:18080 root@server`) and point the e2e rig's
-`scripts/serve-client.mjs` at it (`API_TARGET=http://127.0.0.1:18080`).
-
-Chat, in an internal network with no gateway aliases (never with `compose.yaml`, whose fixed
-container names and `vaultdrive-synapse` alias would clash with the live stack):
-
-```sh
-cd /opt/vaultdrive-chat && mkdir -p /root/drill/chat-restore
-docker compose exec -T db pg_dump -U synapse -d synapse -Fc --no-owner </dev/null > /root/drill/chat.dump
-tar -C /opt/vaultdrive-chat -cf - data | tar -C /root/drill/chat-restore -xpf -
-docker network create --internal drill-chat
-docker run -d --name drill-chat-db --network drill-chat --network-alias db \
-  -e POSTGRES_USER=synapse -e POSTGRES_DB=synapse -e POSTGRES_PASSWORD="$(grep ^DB_PASSWORD= .env | cut -d= -f2-)" \
-  -e POSTGRES_INITDB_ARGS="--encoding=UTF8 --locale=C" postgres:17.12-alpine
-until docker exec drill-chat-db pg_isready -U synapse; do sleep 1; done
-docker exec -i drill-chat-db pg_restore -U synapse -d synapse --no-owner --exit-on-error < /root/drill/chat.dump
-docker run -d --name drill-synapse --network drill-chat --memory 384m \
-  -v /root/drill/chat-restore/data:/data -v /opt/vaultdrive-chat/synapse/log.yaml:/config/log.yaml:ro \
-  -e SYNAPSE_CONFIG_PATH=/data/homeserver.yaml ghcr.io/element-hq/synapse:v1.167.0
-docker exec drill-synapse curl -fsS http://localhost:8008/health
-```
-
-On the internal network Synapse logs an `OidcDiscoveryError` for the Keycloak address. That is
-expected and does not stop it. Check rooms with the restored bot token
-(`/_synapse/admin/v1/rooms`) and compare table counts with the live database.
-
-Keycloak, also on an internal network, with a new database password and no bootstrap admin (the
-admin account must come back from the database). On ranlab.dev it used about 410 MB:
-
-```sh
-KC_DB_CONTAINER=nextcloud-kcdb-1 KC_THEMES=/opt/nextcloud/zt/keycloak-themes deploy/keycloak/backup.sh /root/drill/kc
-mkdir -p /root/drill/kc-themes && tar -C /root/drill/kc-themes -xpf /root/drill/kc/themes.tar
-docker network create --internal drill-kc
-docker run -d --name drill-kcdb --network drill-kc --network-alias kcdb \
-  -e POSTGRES_DB=keycloak -e POSTGRES_USER=keycloak -e POSTGRES_PASSWORD="$SCRATCH_PW" postgres:17-alpine
-until docker exec drill-kcdb pg_isready -U keycloak; do sleep 1; done
-KC_DB_CONTAINER=drill-kcdb deploy/keycloak/restore.sh /root/drill/kc
-docker run -d --name drill-keycloak --network drill-kc --memory 768m -e JAVA_OPTS_KC_HEAP="-Xms128m -Xmx384m" \
-  -e KC_DB=postgres -e KC_DB_URL=jdbc:postgresql://kcdb/keycloak -e KC_DB_USERNAME=keycloak -e KC_DB_PASSWORD="$SCRATCH_PW" \
-  -e KC_HOSTNAME=http://drill-keycloak:8080 -e KC_HTTP_ENABLED=true -e KC_HEALTH_ENABLED=true \
-  -v /root/drill/kc-themes/ranlab:/opt/keycloak/themes/ranlab:ro quay.io/keycloak/keycloak:26.0.7 start
-```
-
-Then, from a container on `drill-kc`: wait for `http://drill-keycloak:9000/health/ready`, get an
-admin token from `/realms/master/protocol/openid-connect/token` with the live admin password,
-compare `/admin/realms/<realm>/users/count` with the live database (the API leaves out service
-account users), sign in a realm user, and check that `/realms/<realm>/protocol/openid-connect/certs`
-has the same key ids as the live realm. Use `--data-urlencode @file` for passwords, and never
-`docker run -i` or `docker exec -i` without input in a script piped over ssh: it reads the rest
-of the script as its input.
-
-Clean up:
-
-```sh
-docker rm -f drill-vaultdrive drill-synapse drill-chat-db drill-keycloak drill-kcdb
-docker network rm drill-net drill-chat drill-kc
-rm -rf /root/drill/drive-data /root/drill/chat-restore /root/drill/chat.dump /root/drill/kc /root/drill/kc-themes \
-  /var/lib/docker/volumes/vaultdrive_vaultdrive-backups/_data/drill
-```
-
-## Time to restore
-
-Measured on ranlab.dev (2 vCPU, 3.7 GB RAM, 38 GB disk) with 3.0 GB of blocks:
-
-| Step | Time |
-| --- | --- |
-| Drive backup (`backup -out`, 1028 blocks, 3.1 GB) | 16.7 s |
-| Chat backup (dump 0.4 MB, data 0.1 MB) | 2.0 s |
-| Copying blocks back (measured 168 MB/s, cold cache) | about 20 s for 3 GB |
-| Drive server start on the copy until healthy | 0.9 s |
-| Chat Postgres ready + `pg_restore` | 8.0 s + 2.9 s |
-| Synapse start until healthy | 19.5 s |
-| Keycloak backup (dump 250 KB, theme 90 KB) | 1.0 s |
-| Keycloak Postgres ready + restore | 7.8 s + 2.2 s |
-| Keycloak start until ready (22 s of it Keycloak itself, the rest a one-time rebuild for the health setting) | 65 s |
-
-So a full restore on the same machine takes about one to two minutes of machine time, plus the time to
-get the backup onto the machine. Onto a new machine, add copying the backup over the network
-(3 GB at 100 Mbit/s is about 4 minutes) and installing Docker and the stacks.
+So machine time is minutes at most; the time to restore is getting a machine and copying the
+backup to it (3 GB at 100 Mbit/s is about 4 minutes). The targets in the runbook (RTO 15 minutes
+on the same machine, 4 hours on a new one) leave room for people.
 
 ## Drill log
 
-### 2026-12-11, ranlab.dev, image `vaultdrive:main-11f942f`: passed
+### 2026-12-25, a clean test container (not ranlab.dev): passed, with fixes
 
-Seeded on live as a new password user `drill1211`, through the real web client: two files
-(`drill-note.txt` and 8 MiB of random bytes), a Calendar event, and a message in Conversations.
-Then backed up, restored Drive and chat into scratch containers as above, and checked:
+**Environment.** A 4-core Linux VM with 15 GB RAM, Docker 29 with Compose v5.8.1, nothing
+installed before. Host name `drive.vaultdrive.localhost` (Caddy's own CA for `*.localhost`
+instead of Let's Encrypt). Server at main `954bf14`; the previous release `v0.1.0-alpha.2` for
+the update. Postgres 17.12 from `compose.postgres.yaml`; Keycloak 26.4.7 (Docker Hub
+`keycloak/keycloak:26.4`). The image was built from the same source with the binary compiled
+on the host: this VM's network proxy is not trusted inside `docker build`, so `docker compose
+build` could not download Go modules (not a problem on a normal machine; CI builds the image
+from the Dockerfile on every pull request). The web apps image (`compose.web.yaml`) was not
+built: it needs 10 to 40 minutes and 8 GB on a bigger machine, so this drill covers the server
+stack, which holds all the data.
 
-- Drive: all 107 tables have the same row counts in the live database, the backup and the
-  restored copy. The restored server started with no secrets in its environment.
-- Sign-in and decryption: the Proton Drive web client signed in to the restored server with the
-  password, listed both files, and downloaded them; the SHA-256 of each matched the original,
-  and the note's preview showed its text.
-- Calendar: the restored account has its calendar and the one event (with both parts) through
-  the signed-in API. The Calendar web app was not part of this run (the rig had no Calendar
-  build); on live it showed the event.
-- Conversations: rooms 5, events 60, users 4, room keys 3 and media 1 on live and restored; the
-  admin room list is identical, and the encrypted drill message is in its room.
-- Clean-up: scratch containers, networks, copies and the drill backup removed; disk back to
-  7.4 GB free. The drill user was deleted from Drive; its chat account stays (Drive removes
-  people from organization rooms, not chat accounts).
+**Data.** An operator account (setup code, password, authenticator code, API token), an
+organization made in the operator panel ("Acme Holding", first administrator with a one-time
+password because there was no SMTP), two accounts from `vaultdrive user add`, and for each of the
+three accounts a volume with nested folders, random files, a renamed and a trashed file
+(`tools/upgradetest seed`, through Caddy over https). Audit logs: 4, all signed.
 
-Keycloak, the same afternoon, image `quay.io/keycloak/keycloak:26.0.7`: passed.
+**What was run** (runbook sections in brackets):
 
-- Backed up with `deploy/keycloak/backup.sh`, restored into a scratch Postgres with
-  `restore.sh` (a second run without `-replace` was refused; with `-replace` it worked), and
-  started a scratch Keycloak with no bootstrap admin.
-- The master admin signed in with the live password, and `chattest` signed in to the
-  `vaultdrive` realm: the password hashes came back.
-- Realms (4), users per realm, clients (35), credentials (7), components (49), roles (179),
-  role mappings (18) and client scopes (53) match live, and the realm signing key ids are the
-  same as live, so tokens and clients keep working after a restore.
+1. Install (1): `cp vaultdrive.env.example`, set the host and URL, `docker compose up -d`; with
+   `compose.admin.yaml` for the panel. Healthy in under 15 s.
+2. Back up (2): `backup -dir`, `verify-backup -deep`, the audit key out with `docker compose cp`
+   and encrypted with age, a restic repository with the set and `vaultdrive.env`.
+3. Destroy: `docker compose down -v`, the checkout and the secrets folder deleted.
+4. Restore on a "new machine" (3.2): a new checkout, restic restore, `verify-backup -deep`,
+   `restore` into the empty volume, the key put back, `up`. All three accounts signed in with
+   their passwords, every folder and file was where it was with the same SHA-256, a new upload
+   worked, `audit verify` 4 of 4, the operator log intact, and the operator's API token from
+   before still worked.
+5. Same machine (3.1): `restore -replace` from the set over a server with newer changes. The
+   account made after the snapshot was gone, as it should be.
+6. Postgres (3.2 with `compose.postgres.yaml`): install, accounts and files, backup, `down -v`,
+   empty Postgres, restore, check: passed. Then the SQLite backup from step 2 restored into that
+   Postgres with `-replace`: the organization's administrator signed in and read every file.
+7. Keycloak (2.5, 3.3): a realm with a client and a user, `backup.sh`, the database container
+   deleted, a new Postgres with another password, `restore.sh`, a Keycloak with no bootstrap
+   admin. The master admin signed in with the old password, the realm user signed in, and the
+   realm's signing key IDs were the same. A second `restore.sh` without `-replace` was refused.
+8. Update (4.1): `make upgrade-test` on SQLite and on Postgres, both passed. Then by hand on
+   the compose stack: a v0.1.0-alpha.2 install with two accounts, `backup -out
+   /backups/before-upgrade`, `migrate` with the new image (58 pending), the image switched in
+   `compose.override.yaml`, `up -d --wait`: migrated, a copy in `migration-backups/`, every file
+   intact.
+9. Roll back (4.2): SQLite by moving `drive.db*` aside and copying the pre-update database back,
+   Postgres by `pg_restore` of the pre-update dump into a new empty database; both started on
+   v0.1.0-alpha.2 with every file intact. Updating again afterwards worked; `audit verify` then
+   showed the logs as rolled back, accepted as in 3.1.
 
-Gaps found:
+**Found and fixed** (pull request "ops: tried runbook for install, backup, restore and update"):
 
-- ranlab.dev had no scheduled backups of any kind and nothing off the machine. Scheduled
-  backups are in #175 (batch #240), not yet merged or deployed. On this 38 GB disk a backup
-  set doubles the 3 GB of blocks; keep at least 4 GB free or put the set on another disk.
-- Conversations had no backup at all. Fixed: `deploy/chat/scripts/backup.sh` and `restore.sh`.
-- Keycloak's database (company sign-in realms) had no backup. Fixed: `deploy/keycloak/backup.sh`
-  and `restore.sh`.
-- `vaultdrive.env`, the chat `.env` and `/opt/nextcloud/.env` (Keycloak's database and admin
-  passwords) live only on the host. Keep copies with your other secrets, off the machine.
-- The backups volume holds 1.7 GB of manual copies from 2026-12-10 that nothing prunes.
+- No single runbook a customer could follow; the backup drill was ranlab.dev's and half about
+  chat. Now [runbook.md](runbook.md), with RPO/RTO, 3-2-1, the off-site copy, the audit key and
+  scheduled drills; this file is the drill log.
+- After restoring an older snapshot onto the same data volume (the documented "after a mistake"
+  path), organizations whose audit log had grown since were refused for signing, and the only
+  hint was a log line written once their log grew again. The runbook now has the step; a
+  separate pull request (in security review) makes `vaultdrive audit verify` print the exact
+  `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK` value.
+- The restic restore in backup-restore.md gave a path that does not exist (restic keeps the
+  absolute path of what it backed up): now `restic restore "latest:<path>"`.
+- No documented command to save the audit key or to put it back into a volume the server's
+  non-root user can read: now `docker compose cp` out, and a `tar --owner=65532` stream in.
+- The rollback in releasing.md ("restore the backup") does not work: `restore` refuses a
+  database at another schema version, and the old version refuses the migrated one. Now: empty
+  the database first (move `drive.db`, `-wal` and `-shm` aside, or drop the Postgres database).
+- The operator guide's restore (`rm -rf /data/*` and copy a backup over it) deleted the audit
+  signing key, after which a server with signed logs refuses to start. Now it points here.
+- No Postgres in the stack although the docs offer it: `deploy/compose.postgres.yaml`.
+- `caddy:2` in `compose.yaml` was a moving tag: pinned by digest, and Dependabot now watches the
+  compose files.
+- `deploy/keycloak/restore.sh` dropped the database before restoring, so a failed restore left
+  no database; it now restores into a scratch database and swaps it in only after success.
+  `backup.sh` defaulted to ranlab.dev's container name; it now has to be named.
+- `make upgrade-test` passed against whatever answered on port 18080 (another test server on the
+  machine got seeded instead): it now refuses a port that is already taken.
+- CI ran a backup and restore on the bare image only; it now runs `tools/drill/compose-drill.sh`
+  (this runbook on the compose stack, SQLite and Postgres) and `tools/drill/keycloak-scripts-test.sh`.
+
+**Still open** (not fixable in code):
+
+- No release has been published: the Release workflow has never run for a tag, and
+  `ghcr.io/naifqarni/vaultdrive` cannot be pulled, so the runbook's cosign step has nothing to
+  verify yet. Until the first release, customers build from a tag.
+- The web apps image is not published either (`web.yml` only loads it in CI), so every customer
+  builds it themselves (10 to 40 minutes, 8 GB RAM).

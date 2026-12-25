@@ -1,0 +1,32 @@
+<!-- title: Reports and storage | summary: The storage pool, quotas, storage tiers, and the members and sharing reports. | order: 110 -->
+<p>The server operator sets your organization's storage pool. You share it out: each member gets a quota from it, and pending invitations and shared drives take their share too. The Overview's <strong>Storage</strong> card shows how full it is.</p>
+
+<h2 id="quotas">Quotas</h2>
+<p>Set a member's quota in <strong>Edit user</strong> (Owners and User Admins). A change that does not fit in the pool is refused: "Not enough storage left in the organization". A member who reaches their quota cannot upload until they are under it; nothing is deleted.</p>
+
+<h2 id="tiers">Storage tiers</h2>
+<p>A tier is a named size, such as "Standard" at 50 GiB, that sets the storage of everyone on it. Your identity provider decides who is on which tier; FSS decides what each tier means. API only: <code>GET /core/v4/organizations/storage-tiers</code> lists them (Owners and User Admins); <code>POST</code>, and <code>PUT</code> or <code>DELETE /core/v4/organizations/storage-tiers/{name}</code>, make, change and remove them (Owners only).</p>
+<ul>
+<li>Up to 50 tiers. Names are 1 to 64 letters, digits, spaces, <code>-</code>, <code>_</code> or <code>.</code>, and match whatever the case. A tier cannot be larger than the organization's storage.</li>
+<li>Which tier applies: first the <code>storageTier</code> attribute of the member's SCIM entry, then the storage groups of the operator's sign-in service (the largest, if they are in several), then the <strong>default tier</strong>, which applies to single sign-on members only. The owner is never put on a tier.</li>
+<li>While a member is on a tier, their quota cannot be changed by hand: "This member's storage comes from the storage tier your sign-in service puts them in. Change the tier there, or the tier's size in Drive."</li>
+<li>A change that adds storage is checked against the pool, and refused as a whole if it does not fit: "Not enough storage left in the organization for this tier".</li>
+<li>Making a tier smaller never deletes files. People over their new size cannot upload until they are under it.</li>
+<li>You cannot remove the default tier, or a tier people are on.</li>
+</ul>
+
+<h2 id="reports">Members and sharing reports</h2>
+<p>API only, as JSON, with CSV downloads at <code>/export</code> under each route.</p>
+<table>
+<thead><tr><th>Report</th><th>Route</th><th>Who</th><th>What it lists</th></tr></thead>
+<tbody>
+<tr><td>Members</td><td><code>GET /core/v4/organizations/reports/members</code></td><td>Owners, User Admins</td><td>Each member, pending invitations included: name, address, administrator or member, enabled, storage used and allowed, created, last active, number of sessions, authenticator app, security key, single sign-on.</td></tr>
+<tr><td>Sharing</td><td><code>GET /core/v4/organizations/reports/sharing</code></td><td>Owners, Security Admins</td><td>Everything shared outside the organization: public links, invitations by email, and shares with guests or members of other organizations. Who shared it, with whom, the permission, when; for public links also the expiry, number of opens, last open, and whether a custom password is set. Shares between your own members are left out.</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Up to 50,000 rows each, with no filters. Every CSV download is recorded in the audit log.</li>
+<li>Items appear as IDs and owners, because names are encrypted. Email addresses are shown.</li>
+<li>The members report counts single sign-on accounts as protected by a second factor; the Overview page does not.</li>
+</ul>
+<aside class="note">Recommended for government organizations: review the sharing report every month, and ask the owners of links with no expiry to set one or remove the link.</aside>

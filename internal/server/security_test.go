@@ -2,7 +2,9 @@ package server_test
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -369,5 +371,97 @@ func TestMetadataLimits(t *testing.T) {
 		"MIMEType": "text/plain", "NodeKey": "k", "NodePassphrase": "p", "NodePassphraseSignature": "s",
 		"ContentKeyPacket": base64.StdEncoding.EncodeToString(randBytes(96))}); status != 422 || code(res) != 200002 {
 		t.Fatalf("link cap for files: %d %v", status, res)
+	}
+}
+
+// F5 (security review 2026-12-25): a client flooding the anonymous limiter
+// from many addresses, such as the /64s of one IPv6 allocation, used to fill
+// its table and then have every new client refused. The oldest buckets now
+// make room, so a fresh client is still served, and a client that used up
+// its allowance is still limited.
+func TestAnonLimiterFloodDoesNotLockOutNewClients(t *testing.T) {
+	defer server.SetMaxBuckets(256)()
+	_, _, srv := newServerWith(t, server.Config{AnonRateLimit: 2})
+	get := func(xff string) int {
+		r := httptest.NewRequest("GET", "/core/v4/auth/modulus", nil)
+		r.RemoteAddr = "127.0.0.1:4000" // the proxy
+		r.Header.Set("X-Forwarded-For", xff)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w.Code
+	}
+	// One /64 after another, each using its whole allowance.
+	for i := range 4000 {
+		ip := fmt.Sprintf("2001:db8:%x:%x::1", i>>16, i&0xffff)
+		get(ip)
+		get(ip)
+	}
+	if code := get("2001:db8:ffff:1::1"); code != 200 {
+		t.Fatalf("a new client after the flood: %d", code)
+	}
+	if code := get("198.51.100.20"); code != 200 {
+		t.Fatalf("a new IPv4 client after the flood: %d", code)
+	}
+	// The limit itself still holds.
+	get("198.51.100.20")
+	if code := get("198.51.100.20"); code != 422 {
+		t.Fatalf("over the limit: %d", code)
+	}
+}
+
+// The browser routes of single sign-on and the back-channel logout need no
+// session, and used to skip the per-address limit (security review
+// 2026-12-25, F3): every request looked up providers or challenges and could
+// make the server call an identity provider.
+func TestSSORawRoutesRateLimited(t *testing.T) {
+	_, _, srv := newServerWith(t, server.Config{AnonRateLimit: 2})
+	do := func(method, path, ip string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.RemoteAddr = "127.0.0.1:4000"
+		r.Header.Set("X-Forwarded-For", ip)
+		if method == "POST" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w
+	}
+	for _, path := range []string{"/auth/sso/org", "/auth/sso/callback?state=x&code=y", "/auth/sso/abcdefghijklmnop"} {
+		ip := "198.51.100." + strconv.Itoa(len(path))
+		for i := range 2 {
+			if w := do("GET", path, ip); w.Code == 422 {
+				t.Fatalf("%s: request %d refused: %s", path, i, w.Body)
+			}
+		}
+		if w := do("GET", path, ip); w.Code != 422 || !strings.Contains(w.Body.String(), "2028") {
+			t.Fatalf("%s over the limit: %d %s", path, w.Code, w.Body)
+		}
+		// Another address is not affected.
+		if w := do("GET", path, "203.0.113.1"+strconv.Itoa(len(path))); w.Code == 422 {
+			t.Fatalf("%s: another address refused", path)
+		}
+	}
+	// The web proxy's question before the Account app is served gets "no
+	// company sign-in", so the page still loads.
+	if w := do("GET", "/auth/sso/org?direct=1", "198.51.100.13"); w.Code != 204 {
+		t.Fatalf("direct over the limit: %d", w.Code)
+	}
+
+	// Back-channel logouts have a larger allowance of their own, and are
+	// then refused with 429 and Retry-After.
+	refused := 0
+	for range 700 {
+		if w := do("POST", "/auth/sso/backchannel-logout", "198.51.100.200"); w.Code == 429 {
+			if w.Header().Get("Retry-After") == "" {
+				t.Fatal("no Retry-After")
+			}
+			refused++
+		}
+	}
+	if refused == 0 || refused > 150 {
+		t.Fatalf("%d of 700 back-channel logouts refused", refused)
+	}
+	if w := do("POST", "/auth/sso/backchannel-logout", "198.51.100.201"); w.Code == 429 {
+		t.Fatal("another provider was refused")
 	}
 }

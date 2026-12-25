@@ -1,0 +1,26 @@
+<!-- title: What the server operator does | summary: The steps only your server operator can take, and how to ask. | order: 130 -->
+<p>The server operator runs the FSS server for your organization: your own IT team if you run it yourselves, or your provider. Some steps are theirs, not an organization administrator's.</p>
+
+<h2 id="operator-only">Ask the server operator to</h2>
+<ul>
+<li>change the user limit or the storage pool;</li>
+<li>set up single sign-on: the email domain and the first provider details, and your organization's own web address (custom domain);</li>
+<li>choose which groups in the operator's own sign-in service give roles, teams and storage tiers;</li>
+<li>suspend or delete an account, and delete the organization;</li>
+<li>remove a member's lost second factor;</li>
+<li>switch off your allowed networks if everyone is locked out;</li>
+<li>change the server-wide defaults: audit log retention, session lengths and the two-factor grace period;</li>
+<li>remove the files of removed members from the server.</li>
+</ul>
+<p>Your server operator's guide covers installation, backups and updates.</p>
+
+<h2 id="closing">If the organization is closed</h2>
+<p>The operator can export an organization and delete it after a waiting period (7 days by default, up to 90). From the moment the deletion is scheduled, the organization and every account in it are suspended and signed out: signing in shows "This account has been suspended by the server administrator". Every administrator gets an email with the deletion date. Only the operator can export the data, give more time or cancel.</p>
+<p>An active legal hold stops the deletion: "This organization has a legal hold. It cannot be deleted until its administrators release it". Because administrators are suspended during the waiting period, the operator has to cancel the deletion before a hold can be released.</p>
+
+<h2 id="before-you-ask">Before you ask</h2>
+<ul>
+<li>Check the Overview page: steps marked <strong>Set up by the server operator</strong> are theirs.</li>
+<li>Note the time, the person and the exact message you saw. The audit log often shows what happened.</li>
+<li>Never send passwords, recovery phrases or the content of files. The operator does not need them, and cannot read encrypted files anyway.</li>
+</ul>

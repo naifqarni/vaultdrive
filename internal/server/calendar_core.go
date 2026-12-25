@@ -149,6 +149,11 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 	if req.Name == "" || utf8.RuneCountInString(req.Name) > 100 || utf8.RuneCountInString(req.Description) > 255 || req.AddressID == "" {
 		return nil, errBadInput
 	}
+	// The colour and display are checked as on update (updateOwnCalendarMember):
+	// the colour reaches every member's apps and styles.
+	if (req.Color != "" && !calendarColor.MatchString(req.Color)) || (req.Display != nil && *req.Display != 0 && *req.Display != 1) {
+		return nil, errBadInput
+	}
 	calType, feedURL := 0, ""
 	if req.URL != "" {
 		// A calendar subscribed by URL (calendar_subscriptions.go).
@@ -193,7 +198,7 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 			req.Name, req.Description, req.Color, display, priority, calFlagIncompleteSetup, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO calendar_settings(id,member_id,calendar_id) VALUES(?,?,?)`, store.NewID(), memberID, calID); err != nil {
+		if err := insertCalendarSettings(tx, store.NewID(), memberID, calID); err != nil {
 			return err
 		}
 		if err := addCalendarUserEvent(tx, c.userID, userEventCalendar, calActionCreate, calID); err != nil {
@@ -352,7 +357,7 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 // never changed them (CalendarUserSettings).
 func calendarUserSettingsDefaults() J {
 	return J{
-		"DefaultCalendarID": nil, "WeekLength": 0, "DisplayWeekNumber": 1, "AutoDetectPrimaryTimezone": 1,
+		"DefaultCalendarID": nil, "WeekLength": 7, "DisplayWeekNumber": 1, "AutoDetectPrimaryTimezone": 1,
 		"PrimaryTimezone": "UTC", "DisplaySecondaryTimezone": 0, "SecondaryTimezone": nil, "ViewPreference": 1,
 		"InviteLocale": nil, "AutoImportInvite": 0,
 		"AutoAddConferenceLink": J{"Provider": nil, "DisplayNotification": 0},
@@ -362,22 +367,25 @@ func calendarUserSettingsDefaults() J {
 // calendarUserSettingsJSON is the account's Calendar settings: the stored
 // changes over the defaults.
 func calendarUserSettingsJSON(q querier, userID string) (J, error) {
-	out := calendarUserSettingsDefaults()
-	var raw string
+	var raw sql.NullString
 	err := q.QueryRow(`SELECT settings FROM calendar_user_settings WHERE user_id=?`, userID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	return mergeCalendarUserSettings(raw), nil
+}
+
+// mergeCalendarUserSettings puts the stored changes (a settings column,
+// NULL for none) over the defaults.
+func mergeCalendarUserSettings(raw sql.NullString) J {
+	out := calendarUserSettingsDefaults()
 	var saved J
-	if json.Unmarshal([]byte(raw), &saved) == nil {
+	if raw.Valid && json.Unmarshal([]byte(raw.String), &saved) == nil {
 		for k, v := range saved {
 			out[k] = v
 		}
 	}
-	return out, nil
+	return out
 }
 
 func (s *Server) getCalendarUserSettings(c *ctx) (J, error) {
@@ -971,6 +979,25 @@ func deleteCalendarMemberRows(q querier, memberID string) error {
 // Default settings of a member for a calendar (calendar_settings).
 const calDefaultEventDuration = 60
 
+// The default reminders of a new calendar member, as the web client's
+// DEFAULT_PART_DAY_NOTIFICATIONS and DEFAULT_FULL_DAY_NOTIFICATIONS
+// (packages/calendar/alarms/notificationDefaults.ts): a device and an email
+// reminder 15 minutes before a timed event, and 15 hours before (09:00 the
+// day before) a full-day one. The client applies them only when the field
+// is missing, so the server must send them. The column defaults are the
+// same (store migration 20261225113933_calendar_default_notifications).
+const (
+	calDefaultPartDayNotifications = `[{"Type":1,"Trigger":"-PT15M"},{"Type":0,"Trigger":"-PT15M"}]`
+	calDefaultFullDayNotifications = `[{"Type":1,"Trigger":"-PT15H"},{"Type":0,"Trigger":"-PT15H"}]`
+)
+
+// insertCalendarSettings gives a member a settings row with the defaults.
+func insertCalendarSettings(q querier, id, memberID, calendarID string) error {
+	_, err := q.Exec(`INSERT INTO calendar_settings(id,member_id,calendar_id,default_part_day_notifications,default_full_day_notifications)
+		VALUES(?,?,?,?,?)`, id, memberID, calendarID, calDefaultPartDayNotifications, calDefaultFullDayNotifications)
+	return err
+}
+
 // calendarSettingsJSON is a member's settings for a calendar
 // (CalendarSettings). A member without a row has the defaults.
 func calendarSettingsJSON(q querier, m *calMember) (J, error) {
@@ -979,7 +1006,7 @@ func calendarSettingsJSON(q querier, m *calMember) (J, error) {
 	err := q.QueryRow(`SELECT id, default_event_duration, default_part_day_notifications, default_full_day_notifications, makes_user_busy
 		FROM calendar_settings WHERE member_id=?`, m.ID).Scan(&id, &duration, &part, &full, &busy)
 	if errors.Is(err, sql.ErrNoRows) {
-		id, duration, part, full, busy = "", calDefaultEventDuration, "[]", "[]", 1
+		id, duration, part, full, busy = "", calDefaultEventDuration, calDefaultPartDayNotifications, calDefaultFullDayNotifications, 1
 	} else if err != nil {
 		return nil, err
 	}
@@ -995,7 +1022,7 @@ func ensureCalendarSettings(q querier, m *calMember) (string, error) {
 	err := q.QueryRow(`SELECT id FROM calendar_settings WHERE member_id=?`, m.ID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		id = store.NewID()
-		_, err = q.Exec(`INSERT INTO calendar_settings(id,member_id,calendar_id) VALUES(?,?,?)`, id, m.ID, m.CalendarID)
+		err = insertCalendarSettings(q, id, m.ID, m.CalendarID)
 	}
 	return id, err
 }
@@ -1085,6 +1112,14 @@ func (s *Server) updateCalendarSettings(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		// New default reminders change the alarms of the member's events
+		// that have none of their own.
+		var alarms *alarmTracker
+		if req.DefaultPartDayNotifications != nil || req.DefaultFullDayNotifications != nil {
+			if alarms, err = trackCalendarAlarms(tx, calID, m.ID); err != nil {
+				return err
+			}
+		}
 		if len(sets) > 0 {
 			if _, err := tx.Exec(`UPDATE calendar_settings SET `+strings.Join(sets, ", ")+` WHERE id=?`, append(args, id)...); err != nil {
 				return err
@@ -1092,6 +1127,9 @@ func (s *Server) updateCalendarSettings(c *ctx) (J, error) {
 			if err := addCalendarModelEvent(tx, calID, calModelSettings, id, calActionUpdate, m.ID); err != nil {
 				return err
 			}
+		}
+		if err := alarms.flush(tx); err != nil {
+			return err
 		}
 		out, err = calendarSettingsJSON(tx, m)
 		return err
@@ -1170,13 +1208,14 @@ func updateOwnCalendarMember(q querier, m *calMember, body map[string]json.RawMe
 	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
-		if name == "" || len(name) > 100 {
+		// MAX_CHARS_API counts characters, as in createCalendar.
+		if name == "" || utf8.RuneCountInString(name) > 100 {
 			return nil, errf(422, codeInvalidValue, "Invalid calendar name")
 		}
 		m.Name = name
 	}
 	if req.Description != nil {
-		if len(*req.Description) > 255 {
+		if utf8.RuneCountInString(*req.Description) > 255 {
 			return nil, errf(422, codeInvalidValue, "Description is too long")
 		}
 		m.Description = *req.Description

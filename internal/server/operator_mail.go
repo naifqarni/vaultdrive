@@ -23,8 +23,19 @@ import (
 // (the code has expired long before the operator could).
 var mailSecretSubject = map[string]bool{mailSignupCode: true, mailLinkCode: true}
 
-// redactSubject hides the code in a subject of a mailSecretSubject kind.
+// mailItemSubject are kinds whose subject names a user's item as the
+// client revealed it for that email: a file's or calendar's name, an
+// event's title. Those are end-to-end encrypted everywhere else, and the
+// panel sees only what the server keeps in the clear about accounts, so it
+// shows these subjects without them.
+var mailItemSubject = map[string]bool{mailShareInvite: true, mailExternalInvite: true, mailCalendar: true, mailCalendarShare: true}
+
+// redactSubject hides the code in a subject of a mailSecretSubject kind,
+// and the whole subject of a mailItemSubject kind.
 func redactSubject(kind, subject string) string {
+	if mailItemSubject[kind] {
+		return "(hidden: it names the user's item)"
+	}
 	if !mailSecretSubject[kind] {
 		return subject
 	}

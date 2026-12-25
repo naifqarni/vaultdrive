@@ -1,5 +1,8 @@
 # Backups and restore
 
+How backups work and every option. The step-by-step procedure, with RPO/RTO, the off-site copy
+and the drill, is [runbook.md](runbook.md).
+
 vaultdrive keeps its state in two places: the **database** (SQLite `drive.db` in the data
 directory, or Postgres) and the **block store** (`blocks/` in the data directory, or an S3
 bucket). The database holds accounts, the locked user and address keys, SRP verifiers, shares,
@@ -18,7 +21,8 @@ The fourth is the **audit signing key** (`audit-signing.key` in the data directo
 `VAULTDRIVE_AUDIT_SIGNING_KEY` names), which signs the organizations' audit logs. It is kept out
 of the database and out of backups on purpose, so that someone with only the database or a
 backup cannot re-sign an edited log (docs/audit-integrity.md). Keep a copy of it apart from
-the backups, and put it back in the data directory before you start a restored server. A
+the backups (`docker compose cp vaultdrive:/data/audit-signing.key .`, then encrypt it), and
+put it back in the data directory before you start a restored server (runbook.md, 3.2). A
 server that finds signed logs but no key refuses to start, and says how to go on. If the key
 is lost, `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1` starts a new key. The old signatures then verify
 only with the old public key, listed in `VAULTDRIVE_AUDIT_TRUSTED_KEYS`.
@@ -94,6 +98,9 @@ VOL=$(docker volume inspect -f '{{ .Mountpoint }}' vaultdrive_vaultdrive-backups
 restic -r sftp:backup@example.net:/vaultdrive backup "$VOL/set" /path/to/vaultdrive/deploy/vaultdrive.env
 ```
 
+restic keeps the absolute path of what it backed up, so restore the set by that path:
+`restic restore "latest:$VOL/set" --target /srv/restore/set`.
+
 rsync works the same way (`rsync -a --delete "$VOL/set/" backup@example.net:vaultdrive/`). A
 snapshot is renamed into `snapshots/` only once it is complete, so a copy taken while a backup
 runs holds whole snapshots only (and possibly some extra blocks).
@@ -141,7 +148,8 @@ first if you might want it back.
    `vaultdrive.env` in `deploy/`. Do not start the stack yet.
 2. Copy the backup onto the host and give it to the container's user:
    ```sh
-   restic -r sftp:backup@example.net:/vaultdrive restore latest --target /srv/restore
+   VOL=/var/lib/docker/volumes/vaultdrive_vaultdrive-backups/_data   # the path the copy was taken from
+   restic -r sftp:backup@example.net:/vaultdrive restore "latest:$VOL/set" --target /srv/restore/set
    sudo chown -R 65532:65532 /srv/restore
    ```
 3. Restore it into the fresh data volume:
@@ -149,17 +157,46 @@ first if you might want it back.
    cd deploy
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
-   # put the audit signing key you kept back as audit-signing.key in the data volume
+   # the audit signing key you kept, owned by the server's user (65532):
+   docker compose create
+   tar -c --owner=65532 --group=65532 --mode=0600 audit-signing.key | docker compose cp - vaultdrive:/data/
    docker compose up -d
    ```
 4. Sign in with a client. Sessions from before the backup still work, because the server's
    session and storage secrets come back with the database. Files uploaded after the snapshot
    are gone, and clients that kept a newer copy may show sync errors for them.
 
-With Postgres or S3, set `VAULTDRIVE_DB` and `VAULTDRIVE_BLOCKS` in `vaultdrive.env` first;
+With Postgres or S3, set `VAULTDRIVE_DB` and `VAULTDRIVE_BLOCKS` in `vaultdrive.env` first
+(with `deploy/compose.postgres.yaml`, start the empty database with `docker compose up -d --wait
+postgres` before the restore);
 restore writes into an empty Postgres database (it creates the schema) and an empty bucket.
 This is also how to move an existing SQLite server to Postgres or to S3: back it up, point the
 config at the new backends, restore, and start the server.
+
+### Audit logs after a restore
+
+The server keeps its own record of the newest signed head of every audit log
+(`audit-witness.log` in the data directory, not in backups), so that a database quietly
+taken back to an older state is noticed. Restoring an older snapshot onto the same data
+directory looks exactly like that: organizations whose log grew after the snapshot fail
+`vaultdrive audit verify` ("the log was rolled back"), and the server does not sign their logs
+until the operator accepts it. The server logs the setting to use when it next tries to sign
+such a log; put it in `vaultdrive.env` for one start and remove it again:
+
+```sh
+docker compose exec vaultdrive vaultdrive audit verify     # which logs, and why
+docker compose logs vaultdrive | grep -o 'VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=[^"]*'
+```
+
+The acceptance is written into each organization's own audit log. A restore onto a new machine
+starts without a witness and needs none of this. See [audit-integrity.md](audit-integrity.md).
+
+### Going back to an older version
+
+`restore` refuses a database at another schema version, and an older vaultdrive refuses a
+database a newer one migrated, so a rollback restores into an empty database: move `drive.db`,
+`drive.db-wal` and `drive.db-shm` aside (or drop and create the Postgres database), then restore
+the backup taken before the update with the old version. [runbook.md](runbook.md), section 4.2.
 
 ## How it is tested
 
@@ -171,7 +208,10 @@ config at the new backends, restore, and start the server.
   the old session still works, and the file decrypts to the same bytes from the password alone.
 - The `docker` CI job runs the drill above on the image: backup, `verify-backup -deep`,
   restore into an empty data directory, a second server on the copy, and that server's first
-  scheduled backup.
+  scheduled backup. It then runs `tools/drill/compose-drill.sh`, the runbook on the compose
+  stack (SQLite, then Postgres): install, accounts and files through Caddy, backup, copy off,
+  `down -v`, restore into fresh volumes with the audit key put back, and every account signs in
+  and reads every file; and `tools/drill/keycloak-scripts-test.sh` for the Keycloak scripts.
 
 ## What a backup does not cover
 

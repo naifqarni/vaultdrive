@@ -45,6 +45,8 @@ var sweepUncovered = map[string]string{
 	"iconName":     "payment icons, not tenant data",
 	"projectID":    "crash report sink",
 	"bookingUID":   "calendar booking pages are not offered: every booking route answers that the page does not exist (calendar_core.go)",
+	"accessA":      "emergency access is not offered: every account/v1/access route but the two empty lists is refused (refused_web.go)",
+	"accessB":      "as accessA",
 	"slotID":       "a slot of a booking page, which is not offered (calendar_core.go)",
 	"holdID":       "legal holds are found within the caller's own organization only (org_holds.go)",
 	"name":         "storage tiers are found by name within the caller's own organization only (org_storage_tiers.go)",

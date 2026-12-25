@@ -7,8 +7,11 @@ change that moves a line on this page must say so in its RFC
 ([rfcs/0000-template.md](rfcs/0000-template.md)) and update the page in the
 same pull request.
 
-It describes `main` at commit `9e1db9e` (12 December 2026). Work that is
-written but not merged (#266 and #267) is marked **pending** with its number. Related pages:
+It was written from `main` at commit `9e1db9e` (12 December 2026) and is
+brought up to date with branch `sec/w2-docs` (`main` at `954bf14` plus the
+security fixes merged on that branch). #267, pending then, is merged; #266
+(chat) is moot. Chat (Conversations) was taken out of the product in December 2026
+(`f6b36b2`); its rows below are history. Related pages:
 [security-review.md](security-review.md) (route-level findings),
 [crypto.md](crypto.md) (what the server stores and checks),
 [architecture.md, 3a](architecture.md#3a-organizations-and-tenant-isolation)
@@ -74,7 +77,7 @@ answer.
 
 ### 3.1 The web client is the server's code
 
-The web apps (Drive, Account, Docs, Calendar, chat) are built by us and served
+The web apps (Drive, Account, Docs, Calendar) are built by us and served
 by the same deployment (`web/Caddyfile`). Nothing in the browser checks that
 the JavaScript is the reviewed build: there is no Subresource Integrity on the
 entry point, no signed web bundle, and the CSP allows `'unsafe-inline'` and
@@ -102,13 +105,17 @@ Clients encrypt to and verify signatures with the public keys the server
 returns (`GET /core/v4/keys/all`, address and member lists, the organization's
 identity for `OrgKeyFingerprintSignature`). Proton's answer to a lying server
 is key transparency: the clients check each key against an append-only,
-audited log (`/kt/v1/*`). vaultdrive serves an empty epoch list and refuses
-proofs (`internal/server/account_extras.go`, `noKT`; listed in
-`inventory/refused.txt`), so the clients treat key transparency as
-unavailable and accept what the server says.
+audited log. vaultdrive now runs one (docs/key-transparency.md: signed key
+lists, epochs with Merkle proofs, epoch certificates in the public CT logs,
+and a web build that points Proton's verifier at this server), but it is
+**off unless the operator sets a KT domain**, and then the clients by default
+only log a failed check (`VAULTDRIVE_KT_CLIENTS=log`) rather than warn the
+user. No independent monitor follows the epochs yet, KT detects a swap after
+the fact rather than preventing it, and a web client served by the same
+server can be served with KT taken out (3.1).
 
-A malicious server can therefore answer a lookup for `bob@acme.com` with a key
-it holds:
+So where KT is off, or for a web client from the same server, a malicious
+server can answer a lookup for `bob@acme.com` with a key it holds:
 
 - **Shares and invitations made after that** are encrypted to the server's
   key. The share key's passphrase session key is in `KeyPacket`, so the server
@@ -133,10 +140,11 @@ What does not help: the Drive share dialog does not ask people to compare
 fingerprints. Contacts with pinned keys may be honoured by some flows; we have
 not checked that Drive's share flow uses them, so do not rely on it.
 
-What would close it: run a key transparency log with an independent auditor
-(the clients already implement the verifier, so this is server work plus an
-auditor), or patch the web client to show and pin fingerprints per contact.
-Until then, this is **the main gap between vaultdrive and Proton's model.**
+What would close it: turn key transparency on in `warn` mode, add the
+independent monitor, and serve the web client from somewhere the server
+cannot change (`KT_BUILD_DOMAIN` and `KT_BUILD_VRF_KEY` compile the settings
+in). Until then, this is **the main gap between vaultdrive and Proton's
+model.**
 
 ### 3.3 Integrity and freshness
 
@@ -146,7 +154,7 @@ Until then, this is **the main gap between vaultdrive and Proton's model.**
 | Serve an older revision as current (rollback) | Yes | The revision is genuine and verifies; nothing binds "latest" |
 | Hide a file, a revision, a share or an event | Yes | The event log and listings are the server's word |
 | Show different trees to different people (fork) | Yes | No shared log or consistency check between clients |
-| Plant data the client trusts without a signature | Fixed where found | The office relay checkpoint (#261) and the chat recovery key (#257) were such cases; each is now checked |
+| Plant data the client trusts without a signature | Fixed where found | The office relay checkpoint (#261) and the chat recovery key (#257, chat since taken out) were such cases; each is now checked |
 | Downgrade the crypto profile | Yes | The profile (`/core/v4/crypto/profile`) is the server's answer. #259 makes the web client fail closed when it gets none, but a lying server can answer `standard` instead of `cnsa`. Both are post-quantum |
 | Serve a weak SRP group | No | Clients only accept a modulus signed by Proton's compiled-in key (crypto.md, section 3) |
 
@@ -168,20 +176,20 @@ stored ciphertext).
 Everything in security-review.md, finding 18: the folder tree and its changes,
 sizes, times, MIME types, who shares what with whom, photo times, HMACs of
 names, plus our own additions: the audit log (IDs and client addresses), the
-Activity feed, watermark view reports, calendar sharing, chat membership (the
-chat server is ours too, so it sees who talks to whom and when, and message
-contents only where rooms are not end-to-end encrypted).
+Activity feed, watermark view reports, calendar sharing, and calendar event
+times, recurrence rules and attendees' answers (docs/calendar.md). Calendars
+subscribed by URL are fetched by the server, which reads them in clear.
 
 ## 4. Operator
 
-The operator runs the hosted service. Here we mean someone who has the admin
-panel token (`/api/*` on the private listener) and the Keycloak service
+The operator runs the hosted service. Here we mean someone who has an operator
+account of the admin panel (`/api/*` on the private listener) and the Keycloak service
 account, but who does not change the server's code or database. With shell
 access they are section 3.
 
 | Can | Cannot |
 |---|---|
-| Suspend, unsuspend and delete accounts and organizations (deletion is permanent) | Read files, names or keys through the panel; the panel has no "sign in as" |
+| Suspend, unsuspend and delete accounts and organizations (an organization's deletion waits out a grace period, 7 days by default, and a legal hold refuses it; once done it is permanent) | Read files, names or keys through the panel; the panel has no "sign in as" |
 | Change quotas, member limits, sign-up mode and invitation list | Approve a member's device or reset their keys |
 | Set an organization's single sign-on issuer, client and domain (`PUT /api/organizations/{id}/sso`) | Get keys for an SSO member by pointing the issuer at an IdP they control: that gives a session, and the new browser is still pending device approval |
 | Make or delete an organization's realm; reset or add a realm administrator | |
@@ -255,7 +263,7 @@ people's data. But it should be visible, and today it is not enough:
 | The member must choose a new backup password (`sso_temporary`) | Yes, but the admin's browser is the one asked |
 | Audit log entry for `devices/reset` | Yes, `member.device_admin_reset` with the member and device, written in the same transaction as the key hand-over (RFC 0002) |
 | Email to the member | Yes, to every address of the member and their single sign-on login, also committed with the hand-over (RFC 0002). Signing in as a member emails them too |
-| An organization can turn admin approval off | Not yet: in progress (`organizations.admin_device_approval`). Gap 13.2 |
+| An organization can turn admin approval off | Yes (`org_device_approval.go`): only an Owner chosen in Drive changes it, and turning it back on needs the organization key. With it off, only the member's own browsers and backup password let a new browser in |
 
 A realm administrator who is not an organization admin gets section 5.1's
 session-without-keys power, limited to their realm.
@@ -304,7 +312,6 @@ What stops them is that they cannot get the ciphertext any more:
 | Block URLs handed out before removal | Tokens tied to the session, at most 1 hour for downloads (security-review.md, 10) |
 | Office co-editing relay | Rights re-read every 30 seconds and before each edit (#261) |
 | Docs real-time relay | Rights and session re-read on open, every 30 seconds and before each update or event (RFC 0001) |
-| Chat | Leaver locked out of chat within a minute (#252) |
 | Shared calendars | Removed on leaving (#255) and on unlinking organizations (#253) |
 | A stolen backup, a storage leak, a malicious server | **Not closed.** Keys they kept still work on ciphertext from any of these |
 
@@ -322,7 +329,6 @@ A tenant is an organization; a person on their own is an organization of one.
 | Find out that an address has no account they may reach (cross-organization lookups answer as an address without an account) | Read, change or list another tenant's rows by guessing IDs: every route checks volume, share or link membership, and answers as "not found" |
 | Send an external invitation to anyone, which mails them (subject to the sharing policy) | Reach another organization's people directly unless the organizations are linked or both people are in no organization (`userReachable`) |
 | Use shared capacity: CPU, database, block storage, mail sending | Exhaust it alone: per-address and per-tenant rate limits, per-account link limit, quotas, relay memory caps (#261) |
-| Create chat rooms on the shared chat server | Invite or message another organization's people, once #266 (**pending**) is merged. On `main` today they **can** (gap 13.6) |
 
 Section 11 lists the layers that make this hold.
 
@@ -337,8 +343,8 @@ Section 11 lists the layers that make this hold.
 
 Transport is TLS from Caddy (or the operator's proxy); hybrid post-quantum key
 exchange where OpenSSL allows it (crypto-cnsa.md, Transport). The example
-nginx config sends HSTS; the all-in-one Caddy image relies on Caddy's
-automatic HTTPS redirects and does not set HSTS itself.
+nginx config and every Caddyfile (`app_headers`) send HSTS for one year, the
+host only, not preloaded.
 
 ## 10. Outsiders: public-link visitors, guests, sign-up
 
@@ -357,7 +363,9 @@ automatic HTTPS redirects and does not set HSTS itself.
   days at most). Key changes, adding address keys and password changes need
   the password scope; the post-quantum upgrade window belongs to the session
   that signed in, after its second factor (#256). Refresh-token reuse is not
-  detected (gap 13.8). A session cannot unlock keys without the password or
+  detected: the previous refresh token works for a 2-minute grace or until the
+new pair is first used, and presenting it later ends the session
+(`session_tokens.go`). A session cannot unlock keys without the password or
   device secret, but in the web client it runs next to keys already unlocked
   in that browser.
 - **Availability**: unauthenticated routes are rate limited per address;
@@ -377,18 +385,16 @@ in an open pull request.
 | 2 | Separate sign-in per tenant | One Keycloak realm per hosted customer; a token from one organization's issuer cannot sign in to another's domain or member | `idp_oidc_signin.go`, `idp_realm.go` |
 | 3 | Host binding | Sign-in on a custom domain only for that organization's people (`mayUseHost`); sessions are not bound to the host afterwards | `org_domains.go` |
 | 4 | Per-handler access checks | Every route checks volume ownership, share membership or link session; cross-tenant IDs answer as not found | `perms` in `drive.go` and each handler; contract tests |
-| 5 | Reach rules | Key lookups, invitations, chat lookups and calendar shares only reach the same organization, linked organizations and their guests; sharing policy on both sides | `org_links.go`, `org_guests.go`, `userReachable` |
+| 5 | Reach rules | Key lookups, invitations and calendar shares only reach the same organization, linked organizations and their guests; sharing policy on both sides | `org_links.go`, `org_guests.go`, `userReachable` |
 | 6 | Tenant column | `users.tenant_id` and `volumes.tenant_id`, kept by database triggers; the request carries its tenant | migration 0008 |
 | 7 | Cross-organization route sweep | Calls every registered route as tenant A with tenant B's IDs and expects the not-found answer | `isolation_sweep_test.go` (#185) |
-| 8 | Scope guard and Postgres row-level security | A query that forgets its tenant filter returns nothing | `scope.go` and migrations (#196) |
+| 8 | Scope guard and Postgres row-level security | A query on a Drive, Calendar or contacts table that carries no organization scope fails; on Postgres, a Drive query that forgets its tenant filter returns nothing of other organizations. Calendar and contacts tables have the scope check only, and account, organization and audit tables neither | `internal/store/scope.go`, `guard.go`, `rls.go` (#196) |
 | 9 | Per-tenant limits | Pool and seat limits per organization; per-tenant rate limit; relay memory caps | `limit_client.go`, `org_members.go`, `officerelay` |
 | 10 | Per-tenant audit log and retention | Each organization reads only its own log | `audit.go`; signed hash chain, `audit_sign.go` (docs/audit-integrity.md) |
-| 11 | Chat reach | The shared Synapse asks Drive before invitations, direct messages and joins across organizations | **pending**, #266 |
 
 What is shared by every tenant and so is not isolated beyond layers 1 to 5:
 the vaultdrive process and its memory, the database, the block store (no
-per-tenant prefix or key yet), the mail sender, the Keycloak instance, and the
-chat server. A dedicated deployment per tenant (architecture.md, 3a, item 7)
+per-tenant prefix or key yet), the mail sender and the Keycloak instance. A dedicated deployment per tenant (architecture.md, 3a, item 7)
 is the answer for customers who need that.
 
 ## 12. Findings of 11 December 2026
@@ -410,11 +416,11 @@ Found and fixed (or fixed in an open pull request) in the reviews of that day:
 | Medium | Chat people lookup reached any organization | Another tenant | #257 | Merged |
 | Medium | The chat recovery key was not signature-checked when read back | Malicious server | #257 | Merged |
 | Medium | Leavers kept chat sessions | Leaver | #252 | Merged |
-| Medium | Chat invitations and messages across organizations | Another tenant | #266 | Open |
-| Medium | Chat accounts with no Drive account kept their sessions | Leaver, SSO-only account | #266 | Open |
+| Medium | Chat invitations and messages across organizations | Another tenant | #266 | Moot: chat taken out (`f6b36b2`) |
+| Medium | Chat accounts with no Drive account kept their sessions | Leaver, SSO-only account | #266 | Moot: chat taken out (`f6b36b2`) |
 | Medium | An admin could make an outside address count as proven through an invitation mailed elsewhere | Organization admin | #255 | Merged |
 | Medium | Leavers kept colleagues' shared calendars | Leaver | #255 | Merged |
-| Medium | A copy could bring weaker keys into a CNSA volume; a password change could swap in a different key | Member, session thief | #267 | Open |
+| Medium | A copy could bring weaker keys into a CNSA volume; a password change could swap in a different key | Member, session thief | #267 | Merged |
 | Low | Public-link watermark routes ignored the link's email restriction | Link holder | #253 | Merged |
 | Low | The office editor's linked-picture filter could be bypassed and freeze a tab | Co-editor | #261 | Merged |
 
@@ -423,22 +429,22 @@ New in this threat model (not yet fixed):
 | Severity | Finding | Section |
 |---|---|---|
 | Medium | Admin device approval (`POST /core/v4/members/{id}/devices/reset`) gave the admin the member's keys and was neither audited nor mailed to the member. **Fixed** in #273 (RFC 0002) | 5.2 |
-| Medium | No key transparency: a malicious server can substitute public keys | 3.2, 13.1 |
+| Medium | No key transparency: a malicious server can substitute public keys. **Built since** (docs/key-transparency.md), off by default | 3.2, 13.1 |
 | Medium | The Docs real-time relay checked rights only when a connection opened, so a removed member kept receiving a document's updates while connected. **Fixed** in #270 (RFC 0001) | 7 |
-| Low | All-in-one Caddy image sends no HSTS header | 9 |
+| Low | All-in-one Caddy image sends no HSTS header. **Fixed** (`app_headers`, `0db9c9e`) | 9 |
 
 ## 13. Known gaps and what would close them
 
 | # | Gap | Effect | What would close it | Size |
 |---|---|---|---|---|
-| 13.1 | Server-supplied public keys, no key transparency | Server can read future shares (3.2) | Key transparency log the clients already verify, plus an independent auditor; or fingerprint pinning in the web client | Large |
-| 13.2 | Admin device approval cannot be turned off | An org admin who also runs the realm can read any SSO member's files (5.2). Since #273 it is audited and the member is emailed | An organization setting to turn admin approval off (in progress); optionally a delay before the device activates | Small |
+| 13.1 | Key transparency off by default, no monitor | Where it is off, the server can read future shares (3.2) | Turn KT on in `warn` mode, an independent monitor, a web client the server cannot change | Medium |
+| 13.2 | ~~Admin device approval cannot be turned off~~ | Done: an organization can turn it off (`org_device_approval.go`). Where it stays on, an org admin who also runs the realm can read any SSO member's files (5.2), audited and emailed | Optionally a delay before the device activates | Small |
 | 13.3 | The web client is served by the server | Malicious server equals full access for web users (3.1) | Published bundle hashes (signed releases are in since #181), and a pinning shell or extension | Large |
 | 13.4 | No re-keying on removal | Removed members keep the keys to new content under shared folders (7) | A "re-key share" action in the client: new share and node keys for the subtree, old ones dropped | Large, client work |
 | 13.5 | Rollback and forks undetected | Server can show stale or different state (3.3) | Signed, client-checked tree heads; out of reach without client changes | Large |
-| 13.6 | Shared chat server without reach checks on `main` | Cross-tenant chat contact | Merge #266 | Done in PR |
-| 13.7 | Tenants share one database and block store | A handler bug can cross tenants (ciphertext only). Since #237 the route sweep, scope guard and Postgres RLS back up the handler checks; SQLite has no RLS | Per-tenant block prefixes or keys | Medium |
-| 13.8 | Refresh-token reuse not detected | A stolen refresh token stays useful until the session ends (security-review.md, 7) | Reuse detection with a short grace period | Small |
+| 13.6 | ~~Shared chat server without reach checks~~ | Moot: chat taken out (`f6b36b2`) | | |
+| 13.7 | Tenants share one database and block store | A handler bug can cross tenants (ciphertext only). Since #237 the route sweep and the scope guard back up the handler checks on the Drive, Calendar and contacts tables, with Postgres RLS on the Drive tables; SQLite has no RLS, and other tables rely on handler checks | Per-tenant block prefixes or keys | Medium |
+| 13.8 | ~~Refresh-token reuse not detected~~ | Done: reuse after a 2-minute grace ends the session (`session_tokens.go`) | | |
 | 13.9 | One shared operator token | Audit log cannot name the operator | Named operator accounts (#228/#244) | Done |
 | 13.10 | Offline password guessing from a database copy | Weak passwords fall to whoever has a backup (3.4) | Minimum password strength at sign-up; encrypted backups; SSO with no backup password | Small to medium |
 | 13.11 | No body read timeout | Slow-body connections need the proxy (10) | `ReadTimeout` on JSON routes, per-route deadline on block bodies | Small |

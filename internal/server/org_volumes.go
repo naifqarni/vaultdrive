@@ -413,6 +413,43 @@ func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
 	return err
 }
 
+// closeAccountCalendars takes the calendars out of an account the
+// organization closes (deleteMember, an account it made): the calendars the
+// account owns are deleted, as when an account is deleted (their keys are
+// locked to the account's addresses, which go), with their members told;
+// its memberships of other calendars end, and the invitations to it go.
+// Its calendar members name its addresses, so this runs before they are
+// deleted.
+func closeAccountCalendars(tx *sql.Tx, userID string) error {
+	if err := deleteUserCalendars(tx, userID); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE user_id=? ORDER BY created, id`, userID)
+	if err != nil {
+		return err
+	}
+	var gone []*calMember
+	for rows.Next() {
+		m, err := scanCalMember(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		gone = append(gone, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, m := range gone {
+		if err := deleteCalendarMemberRows(tx, m.ID); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?`, userID)
+	return err
+}
+
 // handOverHeldVolumes gives the shared drives a user holds to another
 // administrator of the organization who is a member of each, the one who
 // has been a member longest. That member's key packet becomes the one on
@@ -537,11 +574,66 @@ func removeLeaverMemberships(tx *sql.Tx, orgID, userID, actor string) error {
 // address (share_urls.creator_email), compared with the leaver's addresses
 // regardless of case. Links on the leaver's own volumes go with them.
 func removeLeaverPublicLinks(tx *sql.Tx, orgID, userID, actor string) error {
-	type row struct{ id, shareID, volumeID, linkID string }
-	rows, err := tx.Query(`SELECT u.id, u.share_id, s.volume_id, s.link_id FROM share_urls u
+	return stopPublicLinks(tx, orgID, userID, actor, `SELECT u.id, u.share_id, s.volume_id, s.link_id FROM share_urls u
 		JOIN shares s ON s.id=u.share_id JOIN volumes v ON v.id=s.volume_id
 		WHERE `+staysWithOrg+` AND LOWER(u.creator_email) IN (SELECT LOWER(email) FROM addresses WHERE user_id=?2)
 		ORDER BY u.created, u.id`, orgID, userID)
+}
+
+// removeClosedAccountLinks removes the public links on what a managed
+// account the organization is closing still holds: the links on its own
+// volumes, whoever made them, and those of the calendars it owns. An
+// account that joined by invitation keeps its own drive and links; an
+// account the organization made and closes stays on the server, closed,
+// and nothing of it may go on being served to whoever the person gave a
+// link to, outside the organization's policy and audit log (the tenant
+// triggers move the volume to the account's own tenant once the membership
+// row is gone). It runs in deleteMember's transaction, after
+// handOverOrgVolumes and before the membership row goes.
+func removeClosedAccountLinks(tx *sql.Tx, orgID, userID, actor string) error {
+	if err := stopPublicLinks(tx, orgID, userID, actor, `SELECT u.id, u.share_id, s.volume_id, s.link_id FROM share_urls u
+		JOIN shares s ON s.id=u.share_id JOIN volumes v ON v.id=s.volume_id
+		WHERE v.user_id=?1 ORDER BY u.created, u.id`, userID); err != nil {
+		return err
+	}
+	type row struct{ id, calendarID string }
+	rows, err := tx.Query(`SELECT cu.id, cu.calendar_id FROM calendar_urls cu JOIN calendars c ON c.id=cu.calendar_id
+		WHERE c.owner_user_id=? ORDER BY cu.create_time, cu.id`, userID)
+	if err != nil {
+		return err
+	}
+	var gone []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.calendarID); err != nil {
+			rows.Close()
+			return err
+		}
+		gone = append(gone, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range gone {
+		if err := removeCalendarURL(tx, r.calendarID, r.id); err != nil {
+			return err
+		}
+		if err := appendAuditTx(tx, auditRecord{tenant: orgID, user: actor, action: "calendar.public_link_stop",
+			target: "calendarID=" + r.calendarID + ",urlID=" + r.id + ",user=" + userID}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stopPublicLinks removes the Drive public links the query lists (link ID,
+// share, volume, item) because userID is leaving orgID: each one is in its
+// share's activity, done by actor, and in the organization's audit log
+// (drive.public_link_stop).
+func stopPublicLinks(tx *sql.Tx, orgID, userID, actor, query string, args ...any) error {
+	type row struct{ id, shareID, volumeID, linkID string }
+	rows, err := tx.Query(query, args...)
 	if err != nil {
 		return err
 	}
@@ -571,6 +663,10 @@ func removeLeaverPublicLinks(tx *sql.Tx, orgID, userID, actor string) error {
 			return err
 		}
 		if err := shareActivity(tx, r.shareID, activity{Action: actPublicLinkStop, Actor: actor}); err != nil {
+			return err
+		}
+		if err := appendAuditTx(tx, auditRecord{tenant: orgID, user: actor, action: "drive.public_link_stop",
+			target: "shareID=" + r.shareID + ",urlID=" + r.id + ",user=" + userID}); err != nil {
 			return err
 		}
 	}

@@ -166,7 +166,7 @@ func calendarMemberJSON(m *calMember) J {
 
 // addCalendarModelEvent records a change in a calendar's own event loop
 // (calendar/v1/{calendarID}/modelevents). memberID, when not empty, limits
-// the entry to that member (their settings).
+// the entry to that member (their settings, personal part or alarms).
 func addCalendarModelEvent(q querier, calendarID string, kind int, objectID string, action int, memberID string) error {
 	// Readers page by ID, so one calendar's entries commit in ID order.
 	if err := store.Lock(q, "calendar_events:"+calendarID); err != nil {

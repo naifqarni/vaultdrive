@@ -29,8 +29,9 @@ for a hold on the whole organization, its shared drives):
 - unfinished uploads can still be deleted, and are still collected.
 
 While a hold covers an account, the account cannot be deleted (by its
-owner, by the organization or by the server operator) and cannot be removed
-from the organization. While any hold is on the organization, on the whole
+owner, by the organization or by the server operator), cannot be removed
+from the organization (nor from its single sign-on realm), and cannot be
+made private, which would drop the organization's copies of its keys. While any hold is on the organization, on the whole
 of it or on one member, its audit log is kept whole: retention reports the
 organization as kept forever (`auditRetentionOverrides`, retention.go),
 whatever retention it chose, and trims it as usual again once the last hold

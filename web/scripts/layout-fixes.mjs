@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Small layout fixes to the Proton web apps for phone-sized screens and right-to-left text.
+// Small fixes to the Proton web apps for phone-sized screens, right-to-left text and the Arabic
+// interface (tests/locales-themes.spec.ts walks them).
 // Each patch is skipped with a warning when the upstream code moved, so a newer WebClients pin
 // still builds.
 //
@@ -61,6 +62,99 @@ patch(
     `<span className="text-ellipsis" lang={getLanguageCode(localeCode)}>`,
     `<span className={clsx('text-ellipsis', globe && 'hidden sm:inline')} lang={getLanguageCode(localeCode)}>`,
     'language button name on phones'
+);
+
+// Drive's layout button names its list icon with a literal "List layout", so screen readers
+// and its tooltip say it in English whatever the language; the legacy toolbar's copy of it is
+// translated (c('Action')), and so is this one now.
+patch(
+    'applications/drive/src/app/sections/folders/buttons/LayoutButton.tsx',
+    '<IcGrid3 alt="List layout" />',
+    "<IcGrid3 alt={c('Action').t`List layout`} />",
+    'list layout label'
+);
+
+// The public link page prices a Drive plan for its sign-up upsell (POST
+// payments/v5/subscription/check) even when the upsell is off. A server that sells no plans
+// (GET payments/v4/plans is empty) refuses it, and the refusal showed a red "Payments are not
+// available" toast to every visitor, over the Download button on a phone, and an uncaught
+// error. No plans, no price to ask for.
+patch(
+    'applications/drive/src/app/sections/publicPage/CreateAccountButton.tsx',
+    '            if (currency) {\n                setHasError(false);',
+    '            if (currency && plansResult?.plans?.length) {\n                setHasError(false);',
+    'no plan price check without plans'
+);
+patch(
+    'applications/drive/src/app/sections/publicPage/CreateAccountButton.tsx',
+    '    }, [currency, codesKey]);',
+    '    }, [currency, codesKey, plansResult?.plans?.length]);',
+    'no plan price check without plans (dependency)'
+);
+
+// The sign-in page and the public link page are in the browser's language unless a "Locale"
+// cookie says otherwise (getLocaleCodePublicApp), and nothing sets that cookie on a server of
+// our own: someone who chose Arabic in an English browser got the sign-in page in English after
+// signing out. Each app, once signed in, keeps the account's language in that cookie, on its own
+// host and on the domain the apps share (drive.example.com -> example.com).
+patch(
+    'packages/account/bootstrap/index.ts',
+    `}) => {
+    return loadLocalesI18n({ locale: userSettings.Locale, locales, userSettings });
+};`,
+    `}) => {
+    vdRememberLocale(userSettings.Locale);
+    return loadLocalesI18n({ locale: userSettings.Locale, locales, userSettings });
+};
+
+// vaultdrive: the account's language for the pages shown signed out (web/scripts/layout-fixes.mjs).
+const vdRememberLocale = (locale?: string) => {
+    if (!locale || !/^[a-z]{2}_[A-Z]{2}$/.test(locale)) {
+        return;
+    }
+    try {
+        const host = window.location.hostname;
+        const parent = /^[\\d.]+$/.test(host) ? '' : host.slice(host.indexOf('.') + 1);
+        const base = \`Locale=\${locale}; path=/; max-age=31536000; samesite=lax\${window.location.protocol === 'https:' ? '; secure' : ''}\`;
+        document.cookie = base;
+        if (parent.includes('.')) {
+            document.cookie = \`\${base}; domain=\${parent}\`;
+        }
+    } catch {
+        // No cookies (a sandboxed frame): the signed-out pages follow the browser.
+    }
+};`,
+    'remember the language for signed-out pages'
+);
+
+// Proton's default theme is the light one whatever the device prefers. Someone who never chose a
+// theme (and every visitor of a public link, who has no settings) now gets the device's light or
+// dark mode, as Google Drive and Microsoft 365 do; a theme chosen in Appearance still wins.
+patch(
+    'packages/theme/themes.ts',
+    `    const theme = {
+        Mode: ThemeModeSetting.Light,
+        LightTheme: themeType || PROTON_DEFAULT_THEME,`,
+    `    const theme = {
+        Mode: ThemeModeSetting.Auto,
+        LightTheme: themeType || PROTON_DEFAULT_THEME,`,
+    'follow the device theme by default'
+);
+
+// On a phone the sidebar (the navigation drawer) hid its logo row, and with it the app switcher:
+// in Calendar and the Account app a phone had no way to another app. The row shows at every
+// width now, so the drawer has the switcher.
+patch(
+    'packages/components/components/sidebar/Sidebar.tsx',
+    `'logo-container hidden md:flex shrink-0 justify-space-between items-center flex-nowrap gap-0.5',`,
+    `'logo-container flex shrink-0 justify-space-between items-center flex-nowrap gap-0.5',`,
+    'app switcher in the phone drawer (row)'
+);
+patch(
+    'packages/components/components/sidebar/Sidebar.tsx',
+    `className={clsx('hidden md:block w-custom h-custom grow-0 shrink-0', collapsed && 'my-2')}`,
+    `className={clsx('block w-custom h-custom grow-0 shrink-0', collapsed && 'my-2')}`,
+    'app switcher in the phone drawer (button)'
 );
 
 console.log(`layout-fixes: ${applied} patches applied`);

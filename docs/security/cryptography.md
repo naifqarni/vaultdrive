@@ -3,7 +3,8 @@
 The cryptography a vaultdrive deployment relies on: the client-side key
 hierarchy (done by Proton's open-source clients, which vaultdrive serves),
 the algorithms, the post-quantum status and its gaps, and the server's own
-cryptography. Written from `main` at `74b21e9`.
+cryptography. Written from branch `sec/w2-docs` (`main` at `954bf14` plus
+the security fixes merged on that branch).
 
 The protocol-level detail, with the exact byte layouts and the test vectors,
 is in [../crypto.md](../crypto.md). This page is the buyer-facing summary and
@@ -13,8 +14,8 @@ adds the server-side primitives that page does not cover.
 
 | Party | Cryptographic role |
 |---|---|
-| Client (Proton web, Android, iOS, Windows apps, Drive SDK) | Generates every key, encrypts and signs every name, key and block, verifies signatures, derives the key password. Uses OpenPGP.js (`@protontech/crypto` 2.2.0, `@protontech/drive-sdk` 0.25.0) or GopenPGP v3 / go-srp in the native apps. |
-| Server | Runs the server half of SRP; checks the shape of OpenPGP material; hashes blocks and checks verification tokens; verifies signatures it can verify with public keys (manifest, sharing); issues and checks its own tokens. It never decrypts user data. |
+| Client (Proton web, Android, iOS, Windows apps, Drive SDK) | Generates every key, encrypts and signs every name, key and block, verifies signatures, derives the key password. Uses OpenPGP.js (`@protontech/crypto`, `@protontech/drive-sdk`; in vaultdrive's web build, Proton's OpenPGP.js 6.3.1 rebuilt with the CNSA algorithms, `web/openpgp`) or GopenPGP v3 / go-srp in the native apps. |
+| Server | Runs the server half of SRP; checks the shape and algorithms of OpenPGP keys (including the crypto profile floor, `crypto_profile.go`); computes SHA-256 of each block and checks its verification token; checks the signatures on key transparency key lists (`signed_key_lists.go`); issues and checks its own tokens. It does **not** verify manifest or sharing signatures: it only requires them to be present and passes them to clients, which verify them. It never decrypts user data. |
 
 The server validates and stores, the client encrypts. Everything in
 `internal/cryptocompat/` is tested against vectors made by Proton's own client
@@ -29,12 +30,13 @@ produce.
 | SRP group authenticity | Modulus is an OpenPGP cleartext message signed with Proton's Ed25519 key, which every client pins; vaultdrive reuses a modulus Proton has already signed | `internal/srpmod`, [../crypto.md §3](../crypto.md#3-the-srp-modulus-signature) |
 | Key password | bcrypt (cost 10) over the password with a 16-byte per-key salt; 31-character result is the user key passphrase | client; server stores the salt only |
 | Account keys (classic) | OpenPGP v4, Ed25519 signing, X25519 (Curve25519 ECDH) encryption | client |
-| Account keys (post-quantum, optional) | OpenPGP v6, ML-DSA-65 + Ed25519 composite signing (algorithm 30), ML-KEM-768 + X25519 composite encryption (algorithm 35) | client; server accepts v6 keys |
-| Drive share, folder and file keys | OpenPGP v4, Ed25519 + X25519, passphrase of 32 random bytes | Drive SDK `DriveCrypto.generateKey` |
+| Account keys (post-quantum, `standard` profile, the default) | OpenPGP v6, ML-DSA-65 + Ed25519 composite signing (algorithm 30), ML-KEM-768 + X25519 composite encryption (algorithm 35). vaultdrive's web apps add these keys to every account after sign-in (`web/pqc/pqcAutoUpgrade.ts`); the v4 keys are kept | client; server enforces the profile on new v6 keys |
+| Account keys (`cnsa` profile, optional per server or organization) | OpenPGP v6, ML-DSA-87 + ECDSA P-521 (algorithm 42), ML-KEM-1024 + ECDH P-521 (algorithm 38) | client; [../crypto-cnsa.md](../crypto-cnsa.md) |
+| Drive share, folder and file keys | vaultdrive's web build: OpenPGP v6 keys of the crypto profile. Proton's native apps: OpenPGP v4, Ed25519 + X25519 (accepted under `standard`, refused under `cnsa`). Passphrase of 32 random bytes | Drive SDK, patched by `web/scripts/crypto-profile.mjs` |
 | File content | AES-256 session key per revision; SEIPDv2 (AES-256-GCM, AEAD) for new files, SEIPDv1 (AES-256-CFB + MDC) for older ones; 4 MiB blocks | client |
-| Content integrity | SHA-256 of each encrypted block; a manifest of all block and thumbnail hashes signed by the uploader's address key; per-block verification token (XOR of a 32-byte code with the block's first 32 bytes) | client signs, server checks (`CheckVerificationToken`, `VerifyManifestSignature`) |
+| Content integrity | SHA-256 of each encrypted block; a manifest of all block and thumbnail hashes signed by the uploader's address key; per-block verification token (XOR of a 32-byte code with the block's first 32 bytes) | client signs and verifies the manifest; server computes the hashes and checks the verification token (`files.go`, `verifyBlockHead`), and requires a manifest signature without verifying it |
 | Name lookup | HMAC-SHA256 with the parent folder's hash key | client computes, server checks format and uniqueness |
-| Sharing | Share passphrase session key re-encrypted to the invitee's address key; detached signatures with OpenPGP signature contexts (`drive.share-member.*`) | client signs, server verifies (`VerifyDetached`) |
+| Sharing | Share passphrase session key re-encrypted to the invitee's address key; detached signatures with OpenPGP signature contexts (`drive.share-member.*`) | client signs and verifies; server stores the signatures without verifying them |
 | Public links | Share passphrase session key in a SKESK under bcrypt(link password, 16-byte salt); separate SRP verifier for the link password | client; server checks SRP |
 | Proton Docs real-time edits | Encrypted by the Docs client; relayed as opaque messages | `internal/rts` |
 | Office co-editing | Message key derived in the browser from the file's content session key | `internal/officerelay`, [../office-relay.md](../office-relay.md) |
@@ -86,34 +88,39 @@ password ──bcrypt(KeySalt)──► key password
 
 ## 4. Post-quantum status
 
-Post-quantum keys are supported but **off by default** on `main`. PR 151
-(post-quantum keys on by default for every account) is open and on hold.
-
-With post-quantum account keys:
+vaultdrive's web apps make post-quantum keys **by default**: after a sign-in
+they add v6 user and address keys of the server's crypto profile to any
+account that has none (`web/pqc/pqcAutoUpgrade.ts`, [../crypto.md
+§10](../crypto.md#10-post-quantum-status)), and the patched Drive SDK makes
+share, folder and file keys of the profile (`web/scripts/crypto-profile.mjs`).
+The profile is `standard` (ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) unless the
+server or an organization chooses `cnsa` ([../crypto-cnsa.md](../crypto-cnsa.md)).
 
 | Layer | Post-quantum today? |
 |---|---|
-| User and address keys, address key tokens | Yes (ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) |
+| User and address keys, address key tokens | Yes, once the account has signed in to a web app |
 | Share passphrase (encrypted to the address key) | Yes |
 | Invitations to a post-quantum invitee | Yes |
 | Manifest, passphrase and sharing signatures | Yes (ML-DSA) |
-| **Share, folder and file node keys** | **No.** The Drive SDK hard-codes `type: 'ecc'` (X25519 and Ed25519). |
-| **Node passphrases, names, hash keys, content key packets, extended attributes** | **No.** Encrypted to those classical node keys. |
-| Block and thumbnail content | AES-256 is quantum-resistant, but its key travels in a classical content key packet, so overall protection is that of the node keys |
+| Share, folder and file node keys | **Yes when made by the web apps**; **no** when made by Proton's native apps (v4 X25519/Ed25519 keys, which the `standard` profile still accepts) |
+| Node passphrases, names, hash keys, content key packets, extended attributes | As the node key they are encrypted to |
+| Block and thumbnail content | AES-256 is quantum-resistant; its key travels in a content key packet, so overall protection is that of the node keys |
 | SRP login | No (2048-bit discrete log). It protects sign-in, not stored data. |
 | Public link password (SKESK) | Symmetric, as strong as the password |
 | TLS | Depends on the proxy. Caddy with a current Go negotiates X25519MLKEM768 hybrid key exchange where both ends support it; this is not configured or tested in the repository. |
 
 **Known gaps** (also in the gap list in [README.md](README.md)):
 
-1. Folder and file keys are classical. Someone who records ciphertext today
-   and breaks X25519 later can walk down from any share key whose passphrase
-   they can reach. Closing this needs the Drive clients to generate v6
-   node keys, and every client to read them.
-2. Shares made before an account's upgrade stay encrypted to its v4 address
-   key; no client re-encrypts share passphrases.
-3. Post-quantum by default (PR 151) is on hold; native apps (iOS untested)
-   may not read a v6 primary user key.
+1. Folders and files made by Proton's native apps have classical node keys
+   under `standard`. Someone who records that ciphertext today and breaks
+   X25519 later can walk down from it. The `cnsa` profile refuses such keys.
+2. Data made before an account's upgrade keeps its classical keys; there is no
+   re-encryption of existing data, and shares made before the upgrade stay
+   encrypted to the v4 address key.
+3. The web build applies these changes as text patches to Proton's code
+   (`web/scripts/*.mjs`), which skip with a warning when upstream code moves;
+   a build must be checked for those warnings.
+4. Native apps (iOS untested) may not read a v6 primary user key.
 
 ## 5. The server's own cryptography
 
@@ -127,7 +134,9 @@ for its own tokens. These are the primitives, and where their keys live.
 | Block upload and download URLs | HMAC-SHA256 over block ID, expiry and session; 1 h download, 2 h upload | `storage-token-key`, random, **stored in the database** | `server.go`, `files.go` |
 | Email verification, public-link email codes, recovery and WebAuthn challenges | HMAC-SHA256 | `storage-token-key` (the same server secret) | `email_verify.go`, `public_email.go`, `account_recovery.go`, `account_2fa_fido2.go` |
 | Docs and office relay connection tokens | HS256 JWT, 5-minute validity | `docs-rts-token-key`, `office-relay-token-key`, random, **stored in the database** | `internal/rts/token.go`, `internal/officerelay/token.go` |
-| Operator panel cookie | HMAC-SHA256 over the expiry and the admin token's hash; 12-hour lifetime | `admin-session-key` (database) and `VAULTDRIVE_ADMIN_TOKEN` (min. 24 bytes) | `operator_panel.go` |
+| Operator panel sign-in | Personal account: password (PBKDF2-SHA256, 600,000 iterations) and TOTP; browser session is a random cookie stored as SHA-256, 12-hour lifetime; personal API tokens (`vdop_`, stored as SHA-256, at most 365 days). `VAULTDRIVE_ADMIN_TOKEN` only bootstraps the first account | operator TOTP secret **stored in clear** | `operator_accounts.go`, `operator_signin.go` |
+| Audit log integrity | SHA-256 hash chain per organization; heads signed with Ed25519; operator log hash-chained, append-only by trigger | `audit-signing.key`, a **file outside the database** (not in backups) | `audit_chain.go`, `audit_sign.go`, `operator_audit.go`, [../audit-integrity.md](../audit-integrity.md) |
+| Key transparency | VRF over addresses, sparse Merkle tree per epoch, epoch certificates over ACME | `kt-vrf-key`, `kt-acme-account-key`, **stored in the database** | `kt_epochs.go`, `kt_certs.go`, [../key-transparency.md](../key-transparency.md) |
 | TOTP second factor | RFC 6238, HMAC-SHA1, 30 s steps, replay blocked by `last_step` | per-user secret **stored in clear** | `account_2fa.go` |
 | TOTP recovery codes | SHA-256 hashes | — | `account_2fa.go` |
 | FIDO2 / WebAuthn | ES256 / EdDSA / RS256 assertions checked against stored public keys | — | `account_2fa_fido2.go` |
@@ -153,7 +162,8 @@ for its own tokens. These are the primitives, and where their keys live.
 |---|---|---|
 | User data keys | Clients | By the user (password change, key reactivation); not by the server |
 | TLS certificates | Caddy (ACME) | Automatic |
-| `VAULTDRIVE_ADMIN_TOKEN` | Operator | By changing it; this signs every browser out |
+| Operator passwords, TOTP, API tokens | Each operator | Reset by another operator or `vaultdrive operator`; tokens expire |
+| Audit signing key | Server, first start (file) | New key with `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1`; old public keys kept in `VAULTDRIVE_AUDIT_TRUSTED_KEYS` |
 | Server HMAC secrets | Server, first start | No rotation command (gap G5) |
 | IdP client secret, SCIM token | Organization admin | Through the Account app |
 | S3 credentials, SMTP password | Operator | Environment variables |

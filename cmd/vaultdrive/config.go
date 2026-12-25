@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BACKUP_KEEP_WEEKLY":            true,
 	"VAULTDRIVE_EVENT_RETENTION":               true,
 	"VAULTDRIVE_OIDC_ALLOW_PRIVATE":            true,
+	"VAULTDRIVE_SOURCE_URL":                    true,
 	"VAULTDRIVE_CALENDAR_FETCH_PRIVATE":        true,
 	"VAULTDRIVE_TWO_FACTOR_GRACE":              true,
 	"VAULTDRIVE_DATA":                          true,
@@ -70,6 +72,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SMTP_SECURITY":                 true,
 	"VAULTDRIVE_BRAND_NAME":                    true,
 	"VAULTDRIVE_ADMIN_ADDR":                    true,
+	"VAULTDRIVE_ADMIN_TRUSTED_PROXIES":         true,
 	"VAULTDRIVE_ADMIN_TOKEN":                   true,
 	"VAULTDRIVE_DB":                            true,
 	"VAULTDRIVE_BLOCKS":                        true,
@@ -81,6 +84,11 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SESSION_RATE_LIMIT":            true,
 	"VAULTDRIVE_MEMBER_ADDRESSES":              true,
 	"VAULTDRIVE_INVITED_USERS":                 true,
+	"VAULTDRIVE_NEXTCLOUD_URL":                 true,
+	"VAULTDRIVE_NEXTCLOUD_UPSTREAMS":           true,
+	"VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE":       true,
+	"VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN":          true,
+	"VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD":       true,
 	"VAULTDRIVE_LOG_FORMAT":                    true,
 	"VAULTDRIVE_ACCESS_LOG":                    true,
 	"VAULTDRIVE_METRICS_ADDR":                  true,
@@ -126,9 +134,9 @@ func configPath(args []string) string {
 // loadConfig reads a KEY=VALUE file and sets each variable that is not
 // already set in the environment.
 // retiredPrefixes name the settings of features that were taken out
-// (chat, licensing, moving from Nextcloud). A config file that
-// still sets them is accepted with a warning.
-var retiredPrefixes = []string{"VAULTDRIVE_CHAT_", "VAULTDRIVE_LICENSE_", "VAULTDRIVE_NEXTCLOUD_"}
+// (chat, licensing). A config file that still sets them is accepted
+// with a warning.
+var retiredPrefixes = []string{"VAULTDRIVE_CHAT_", "VAULTDRIVE_LICENSE_"}
 
 func retiredKey(key string) bool {
 	for _, p := range retiredPrefixes {
@@ -264,31 +272,85 @@ func parseSharedAddresses(v string) ([]server.SharedAddress, error) {
 	return out, nil
 }
 
-// parseProxies reads a comma-separated list of networks or addresses.
-// "default" keeps the built-in list (loopback and private networks) and
-// "none" trusts no proxy.
-func parseProxies(v string) ([]netip.Prefix, error) {
+// parseUpstreams reads -nextcloud-upstreams: "host=URL,host=URL".
+func parseUpstreams(v string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pair := range strings.Split(v, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		host, target, ok := strings.Cut(pair, "=")
+		host = strings.ToLower(strings.TrimSpace(host))
+		u, err := url.Parse(strings.TrimSpace(target))
+		if !ok || host == "" || strings.ContainsAny(host, "/:") || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+			return nil, fmt.Errorf("-nextcloud-upstreams: want host=http://address, not %q", pair)
+		}
+		out[host] = strings.TrimRight(u.String(), "/")
+	}
+	return out, nil
+}
+
+// parseProxies reads a comma-separated list of networks, addresses and host
+// names of trusted proxies. "default" (or nothing) keeps the built-in list,
+// loopback only; "none" trusts no proxy; "private" stands for the private
+// and unique local networks. A host name, such as a proxy container's
+// ("caddy"), is resolved by the server and again whenever it may have
+// changed. A list replaces the default: name loopback too if a proxy runs
+// on the same machine.
+func parseProxies(v string) ([]netip.Prefix, []string, error) {
 	switch strings.TrimSpace(v) {
 	case "", "default":
-		return nil, nil
+		return nil, nil, nil
 	case "none":
-		return []netip.Prefix{}, nil
+		return []netip.Prefix{}, nil, nil
 	}
 	out := []netip.Prefix{}
+	var hosts []string
 	for _, f := range strings.Split(v, ",") {
 		f = strings.TrimSpace(f)
-		if f == "" {
+		switch f {
+		case "":
+			continue
+		case "private":
+			out = append(out, server.PrivateNetworks...)
+			continue
+		case "loopback":
+			out = append(out, server.DefaultTrustedProxies...)
 			continue
 		}
 		if p, err := netip.ParsePrefix(f); err == nil {
 			out = append(out, p.Masked())
 			continue
 		}
-		a, err := netip.ParseAddr(f)
-		if err != nil {
-			return nil, fmt.Errorf("trusted proxies: %q is not an address or network", f)
+		if a, err := netip.ParseAddr(f); err == nil {
+			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+			continue
 		}
-		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		if !proxyHostName(f) {
+			return nil, nil, fmt.Errorf("trusted proxies: %q is not an address, network or host name", f)
+		}
+		hosts = append(hosts, strings.ToLower(f))
 	}
-	return out, nil
+	return out, hosts, nil
+}
+
+// proxyHostName reports whether f is a DNS host name: labels of letters,
+// digits and hyphens, one letter at least.
+func proxyHostName(f string) bool {
+	if len(f) > 253 || strings.IndexFunc(f, func(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' }) < 0 {
+		return false
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(f, "."), ".") {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for _, r := range l {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }

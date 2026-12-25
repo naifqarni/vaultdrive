@@ -325,7 +325,7 @@ func (c *ctx) orgBaseURL() (string, bool) {
 	if !ok {
 		return "", false
 	}
-	host := c.r.Host
+	host := c.s.linkHost(c.r)
 	if hostName(host) == base {
 		host = "drive." + host
 	}

@@ -79,10 +79,16 @@ for (const [ctx, msgs] of Object.entries(ours.contexts)) {
 // sharing dialog.
 const vdApps = {
     'vd:OrgSSO': ['account'],
+    // The organization's overview page (web/org-overview) is Account's; the reminder to set up
+    // the organization's key (web/org-setup) is in Account (the gate) and Drive (the notice).
+    'vd:OrgOverview': ['account'],
+    'vd:OrgSetup': ['account', 'drive'],
     'vd:OutsideSharing': ['account'],
     'vd:Signup': ['account'],
     // The app switcher is in every app (web/apps).
     'vd:Apps': ['account', 'drive', 'calendar', 'docs'],
+    // Ledger's theme names, lockup and host chip are in every app (web/ledger).
+    'vd:Ledger': ['account', 'drive', 'calendar', 'docs'],
     'vd:Watermark': ['account', 'drive'],
 };
 const appsOf = (ctx) => vdApps[ctx] || ['drive'];
@@ -130,6 +136,23 @@ for (const app of apps) {
             contexts[ctx] = msgs;
             fromUs += Object.keys(msgs).length;
             total += Object.keys(msgs).length;
+        }
+    }
+
+    // Our components and patches also use Proton's own contexts ("Action", "Label", ...) for
+    // messages no Proton catalogue has (the link email codes, Teams). Every such message of
+    // web/locales goes to every app, or the app would show it in English.
+    for (const [ctx, msgs] of Object.entries(ours.contexts)) {
+        if (ctx.startsWith('vd:')) {
+            continue;
+        }
+        for (const [id, forms] of Object.entries(msgs)) {
+            const key = rebrand(id);
+            if (!contexts[rebrand(ctx)]?.[key]) {
+                (contexts[rebrand(ctx)] ||= {})[key] = forms.map(rebrand);
+                fromUs++;
+                total++;
+            }
         }
     }
 

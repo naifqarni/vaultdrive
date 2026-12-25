@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -89,6 +90,15 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 func (s *Server) CollectGarbage() (GCStats, error) {
 	var st GCStats
 	cutoff := s.now().Add(-s.draftTTL()).Unix()
+	// The sweeps that read every block (rows without a revision, files
+	// without a row) are safety nets for interrupted writes: they run at most
+	// every sweepEvery, not on every collection.
+	s.mu.Lock()
+	sweep := s.sweepRan.IsZero() || s.now().Sub(s.sweepRan) >= sweepEvery
+	if sweep {
+		s.sweepRan = s.now()
+	}
+	s.mu.Unlock()
 	// One collection at a time, across every node.
 	err := s.st.TxContext(store.WithLocks(store.System(context.Background(), "garbage collection"), "gc"), func(tx *sql.Tx) error {
 		// A draft is quiet when neither its creation nor its last block
@@ -118,7 +128,11 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 		if _, err := tx.Exec(`DELETE FROM upload_activity WHERE revision_id NOT IN (SELECT id FROM revisions WHERE state=0)`); err != nil {
 			return err
 		}
-		// Blocks of revisions that disappeared without detaching them.
+		if !sweep {
+			return nil
+		}
+		// Blocks of revisions that disappeared without detaching them. This
+		// reads every block, so it runs with the sweep below.
 		_, err = tx.Exec(detachBlocks + `revision_id<>''
 			AND NOT EXISTS (SELECT 1 FROM revisions r WHERE r.id=blocks.revision_id)`)
 		return err
@@ -133,30 +147,56 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 	s.st.SystemQ("garbage collection").QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&after)
 	st.Blocks = before - after
 
+	if !sweep {
+		return st, nil
+	}
 	n, err := s.removeStrayFiles(time.Unix(cutoff, 0))
 	st.StrayFiles = n
 	return st, err
 }
+
+// sweepEvery spaces out the collector's full sweeps of the block table and
+// the block store, whose cost grows with everything stored (a store with a
+// million blocks takes tens of seconds to list and check).
+const sweepEvery = time.Hour
+
+// strayBatch is how many listed block files one query checks.
+const strayBatch = 500
 
 // removeStrayFiles deletes stored blocks that no block row names and that
 // were last written before cutoff. The age check leaves alone blocks whose
 // row is still being written, such as those of a small upload in progress.
 func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 	ctx := context.Background()
-	var stray []string
+	var stray, batch []string
+	check := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		known, err := s.knownBlocks(batch)
+		if err != nil {
+			return err
+		}
+		for _, id := range batch {
+			if !known[id] {
+				stray = append(stray, id)
+			}
+		}
+		batch = batch[:0]
+		return nil
+	}
 	err := s.blocks.List(ctx, func(id string, mod time.Time) error {
 		if !mod.Before(cutoff) {
 			return nil
 		}
-		var one int
-		if err := s.st.SystemQ("garbage collection").QueryRow(`SELECT 1 FROM blocks WHERE id=? OR (storage_key=? AND storage_key<>'')`, id, id).Scan(&one); err == nil {
-			return nil
-		} else if err != sql.ErrNoRows {
-			return err
+		if batch = append(batch, id); len(batch) == strayBatch {
+			return check()
 		}
-		stray = append(stray, id)
 		return nil
 	})
+	if err == nil {
+		err = check()
+	}
 	removed := 0
 	for _, id := range stray {
 		if err := s.blocks.Delete(ctx, id); err != nil {
@@ -165,4 +205,32 @@ func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 		removed++
 	}
 	return removed, err
+}
+
+// knownBlocks reports which of the stored names a block row knows, by its
+// ID or by its storage key: one query per batch, not one per file.
+func (s *Server) knownBlocks(names []string) (map[string]bool, error) {
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(names)), ",")
+	args := make([]any, 0, 2*len(names))
+	for _, n := range names {
+		args = append(args, n)
+	}
+	for _, n := range names {
+		args = append(args, n)
+	}
+	rows, err := s.st.SystemQ("garbage collection").Query(`SELECT id FROM blocks WHERE id IN (`+marks+`)
+		UNION SELECT storage_key FROM blocks WHERE storage_key<>'' AND storage_key IN (`+marks+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	known := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		known[n] = true
+	}
+	return known, rows.Err()
 }
