@@ -227,6 +227,7 @@ func serve(args []string) error {
 	backupKeep := fs.Int("backup-keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -backup-dir: newest backups to keep (env VAULTDRIVE_BACKUP_KEEP)")
 	backupWeekly := fs.Int("backup-keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -backup-dir: also keep the newest backup of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
 	adminProxies := fs.String("admin-trusted-proxies", envString("VAULTDRIVE_ADMIN_TRUSTED_PROXIES", ""), "comma-separated addresses or networks of proxies in front of the admin listener whose X-Forwarded-For it believes; by default it believes none, not even -trusted-proxies (env VAULTDRIVE_ADMIN_TRUSTED_PROXIES)")
+	adminPasswordOnly := fs.Bool("admin-password-only", envBool("VAULTDRIVE_ADMIN_PASSWORD_ONLY", false), "let operators set up and sign in to the admin panel with a password alone, without an authenticator code; for development servers only, never in production (env VAULTDRIVE_ADMIN_PASSWORD_ONLY; default off)")
 	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; operators sign in with their own accounts, see vaultdrive operator (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
@@ -304,6 +305,7 @@ func serve(args []string) error {
 		TrustedProxies:          trusted,
 		TrustedProxyHosts:       trustedHosts,
 		AdminTrustedProxies:     adminTrusted,
+		AdminPasswordOnly:       *adminPasswordOnly,
 		AnonRateLimit:           *rateLimit,
 		SharedAddresses:         sharedAddrs,
 		SessionMaxAge:           *sessionMaxAge,

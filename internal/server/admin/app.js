@@ -57,6 +57,9 @@ const AR = {
   "Sign in with your operator account.": "سجّل الدخول بحساب المشغّل الخاص بك.",
   "Password": "كلمة المرور",
   "Code from your authenticator app": "الرمز من تطبيق المصادقة",
+  "Two-factor sign-in is off on this server (a development setting). The code may be left empty.": "التحقق بخطوتين معطّل على هذا الخادم (إعداد للتطوير). يمكن ترك الرمز فارغًا.",
+  "Continue without an authenticator app (development server)": "المتابعة دون تطبيق مصادقة (خادم تطوير)",
+  "Two-factor sign-in is off": "التحقق بخطوتين معطّل",
   "No operator account exists yet. On the server, run": "لا يوجد حساب مشغّل بعد. شغّل على الخادم",
   "and use the setup code it prints.": "واستخدم رمز الإعداد الذي يطبعه.",
   "Set up an account with a setup code": "إعداد حساب برمز إعداد",
@@ -599,6 +602,8 @@ async function showSignin() {
   const st = await api("GET", "api/state").catch(() => ({}));
   $("to-bootstrap").hidden = !st.Bootstrap;
   $("no-operators").hidden = st.Operators !== false || st.Bootstrap;
+  $("signin-password-only").hidden = !st.PasswordOnly;
+  $("op-code").required = !st.PasswordOnly;
 }
 
 const formError = (id, e) => { $(id).textContent = e.message; };
@@ -647,13 +652,13 @@ $("setup-form").addEventListener("submit", async (ev) => {
     $("totp-secret").textContent = res.Secret.replace(/(.{4})/g, "$1 ").trim();
     $("totp-uri").textContent = res.URI;
     $("op-name").value = res.Name;
+    $("totp-skip").hidden = !res.PasswordOnly;
   } catch (e) { formError("setup-error", e); }
 });
 
-$("totp-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+async function confirmSetup(code) {
   try {
-    await api("POST", "api/enroll/confirm", { SetupCode: state.setupCode, Code: $("totp-code").value });
+    await api("POST", "api/enroll/confirm", { SetupCode: state.setupCode, Code: code });
     state.setupCode = "";
     $("totp-code").value = "";
     $("su-code").value = "";
@@ -662,7 +667,10 @@ $("totp-form").addEventListener("submit", async (ev) => {
     $("signin-error").textContent = t("Your account is ready. Sign in with it now.");
     $("op-password").focus();
   } catch (e) { formError("totp-error", e); }
-});
+}
+
+$("totp-form").addEventListener("submit", (ev) => { ev.preventDefault(); confirmSetup($("totp-code").value); });
+$("totp-skip").addEventListener("click", () => confirmSetup(""));
 
 $("signout").addEventListener("click", async () => {
   await api("POST", "api/logout").catch(() => {});
@@ -672,7 +680,10 @@ $("signout").addEventListener("click", async () => {
 function start() {
   $("signin").hidden = true;
   $("app").hidden = false;
-  api("GET", "api/me").then((me) => { $("whoami").textContent = t("Signed in as {name}", { name: me.Name }); }, () => {});
+  api("GET", "api/me").then((me) => {
+    $("whoami").textContent = t("Signed in as {name}", { name: me.Name });
+    $("band-password-only").hidden = !me.PasswordOnly;
+  }, () => {});
   route();
 }
 

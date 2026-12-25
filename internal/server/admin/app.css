@@ -112,6 +112,7 @@ input[type=search] { width: 100%; max-width: 360px; background: var(--bg); borde
 .op-band { grid-area: band; position: sticky; top: 0; z-index: 3; min-height: var(--band-h); display: flex; align-items: center; gap: 14px; padding: 6px 20px; color: #fff; font: var(--t-meta) var(--font-sans);
   background: repeating-linear-gradient(135deg, var(--band-a) 0 9px, var(--band-b) 9px 12px); }
 .op-band .plate { background: #fff; color: #1b1916; font-weight: 600; padding: 2px 8px; border-radius: 3px; white-space: nowrap; }
+.op-band .plate-warn { background: #b32926; color: #fff; }
 .op-band .host { color: #fff; font-size: 13px; white-space: nowrap; }
 .op-band .band-text { color: #e9e6e2; min-width: 0; }
 :root[data-theme=hc] .op-band, :root[data-theme=hc-dark] .op-band { background: #000; border-bottom: 2px solid #fff; }

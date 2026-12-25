@@ -48,7 +48,7 @@ import { useDriveCrypto } from '../legacy/store/_crypto';
 import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
 import { VdEmptyMark } from '../vaultdrive/VdDriveLook';
 
-type SharedDrive = { VolumeID: string; Name: string; ShareID?: string; LinkID?: string; Holder?: boolean };
+type SharedDrive = { VolumeID: string; Name: string; ShareID?: string; LinkID?: string; Holder?: boolean; Manager?: boolean };
 
 const GiB = 1024 ** 3;
 
@@ -636,7 +636,7 @@ const SharedDrivesView = () => {
                                             .t`You are not a member`}</span>
                                     )}
                                 </button>
-                                {d.Holder && d.LinkID && (
+                                {(d.Holder || d.Manager) && d.LinkID && (
                                     <Button
                                         shape="ghost"
                                         size="small"

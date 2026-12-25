@@ -86,12 +86,16 @@ node "$here/../web/scripts/crypto-profile.mjs" "$src"
 node "$here/../web/scripts/link-email-codes.mjs" "$src"
 # Encryption and keys stays reachable in the Account app (web/scripts/account-settings.mjs).
 node "$here/../web/scripts/account-settings.mjs" "$src"
+# "Disable user" on the Users page for every member who joined (web/scripts/member-disable.mjs).
+node "$here/../web/scripts/member-disable.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 # A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).
 node "$here/../web/scripts/modal-reopen.mjs" "$src"
 # Accessibility fixes: a live upload status, no popup on focus (web/scripts/a11y.mjs).
 node "$here/../web/scripts/a11y.mjs" "$src"
+# Search that keeps up with uploads and renames, and says when it is still indexing (web/scripts/search-fresh.mjs).
+node "$here/../web/scripts/search-fresh.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # One app switcher for every app, and Contacts as an app of its own (web/scripts/app-switcher.mjs).
 node "$here/../web/scripts/app-switcher.mjs" "$src"

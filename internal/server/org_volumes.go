@@ -295,7 +295,7 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 		return nil, err
 	}
 	rows, err := c.db().Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END,
-			sh.link_id, v.user_id
+			sh.link_id, v.user_id, COALESCE(m.permissions, 0)
 		FROM volumes v JOIN shares sh ON sh.id=v.share_id LEFT JOIN members m ON m.share_id=v.share_id AND m.user_id=?
 		WHERE v.org_id=? AND v.state=1 AND (v.user_id=? OR m.id IS NOT NULL) ORDER BY v.created, v.id`,
 		c.userID, c.userID, org.id, c.userID)
@@ -305,14 +305,17 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var shareID, volumeID, name, rootLink, holder string
-		var created int64
-		if err := rows.Scan(&shareID, &volumeID, &name, &created, &rootLink, &holder); err != nil {
+		var created, perms int64
+		if err := rows.Scan(&shareID, &volumeID, &name, &created, &rootLink, &holder, &perms); err != nil {
 			return nil, err
 		}
 		// LinkID is the drive's root folder, which is what a client opens;
-		// Holder tells it whether to offer sharing the drive itself.
+		// Holder tells it whether to offer renaming, deleting and the drive's
+		// deleted files, Manager whether to offer sharing the drive itself:
+		// the holder, and a member who manages its access, such as one who
+		// took it over from a holder who left (org_share_succession.go).
 		out = append(out, J{"ShareID": shareID, "VolumeID": volumeID, "LinkID": rootLink, "Name": name, "CreateTime": created,
-			"Holder": holder == c.userID})
+			"Holder": holder == c.userID, "Manager": holder == c.userID || perms&permAdmin == permAdmin})
 	}
 	return J{"Volumes": out}, rows.Err()
 }

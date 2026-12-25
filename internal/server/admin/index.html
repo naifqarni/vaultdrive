@@ -16,6 +16,7 @@
     <div class="brand"><span class="ledger-lockup" role="img" aria-label="FSS Operator"><svg class="ledger-mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><rect class="ledger-mark-tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="ledger-mark-sheet" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="ledger-mark-fold" d="M19.25 7v6.25h6.25z"/></svg><span class="ledger-wm" aria-hidden="true"><b dir="ltr">FSS</b><span data-t>Operator</span></span></span></div>
     <h1 data-t>Operator console</h1>
     <p class="muted" data-t>Sign in with your operator account.</p>
+    <p class="banner" id="signin-password-only" role="note" hidden data-t>Two-factor sign-in is off on this server (a development setting). The code may be left empty.</p>
     <label for="op-name" data-t>Operator name</label>
     <input id="op-name" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
     <label for="op-password" data-t>Password</label>
@@ -64,6 +65,7 @@
     <label for="totp-code" data-t>Then enter the code the app shows</label>
     <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
     <button type="submit" class="primary" data-t>Finish</button>
+    <button type="button" class="ghost" id="totp-skip" hidden data-t>Continue without an authenticator app (development server)</button>
     <p class="error" id="totp-error" role="alert"></p>
   </form>
 </main>
@@ -72,6 +74,7 @@
   <div class="op-band" role="note">
     <span class="plate" data-t>Server operator</span>
     <span class="host ledger-v" id="band-host"></span>
+    <span class="plate plate-warn" id="band-password-only" role="note" hidden data-t>Two-factor sign-in is off</span>
     <span class="band-text" data-t>You run this server for every organization. Their files stay end-to-end encrypted: this console holds no key that opens them. What you do here is kept in the operator log.</span>
   </div>
   <header class="appbar">

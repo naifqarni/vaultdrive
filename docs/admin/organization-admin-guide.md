@@ -109,12 +109,14 @@ You can also:
 - use **Access account** to sign in as an enabled member whose keys the organization
   manages. Who may do it: Owner only.
 
-**Disabling a member** signs them out everywhere, and every later sign-in, by password,
+**Disabling a member** (the member's actions, **Disable user**; **Enable user** undoes it) signs them out everywhere, and every later sign-in, by password,
 single sign-on, recovery phrase or invitation link, is refused with "Your organization's
 administrator has disabled your account". A disabled administrator loses all administrator
 rights. You cannot disable yourself or the organization's owner. A pending invitation
-cannot be disabled; withdraw it instead. Public links the member made keep working while
-they are disabled.
+cannot be disabled; withdraw it instead. Public links the member made do not open while they
+are disabled, and work again once they are enabled. When someone leaves, disable them first: the shared drives they hold are then
+listed for a new manager (see below), and nothing of their own drive changes hands until you
+remove them.
 
 **Removing a member** (asks for your password):
 
@@ -576,19 +578,20 @@ What happens when a member is removed or leaves on their own:
 | Their files | Kept. A removed member's files stay on the server until the operator removes them. Someone who keeps their account takes their own files with it. |
 | Shared drives | Each drive they hold passes to the administrator who has been a member of it longest. If there is none, removing or leaving is refused until you add one. |
 | Shares and invitations | Their access to every share that stays with the organization, shared drives and colleagues' items, ends, and their pending invitations to them are withdrawn, whatever the sharing policy. |
-| Public links | Links they made on shared drives and on colleagues' items are removed; the owner can make new ones. Links on their own files are not. |
-| Calendars | They leave colleagues' shared calendars, and their pending calendar invitations are withdrawn. |
+| Public links | Links they made on shared drives and on colleagues' items are removed; the owner can make new ones. Links on their own files are removed when you remove a member the organization created (nobody could turn them off any more), and kept by someone who keeps their account. |
+| Calendars | They leave colleagues' shared calendars, and their pending calendar invitations are withdrawn. The calendars of a member the organization created are deleted when you remove them, as when an account is deleted. |
 | Legal hold | A held member can neither be removed nor leave. |
 | The owner | Cannot leave or be removed. |
 
-When a removed member's account is closed, their own files move out of the organization with it,
-so public links on those files keep working and the organization's public-link setting no longer
-applies to them. Before removing someone, check the sharing report for links on their own files.
+When a removed member's account is closed, their own files stay on the server and their folders
+shared with colleagues stay shared: give each to a new manager (below). The public links on their
+own files stop at once, and no link on them opens again.
 
 **Shares that need a new manager.** The **Shared drives** page lists, under **Needs a new
 manager**, shared drives whose holder was suspended, disabled or removed, and shares held by a
 removed member. Any administrator can give one to another editor of it, after entering their
-password. Viewers, guests and people from linked organizations cannot be chosen. Once the holder
+password. The new manager of a shared drive gets its **Share** button on the same page, to add
+and remove people. Viewers, guests and people from linked organizations cannot be chosen. Once the holder
 was removed, the first editor can also take it over. See
 [docs/share-succession.md](../share-succession.md).
 
