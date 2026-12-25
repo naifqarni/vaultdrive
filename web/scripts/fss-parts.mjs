@@ -285,76 +285,8 @@ patch(
     renderInstead(file, 'function DownloadAppModal({ ...modalProps }: ModalStateProps) {', '<FssAppsModal {...modalProps} />', 'Get the apps dialog');
 }
 
-// ---------------------------------------------------------------------------------------------
-// 6a. Claims that the FSS name made ours. With BRAND_NAME "FSS", Proton's "Proton's end-to-end
-//     encryption means only you can unlock your data" reads as an FSS claim, and it is not true of
-//     an account the organization manages (its administrators hold a copy of the keys). The recovery
-//     pages also promised "emails, files, and passwords" back: there is no mail or password manager.
-{
-    const file = 'packages/settings/src/containers/account/routes.ts';
-    patch(
-        file,
-        /c\('Description'\)\s*\.t`\$\{BRAND_NAME\}'s end-to-end encryption means only you can unlock your data\. Set up recovery options now to ensure you never lose access\.`/,
-        "c('vd:Parts').t`Your files are end-to-end encrypted, so a forgotten password can lock you out of them. Set up a way to recover them now.`",
-        'Recovery page description'
-    );
-    const score = 'packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreState.ts';
-    for (const [from, to] of [
-        [
-            "c('Recovery score')\n                .t`Your account has no recovery options set up. If you lose your password, you'll permanently lose access to your emails, files, and passwords.`",
-            "c('vd:Parts').t`Your account has no recovery options set up. If you lose your password, you'll permanently lose access to your files.`",
-        ],
-        [
-            "c('Recovery score')\n                .t`Your recovery setup is barely there. If you lose your password, you could permanently lose access to your emails, files, and passwords.`",
-            "c('vd:Parts').t`Your recovery setup is barely there. If you lose your password, you could permanently lose access to your files.`",
-        ],
-        [
-            "c('Recovery score')\n                .t`You're still at high risk. If you forget your password, you could permanently lose your emails, files, and passwords.`",
-            "c('vd:Parts').t`You're still at high risk. If you forget your password, you could permanently lose your files.`",
-        ],
-        [
-            "c('Recovery score')\n                .t`Your recovery setup is incomplete. A forgotten password could still mean losing access to your emails, files, and passwords.`",
-            "c('vd:Parts').t`Your recovery setup is incomplete. A forgotten password could still mean losing access to your files.`",
-        ],
-        [
-            "c('Recovery score')\n                .t`Your account isn't fully protected. A forgotten password could still mean losing access to your emails, files, and passwords.`",
-            "c('vd:Parts').t`Your account isn't fully protected. A forgotten password could still mean losing access to your files.`",
-        ],
-        [
-            "c('Recovery score')\n                .t`You're partly there, but not safe yet. A forgotten password could still mean losing your emails, files, and passwords.`",
-            "c('vd:Parts').t`You're partly there, but not safe yet. A forgotten password could still mean losing your files.`",
-        ],
-    ]) {
-        patch(score, from, to, 'recovery score: files, not emails and passwords');
-    }
-    const sub = 'packages/settings/src/containers/account/recovery/recoverySubpages';
-    patch(
-        `${sub}/DeviceBasedRecoverySubpage.tsx`,
-        "c('Info')\n                            .t`Enabling the data backup on this device will restore access to emails, contacts, files, passwords, and any other encrypted data on your account after a password reset, simply by signing in on this device.`",
-        "c('vd:Parts').t`Enabling the data backup on this device will restore access to your files, contacts, calendars and any other encrypted data on your account after a password reset, simply by signing in on this device.`",
-        'device backup: what it restores'
-    );
-    patch(
-        `${sub}/RecoveryFileSubpage.tsx`,
-        "c('Info')\n                            .t`Your recovery file will restore access to emails, contacts, files, passwords, and any other encrypted data on your account after a password reset.`",
-        "c('vd:Parts').t`Your recovery file will restore access to your files, contacts, calendars and any other encrypted data on your account after a password reset.`",
-        'recovery file: what it restores'
-    );
-}
-
-// ---------------------------------------------------------------------------------------------
-// 6. Organization pages: their names.
-{
-    const file = 'packages/settings/src/containers/organization/routes.ts';
-    patch(file, ": c('Title').t`Multi-user support`;", ": c('vd:Parts').t`Organization profile`;", 'Organization profile');
-    patch(
-        file,
-        "const subSectionTitle = isPartOfFamily ? '' : c('Title').t`Activate multi-user support`;",
-        "const subSectionTitle = isPartOfFamily ? '' : c('vd:Parts').t`Organization profile`;",
-        'Organization profile section'
-    );
-    patch(file, "text: c('Title').t`${BRAND_NAME} Account password rules`,", "text: c('vd:Parts').t`Password rules`,", 'Password rules');
-}
+// 6a/6b. The recovery pages' claims and the organization page names are reworded by
+// web/scripts/ledger-auth.mjs and web/scripts/admin-look.mjs.
 
 console.log(`fss-parts: ${applied} changes, ${skipped} skipped`);
 if (flags.includes('--check') && skipped) {
