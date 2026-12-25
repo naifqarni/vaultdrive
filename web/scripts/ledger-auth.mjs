@@ -265,6 +265,20 @@ patch(
     "<p>{c('vd:Ledger').t`If this account can be reset by email, a code is on its way to its recovery email. If it doesn't arrive in a few minutes, check your spam folder.`}</p>",
     'reset code sent text'
 );
+// Password reset by text message (internal/server/account_reset_sms.go): likewise no masked
+// number. The code is only sent once the person asks for it, as upstream.
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/sms-recovery/ConfirmPhoneVerification.tsx',
+    '<p>{getResendSMSVerificationCodeText(RedactedPhoneNumber)}</p>',
+    "<p>{c('vd:Ledger').t`If this account can be reset by text message, we'll send a code to its recovery phone.`}</p>",
+    'send SMS code text'
+);
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/sms-recovery/VerifySMSRecoveryCode.tsx',
+    '<p>{getSMSVerificationCodeText(RedactedPhoneNumber)}</p>',
+    "<p>{c('vd:Ledger').t`If this account can be reset by text message, a code is on its way to its recovery phone. It can take a few minutes to arrive.`}</p>",
+    'SMS code sent text'
+);
 patch(
     'applications/account/src/app/public-app/unauthed-forgot-password/steps/reset-password/ResetPasswordWithDataLoss.tsx',
     "{has2FA && getBoldFormattedText(c('Info').t`**This will disable 2-factor authentication.**`)}",

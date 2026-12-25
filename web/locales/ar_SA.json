@@ -19380,6 +19380,18 @@
 "A reset by email gets you back into your account, but not your files from before: they stay locked, and can't be opened for now. Your recovery phrase gets you back in and keeps your files.": [
 "تعيدك إعادة التعيين بالبريد الإلكتروني إلى حسابك، لكن دون ملفاتك السابقة: فهي تبقى مقفلة ولا يمكن فتحها حاليًا. أما عبارة الاسترداد فتعيدك إلى حسابك وتحتفظ بملفاتك."
 ],
+"A reset by text message gets you back into your account, but not your files from before: they stay locked, and can't be opened for now. Your recovery phrase gets you back in and keeps your files.": [
+"تعيدك إعادة التعيين برسالة نصية إلى حسابك، لكن دون ملفاتك السابقة: فهي تبقى مقفلة ولا يمكن فتحها حاليًا. أما عبارة الاسترداد فتعيدك إلى حسابك وتحتفظ بملفاتك."
+],
+"If you turn on recovery by phone, a code sent by text message to this number can reset your password. The number is used for nothing else.": [
+"إذا فعّلت الاسترداد بالهاتف، فيمكن لرمز يُرسل برسالة نصية إلى هذا الرقم أن يعيد تعيين كلمة المرور. ولا يُستخدم الرقم لأي غرض آخر."
+],
+"If this account can be reset by text message, we'll send a code to its recovery phone.": [
+"إذا كان من الممكن إعادة تعيين هذا الحساب برسالة نصية، فسنرسل رمزًا إلى هاتفه للاسترداد."
+],
+"If this account can be reset by text message, a code is on its way to its recovery phone. It can take a few minutes to arrive.": [
+"إذا كان من الممكن إعادة تعيين هذا الحساب برسالة نصية، فإن رمزًا في طريقه إلى هاتفه للاسترداد. قد يستغرق وصوله بضع دقائق."
+],
 "An address for messages about your account. Where your server allows it, it can also reset a forgotten password, but your files from before then stay locked. Your recovery phrase resets your password and keeps your files.": [
 "عنوان لتلقّي الرسائل المتعلقة بحسابك. ويمكن أيضًا استخدامه لإعادة تعيين كلمة مرور منسية إذا سمح خادمك بذلك، لكن ملفاتك السابقة تبقى عندها مقفلة. أما عبارة الاسترداد فتعيد تعيين كلمة المرور وتحتفظ بملفاتك."
 ],

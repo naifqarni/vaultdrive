@@ -18,6 +18,22 @@ manual step).
 
 ### Added
 
+- Password reset by text message, off until the operator configures a text
+  message provider (`VAULTDRIVE_SMS_PROVIDER=twilio` with
+  `VAULTDRIVE_SMS_TWILIO_*`, or `webhook` with `VAULTDRIVE_SMS_WEBHOOK_URL`
+  and an optional HMAC signing secret, for a local provider) and sets
+  `VAULTDRIVE_SMS_PASSWORD_RESET=true`. People add a recovery phone in
+  Settings, under Recovery (`PUT core/v4/settings/phone`, with the password),
+  verify it with a code sent to it (`POST core/v4/verify/phone`), and turn on
+  "Allow recovery by phone" (`PUT core/v4/settings/phone/reset`, with the
+  password and second factor). It then works as the reset by email: the same
+  answer for every username, without a masked number, the same limits and
+  refusals, a code bound to the number it went to, every device signed out,
+  the second factor kept, and the recovery email and the phone told. Against
+  SMS pumping, codes go only to a verified number the owner stored, the server
+  sends at most `VAULTDRIVE_SMS_MAX_PER_HOUR` messages an hour (100), and
+  `VAULTDRIVE_SMS_ALLOWED_COUNTRIES` can limit the countries. The Recovery
+  page shows the phone only where the reset is offered.
 - Old keys come back after a password reset by email: the web app's "Recover
   data" (old password, recovery file or a device backup) can reactivate a user
   key the reset left inactive (`PUT /core/v4/keys/user/{id}`, with the

@@ -284,3 +284,41 @@ func TestContractAccountPayments(t *testing.T) {
 		t.Fatalf("GET /payments/v5/resources/icons/drive.svg: status %d Content-Type %q", status, hdr.Get("Content-Type"))
 	}
 }
+
+// The recovery phone routes (account_reset_sms.go).
+func TestContractAccountRecoveryPhone(t *testing.T) {
+	texts := make(fakeSMS, 8)
+	c, _ := newAliceWith(t, server.Config{SMS: texts, SMSReset: true, BrandName: "Vault"})
+	anon := c.as("", "")
+	caRefused(anon, "PUT", "/core/v4/settings/phone", J{"Phone": alicePhone}, 401, 401)
+	caRefused(anon, "PUT", "/core/v4/settings/phone/reset", J{"Reset": 0}, 401, 401)
+	caRefused(anon, "POST", "/core/v4/verify/phone", nil, 401, 401)
+
+	// PUT settings/phone: a number with its country code, and the password.
+	caRefused(c, "PUT", "/core/v4/settings/phone", merge(J{"Phone": "12"}, c.proof("correct horse")), 422, 2001)
+	c.ok("PUT", "/core/v4/users/lock", nil)
+	caRefused(c, "PUT", "/core/v4/settings/phone", J{"Phone": alicePhone}, 403, 9101)
+	st := c.ok("PUT", "/core/v4/settings/phone", merge(J{"Phone": "+966 50 123 4567"}, c.proof("correct horse")))
+	if p := st["UserSettings"].(J)["Phone"].(J); p["Value"] != alicePhone || p["Status"] != 0.0 || p["Reset"] != 0.0 || p["VDResetAvailable"] != true {
+		t.Fatalf("phone: %v", p)
+	}
+
+	// PUT settings/phone/reset: 0 or 1; 1 needs a verified phone.
+	caRefused(c, "PUT", "/core/v4/settings/phone/reset", J{"Reset": 7}, 422, 2001)
+	caRefused(c, "PUT", "/core/v4/settings/phone/reset", J{}, 422, 2001)
+	caRefused(c, "PUT", "/core/v4/settings/phone/reset", merge(J{"Reset": 1}, c.proof("correct horse")), 422, 2011)
+	c.ok("PUT", "/core/v4/settings/phone/reset", J{"Reset": 0})
+
+	// POST verify/phone: 9001 until verified; a wrong token is 12087.
+	status, _, res, _ := c.callJSON("POST", "/core/v4/verify/phone", nil, nil)
+	if status != 422 || code(res) != 9001 || res["Error"] == "" {
+		t.Fatalf("verify/phone: %d %v", status, res)
+	}
+	hv := map[string]string{"x-pm-human-verification-token": "123456", "x-pm-human-verification-token-type": "sms"}
+	if status, _, res, _ := c.callJSON("POST", "/core/v4/verify/phone", nil, hv); status != 422 || code(res) != 12087 {
+		t.Fatalf("verify/phone with a wrong code: %d %v", status, res)
+	}
+	// Without a phone there is nothing to verify.
+	c.ok("PUT", "/core/v4/settings/phone", merge(J{"Phone": ""}, c.proof("correct horse")))
+	caRefused(c, "POST", "/core/v4/verify/phone", nil, 422, 2011)
+}

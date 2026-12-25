@@ -82,37 +82,38 @@ func (s *Server) loadSettings(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	// No password reset by text message, nor by email on a server that
-	// cannot send it (account_reset_email.go): a stored Reset of 1 is then
-	// reported as 0, so the clients don't count the recovery address as a
-	// way back into the account (updateEmailReset).
+	// No password reset by email or text message on a server that cannot
+	// send it (account_reset_email.go, account_reset_sms.go): a stored Reset
+	// of 1 is then reported as 0, so the clients don't count the recovery
+	// address or phone as a way back into the account (updateResetOptIn).
 	// VDResetAvailable (our own field) tells the web app whether to offer the
-	// "Allow recovery by email" switch at all (web/scripts/minimal.mjs).
-	emailReset := s.emailResetEnabled()
-	if emailReset {
+	// "Allow recovery by email" or "by phone" switch at all
+	// (web/scripts/minimal.mjs).
+	emailReset, smsReset := s.emailResetEnabled(), s.smsResetEnabled()
+	if emailReset || smsReset {
 		why, err := s.resetBlockedReason(s.st.DB, userID)
 		if err != nil {
 			return nil, err
 		}
-		emailReset = why == ""
+		emailReset, smsReset = emailReset && why == "", smsReset && why == ""
 	}
-	optedIn := saved[emailResetOptInKey] == true
-	for _, k := range []string{"Email", "Phone"} {
-		m, ok := out[k].(map[string]any)
+	for _, r := range []struct {
+		key, optIn string
+		on         bool
+	}{{"Email", emailResetOptInKey, emailReset}, {"Phone", phoneResetOptInKey, smsReset}} {
+		m, ok := out[r.key].(map[string]any)
 		if !ok {
 			continue
 		}
-		if k == "Email" {
-			// An account that opted in and can't be reset any more (it now
-			// administers an organization, say) still sees the switch, to
-			// turn it off; turning it on is refused.
-			stored, _ := m["Reset"].(float64)
-			m["VDResetAvailable"] = emailReset || (optedIn && stored == 1)
-			if emailReset && optedIn {
-				continue
-			}
+		// An account that opted in and can't be reset any more (it now
+		// administers an organization, say) still sees the switch, to turn
+		// it off; turning it on is refused.
+		optedIn := saved[r.optIn] == true
+		stored, _ := m["Reset"].(float64)
+		m["VDResetAvailable"] = r.on || (optedIn && stored == 1)
+		if !r.on || !optedIn {
+			m["Reset"] = 0
 		}
-		m["Reset"] = 0
 	}
 	out["2FA"] = tf
 	if e, ok := tf["Enabled"].(int); ok {
@@ -255,7 +256,9 @@ func (s *Server) accountSettingsRoutes() {
 	})
 	s.handle("PUT /core/v4/settings/email", true, s.updateRecoveryEmail)
 	s.handle("PUT /core/v4/settings/email/notify", true, s.updateEmailFlag("Notify"))
-	s.handle("PUT /core/v4/settings/email/reset", true, s.updateEmailReset)
+	s.handle("PUT /core/v4/settings/email/reset", true, s.updateResetOptIn(emailOptIn))
+	s.handle("PUT /core/v4/settings/phone", true, s.updateRecoveryPhone)
+	s.handle("PUT /core/v4/settings/phone/reset", true, s.updateResetOptIn(phoneOptIn))
 	s.handle("PUT /core/v4/settings/username", true, s.updateUsername)
 }
 
@@ -315,57 +318,79 @@ func (s *Server) updateEmailFlag(field string) handler {
 	}
 }
 
-// updateEmailReset is "Allow recovery by email" (account_reset_email.go).
-// Turning it on makes the recovery mailbox a way into the account, so it
-// needs the password and second factor; turning it off needs nothing.
-func (s *Server) updateEmailReset(c *ctx) (J, error) {
-	var req struct {
-		srpProof
-		Reset *int
-	}
-	if err := c.body(&req); err != nil {
-		return nil, err
-	}
-	if req.Reset == nil || (*req.Reset != 0 && *req.Reset != 1) {
-		return nil, errBadInput
-	}
-	proof := ""
-	if *req.Reset == 1 {
-		if !s.emailResetEnabled() {
-			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
-				"This server cannot reset a password by email. Use your recovery phrase instead.")
+// resetOptIn describes "Allow recovery by email" or "by phone".
+type resetOptIn struct {
+	setting, key, channel string
+	enabled               func(*Server) bool
+	off                   string
+	// verified, when set, needs the setting verified before it is turned on.
+	verified string
+}
+
+var (
+	emailOptIn = resetOptIn{setting: "Email", key: emailResetOptInKey, channel: resetChannelEmail,
+		enabled: (*Server).emailResetEnabled, off: "This server cannot reset a password by email. Use your recovery phrase instead."}
+	phoneOptIn = resetOptIn{setting: "Phone", key: phoneResetOptInKey, channel: resetChannelSMS,
+		enabled: (*Server).smsResetEnabled, off: "This server cannot reset a password by text message. Use your recovery phrase instead.",
+		verified: "Verify your recovery phone first"}
+)
+
+// updateResetOptIn is "Allow recovery by email" (account_reset_email.go) or
+// "by phone" (account_reset_sms.go). Turning it on makes the recovery
+// mailbox or phone a way into the account, so it needs the password and
+// second factor; turning it off needs nothing.
+func (s *Server) updateResetOptIn(o resetOptIn) handler {
+	return func(c *ctx) (J, error) {
+		var req struct {
+			srpProof
+			Reset *int
 		}
-		if addr, err := s.resetBlockedReason(c.db(), c.userID); err != nil {
+		if err := c.body(&req); err != nil {
 			return nil, err
-		} else if addr != "" {
-			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, addr)
 		}
-		var err error
-		if proof, err = s.requirePassword(c, req.srpProof); err != nil {
+		if req.Reset == nil || (*req.Reset != 0 && *req.Reset != 1) {
+			return nil, errBadInput
+		}
+		cur, err := s.loadSettings(c.userID)
+		if err != nil {
 			return nil, err
 		}
+		m, _ := cur[o.setting].(map[string]any)
+		if m == nil {
+			m = J{}
+		}
+		proof := ""
+		if *req.Reset == 1 {
+			if !o.enabled(s) {
+				return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, o.off)
+			}
+			if why, err := s.resetBlockedReason(c.db(), c.userID); err != nil {
+				return nil, err
+			} else if why != "" {
+				return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, why)
+			}
+			if status, _ := m["Status"].(float64); o.verified != "" && status != 1 {
+				return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, o.verified)
+			}
+			if proof, err = s.requirePassword(c, req.srpProof); err != nil {
+				return nil, err
+			}
+		}
+		m["Reset"] = *req.Reset
+		delete(m, "VDResetAvailable")
+		// Turning it off, or on again, voids any code sent before.
+		if _, err := c.db().Exec(`DELETE FROM password_reset_codes WHERE user_id=? AND channel=?`, c.userID, o.channel); err != nil {
+			return nil, err
+		}
+		if _, err := s.saveSetting(c.userID, o.key, *req.Reset == 1); err != nil {
+			return nil, err
+		}
+		res, err := s.saveSetting(c.userID, o.setting, m)
+		if res != nil && proof != "" {
+			res["ServerProof"] = proof
+		}
+		return res, err
 	}
-	cur, err := s.loadSettings(c.userID)
-	if err != nil {
-		return nil, err
-	}
-	email, _ := cur["Email"].(map[string]any)
-	if email == nil {
-		email = J{}
-	}
-	email["Reset"] = *req.Reset
-	// Turning it off, or on again, voids any code sent before.
-	if _, err := c.db().Exec(`DELETE FROM password_reset_codes WHERE user_id=?`, c.userID); err != nil {
-		return nil, err
-	}
-	if _, err := s.saveSetting(c.userID, emailResetOptInKey, *req.Reset == 1); err != nil {
-		return nil, err
-	}
-	res, err := s.saveSetting(c.userID, "Email", email)
-	if res != nil && proof != "" {
-		res["ServerProof"] = proof
-	}
-	return res, err
 }
 
 // updateUsername gives an account that signed up with an external email

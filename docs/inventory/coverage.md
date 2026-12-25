@@ -9,19 +9,19 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 203 (96%) | 1 |
-| Android | 202 | 201 (99%) | 190 (94%) | 11 |
+| Android | 202 | 201 (99%) | 191 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 355 | 355 (100%) | 333 (93%) | 22 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 639 | 630 (98%) | 590 (92%) | 40 |
+| **All clients (distinct routes)** | 639 | 630 (98%) | 591 (92%) | 40 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 204 | 202 (99%) | 184 (90%) | 18 |
+| Account (login, keys, sessions) | 204 | 202 (99%) | 185 (90%) | 18 |
 | Calendar | 63 | 63 (100%) | 55 (87%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 136 | 134 (98%) | 2 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 139 | 137 (98%) | 2 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 
 ## All routes
@@ -154,7 +154,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/keys/signedkeylists/signature` | Account (login, keys, sessions) | Calendar web, Web | yes | yes | – |
 | `PUT /core/v4/keys/tokens` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `POST /core/v4/keys/user` | Account (login, keys, sessions) | Web | yes | yes | – |
-| `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | yes | – | yes |
+| `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | yes | yes | yes |
 | `PUT /core/v4/keys/{id}/flags` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /core/v4/keys/{id}/primary` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /core/v4/keys/{param}/activate` | Account (login, keys, sessions) | Calendar web, Web | yes | – | yes |
@@ -761,7 +761,10 @@ Routes the server implements that no client inventory lists.
 | `GET /core/v4/referrals/info` | yes | – |
 | `GET /core/v4/reset/{username}/{token}` | yes | – |
 | `POST /core/v4/reset` | yes | – |
+| `PUT /core/v4/settings/phone/reset` | yes | – |
+| `PUT /core/v4/settings/phone` | yes | – |
 | `GET /core/v4/tests/ping` | yes | – |
+| `POST /core/v4/verify/phone` | yes | – |
 | `POST /data/v1/telemetry` | yes | – |
 | `GET /domains/available` | yes | – |
 | `GET /domains/premium` | yes | – |
