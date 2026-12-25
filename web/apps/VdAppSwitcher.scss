@@ -338,3 +338,43 @@
 		display: none;
 	}
 }
+
+// A contact's details open as a sheet at the page's end side, full height under the top bar, not
+// as a box in the middle (Proton's ContactDetailsModal, unchanged inside: edit, export, delete).
+body:has(.vd-contacts-app) .modal-two:has(> .contacts-modal) {
+	flex-direction: row;
+	justify-content: flex-end;
+	align-items: stretch;
+	padding: 0;
+	background: color-mix(in srgb, var(--text, #000) 12%, transparent);
+}
+
+body:has(.vd-contacts-app) .modal-two-dialog.contacts-modal {
+	inline-size: min(480px, 100vw);
+	max-inline-size: none;
+	block-size: calc(100% - 64px);
+	max-block-size: none;
+	margin: 64px 0 0;
+	border-radius: 0;
+	border-inline-start: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+	box-shadow: 0 0 32px -8px rgb(0 0 0 / 0.25);
+}
+
+@media (max-width: 680px) {
+	body:has(.vd-contacts-app) .modal-two-dialog.contacts-modal {
+		inline-size: 100vw;
+		block-size: 100%;
+		margin-block-start: 0;
+	}
+}
+
+// The list's select box and its count on one line.
+.vd-contacts-panel .contacts-widget-toolbar {
+	display: flex;
+	align-items: center;
+	gap: var(--s-3, 12px);
+
+	> p {
+		padding-block-start: 0;
+	}
+}
