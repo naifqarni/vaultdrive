@@ -265,6 +265,32 @@ patch(
     "<p>{c('vd:Ledger').t`If this account can be reset by email, a code is on its way to its recovery email. If it doesn't arrive in a few minutes, check your spam folder.`}</p>",
     'reset code sent text'
 );
+// The "new code" dialog names no address or number either (the server shows none).
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/components/RequestNewCodeModal.tsx',
+    `{method === 'email'
+                ? c('Info')
+                      .jt\`Before sending a new verification code, check your spam folder for \${EmailOrPhoneNumber}.\`
+                : getResendSMSVerificationCodeText(EmailOrPhoneNumber)}`,
+    `{method === 'email'
+                ? c('vd:Ledger').t\`Before asking for a new code, check the spam folder of this account's recovery email.\`
+                : c('vd:Ledger').t\`Ask for a new code if the text message hasn't reached this account's recovery phone within a few minutes.\`}`,
+    'new code dialog text'
+);
+// Password reset by text message (internal/server/account_reset_sms.go): likewise no masked
+// number. The code is only sent once the person asks for it, as upstream.
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/sms-recovery/ConfirmPhoneVerification.tsx',
+    '<p>{getResendSMSVerificationCodeText(RedactedPhoneNumber)}</p>',
+    "<p>{c('vd:Ledger').t`If this account can be reset by text message, we'll send a code to its recovery phone.`}</p>",
+    'send SMS code text'
+);
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/sms-recovery/VerifySMSRecoveryCode.tsx',
+    '<p>{getSMSVerificationCodeText(RedactedPhoneNumber)}</p>',
+    "<p>{c('vd:Ledger').t`If this account can be reset by text message, a code is on its way to its recovery phone. It can take a few minutes to arrive.`}</p>",
+    'SMS code sent text'
+);
 patch(
     'applications/account/src/app/public-app/unauthed-forgot-password/steps/reset-password/ResetPasswordWithDataLoss.tsx',
     "{has2FA && getBoldFormattedText(c('Info').t`**This will disable 2-factor authentication.**`)}",

@@ -223,12 +223,38 @@ patch('applications/account/src/app/public-app/sign-in/steps/credentials/fields/
     ['paths.signinAnotherDevice && (', 'false && paths.signinAnotherDevice && ('],
 ]);
 
-// Recovery phone: the server sends no text messages and has no route to store a phone number
-// (PUT core/v4/settings/phone answers "Unknown endpoint"), so the "SMS verification" page of the
-// recovery settings, the phone field for accounts an organization manages and the "add a
-// recovery phone" item of the recovery score go.
-patch('packages/settings/src/containers/account/routes.ts', 'SMS verification recovery page', [
-    [/(phone: \{\s*id: 'phone',\s*text: c\('Title'\)\.t`SMS verification`,)/, '$1\n                    available: false,'],
+// Recovery phone: the server sends text messages only where the operator configured a provider,
+// and uses the recovery phone for password reset by text message only (internal/server/
+// account_reset_sms.go), never to contact anyone. The server says per account whether that reset
+// is offered, in UserSettings.Phone.VDResetAvailable (as for email, below): the "SMS verification"
+// item of the recovery settings, and its page's "Allow recovery by phone" switch, show only then.
+// The phone field for accounts an organization manages and the "add a recovery phone" item of the
+// recovery score go.
+patch('packages/account-recovery/recovery/navItems/RecoveryPhone.tsx', 'SMS verification recovery item', [
+    [
+        '    const { phoneRecovery } = useSelector(selectAccountRecovery);\n\n    return (\n        <SettingsNavItem',
+        '    const { phoneRecovery } = useSelector(selectAccountRecovery);\n    // vaultdrive: only where this server can reset this account by text message (web/scripts/minimal.mjs).\n    const [vdUserSettings] = useUserSettings();\n    if (!(vdUserSettings as any)?.Phone?.VDResetAvailable) {\n        return null;\n    }\n\n    return (\n        <SettingsNavItem',
+    ],
+    ["import { useSelector } from '@proton/redux-shared-store/sharedProvider';\n", "import { useSelector } from '@proton/redux-shared-store/sharedProvider';\nimport { useUserSettings } from '@proton/account/userSettings/hooks';\n"],
+]);
+patch('packages/settings/src/containers/account/recovery/recoverySubpages/RecoveryPhoneSubpage.tsx', 'allow recovery by phone switch', [
+    [
+        '                        {!!phoneRecovery.value && (\n                            <div className="fade-in">\n                                <DashboardCardDivider />\n                                <SettingsToggleRow\n                                    id="passwordPhoneResetToggle"',
+        '                        {!!phoneRecovery.value && vdResetAvailable && (\n                            <div className="fade-in">\n                                <DashboardCardDivider />\n                                <SettingsToggleRow\n                                    id="passwordPhoneResetToggle"',
+    ],
+    [
+        '    const accountRecovery = useUpdateAccountRecovery();\n',
+        '    const accountRecovery = useUpdateAccountRecovery();\n    // vaultdrive: whether this server can reset this account by text message (web/scripts/minimal.mjs).\n    const [vdUserSettings] = useUserSettings();\n    const vdResetAvailable = !!(vdUserSettings as any)?.Phone?.VDResetAvailable;\n',
+    ],
+    ["import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\n", "import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\nimport { useUserSettings } from '@proton/account/userSettings/hooks';\n"],
+    [
+        /\{c\('Info'\)\s*\.t`We can use your recovery phone to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`\}/,
+        "{c('vd:Ledger').t`If you turn on recovery by phone, a code sent by text message to this number can reset your password. The number is used for nothing else.`}",
+    ],
+    [
+        /c\('Info'\)\s*\.t`If disabled, \$\{BRAND_NAME\} will still use your recovery phone to send security notifications\.`/,
+        "c('vd:Ledger').t`A reset by text message gets you back into your account, but not your files from before: they stay locked, and can't be opened for now. Your recovery phrase gets you back in and keeps your files.`",
+    ],
 ]);
 patch('packages/account-recovery/recovery/NonPrivateRecoveySection.tsx', 'notification phone number', [
     [/\s*<DashboardCardDivider \/>\s*<RecoveryPhone[\s\S]*?\n {12}\/>\n/, '\n'],
@@ -352,8 +378,9 @@ patch('packages/settings/src/containers/account/recovery/recoverySubpages/Recove
         "{vdResetAvailable\n                            ? c('vd:Ledger')\n                                  .t`We use your recovery email to contact you about your account. If you turn on recovery by email, it can also get a code to reset your password.`\n                            : c('vd:Ledger')\n                                  .t`We use your recovery email to contact you about your account, for example if we notice suspicious activity. On this account it can't reset your password: keep your recovery phrase for that.`}",
     ],
     [
-        /\.t`If disabled, \$\{BRAND_NAME\} will still use your recovery email to send security notifications\.`/,
-        ".t`A reset by email gets you back into your account, but not your files from before: they stay locked, and can't be opened for now. Your recovery phrase gets you back in and keeps your files.`",
+        // vd:Ledger, where its Arabic is (web/locales/ar_SA.json).
+        /c\('Info'\)\s*\.t`If disabled, \$\{BRAND_NAME\} will still use your recovery email to send security notifications\.`/,
+        "c('vd:Ledger').t`A reset by email gets you back into your account, but not your files from before: they stay locked, and can't be opened for now. Your recovery phrase gets you back in and keeps your files.`",
     ],
 ]);
 patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'email recovery in the recovery score', [

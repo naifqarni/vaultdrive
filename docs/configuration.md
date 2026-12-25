@@ -154,6 +154,29 @@ Calendar invitations to people outside the server are sent with the user's own a
 For those to pass DMARC, the relay must be allowed to send for the users' address domain too
 (the organization's domain), or invitations to outside guests may land in spam.
 
+## Text messages
+
+Without `VAULTDRIVE_SMS_PROVIDER` no text message is sent: people can't verify a recovery phone,
+and password reset by text message is off. With a provider, people can add and verify a recovery
+phone in Settings, under Recovery; with `VAULTDRIVE_SMS_PASSWORD_RESET` too, those who turn on
+"Allow recovery by phone" can reset a forgotten password with a code sent to it. Codes go only to a
+number the owner stored with their password and verified, never to a number typed on the sign-in
+page. The server never logs a message's text, nor a whole phone number. A send times out after 10
+seconds.
+
+| Variable | Flag | Default | Meaning |
+|---|---|---|---|
+| `VAULTDRIVE_SMS_PROVIDER` | | none | `twilio` or `webhook`. Unset: no text messages. A provider's setting without it stops the server, so that a typo doesn't leave it off. |
+| `VAULTDRIVE_SMS_TWILIO_ACCOUNT_SID` | | | With `twilio`: the account SID. |
+| `VAULTDRIVE_SMS_TWILIO_AUTH_TOKEN` | | | With `twilio`: the auth token (or an API key's secret). |
+| `VAULTDRIVE_SMS_TWILIO_FROM` | | | With `twilio`: the sender number, in `+E.164` form. Give this or the messaging service, not both. |
+| `VAULTDRIVE_SMS_TWILIO_MESSAGING_SERVICE_SID` | | | With `twilio`: a messaging service to send through, instead of a number. |
+| `VAULTDRIVE_SMS_WEBHOOK_URL` | | | With `webhook`: an `https` URL (`http` only to a loopback address, for a local relay) that gets each message as `POST` with the JSON body `{"to":"+966501234567","text":"..."}`, for a local provider. Any `2xx` answer is a success. |
+| `VAULTDRIVE_SMS_WEBHOOK_SECRET` | | none | With `webhook`: the requests then carry `X-Vaultdrive-Timestamp` (Unix seconds) and `X-Vaultdrive-Signature: sha256=` followed by the hex HMAC-SHA256, under this secret, of the timestamp, a `.` and the body. Check it, and refuse timestamps more than a few minutes old. |
+| `VAULTDRIVE_SMS_PASSWORD_RESET` | `-sms-password-reset` | `false` | *bool.* Offer password reset by text message (needs a provider). Works as the reset by email: the same limits, the same answer for every username, never for accounts that sign in through single sign-on, that an organization manages, that administer an organization, or that are closed, suspended or disabled. Every device is signed out, the second factor stays on, the files from before stay locked, and the recovery email (if verified) and the phone are told. |
+| `VAULTDRIVE_SMS_MAX_PER_HOUR` | | `100` | Most text messages the whole server sends in an hour, against SMS pumping (people making the server send paid messages to numbers they profit from). Reset codes and phone verification codes each get this many. Codes are also limited per account, per client address and per number (across accounts), and a verification code is only sent while SMS reset is on. |
+| `VAULTDRIVE_SMS_ALLOWED_COUNTRIES` | | all | Comma-separated ISO country codes (`SA,AE`) or calling codes (`+966`): the only countries text messages go to, and recovery phones may be in. Countries that share a calling code (`+1`: the US, Canada and the Caribbean; `+7`) can't be told apart. |
+
 ## Operations
 
 | Variable | Flag | Default | Meaning |

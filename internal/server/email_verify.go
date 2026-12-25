@@ -66,15 +66,23 @@ func (s *Server) emailCodeHash(addr, code string) []byte {
 
 // sendSignupCode serves POST core/v4/users/code.
 func (s *Server) sendSignupCode(c *ctx) (J, error) {
-	if !s.emailVerificationOn() {
-		return J{}, nil // nothing to send; any code is accepted
-	}
 	var req struct {
 		Type        string
 		Destination struct{ Address, Phone string }
 	}
 	if err := c.body(&req); err != nil {
+		if !s.emailVerificationOn() && !s.smsEnabled() {
+			return J{}, nil
+		}
 		return nil, err
+	}
+	// A code to verify the signed-in account's recovery phone
+	// (account_reset_sms.go); sign-up never asks for one.
+	if req.Type == "sms" {
+		return s.sendPhoneCode(c, req.Destination.Phone)
+	}
+	if !s.emailVerificationOn() {
+		return J{}, nil // nothing to send; any code is accepted
 	}
 	addr := normEmail(req.Destination.Address)
 	host, err := s.guestHostFor(c, addr)
