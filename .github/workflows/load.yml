@@ -1,12 +1,10 @@
 name: Load test
 
 # tools/loadtest against an in-process server (docs/performance.md,
-# docs/architecture.md section 10). Pull requests get a short run at small
-# scale on SQLite, when Go code changes, that fails on any failed request or a
-# p99 far over the service levels (Postgres's SQL is checked by the CI
-# backends job); main and the nightly schedule run the full mix on SQLite and
-# on Postgres. Every run then plays one organization's busiest hour (the org
-# scenario, docs/performance.md "A first customer's organization") and fails
+# docs/architecture.md section 10). Main, the nightly schedule and manual runs
+# play the web mix on SQLite and on Postgres, failing on any failed request or
+# a p99 far over the service levels; then one organization's busiest hour (the
+# org scenario, docs/performance.md "A first customer's organization"), failing
 # when an operation's p95 misses its service level (-slo default).
 # Every run keeps its report (text, JSON, Markdown and a CPU profile) as the
 # artifact loadtest-<database>.
