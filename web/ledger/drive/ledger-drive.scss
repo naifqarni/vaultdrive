@@ -262,6 +262,17 @@
 	}
 }
 
+// While the details panel is open the transfers card moves to the file list's side of it, so it
+// does not cover the panel's lower part (Proof). Proton places the card from the window's edge
+// (--right-custom); the panel's width is added to that.
+body:has(.vd-details-panel) .transfer-manager-fixed-position {
+	inset-inline-end: calc(var(--right-custom, 2rem) + var(--detail-w, 340px));
+
+	@media (max-width: 1399px) {
+		inset-inline-end: calc(var(--right-custom, 2rem) + 300px);
+	}
+}
+
 // ---- The details panel beside the file list (VdDetailsPanel.tsx) ------------------------------
 .vd-details-layout {
 	display: flex;
@@ -785,4 +796,12 @@
 			min-inline-size: 18px;
 		}
 	}
+}
+
+// ---- The share dialog: the people field leaves room for its role select ----------------------
+// Proton lays "Can edit" over the field's end; the placeholder ("Add people or groups to share")
+// and a typed address stop before it and end in an ellipsis on narrow screens.
+input[data-testid='address-input-field']:not([placeholder='']) {
+	padding-inline-end: 7rem;
+	text-overflow: ellipsis;
 }
