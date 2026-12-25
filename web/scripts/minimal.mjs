@@ -1026,4 +1026,70 @@ patch('packages/settings/src/containers/organization/routes.ts', 'search keyword
     ["c('Action').t`Enable multi-user support`", "c('Action').t`Set up organization`"],
 ]);
 
+// 8h. Third sweep: Proton wording a live walk and a search of the sources still found.
+//    The new-device check offered "Get help from Lumo" (Proton's chatbot) and then Proton's
+//    abuse-report page as support; the administrator is who helps here.
+patch('packages/account-security/sessionVerification/SessionNotificationMethod.tsx', 'Lumo and Proton support on the device check', [
+    [/\{onGetHelpFromLumo && !lumoOffered \? \([\s\S]*?\{c\('Info'\)\.jt`Having problems\? \$\{contactSupport\}`\}<\/Text>\s*\)\}/, "<Text className=\"text-center\">{c('Info').t`Having problems? Ask your administrator.`}</Text>"],
+]);
+//    Drive's Lumo assistant (drawer tab and "Ask Lumo" in the preview) stays off even if a flag says on.
+patch('packages/drive/modules/flags/internal/useFlagsDriveLumo.ts', 'Lumo in Drive', [
+    ["const isDriveLumoEnabled = useFlag('DriveWebLumo');", "const isDriveLumoEnabled = useFlag('DriveWebLumo') && false;"],
+]);
+patch('packages/components/components/drawer/DrawerApp.tsx', 'Lumo drawer tab', [
+    ["const isLumoInDriveEnabled = useFlag('DriveWebLumo') && APP_NAME === APPS.PROTONDRIVE;", "const isLumoInDriveEnabled = false && useFlag('DriveWebLumo') && APP_NAME === APPS.PROTONDRIVE;"],
+]);
+//    Downloaded file names.
+patch('packages/shared/lib/constants.ts', 'two-factor recovery codes file name', [
+    ['export const TWO_FA_RECOVERY_CODES_FILE_NAME = `proton_2FA_recovery_codes.txt`;', 'export const TWO_FA_RECOVERY_CODES_FILE_NAME = `${BRAND_NAME}_2FA_recovery_codes.txt`;'],
+]);
+patch('packages/settings/src/containers/members/multipleUserCreation/csv.ts', 'bulk user upload example file name', [
+    ["downloadFile(blob, 'example_proton_bulk_user_upload.csv');", "downloadFile(blob, 'example_bulk_user_upload.csv');"],
+]);
+//    The signed-out pages' titles and link-preview descriptions (Account's src/pages, built into
+//    every language's index.html): no Mail, no "Free", no privacy-campaign line.
+{
+    const signIn = "c('Metadata title')\n        .t`Sign in to ${BRAND_NAME} to reach your organization's encrypted files, calendar and contacts.`";
+    const signUpTitle = "c('Metadata title').t`Create your ${BRAND_NAME} account`";
+    const signUp = "c('Metadata title').t`Create your ${BRAND_NAME} account with an invitation from your organization.`";
+    const pages = 'applications/account/src/pages';
+    patch(`${pages}/login.ts`, 'sign-in page description', [
+        [/c\('Metadata title'\)\s*\.t`Sign in to your \$\{BRAND_NAME\} Account to access all encrypted[^`]*`/, signIn],
+    ]);
+    patch(`${pages}/reset-password.ts`, 'reset page description', [
+        [/c\('Metadata title'\)\s*\.t`Forgot your \$\{BRAND_NAME\} Account password\?[^`]*`/, "c('Metadata title').t`Forgot your ${BRAND_NAME} password? Reset it here.`"],
+    ]);
+    patch(`${pages}/forgot-username.ts`, 'username page description', [
+        [/c\('Metadata title'\)\s*\.t`Forgot your \$\{BRAND_NAME\} Account username\?[^`]*`/, "c('Metadata title').t`Forgot your ${BRAND_NAME} username? Find it here.`"],
+    ]);
+    for (const page of ['start', 'greenland', 'signup']) {
+        patch(`${pages}/${page}.ts`, 'sign-up page title and description', [
+            ["c('Metadata title').t`Create a ${BRAND_NAME} Account | Take back your privacy`", signUpTitle],
+            [/c\('Metadata title'\)\s*\.t`Create a \$\{BRAND_NAME\} Account to use all encrypted[^`]*`/, signUp],
+        ]);
+    }
+    patch(`${pages}/refer-a-friend.ts`, 'referral page title and description', [
+        // The page spells the brand out instead of importing it.
+        ["const BRAND_NAME = 'Proton';", `const BRAND_NAME = ${JSON.stringify(process.env.BRAND_NAME || 'FSS')};`],
+        ["c('Metadata title').t`Join ${BRAND_NAME} and get ${refereeRewardAmount} in credits`", signUpTitle],
+        [/c\('Metadata title'\)\s*\.t`Experience true online privacy[^`]*`/, signUp],
+        // Its preview picture is Proton's referral offer; the default one (the brand glyph) is used.
+        [/\n\s*ogImage: `\$\{url\}assets\/refer-a-friend-og-image\.jpg`,/, ''],
+    ]);
+    for (const page of ['born-private.activate', 'born-private.recovery']) {
+        patch(`${pages}/${page}.ts`, "child-account page title and description", [
+            [/c\('Metadata title'\)\.t`(Activate|Recover) your child's \$\{BRAND_NAME\} account \| \$\{BRAND_NAME\}`/, "c('Metadata title').t`${BRAND_NAME} Account`"],
+            [/c\('Metadata title'\)\s*\.t`(Activate|Recover)[^`]*reserved for your child[^`]*`/, signIn],
+        ]);
+    }
+}
+
+//    Link previews: no "@ProtonMail" Twitter account, and the picture's alt text is plain.
+for (const file of ['account/src/public.ejs', 'account/src/private.ejs', 'drive/src/app.ejs', 'drive/src/urls.ejs', 'calendar/src/app.ejs']) {
+    patch(`applications/${file}`, 'link preview Twitter account and alt text', [
+        [/\n[ \t]*<meta name="twitter:site" content="@ProtonMail">/g, ''],
+        [/content="The shiny /g, 'content="'],
+    ]);
+}
+
 console.log(`minimal: ${applied} patches applied, ${warnings} warnings`);

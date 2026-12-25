@@ -32,3 +32,11 @@ test('the e2e rig builds Drive the same way', () => {
     assert.match(drive, /--app-mode=/);
     assert.doesNotMatch(drive, /--convert-logical-css/);
 });
+
+test('the e2e rig builds Account with logical CSS too', () => {
+    const script = readFileSync(join(repo, 'e2e/scripts/build-client.sh'), 'utf8');
+    const start = script.indexOf('cd applications/account');
+    assert.notEqual(start, -1);
+    const account = script.slice(start, script.indexOf('--no-sri', start));
+    assert.doesNotMatch(account, /--convert-logical-css/);
+});
