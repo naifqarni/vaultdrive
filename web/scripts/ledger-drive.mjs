@@ -191,16 +191,15 @@ patch(
 //    it means for a link (Proton's links carry their key after the #, which never reaches the
 //    server).
 const sharingView = 'packages/drive/modals/sharingModal/internal/SharingModalView.tsx';
+// The file's name sits inside the title (which names the dialog for screen readers), on its own line.
 patch(
     sharingView,
-    `<span className="modal-two-header-title h4 text-bold text-ellipsis">{c('Title')
-                            .t\`Share "\${fileName}"\`}</span>`,
-    `<span className="ledger-share-head flex flex-column flex-nowrap min-w-0">
-                            <span className="modal-two-header-title h4 text-bold text-ellipsis">{c('vd:LedgerDrive').t\`Share\`}</span>
-                            <span className="ledger-share-file text-ellipsis" title={fileName}>
-                                <bdi>{fileName}</bdi>
-                            </span>
-                        </span>`,
+    /(<span(?: id=\{id\})? className="modal-two-header-title h4 text-bold text-ellipsis">)\{c\('Title'\)\s*\.t`Share "\$\{fileName\}"`\}<\/span>/,
+    `$1{c('vd:LedgerDrive').t\`Share\`}
+                                    <span className="ledger-share-file text-ellipsis" title={fileName}>
+                                        <bdi>{fileName}</bdi>
+                                    </span>
+                                </span>`,
     'sharing dialog title'
 );
 patch(
@@ -214,6 +213,30 @@ patch(
                     <span data-dark={isDarkTheme ? 1 : 0}>{c('vd:LedgerDrive')
                         .t\`Encrypted on your device. Unless you add a password, the link carries its key, so share it like a password.\`}</span>`,
     'sharing dialog encryption line'
+);
+
+// The shared link's page: what "End-to-end encrypted" means there, and the host to check.
+{
+    const header = `${drive}/sections/publicPage/PublicHeader.tsx`;
+    if (has(header)) {
+        copyFileSync(join(src, 'LedgerLinkTrust.tsx'), join(root, `${drive}/sections/publicPage/LedgerLinkTrust.tsx`));
+    }
+    patch(
+        header,
+        /\{c\('Info'\)\.t`End-to-end encrypted`\}/g,
+        '<LedgerLinkTrust />',
+        'shared link encryption line'
+    );
+    patch(header, /^(import [^\n]*\n)/m, "import { LedgerLinkTrust } from './LedgerLinkTrust';\n$1", 'shared link encryption line import');
+}
+
+// The upload panel: an upload in progress says what is happening on this device (FINAL.md
+// decision 7). True of every upload here: blocks are encrypted in the browser as they are sent.
+patch(
+    `${drive}/sections/transferManager/connectedComponents/TransferItem.tsx`,
+    "entry.type === 'download' ? c('Info').t`Downloading` : c('Info').t`Uploading`",
+    "entry.type === 'download' ? c('Info').t`Downloading` : c('vd:LedgerDrive').t`Encrypting on this device as it uploads`",
+    'upload status'
 );
 
 // ---------------------------------------------------------------------------------------------
