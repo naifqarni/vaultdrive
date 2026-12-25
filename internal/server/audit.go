@@ -34,6 +34,8 @@ var auditActions = map[string]string{
 	"PUT /keys/private":                       "account.keys_change",
 	"POST /core/v4/settings/mnemonic/reset":   "account.recovery_reset",
 	"PUT /core/v4/settings/mnemonic":          "account.recovery_phrase_set",
+	"PUT /core/v4/settings/email/reset":       "account.recovery_reset_option",
+	"PUT /core/v4/settings/phone/reset":       "account.recovery_reset_option",
 	"POST /core/v4/settings/mnemonic/disable": "account.recovery_phrase_disable",
 
 	"POST /core/v4/settings/2fa/totp":                  "account.2fa_totp_enable",

@@ -56,7 +56,10 @@ manual step).
   gives the account back but not the old files: the old keys are kept,
   locked, and Drive starts a new volume; the old password, a recovery file
   or a device backup unlocks them later, and the recovery phrase keeps them
-  from the start. Unlike Proton,
+  from the start. In an organization (one with a key or more than one
+  member) it is off unless the Owner turns it on with the
+  `PasswordResetByCodeDisabled` organization setting; changes, and each
+  person's own choice, are in the audit log. Unlike Proton,
   the second factor stays on. Every other session is signed out and the
   recovery email is told. Accounts that sign in through single sign-on, that
   an organization manages, or that administer an organization can't use it.
@@ -174,6 +177,12 @@ manual step).
   locks out new visitors or slows every request.
 
 ### Upgrade notes
+
+- Password reset by email is now offered wherever mail is set up
+  (`VAULTDRIVE_EMAIL_PASSWORD_RESET` defaults to `true`). Nobody is exposed
+  until they turn on "Allow recovery by email" themselves, and organizations
+  have it off for their members until their Owner turns it on. Set
+  `VAULTDRIVE_EMAIL_PASSWORD_RESET=false` to keep it off for the whole server.
 
 - 17 schema migrations run on first start. On SQLite a copy of the database is
   written to `<data>/migration-backups/` first; on Postgres take a `pg_dump`

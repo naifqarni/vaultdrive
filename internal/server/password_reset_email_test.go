@@ -374,7 +374,7 @@ func TestPasswordResetByEmailRefusals(t *testing.T) {
 	// sent, a code sent before stops working, and turning it back on asks
 	// for the password again.
 	t.Run("turned off by the organization", func(t *testing.T) {
-		c, anon, mails, _ := setup(t)
+		c, anon, mails, st := setup(t)
 		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
 		code := resetCode(t, mails)
 		c.ok("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": true})
@@ -393,8 +393,30 @@ func TestPasswordResetByEmailRefusals(t *testing.T) {
 		c.refused("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": false}, 403, 9101)
 		c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
 		c.ok("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": false})
+		// The code sent while it was off doesn't come back to life.
+		if status, _ := anon.call("GET", "/core/v4/reset/alice/"+code, nil); status == 200 {
+			t.Fatal("a code from before the switch works again")
+		}
 		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
 		resetCode(t, mails)
+		for _, a := range []string{"organization.password_reset_by_code_off", "organization.password_reset_by_code_on", "account.recovery_reset_option"} {
+			var n int
+			if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action=?`, a).Scan(&n); err != nil || n == 0 {
+				t.Errorf("no %s in the audit log (%v)", a, err)
+			}
+		}
+	})
+	// A real organization (with a key or other members) has it off unless
+	// it turns it on.
+	t.Run("off by default in an organization", func(t *testing.T) {
+		c, _, _, st := setup(t)
+		if o := c.ok("GET", "/core/v4/organizations/settings", nil); o["PasswordResetByCodeDisabled"] != false {
+			t.Fatalf("an account's own organization: %v", o["PasswordResetByCodeDisabled"])
+		}
+		exec(t, st, `UPDATE organizations SET private_key='key'`)
+		if o := c.ok("GET", "/core/v4/organizations/settings", nil); o["PasswordResetByCodeDisabled"] != true {
+			t.Fatalf("a real organization: %v", o["PasswordResetByCodeDisabled"])
+		}
 	})
 	// A closed account (removed from its organization) does not open again.
 	t.Run("closed account", func(t *testing.T) {
