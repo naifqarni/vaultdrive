@@ -122,6 +122,9 @@ const types = {
     '.ico': 'image/x-icon',
     '.woff': 'font/woff',
     '.woff2': 'font/woff2',
+    // The recovery kit's page: pdfme only reads a basePdf served as a PDF.
+    '.pdf': 'application/pdf',
+    '.ttf': 'font/ttf',
     '.txt': 'text/plain; charset=utf-8',
     '.webmanifest': 'application/manifest+json',
 };
