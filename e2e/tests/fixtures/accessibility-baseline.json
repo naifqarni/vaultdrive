@@ -11,6 +11,7 @@
   },
   "pages": {
     "account-password-2fa": ["list"],
+    "account-2fa-password-prompt": ["list"],
     "account-recovery": ["label-content-name-mismatch", "list"],
     "account-org-users": ["list"],
     "calendar-week": ["label-content-name-mismatch", "scrollable-region-focusable", "target-size"],

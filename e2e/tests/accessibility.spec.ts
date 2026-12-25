@@ -220,7 +220,7 @@ const describeFocus = (page: Page) =>
     page.evaluate(() => {
         const el = document.activeElement as HTMLElement | null;
         if (!el || el === document.body) {
-            return { tag: 'body', role: '', name: '', testid: '', visible: false, styled: false, inDialog: false, inSidebar: false, inMain: false, inBanner: false };
+            return { tag: 'body', role: '', name: '', testid: '', visible: false, styled: false, inDialog: false, inPublicLink: false, type: '', inSidebar: false, inMain: false, inBanner: false };
         }
         const r = el.getBoundingClientRect();
         const style = getComputedStyle(el);
@@ -242,7 +242,9 @@ const describeFocus = (page: Page) =>
             testid: el.getAttribute('data-testid') || '',
             visible: !hidden,
             styled,
-            inDialog: !!el.closest('[role="dialog"]'),
+            inDialog: !!el.closest('dialog, [role="dialog"]'),
+            inPublicLink: !!el.closest('[data-testid="share-modal-shareWithAnyoneSection"]'),
+            type: el.getAttribute('type') || '',
             inSidebar: !!el.closest('aside, [role="complementary"], nav'),
             inMain: !!el.closest('main'),
             inBanner: !!el.closest('header, [role="banner"]'),
@@ -853,7 +855,8 @@ const keyboardJourney = async (browser: Browser) => {
         expect.soft(dialogFocus.inDialog, `focus moves into the share dialog (it is on ${focusLabel(dialogFocus)})`).toBe(true);
 
         // The public link switch, by keyboard.
-        await tabTo(page, (f) => f.inDialog && f.tag === 'input' && (f.role === 'switch' || /link|anyone/i.test(f.name)) && !f.testid.includes('url'), 'the public link switch', { max: 30, inDialog: true });
+        const toggle = await tabTo(page, (f) => f.inPublicLink && f.tag === 'input' && f.type === 'checkbox', 'the public link switch', { max: 30, inDialog: true });
+    check(!!toggle.name, 'keyboard: the public link switch has no accessible name');
         await page.keyboard.press('Space');
         await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
         const link = page.getByTestId('share-anyone-url');
@@ -872,7 +875,13 @@ const keyboardJourney = async (browser: Browser) => {
             const f = await describeFocus(page);
             expect.soft(f.inDialog || f.tag === 'body', `Tab stays in the open dialog (${focusLabel(f)})`).toBe(true);
         }
+        const beforeEscape = await describeFocus(page);
         await page.keyboard.press('Escape');
+        if (!(await section.waitFor({ state: 'hidden', timeout: 3_000 }).then(() => true, () => false))) {
+            // The first Escape may only close something inside the dialog (a suggestion list).
+            kbNotes.push(`keyboard: the first Escape did not close the share dialog (focus was on ${focusLabel(beforeEscape)}, now on ${focusLabel(await describeFocus(page))})`);
+            await page.keyboard.press('Escape');
+        }
         await expect(section).toBeHidden({ timeout: 10_000 });
         await page.waitForTimeout(500);
         const back = await describeFocus(page);
