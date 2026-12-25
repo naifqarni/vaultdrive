@@ -1,0 +1,215 @@
+// Ledger in Drive's own pages (web/scripts/ledger-drive.mjs). Appended to Ledger's stylesheet,
+// so every token of web/ledger/README.md is there. No hex values: tokens only.
+
+// ---- File-type icons (packages/file-icons, written anew) --------------------------------------
+.ledger-ficon {
+	flex: none;
+	overflow: visible;
+
+	.ledger-ficon-sheet {
+		stroke-width: 1.1;
+		stroke-linejoin: round;
+	}
+
+	.ledger-ficon-label {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		font-size: 8px;
+		font-weight: 500;
+		letter-spacing: 0;
+		fill: var(--bg);
+		direction: ltr;
+		unicode-bidi: isolate;
+	}
+
+	// 16px: the band without letters. File lists draw the icon at 28px, and keep them.
+	&.icon-size-4 .ledger-ficon-label,
+	&.icon-size-3 .ledger-ficon-label {
+		display: none;
+	}
+
+	&.file-browser-list-item--icon .ledger-ficon-label {
+		display: inline;
+	}
+
+	@each $fam in doc, sheet, slide, pdf, image, other {
+		&.ledger-ficon--#{$fam} {
+			.ledger-ficon-sheet {
+				fill: var(--fam-#{$fam}-soft);
+				stroke: var(--fam-#{$fam}-stroke);
+			}
+
+			.ledger-ficon-fold {
+				fill: var(--fam-#{$fam});
+			}
+
+			.ledger-ficon-band {
+				fill: var(--fam-#{$fam}-ink);
+			}
+		}
+	}
+}
+
+// ---- Empty views (Drive's DriveEmptyView, replaced) -------------------------------------------
+.ledger-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--s-4, 16px);
+	max-inline-size: 36rem;
+	padding: var(--s-12, 48px) var(--s-6, 24px);
+	text-align: center;
+}
+
+.ledger-empty-sheet {
+	display: block;
+
+	.sheet {
+		fill: var(--bg);
+		stroke: var(--text);
+		stroke-width: 2.25;
+		stroke-linejoin: round;
+	}
+
+	.fold {
+		fill: var(--signal);
+	}
+
+	.lines {
+		fill: none;
+		stroke: var(--line-strong);
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+}
+
+.ledger-empty-glyph {
+	display: grid;
+	place-items: center;
+	inline-size: 72px;
+	block-size: 72px;
+	border-radius: var(--r-round, 999px);
+	color: var(--text-weak);
+	background: var(--sunken);
+}
+
+.ledger-empty-text {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--s-2, 8px);
+}
+
+.ledger-empty-title {
+	margin: 0;
+	font: 600 var(--t-title, 18px/26px) var(--font-sans, inherit);
+	color: var(--text);
+}
+
+.ledger-empty-sub {
+	margin: 0;
+	max-inline-size: 28rem;
+	font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+	color: var(--text-weak);
+}
+
+// Primary actions in an empty view are the normal control height, not Proton's large.
+.ledger-empty .button-large {
+	min-block-size: var(--control-h, 36px);
+	padding-block: 0;
+	font-size: inherit;
+}
+
+// ---- Page titles: every Drive page like My files ---------------------------------------------
+// Proton's pages put their name in a plain bold span (Trash, Shared, Shared with me; and our own
+// Activity and Shared drives); My files and Recent already use .vd-view-title.
+// On phones (below 680px, web/files-look/files-look-phone.scss) the top bar already names the page.
+@media (min-width: 680px) {
+	.toolbar-row .toolbar-row-titleArea > span.text-strong {
+		font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
+		letter-spacing: -0.005em;
+		color: var(--text);
+	}
+
+	:root:lang(ar) .toolbar-row .toolbar-row-titleArea > span.text-strong {
+		letter-spacing: 0;
+	}
+}
+
+// The page title carries no icon (Recent had a clock before it).
+.toolbar-row .vd-view-title > svg {
+	display: none;
+}
+
+// ---- The details dialog: a verified signature is a quiet fact, a failed one keeps its colour --
+.banner-signature-alert.banner--success {
+	padding: 0;
+	border: 0 !important;
+	background: transparent !important;
+	color: var(--seal) !important;
+
+	.banner-inner,
+	.banner-main {
+		padding: 0 !important;
+	}
+
+	.banner-main::before {
+		content: '';
+		display: inline-block;
+		vertical-align: 1px;
+		margin-inline-end: var(--s-2, 8px);
+		flex: none;
+		inline-size: 8px;
+		block-size: 8px;
+		border-radius: var(--r-round, 999px);
+		background: var(--seal);
+	}
+}
+
+// ---- The sharing dialog: one sheet ------------------------------------------------------------
+// Proton draws people and the public link as two floating cards, with the encryption line on the
+// backdrop under them. Here they are one dialog: a hairline between the parts, the line inside.
+.double-modal .modal-two-dialog-container {
+	overflow: hidden;
+	border-radius: var(--r-dialog, 8px);
+	background: var(--pop);
+	box-shadow: var(--shadow-pop);
+}
+
+.double-modal .double-modal-content {
+	margin: 0 !important;
+	border-radius: 0;
+	box-shadow: none !important;
+	background: transparent;
+
+	& + .double-modal-content {
+		border-block-start: var(--hair-w, 1px) solid var(--line);
+		padding-block-start: var(--s-5, 20px);
+	}
+}
+
+.ledger-share-head {
+	gap: 2px;
+}
+
+.ledger-share-file {
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+}
+
+.ledger-share-foot {
+	padding: var(--s-4, 16px) var(--s-8, 32px);
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+	background: var(--panel);
+
+	svg {
+		fill: currentColor;
+		color: var(--text-weak);
+	}
+}
+
+// The people list and the link's rows: Ledger's labels, quiet section names.
+.double-modal [data-testid='share-modal-shareWithAnyoneSection'] .text-bold {
+	font-weight: 600;
+}
