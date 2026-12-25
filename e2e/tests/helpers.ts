@@ -94,11 +94,11 @@ export const openFolder = async (page: Page, name: string) => {
     const item = row(page, name);
     await expect(item).toBeVisible();
     const before = page.url();
-    // One click on the name opens (web/scripts/ledger-drive.mjs, section 7); the row's middle
-    // can be its sharing or action buttons. A double click's second click can land on a row of
-    // the folder it just opened.
-    const label = item.getByText(name, { exact: true }).first();
-    await ((await label.count()) ? label : item).click();
+    // One click opens (web/scripts/ledger-drive.mjs, section 7): on the row's name side, since its
+    // middle and end hold the sharing and action buttons. (A double click's second click can land
+    // on a row of the folder it just opened.)
+    const box = await item.first().boundingBox();
+    await item.first().click(box ? { position: { x: Math.round(box.width * 0.25), y: Math.round(box.height / 2) } } : {});
     // The address names the folder. (Waiting for the row to go is not enough: row() matches
     // any text in a row, so a child row's "Today" still matches a folder named "a".)
     await expect(page).not.toHaveURL(before);
@@ -211,12 +211,11 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
  */
 export const skipRecoveryMethod = async (page: Page) => {
     const step = page.getByRole('heading', { name: 'Set up a recovery method' });
-    await page.addLocatorHandler(step, async () => {
-        await page.getByRole('button', { name: 'Maybe later', exact: true }).click();
-        const warning = page.getByRole('dialog').filter({ hasText: 'Proceed without recovery method?' });
-        await warning.getByRole('button', { name: 'Confirm', exact: true }).click();
-        await step.waitFor({ state: 'hidden', timeout: 30_000 });
-    });
+    await expect(step).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: 'Maybe later', exact: true }).click();
+    const warning = page.getByRole('dialog').filter({ hasText: 'Proceed without recovery method?' });
+    await warning.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(step).toBeHidden({ timeout: 30_000 });
 };
 
 /**

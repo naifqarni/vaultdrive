@@ -323,21 +323,13 @@ test('a. the administrator links the company identity provider and turns single 
     await page.locator('#org-sso-issuer').fill(issuer);
     await page.locator('#org-sso-client').fill(clientID);
     await page.locator('#org-sso-secret').fill(clientSecret);
-    // The server's answers to the save (the first may ask for the password again), for the
-    // failure message.
-    const answers: string[] = [];
-    page.on('response', (r) => {
-        if (r.url().includes('/core/v4/organizations/sso') && r.request().method() === 'PUT') {
-            void r.text().then((t) => answers.push(`${r.status()} ${t.slice(0, 300)}`), () => answers.push(String(r.status())));
-        }
-    });
+    // The notice shows for a few seconds, and only after a password prompt when the session has
+    // no password scope left: watch for it from the click on, while the prompt (if any) is
+    // answered.
+    const saved = page.getByText('Single sign-on settings saved').first().waitFor({ timeout: 45_000 });
     await page.getByTestId('org-sso-save').click();
     await reauth(page, itAdmin.password);
-    await expect(page.getByText('Single sign-on settings saved'))
-        .toBeVisible({ timeout: 30_000 })
-        .catch((e) => {
-            throw new Error(`PUT organizations/sso answered: ${answers.join(' | ') || 'nothing'}\n${String(e)}`);
-        });
+    await saved;
     await page.locator('label[for=org-sso-enabled]').first().click();
     await reauth(page, itAdmin.password);
     await expect(page.getByTestId('org-sso-status')).toHaveText('On', { timeout: 30_000 });

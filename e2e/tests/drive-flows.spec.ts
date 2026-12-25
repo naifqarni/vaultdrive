@@ -117,8 +117,8 @@ test('sign up', async ({ browser }) => {
         // No recovery phrase step: the first phrase is made after the post-quantum keys exist,
         // from the Account app (web/scripts/pqc-default.mjs). Display name: keep the suggested one.
         await expect(guest.getByText('Set a display name')).toBeVisible({ timeout: 60_000 });
-        await skipRecoveryMethod(guest);
         await guest.getByRole('button', { name: 'Continue', exact: true }).click();
+        await skipRecoveryMethod(guest);
 
         await handleOnboarding(guest);
         if (sso) {
