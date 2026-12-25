@@ -474,13 +474,16 @@ What the provider can then do:
   server cannot make keys for them. A seat is taken at that first sign-in, not before.
 - While provisioning is on, **only assigned, active addresses** get a new account at their
   first sign-in. Without provisioning, anyone the provider signs in on the domain gets one.
-- **Deactivate a user**: the account is suspended and its sessions end at once. Activating
+- **Deactivate a user**: the account is suspended and its sessions end at once, with the
+  sessions it opened as other members, and the public links it holds or made stop opening
+  (on its own files and calendars, and on colleagues' folders and shared drives). Activating
   it again lifts that suspension, and no other: an account the operator suspended stays
   suspended, and unsuspending the organization in the panel does not bring back someone the
   provider deactivated.
 - **Remove a user**: the same as deactivating. The account and its files are kept until an
   administrator deletes the user, because encrypted files cannot be brought back after a
-  mistaken delete.
+  mistaken delete. Deleting the member in Drive is what hands over their shared drives,
+  detaches the organization's addresses or closes the account, and removes their links.
 - **Rename a user**: a single sign-on account takes its display name from the provider.
 - People who were members before provisioning are listed, so the provider matches them by
   email address instead of failing to create them.
