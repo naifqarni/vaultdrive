@@ -30,3 +30,41 @@ func TestTwoFactorGuessesLimitedPerAccount(t *testing.T) {
 	l.refused("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step+1)}, 422, 2028)
 	l.refused("GET", "/core/v4/users", nil, 403, 9101)
 }
+
+// A fork carries its parent session: once the parent is signed out, or
+// ended by a password change elsewhere, nobody can pull a session from it.
+func TestForkDiesWithParentSession(t *testing.T) {
+	c, _ := newAlice(t)
+	anon := c.as("", "")
+
+	sel := c.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "p", "ChildClientID": "web-drive", "Independent": 0})["Selector"].(string)
+	c.ok("DELETE", "/auth/v4", nil)
+	anon.refused("GET", "/auth/v4/sessions/forks/"+sel, nil, 422, 2501)
+
+	// A stolen session's fork does not outlive the password change that
+	// ends that session.
+	thief := c.as("", "")
+	if status, res := thief.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	owner := c.as("", "")
+	if status, res := owner.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	sel = thief.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "p", "ChildClientID": "web-drive", "Independent": 1})["Selector"].(string)
+	owner.ok("PUT", "/core/v4/settings/password", merge(J{"Auth": verifierFor(t, owner, "new horse")}, owner.proof("correct horse")))
+	anon.refused("GET", "/auth/v4/sessions/forks/"+sel, nil, 422, 2501)
+
+	// A device-flow fork approved by a session that has ended is gone too.
+	start := anon.ok("GET", "/auth/v4/sessions/forks", nil)
+	other := c.as("", "")
+	if status, res := other.login("alice", "new horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	other.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "p", "ChildClientID": "cli", "Independent": 1, "UserCode": start["UserCode"]})
+	other.ok("DELETE", "/auth/v4", nil)
+	anon.refused("GET", "/auth/v4/sessions/forks/"+start["Selector"].(string), nil, 422, 2501)
+
+	// A live parent still forks.
+	owner.ok("GET", "/auth/v4/sessions/forks/"+owner.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "p", "ChildClientID": "web-drive", "Independent": 0})["Selector"].(string), nil)
+}

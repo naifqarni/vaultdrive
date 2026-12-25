@@ -195,6 +195,18 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, errNotFound // pulled concurrently
 	}
+	if parentUID.Valid {
+		// A fork is only as good as the session that pushed it: once that
+		// one is signed out, revoked or ended by a password change, the
+		// fork must not start a new session.
+		var n int
+		if err := c.db().QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, parentUID.String, userID.String).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return nil, errNotFound
+		}
+	}
 	uid, access, refresh, err := s.newSession(userID.String)
 	if err != nil {
 		return nil, err
