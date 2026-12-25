@@ -406,7 +406,7 @@ test('a. admin signs in; the organization is set up', async () => {
 
 test('b. admin adds a member with 1 GB; the member sees 1 GB in Drive', async () => {
     await addUser(page, carol, '1', password);
-    await expect(userRow(page, carol.email)).toContainText('1.00 GB');
+    await expect(userRow(page, carol.email)).toContainText(/\/ 1 GB/);
     carolDrive = await newPage();
     await signInDrive(carolDrive, carol.email, carol.password);
     await expect(carolDrive.getByText(/1\.00 GB/).first()).toBeVisible();
@@ -476,9 +476,9 @@ test('e. admin makes the member an admin; they manage users themselves', async (
     await openUsers(carolAccount);
     await expect(userRow(carolAccount, username)).toBeVisible();
     await addUser(carolAccount, dave, '1', carol.password);
-    await expect(userRow(carolAccount, dave.email)).toContainText('1.00 GB');
+    await expect(userRow(carolAccount, dave.email)).toContainText(/\/ 1 GB/);
     await setStorage(carolAccount, dave.email, '2', carol.password);
-    await expect(userRow(carolAccount, dave.email)).toContainText('2.00 GB', { timeout: 30_000 });
+    await expect(userRow(carolAccount, dave.email)).toContainText(/\/ 2 GB/, { timeout: 30_000 });
 
     // The new user can sign in, and the first admin sees them too.
     const davePage = await newPage();
@@ -650,6 +650,13 @@ test('k. the admin creates a recovery phrase', async () => {
         .catch(() => {});
     // "Show" saves the new phrase on the server (after the password) and shows it.
     const dialog = page.getByRole('dialog').filter({ hasText: 'Download your recovery phrase' });
+    // Where the browser can save the PDF kit, the dialog offers it first, and the phrase as
+    // text behind "Or copy recovery phrase as text".
+    const toText = dialog.getByTestId('switch-to-copy');
+    await expect(dialog.getByTestId('copy-recovery-phrase').or(toText).first()).toBeVisible({ timeout: 30_000 });
+    if (await toText.isVisible()) {
+        await toText.click();
+    }
     await dialog.getByTestId('copy-recovery-phrase').click();
     await reauth(page, password);
     const shown = dialog.getByTestId('account:recovery:generatedRecoveryPhrase');

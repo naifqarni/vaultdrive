@@ -168,9 +168,15 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
     // (web/org-setup); Drive's flows put it off. A new admin gets the first use too, and its
     // dialog opens over this one: skip it first, or it takes the click on "Later".
     const orgSetup = page.getByTestId('vd-org-setup-notice:later');
+    // (The first use can also open just after the check, so a click that it takes is tried again.)
     await page.addLocatorHandler(orgSetup, async () => {
-        if (await firstUse.isVisible().catch(() => false)) {
-            await skipFirstUse();
+        for (let i = 0; i < 5; i++) {
+            if (await firstUse.isVisible().catch(() => false)) {
+                await skipFirstUse();
+            }
+            if (await orgSetup.click({ timeout: 5_000 }).then(() => true, () => false)) {
+                return;
+            }
         }
         await orgSetup.click();
     });

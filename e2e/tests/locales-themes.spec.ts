@@ -516,7 +516,10 @@ const walkDrive = async (cell: Cell, s: Session) => {
         });
     } else {
         pdfFallback.add(s.device);
-        await tappable(cell, s, 'PDF preview', 'Download (no PDF viewer here)', pdfPreview.getByRole('button', { name: msg(cell.lang, 'Action', 'Download'), exact: true }));
+        const download = pdfPreview.getByRole('button', { name: msg(cell.lang, 'Action', 'Download'), exact: true });
+        // It shows once the file is decrypted, which can take a while on a slow runner.
+        await download.first().waitFor({ timeout: 30_000 }).catch(() => {});
+        await tappable(cell, s, 'PDF preview', 'Download (no PDF viewer here)', download);
     }
     await check(cell, s, 'Drive', 'PDF preview', { root: pdfPreview });
     await closePreview(page);
