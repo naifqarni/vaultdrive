@@ -146,6 +146,8 @@ var orgEventNames = map[string]struct {
 	"operator.user_unsuspend":     {"User unsuspended by the server operator", 0},
 	"operator.user_quota":         {"User storage changed by the server operator", 0},
 	"operator.user_delete":        {"User deleted by the server operator", 0},
+	"operator.user_2fa_disable":   {"Two-factor authentication removed by the server operator", 0},
+	"operator.member_2fa_grace":   {"Two-factor grace period given by the server operator", 0},
 	"operator.org_networks_off":   {"Allowed networks turned off by the server operator", 0},
 }
 

@@ -568,7 +568,7 @@ WantedBy=multi-user.target
 | `vaultdrive user add -name NAME -email EMAIL [-quota-gb N]` | Creates an account. |
 | `vaultdrive user delete -name NAME` | Deletes an account and everything it owns: files, shares, public links, sessions, and its memberships in other people's shares. Its blocks are removed by the next garbage collection. An account alone in its own organization is deleted with it; one that shares an organization with other users is refused. |
 | `vaultdrive user prune -prefix PREFIX [-older-than 24h]` | Deletes every account whose login name starts with `PREFIX` and that is at least that old. For throwaway test accounts: the iOS client test runs sign up `ci-ios-<run>` accounts, so `user prune -prefix ci-ios- -older-than 6h` from cron cleans them up. |
-| `vaultdrive user disable-2fa -name NAME` | Removes every second factor of an account. |
+| `vaultdrive user disable-2fa -name NAME` | Removes every second factor of an account. Recorded in the account's audit log (`operator.user_2fa_disable`) and in the operator log as `cli:<system user>`, as are `user 2fa-grace` (`operator.member_2fa_grace`) and `user delete` and `prune` (`operator.user_delete`, operator log only). |
 | `vaultdrive user 2fa-grace -name NAME` | Gives an organization member a new grace period to set up two-factor authentication, for one locked out by the organization's requirement with no administrator to let them in. |
 | `vaultdrive backup -out DIR` / `-dir SET` | Writes a consistent backup of the database and blocks to `DIR`, or adds a snapshot to the backup set `SET` and prunes it ([backup-restore.md](backup-restore.md)). |
 | `vaultdrive verify-backup -from DIR [-deep]` | Checks a backup without restoring it. |
