@@ -322,12 +322,10 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 		}
 		a.s.log.Warn("admin: failed sign-in", "client_ip", a.clientIP(r), "name", name, "reason", reason)
 		a.logOperator(r, &operator{id: id, name: name}, "", "operator.sign_in_failed", "name="+name+",reason="+reason)
-		msg := "Wrong name, password or code"
-		if reason == "no authenticator" {
-			// Only someone who knows the password learns this.
-			msg = "This account has no authenticator app, which this server now needs. Ask another operator to reset it for a new setup code, or run vaultdrive operator reset on the server"
-		}
-		writeJSON(w, http.StatusUnauthorized, J{"Error": msg})
+		// The same answer for every reason, so that a right password is not
+		// told apart from a wrong one; the logs say why (an account without
+		// an authenticator needs a reset: docs/admin.md).
+		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong name, password or code"})
 		return
 	}
 	raw := make([]byte, 32)

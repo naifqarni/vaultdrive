@@ -332,8 +332,9 @@ func setOperatorDisabledTx(tx *sql.Tx, name string, disabled bool) (string, erro
 	}
 	if status != operatorActive {
 		// A pending account has nothing to sign in with yet: disabling it
-		// voids its setup code.
-		_, err = tx.Exec(`UPDATE operators SET status=?, enroll_hash='', enroll_expires=0 WHERE id=?`, operatorDisabled, id)
+		// voids its setup code, and any password chosen with it, so that
+		// enabling it later cannot finish a setup someone else started.
+		_, err = tx.Exec(`UPDATE operators SET status=?, enroll_hash='', enroll_expires=0, password_hash='', totp_pending='' WHERE id=?`, operatorDisabled, id)
 		return id, err
 	}
 	if _, err := tx.Exec(`UPDATE operators SET status=? WHERE id=?`, operatorDisabled, id); err != nil {

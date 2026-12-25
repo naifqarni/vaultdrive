@@ -65,9 +65,9 @@ func TestAdminPasswordOnly(t *testing.T) {
 	devOff := newAdminNoToken(t, off)
 	devOff.hc = dev.hc // the same browser (cookies are kept per host, not port)
 	devOff.want(401, "GET", "/api/me", nil)
-	res := devOff.want(401, "POST", "/api/login", J{"Name": "dev", "Password": operatorPassword})
-	if msg, _ := res["Error"].(string); !strings.Contains(msg, "reset") {
-		t.Fatalf("no-authenticator message: %v", res)
+	devOff.want(401, "POST", "/api/login", J{"Name": "dev", "Password": operatorPassword})
+	if actions := logActions(t, st); !strings.Contains(actions, "dev operator.sign_in_failed") {
+		t.Fatalf("operator log: %s", actions)
 	}
 	devOff.bearer = devToken
 	devOff.want(401, "GET", "/api/me", nil)
@@ -91,6 +91,16 @@ func TestAdminPasswordOnly(t *testing.T) {
 	fresh := newAdminNoToken(t, off)
 	secret, step := fresh.enroll(reset)
 	fresh.signIn("dev", secret, step+1)
+
+	// A setup started but not finished, then disabled, cannot be enabled
+	// into an account without an authenticator.
+	halfCode := root.ok("POST", "/api/operators", J{"Name": "half"})["SetupCode"].(string)
+	newAdminNoToken(t, on).ok("POST", "/api/enroll", J{"SetupCode": halfCode, "Password": operatorPassword})
+	var halfID string
+	st.DB.QueryRow(`SELECT id FROM operators WHERE name='half'`).Scan(&halfID)
+	root.ok("POST", "/api/operators/"+halfID+"/disable", nil)
+	root.want(409, "POST", "/api/operators/"+halfID+"/enable", nil)
+	newAdminNoToken(t, on).want(401, "POST", "/api/login", J{"Name": "half", "Password": operatorPassword})
 
 	actions := logActions(t, st)
 	if !strings.Contains(actions, "dev operator.sign_in") {
