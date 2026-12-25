@@ -14,6 +14,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@proton/atoms/Button/Button';
 import { useSharingModal } from '@proton/drive/modals/sharingModal';
 import { getFormattedNodeLocation, getNodeName } from '@proton/drive/modules/nodes';
+import { UploadStatus, uploadManager, useUploadQueueStore } from '@proton/drive/modules/upload';
 import type { NodeEntity, ShareResult } from '@proton/drive/sdk';
 import { MemberRole, NodeType, getDrive } from '@proton/drive/sdk';
 import { getFileIcon } from '@proton/file-icons/getFileIcon';
@@ -399,6 +400,72 @@ export const VdListFooter = () => {
             <span>{c('vd:LedgerDrive').ngettext(msgid`${folders} folder`, `${folders} folders`, folders)}</span>
             <span>{c('vd:LedgerDrive').ngettext(msgid`${files} file`, `${files} files`, files)}</span>
             {files ? <span>{c('vd:LedgerDrive').t`${size} in this folder`}</span> : null}
+        </div>
+    );
+};
+
+/**
+ * Uploads into this folder, as rows under the list while they run (FINAL.md, drive.html): the
+ * name, "Encrypting on this device as it uploads", the share sent so far, and Cancel. Read from
+ * the upload queue the transfer panel uses; Cancel is the upload manager's own.
+ */
+const RUNNING = new Set<UploadStatus>([
+    UploadStatus.Pending,
+    UploadStatus.Preparing,
+    UploadStatus.Waiting,
+    UploadStatus.InProgress,
+    UploadStatus.PausedServer,
+]);
+
+export const VdUploadRows = () => {
+    const folderUid = useFolderStore((s) => s.folder?.uid);
+    const rows = useUploadQueueStore(
+        useShallow((s) =>
+            Array.from(s.queue.values()).filter(
+                (e) =>
+                    e.type === NodeType.File &&
+                    'parentUid' in e &&
+                    e.parentUid === folderUid &&
+                    RUNNING.has(e.status)
+            )
+        )
+    );
+    if (!folderUid || !rows.length) {
+        return null;
+    }
+    return (
+        <div className="vd-upload-rows" data-testid="vd-upload-rows">
+            {rows.map((e) => {
+                const total = 'clearTextExpectedSize' in e ? e.clearTextExpectedSize : 0;
+                const sent = 'uploadedBytes' in e ? e.uploadedBytes : 0;
+                const pct = total ? Math.min(100, Math.round((sent / total) * 100)) : 0;
+                const mime = 'file' in e ? e.file.type : '';
+                const Icon = getFileIcon(mime);
+                return (
+                    <div className="vd-upload-row" key={e.uploadId}>
+                        <Icon className="vd-upload-icon" alt="" />
+                        <span className="vd-upload-text">
+                            <span className="vd-upload-name text-ellipsis" title={e.name}>
+                                <bdi>{e.name}</bdi>
+                            </span>
+                            <span className="vd-upload-what text-ellipsis">
+                                {c('vd:LedgerDrive').t`Encrypting on this device as it uploads`}
+                            </span>
+                        </span>
+                        <progress className="vd-upload-bar" value={pct} max={100} aria-label={e.name} />
+                        <span className="vd-upload-pct">{`${pct}%`}</span>
+                        <Button
+                            icon
+                            shape="ghost"
+                            size="small"
+                            onClick={() => uploadManager.cancel([e.uploadId])}
+                            title={c('Action').t`Cancel`}
+                        >
+                            <IcCross alt={c('Action').t`Cancel`} />
+                        </Button>
+                    </div>
+                );
+            })}
         </div>
     );
 };
