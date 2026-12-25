@@ -56,3 +56,24 @@ func TestPublicEditorCannotDeleteOwnersDrafts(t *testing.T) {
 		t.Fatalf("a visitor deleted the owner's unfinished upload: %v", r)
 	}
 }
+
+// An editor who manages access only because the owner lets editors share
+// cannot turn off or replace the watermark the owner set on the share.
+func TestLentAdminCannotChangeWatermark(t *testing.T) {
+	alice, bob, _, _, _, _ := newOrgWithMembers(t)
+	v, root := alice.bootstrap()
+	bob.bootstrap()
+	shareID := alice.newShare(v, alice.folder(v, root, "team"))
+	bob.ok("POST", "/drive/v2/shares/invitations/"+alice.invite(shareID, "bob@example.test", 6)+"/accept", J{"SessionKeySignature": "sks"})
+	alice.ok("PUT", "/drive/shares/"+shareID+"/editors-can-share", J{"Value": true})
+	wm := "/drive/v2/shares/" + shareID + "/watermark"
+	p := alice.ok("GET", wm, nil)["Policy"].(J)
+	p["Enabled"] = true
+	alice.ok("PUT", wm, J{"Mode": "custom", "Policy": p})
+
+	status, res := bob.call("PUT", wm, J{"Mode": "off"})
+	expectAPIError(t, "lent admin turns the watermark off", status, res, 422, 2011)
+	if mode := alice.ok("GET", wm, nil)["Mode"]; mode != "custom" {
+		t.Fatalf("watermark mode after the editor's change: %v", mode)
+	}
+}
