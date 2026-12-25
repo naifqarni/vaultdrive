@@ -264,6 +264,24 @@
 	}
 }
 
+// In the dark themes ink is light; the band stays a dark plate, a step above the paper, with a
+// hairline (as drawn in the design's dark admin screen).
+[data-theme-mode='dark'] .vd-admin-band {
+	background: var(--pop);
+	color: var(--text);
+	border-block-end: var(--hair-w, 1px) solid var(--line-strong);
+
+	.vd-admin-band-link,
+	.vd-admin-band-link:hover,
+	.vd-admin-band-link:focus-visible {
+		color: var(--text);
+	}
+
+	.vd-admin-band-link:focus-visible {
+		outline-color: var(--focus);
+	}
+}
+
 @media (max-width: 680px) {
 	.vd-admin-band {
 		padding-inline: var(--s-4, 16px);

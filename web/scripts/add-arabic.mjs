@@ -86,6 +86,8 @@ const vdApps = {
     'vd:OrgSetup': ['account', 'drive'],
     'vd:Settings': ['account'],
     'vd:Events': ['account'],
+    // Drive's look, but also the storage line under every app's sidebar ("of ... used").
+    'vd:Files': ['drive', 'account', 'calendar'],
     'vd:Signup': ['account'],
     // The app switcher is in every app (web/apps).
     'vd:Apps': ['account', 'drive', 'calendar', 'docs'],
