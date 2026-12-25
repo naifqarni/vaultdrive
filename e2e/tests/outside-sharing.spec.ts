@@ -54,7 +54,7 @@ const signIn = async (page: Page, who: { user: string; pass: string }) => {
 
 const setUpOrganization = async (page: Page, who: { user: string; pass: string }, name: string) => {
     await page.goto(`${accountURL}/u/0/drive/multi-user-support`);
-    const enable = page.getByRole('button', { name: 'Enable multi-user support' });
+    const enable = page.getByRole('button', { name: 'Set up organization' });
     const users = page.getByRole('link', { name: /^Users( and addresses)?$/ });
     await expect(enable.or(users).first()).toBeVisible({ timeout: 30_000 });
     if (await enable.isVisible()) {

@@ -1252,6 +1252,9 @@
 ],
 "Next": [
 "التالي"
+],
+"Set up organization": [
+"إعداد المؤسسة"
 ]
 },
 "Action subscription": {
@@ -5894,6 +5897,45 @@
 ],
 "you": [
 "أنت"
+],
+"Ask your administrator to turn off two-factor authentication for your account, or recover your account another way.": [
+"اطلب من المسؤول إيقاف المصادقة الثنائية لحسابك، أو استرد حسابك بطريقة أخرى."
+],
+"Ask your organization's administrator to reset your password.": [
+"اطلب من مسؤول مؤسستك إعادة تعيين كلمة مرورك."
+],
+"No computers yet": [
+"لا توجد أجهزة كمبيوتر بعد"
+],
+"Computers that sync their folders appear here.": [
+"تظهر هنا أجهزة الكمبيوتر التي تزامن مجلداتها."
+],
+"Upload photos and videos here.": [
+"ارفع الصور ومقاطع الفيديو هنا."
+],
+"Free up space, or ask your administrator for more.": [
+"أفرغ بعض المساحة، أو اطلب المزيد من المسؤول."
+],
+"The organization is not set up yet.": [
+"لم يتم إعداد المؤسسة بعد."
+],
+"Your organization's data is protected with end-to-end encryption using the organization key. This fingerprint can be used to verify that all administrators in your organization have the same key.": [
+"بيانات مؤسستك محمية بالتشفير التام بين الطرفين باستخدام مفتاح المؤسسة. يمكن استخدام هذه البصمة للتحقق من أن جميع المسؤولين في مؤسستك لديهم المفتاح نفسه."
+],
+"Add the people of your organization, give them storage, and manage their accounts.": [
+"أضف أفراد مؤسستك وامنحهم مساحة تخزين وأدِر حساباتهم."
+],
+"Your profile and changes to it will be visible to other people in your organization.": [
+"سيكون ملفك الشخصي والتغييرات عليه مرئية للأشخاص الآخرين في مؤسستك."
+],
+"They keep their own account but lose access to the organization and its shared files.": [
+"يحتفظ بحسابه الخاص لكنه يفقد الوصول إلى المؤسسة وملفاتها المشتركة."
+],
+"Enabling the data backup on this device will restore access to files, contacts, calendars, and any other encrypted data on your account after a password reset, simply by signing in on this device.": [
+"سيؤدي تفعيل النسخ الاحتياطي للبيانات على هذا الجهاز إلى استعادة الوصول إلى الملفات وجهات الاتصال والتقويمات وأي بيانات مشفرة أخرى في حسابك بعد إعادة تعيين كلمة المرور، بمجرد تسجيل الدخول على هذا الجهاز."
+],
+"Your recovery file will restore access to files, contacts, calendars, and any other encrypted data on your account after a password reset.": [
+"سيستعيد ملف الاسترداد الوصول إلى الملفات وجهات الاتصال والتقويمات وأي بيانات مشفرة أخرى في حسابك بعد إعادة تعيين كلمة المرور."
 ]
 },
 "Info (Scribe)": {
@@ -10268,6 +10310,21 @@
 ],
 "macOS": [
 "macOS"
+],
+"Address encryption keys": [
+"مفاتيح تشفير العناوين"
+],
+"Addresses and keys": [
+"العناوين والمفاتيح"
+],
+"Organization profile": [
+"ملف المؤسسة"
+],
+"Set up your organization": [
+"إعداد مؤسستك"
+],
+"Password rules": [
+"قواعد كلمة المرور"
 ]
 },
 "Title header for keys table": {
@@ -16764,6 +16821,34 @@
 ],
 "That file was made in the previous Docs editor, which is no longer available, so it can't be opened here. It is still in your Drive, unchanged. New documents, spreadsheets and presentations are made below.": [
 "أُنشئ هذا الملف في محرر المستندات السابق، الذي لم يعد متاحًا، لذا لا يمكن فتحه هنا. لا يزال الملف في Drive دون تغيير. تُنشأ المستندات وجداول البيانات والعروض التقديمية الجديدة أدناه."
+]
+},
+"safety_review": {
+"You can save a data backup on this device. This will restore access to files, contacts, calendars, and any other encrypted data on your account after a password reset, simply by signing in on this device.": [
+"يمكنك حفظ نسخة احتياطية من البيانات على هذا الجهاز. سيستعيد ذلك الوصول إلى الملفات وجهات الاتصال والتقويمات وأي بيانات مشفرة أخرى في حسابك بعد إعادة تعيين كلمة المرور، بمجرد تسجيل الدخول على هذا الجهاز."
+],
+"This will restore access to files, contacts, calendars, and any other encrypted data on your account after a password reset.": [
+"سيستعيد ذلك الوصول إلى الملفات وجهات الاتصال والتقويمات وأي بيانات مشفرة أخرى في حسابك بعد إعادة تعيين كلمة المرور."
+]
+},
+"Recovery score": {
+"Your account has no recovery options set up. If you lose your password, you'll permanently lose access to your files, contacts, and calendars.": [
+"لم يتم إعداد أي خيارات استرداد لحسابك. إذا فقدت كلمة مرورك، فستفقد الوصول إلى ملفاتك وجهات اتصالك وتقويماتك نهائيًا."
+],
+"Your recovery setup is barely there. If you lose your password, you could permanently lose access to your files, contacts, and calendars.": [
+"إعداد الاسترداد لديك شبه معدوم. إذا فقدت كلمة مرورك، فقد تفقد الوصول إلى ملفاتك وجهات اتصالك وتقويماتك نهائيًا."
+],
+"You're still at high risk. If you forget your password, you could permanently lose your files, contacts, and calendars.": [
+"ما زلت معرضًا لخطر كبير. إذا نسيت كلمة مرورك، فقد تفقد ملفاتك وجهات اتصالك وتقويماتك نهائيًا."
+],
+"Your recovery setup is incomplete. A forgotten password could still mean losing access to your files, contacts, and calendars.": [
+"إعداد الاسترداد لديك غير مكتمل. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك وجهات اتصالك وتقويماتك."
+],
+"Your account isn't fully protected. A forgotten password could still mean losing access to your files, contacts, and calendars.": [
+"حسابك غير محمي بالكامل. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك وجهات اتصالك وتقويماتك."
+],
+"You're partly there, but not safe yet. A forgotten password could still mean losing your files, contacts, and calendars.": [
+"قطعت جزءًا من الطريق لكنك لست في أمان بعد. قد يعني نسيان كلمة المرور فقدان ملفاتك وجهات اتصالك وتقويماتك."
 ]
 }
 },

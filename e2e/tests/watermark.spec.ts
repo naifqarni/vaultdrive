@@ -451,7 +451,7 @@ test('watermark: the organization locks one in, owners included', async () => {
         await admin.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
 
         await admin.goto(`${accountURL}/u/0/drive/multi-user-support`);
-        const enable = admin.getByRole('button', { name: 'Enable multi-user support' });
+        const enable = admin.getByRole('button', { name: 'Set up organization' });
         // Once the organization is set up, this page sends the admin on to the users page.
         // An organization made for the admin, with a name and no key yet, asks for its setup
         // first instead (web/org-setup), with its name filled in.
