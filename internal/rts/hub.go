@@ -547,7 +547,10 @@ func (rm *room) events(from *conn, events []*Event) {
 		case EventPresence, EventComment, EventRequestState:
 			relay = append(relay, e)
 		case EventDebugCommit:
-			rm.commit()
+			// A database write: not for viewers or public-link readers.
+			if from.claims.CanWrite() {
+				rm.commit()
+			}
 		}
 	}
 	if len(relay) == 0 {

@@ -174,3 +174,34 @@ func TestConnectionLimits(t *testing.T) {
 		t.Fatalf("room has %d connections, want 3", n)
 	}
 }
+
+type countingBackend struct {
+	openBackend
+	commits int
+}
+
+func (b *countingBackend) Commit(Doc) (string, error) { b.commits++; return "", nil }
+
+// Only a writer can ask for a commit, which writes to the database.
+func TestDebugCommitNeedsWrite(t *testing.T) {
+	b := &countingBackend{}
+	h := NewHub(b, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	reader, writer := testConn(""), testConn("")
+	reader.claims.Permissions, reader.claims.UserID, writer.claims.UserID = 1, "r", "w"
+	rm, err := h.join(Doc{"vol", "a"}, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.join(Doc{"vol", "a"}, writer); err != nil {
+		t.Fatal(err)
+	}
+	rm.pending = 1
+	rm.events(reader, []*Event{{Type: EventDebugCommit}})
+	if b.commits != 0 {
+		t.Fatal("a reader's debug commit committed")
+	}
+	rm.events(writer, []*Event{{Type: EventDebugCommit}})
+	if b.commits != 1 {
+		t.Fatalf("a writer's debug commit: %d commits", b.commits)
+	}
+}
