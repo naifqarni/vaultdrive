@@ -135,7 +135,9 @@ scenario() {
     offboarding)
         # The leaver (bob) invites carol to a Calendar event: addresses on the server's domain.
         users="alice bob carol"; org=1
-        server_args+=(-domain example.test)
+        # The public URL is the rig's own address, so block and link URLs keep its port
+        # (0e33f99 drops a Host port that is not the server's).
+        server_args+=(-domain example.test -public-url http://127.0.0.1:4173)
         spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;

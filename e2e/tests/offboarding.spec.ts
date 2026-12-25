@@ -522,9 +522,12 @@ test('e. the admin removes the leaver: what the organization owns stays and is h
     // The public link on his own file stops: nobody is left who could turn it off.
     expect(await linkServes(browser, ownLink, ownFile)).toBe(false);
 
-    // carol keeps the event bob invited her to.
+    // bob's calendars go with his account (organization admin guide, "Calendars"), and so does
+    // the event he organized: carol's calendar opens without it, as when Google Workspace
+    // deletes a user whose events were not transferred.
     await openCalendar(carolCalendar, colleagueName);
-    await expect(calendarEvent(carolCalendar)).toBeVisible({ timeout: 30_000 });
+    await carolCalendar.waitForTimeout(3_000); // the week's events load after the toolbar
+    await expect(calendarEvent(carolCalendar)).toHaveCount(0, { timeout: 30_000 });
     await shot(carolCalendar, 'e-carol-calendar-after');
 });
 
