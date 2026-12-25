@@ -86,3 +86,42 @@ func TestSSOBoundToBrowser(t *testing.T) {
 	// Carol's browser is.
 	anon.ok("POST", "/core/v4/auth", J{"SSOResponseToken": token})
 }
+
+// An app signs in with a web view: the web view goes to the provider and
+// back, and the app trades the response token with its own session, the
+// one that asked for the challenge, without the web view's cookies.
+func TestSSOResponseTokenBoundToSession(t *testing.T) {
+	idp := newFakeIdP(t)
+	c, st, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20})
+	for _, u := range []struct{ name, email string }{{"alice", "alice@acme.test"}, {"carol", "carol@acme.test"}} {
+		if _, err := account.Create(st, account.Params{Name: u.name, Email: u.email, Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alice := c.as("", "")
+	if status, res := alice.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Acme"})
+	acme := admin.ok("GET", "/api/organizations", nil)["Organizations"].([]any)[0].(J)["ID"].(string)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
+		t.Fatal(err)
+	}
+	admin.ok("PUT", "/api/organizations/"+acme+"/sso", J{"Domain": "acme.test", "Issuer": idp.URL, "ClientID": "vaultdrive", "ClientSecret": "idp-secret"})
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	alice.ok("PUT", "/core/v4/organizations/sso", J{"Issuer": idp.URL, "ClientID": "vaultdrive", "Required": true})
+
+	anon := c.as("", "")
+	g := anon.ok("POST", "/auth/v4/sessions", nil)
+	app := c.as(g["UID"].(string), g["AccessToken"].(string))
+	challenge := app.ok("POST", "/auth/v4/info", J{"Username": "carol@acme.test", "Intent": "Auto"})["SSOChallengeToken"].(string)
+	status, loc := idp.signInAt(t, c.base, challenge, J{"email": "carol@acme.test", "email_verified": true}, nil)
+	if status != 302 {
+		t.Fatalf("callback: %d", status)
+	}
+	frag, _ := url.ParseQuery(loc.Fragment)
+	ssoBrowser.Delete("token:" + frag.Get("token")) // the app has no web view cookies
+	other := c.as("", "")
+	other.refused("POST", "/core/v4/auth", J{"SSOResponseToken": frag.Get("token")}, 422, 8002)
+	app.ok("POST", "/core/v4/auth", J{"SSOResponseToken": frag.Get("token")})
+}

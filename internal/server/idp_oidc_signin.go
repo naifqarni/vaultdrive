@@ -775,17 +775,20 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	hash := hashToken(token)
 	var userID sql.NullString
 	var expires int64
-	var browserHash string
-	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires, browser_hash FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires, &browserHash)
+	var browserHash, guest string
+	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires, browser_hash, guest_uid FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires, &browserHash, &guest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, invalid
 	}
 	if err != nil {
 		return nil, err
 	}
-	// Only the browser that signed in at the provider starts the session:
-	// a response token sent to someone else signs nobody in.
-	if !c.fromSSOBrowser(browserHash) {
+	// Only the client that signed in at the provider starts the session: a
+	// response token sent to someone else signs nobody in. That client is
+	// the browser with the cookie, or the session that asked for the
+	// challenge (an app whose web view went to the provider sends its own
+	// session, not the web view's cookies).
+	if !c.fromSSOBrowser(browserHash) && (guest == "" || guest == ssoRedirectFlow || !s.authenticateGuest(c) || c.uid != guest) {
 		return nil, invalid
 	}
 	// One use, whoever gets there first.
