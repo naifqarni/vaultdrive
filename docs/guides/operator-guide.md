@@ -53,10 +53,11 @@ Two more things go in front of the server:
 ## 2. Signing in to the operator panel
 
 The panel listens on loopback only (`compose.admin.yaml` publishes it on
-`127.0.0.1:8081`). To reach it, open an SSH tunnel and browse to `http://localhost:8081`:
+`127.0.0.1:8081`, and inside Docker on a network no other container joins). To reach it, open
+an SSH tunnel and browse to `http://localhost:8081`:
 
 ```sh
-ssh -L 8081:127.0.0.1:8081 <you>@<server>
+ssh -N -L 8081:127.0.0.1:8081 <you>@<server>
 ```
 
 **On `main` today**, the panel signs in with the shared `VAULTDRIVE_ADMIN_TOKEN`. Its audit

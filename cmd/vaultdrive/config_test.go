@@ -124,3 +124,19 @@ func TestParseSharedAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminAddrOnAllInterfaces(t *testing.T) {
+	for addr, want := range map[string]bool{
+		":8081":            true,
+		"0.0.0.0:8081":     true,
+		"[::]:8081":        true,
+		"127.0.0.1:8081":   false,
+		"172.30.81.2:8081": false,
+		"localhost:8081":   false,
+		"8081":             false,
+	} {
+		if got := adminAddrOnAllInterfaces(addr); got != want {
+			t.Errorf("adminAddrOnAllInterfaces(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

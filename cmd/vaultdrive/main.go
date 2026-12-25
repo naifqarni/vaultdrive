@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -413,6 +414,9 @@ func serve(args []string) error {
 		}
 		as = &http.Server{Addr: *adminAddr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 		log.Info("serving the admin panel", "addr", *adminAddr)
+		if adminAddrOnAllInterfaces(*adminAddr) {
+			log.Warn("the admin panel listens on every interface over plain HTTP; bind it to 127.0.0.1 (or one private address) and reach it through an SSH tunnel (docs/admin.md)", "addr", *adminAddr)
+		}
 		go func() { errc <- as.ListenAndServe() }()
 	}
 	select {
@@ -433,6 +437,20 @@ func serve(args []string) error {
 		return err
 	}
 	return nil
+}
+
+// adminAddrOnAllInterfaces reports whether a listen address such as ":8081" or
+// "0.0.0.0:8081" binds every interface rather than one address.
+func adminAddrOnAllInterfaces(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsUnspecified()
 }
 
 // newLogger makes the server's logger in the given format.

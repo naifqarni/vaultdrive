@@ -184,6 +184,12 @@ manual step).
 
 ### Security
 
+- The operator panel in `deploy/compose.admin.yaml` no longer listens on
+  `0.0.0.0` inside Docker, where every container of the stack could reach it
+  over plain HTTP. It listens only on vaultdrive's address in an `admin`
+  network no other container joins, and stays published on `127.0.0.1:8081`
+  for an SSH tunnel. The server warns at start when `VAULTDRIVE_ADMIN_ADDR`
+  covers every interface.
 - A member whose keys their organization manages can no longer add a user
   key the organization has no copy of. Turning on post-quantum protection on
   their own Encryption and keys page did, and an administrator could then

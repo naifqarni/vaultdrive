@@ -596,9 +596,21 @@ Then make your own operator account (next section) and open the panel through an
 tunnel from your computer:
 
 ```sh
-ssh -L 8081:127.0.0.1:8081 you@your-server
+ssh -N -L 8081:127.0.0.1:8081 you@your-server
 # and browse to http://localhost:8081
 ```
+
+The panel speaks plain HTTP, so keep it where only the machine itself reaches it:
+
+- **Without Docker**, set `VAULTDRIVE_ADMIN_ADDR=127.0.0.1:8081`. The server logs a warning at
+  start when the address covers every interface (`:8081`, `0.0.0.0:8081`, `[::]:8081`).
+- **With `compose.admin.yaml`**, the panel listens only on vaultdrive's address in a Docker
+  network of its own (`admin`, `172.30.81.0/29` by default), which no other container joins.
+  Caddy, Keycloak, Synapse and the other containers of the stack cannot reach it; the host's
+  `127.0.0.1:8081` can. If that subnet is taken on the machine, set `VAULTDRIVE_ADMIN_SUBNET`
+  and `VAULTDRIVE_ADMIN_IP` (an address in it) in `deploy/.env`.
+- Never publish it on a public address or put it behind the public proxy. To let a colleague
+  in, make them an operator account; they use their own SSH tunnel.
 
 ## Operators
 
