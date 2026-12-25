@@ -180,12 +180,12 @@ The server keeps its own record of the newest signed head of every audit log
 taken back to an older state is noticed. Restoring an older snapshot onto the same data
 directory looks exactly like that: organizations whose log grew after the snapshot fail
 `vaultdrive audit verify` ("the log was rolled back"), and the server does not sign their logs
-until the operator accepts it. The server logs the setting to use when it next tries to sign
-such a log; put it in `vaultdrive.env` for one start and remove it again:
+until the operator accepts it. `audit verify` prints the setting to use (the server also logs
+it when it next tries to sign such a log); put it in `vaultdrive.env` for one start and remove
+it again:
 
 ```sh
-docker compose exec vaultdrive vaultdrive audit verify     # which logs, and why
-docker compose logs vaultdrive | grep -o 'VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=[^"]*'
+docker compose exec vaultdrive vaultdrive audit verify     # prints VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=TENANT:SEQ:HASH,...
 ```
 
 The acceptance is written into each organization's own audit log. A restore onto a new machine
@@ -212,6 +212,9 @@ the backup taken before the update with the old version. [runbook.md](runbook.md
   stack (SQLite, then Postgres): install, accounts and files through Caddy, backup, copy off,
   `down -v`, restore into fresh volumes with the audit key put back, and every account signs in
   and reads every file; and `tools/drill/keycloak-scripts-test.sh` for the Keycloak scripts.
+- `cmd/vaultdrive`'s `TestAuditVerifyAfterRestorePrintsAcceptRollback` restores an older audit
+  log under a witness and checks that the setting `audit verify` prints is accepted, and that a
+  log edited in place is not offered as a rollback.
 
 ## What a backup does not cover
 
