@@ -589,21 +589,21 @@ func (s *Server) memberJSON(q querier, r memberRow, selfUserID string, withAddre
 
 	// The user keys: the organization's copy for readable members, so that
 	// admins can unlock them; for private members only that keys exist.
-	rows, err := q.Query(`SELECT k.id, k.private_key, k.is_primary, mk.org_private_key, mk.org_token FROM user_keys k
-		LEFT JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=? ORDER BY k.is_primary DESC`, uid)
+	rows, err := q.Query(`SELECT k.id, k.private_key, k.is_primary, k.active, mk.org_private_key, mk.org_token FROM user_keys k
+		LEFT JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=? ORDER BY k.active DESC, k.is_primary DESC`, uid)
 	if err != nil {
 		return nil, err
 	}
 	keys := []J{}
 	for rows.Next() {
 		var id, pk string
-		var primary int
+		var primary, active int
 		var orgPK, orgToken sql.NullString
-		if err := rows.Scan(&id, &pk, &primary, &orgPK, &orgToken); err != nil {
+		if err := rows.Scan(&id, &pk, &primary, &active, &orgPK, &orgToken); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		k := J{"ID": id, "Primary": primary, "Active": 1, "Version": 3, "Flags": 3}
+		k := J{"ID": id, "Primary": primary, "Active": active, "Version": 3, "Flags": 3}
 		if r.private == 0 && orgPK.Valid {
 			k["PrivateKey"], k["Token"] = orgPK.String, orgToken.String
 		} else {

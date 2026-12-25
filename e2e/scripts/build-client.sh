@@ -86,12 +86,16 @@ node "$here/../web/scripts/crypto-profile.mjs" "$src"
 node "$here/../web/scripts/link-email-codes.mjs" "$src"
 # Encryption and keys stays reachable in the Account app (web/scripts/account-settings.mjs).
 node "$here/../web/scripts/account-settings.mjs" "$src"
+# "Disable user" on the Users page for every member who joined (web/scripts/member-disable.mjs).
+node "$here/../web/scripts/member-disable.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 # A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).
 node "$here/../web/scripts/modal-reopen.mjs" "$src"
 # Accessibility fixes: a live upload status, no popup on focus (web/scripts/a11y.mjs).
 node "$here/../web/scripts/a11y.mjs" "$src"
+# Search that keeps up with uploads and renames, and says when it is still indexing (web/scripts/search-fresh.mjs).
+node "$here/../web/scripts/search-fresh.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # One app switcher for every app, and Contacts as an app of its own (web/scripts/app-switcher.mjs).
 node "$here/../web/scripts/app-switcher.mjs" "$src"
@@ -194,6 +198,9 @@ fi
 # session to the Drive app on the sibling host drive.<domain>), again in development mode and
 # with the API at /api. Unlike Drive, its webpack config needs the browser-support entries, so
 # no --handle-support-and-errors. serve-client.mjs serves it for hosts named account.*.
+# No --convert-logical-css either, as in web/build.sh: the Account app has Arabic, and converted
+# CSS keeps every inset on the left while Proton's [dir=rtl] rules still apply (a switch's knob
+# then slides out of its track over the label).
 if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
     cd "$src"
     CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-account...'
@@ -204,7 +211,6 @@ if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
     TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
         --app-mode=sso \
         --api /api \
-        --convert-logical-css \
         --no-sri
     test -f dist/index.html
     echo "build-client: built $(pwd)/dist"

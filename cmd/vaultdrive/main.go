@@ -220,6 +220,7 @@ func serve(args []string) error {
 	sourceURL := fs.String("source-url", envString("VAULTDRIVE_SOURCE_URL", ""), "where users get the source code of the running version, which GET /source and the apps' Source code links point to (GNU AGPL section 13); an https URL, {version} is replaced by the release; set it to your own repository if you run a modified build (env VAULTDRIVE_SOURCE_URL; default "+server.DefaultSourceURL+")")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
+	emailReset := fs.Bool("email-password-reset", envBool("VAULTDRIVE_EMAIL_PASSWORD_RESET", false), "offer password reset by email to people who turn it on; needs mail (env VAULTDRIVE_EMAIL_PASSWORD_RESET)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
 	backupDir := fs.String("backup-dir", envString("VAULTDRIVE_BACKUP_DIR", ""), "take scheduled backups into this backup set, ideally on another disk (env VAULTDRIVE_BACKUP_DIR; default off; see docs/backup-restore.md)")
@@ -227,6 +228,7 @@ func serve(args []string) error {
 	backupKeep := fs.Int("backup-keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -backup-dir: newest backups to keep (env VAULTDRIVE_BACKUP_KEEP)")
 	backupWeekly := fs.Int("backup-keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -backup-dir: also keep the newest backup of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
 	adminProxies := fs.String("admin-trusted-proxies", envString("VAULTDRIVE_ADMIN_TRUSTED_PROXIES", ""), "comma-separated addresses or networks of proxies in front of the admin listener whose X-Forwarded-For it believes; by default it believes none, not even -trusted-proxies (env VAULTDRIVE_ADMIN_TRUSTED_PROXIES)")
+	adminPasswordOnly := fs.Bool("admin-password-only", envBool("VAULTDRIVE_ADMIN_PASSWORD_ONLY", false), "let operators set up and sign in to the admin panel with a password alone, without an authenticator code; for development servers only, never in production (env VAULTDRIVE_ADMIN_PASSWORD_ONLY; default off)")
 	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; operators sign in with their own accounts, see vaultdrive operator (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
@@ -304,6 +306,7 @@ func serve(args []string) error {
 		TrustedProxies:          trusted,
 		TrustedProxyHosts:       trustedHosts,
 		AdminTrustedProxies:     adminTrusted,
+		AdminPasswordOnly:       *adminPasswordOnly,
 		AnonRateLimit:           *rateLimit,
 		SharedAddresses:         sharedAddrs,
 		SessionMaxAge:           *sessionMaxAge,
@@ -318,6 +321,7 @@ func serve(args []string) error {
 		MemberAddresses:         *memberAddresses,
 		InvitedUsers:            *invitedUsers,
 		Mailer:                  mailer,
+		EmailReset:              *emailReset,
 		BrandName:               envString("VAULTDRIVE_BRAND_NAME", ""),
 		NextcloudURL:            *nextcloudURL,
 		NextcloudAllowPrivate:   *nextcloudPrivate,

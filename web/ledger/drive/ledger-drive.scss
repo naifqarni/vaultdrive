@@ -207,6 +207,12 @@
 	}
 }
 
+// The link's address is real text: Proton's color-hint (3.9:1 on the light field) becomes the weak
+// text (5.8:1 light, 8.0:1 dark).
+input[data-testid='share-anyone-url'] {
+	color: var(--text-weak);
+}
+
 // The people list and the link's rows: Ledger's labels, quiet section names.
 .double-modal [data-testid='share-modal-shareWithAnyoneSection'] .text-bold {
 	font-weight: 600;
@@ -259,6 +265,17 @@
 	.button-solid-weak {
 		border: var(--hair-w, 1px) solid var(--line-strong);
 		background: var(--bg);
+	}
+}
+
+// While the details panel is open the transfers card moves to the file list's side of it, so it
+// does not cover the panel's lower part (Proof). Proton places the card from the window's edge
+// (--right-custom); the panel's width is added to that.
+body:has(.vd-details-panel) .transfer-manager-fixed-position {
+	inset-inline-end: calc(var(--right-custom, 2rem) + var(--detail-w, 340px));
+
+	@media (max-width: 1399px) {
+		inset-inline-end: calc(var(--right-custom, 2rem) + 300px);
 	}
 }
 
@@ -785,4 +802,12 @@
 			min-inline-size: 18px;
 		}
 	}
+}
+
+// ---- The share dialog: the people field leaves room for its role select ----------------------
+// Proton lays "Can edit" over the field's end; the placeholder ("Add people or groups to share")
+// and a typed address stop before it and end in an ellipsis on narrow screens.
+input[data-testid='address-input-field']:not([placeholder='']) {
+	padding-inline-end: 7rem;
+	text-overflow: ellipsis;
 }

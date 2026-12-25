@@ -137,6 +137,11 @@ type Config struct {
 	// no proxy in front of it, and the public proxy, or another container
 	// on its network, must not be able to choose the address it records.
 	AdminTrustedProxies []netip.Prefix
+	// AdminPasswordOnly lets operators set up and sign in to the admin panel
+	// without an authenticator code: for development servers only. Off, the
+	// default, every operator needs the code, and sessions and API tokens
+	// signed in without one stop working (operator_signin.go).
+	AdminPasswordOnly bool
 	// AnonRateLimit is how many requests without a session one client
 	// address may send per minute. Zero means 120; negative turns it off.
 	AnonRateLimit int
@@ -204,6 +209,10 @@ type Config struct {
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
+	// EmailReset offers password reset by email, with a Mailer
+	// (account_reset_email.go). Off by default while a reset can't yet
+	// unlock the old files.
+	EmailReset bool
 	// BrandName is the product name used in emails; empty means FSS.
 	BrandName string
 	// MailLanguage is the language of emails to people whose own choice is

@@ -47,6 +47,8 @@
 #     look, English and Arabic (web/scripts/recovery-kit.mjs, web/recovery-kit).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
+#   - Offboarding: the Users page offers "Disable user" for every member who joined, not only
+#     Proton's sub-users (web/scripts/member-disable.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
 #   - Separate apps: Drive, Docs, Calendar and Contacts are apps of their own on the same
@@ -113,6 +115,9 @@
 #   - Accessibility: the upload status is announced to screen readers, and the search field no
 #     longer opens a popup that takes focus when it is tabbed to (web/scripts/a11y.mjs,
 #     e2e/tests/accessibility.spec.ts).
+#   - Search keeps up: an action in Drive has the in-browser index fetch the change at once, an
+#     empty result while indexing says search is still being prepared, and a search on screen runs
+#     again when the index changes (web/scripts/search-fresh.mjs, e2e/tests/search.spec.ts).
 #   - Docs makes one document per "New document", so the editor and the address bar never point
 #     at two different documents (web/scripts/docs-create-once.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
@@ -194,7 +199,9 @@ build_drive() {
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/a11y.mjs" "$src"
+    node "$repo/web/scripts/search-fresh.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
+    node "$repo/web/scripts/member-disable.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"

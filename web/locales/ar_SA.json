@@ -1,5 +1,12 @@
 {
 "contexts": {
+"Metadata title": {
+"Sign in to ${ BRAND_NAME } to reach your organization's encrypted files, calendar and contacts.": ["سجّل الدخول إلى ${ BRAND_NAME } للوصول إلى ملفات مؤسستك وتقويمها وجهات اتصالها المشفّرة."],
+"Forgot your ${ BRAND_NAME } password? Reset it here.": ["هل نسيت كلمة مرور ${ BRAND_NAME }؟ أعد تعيينها من هنا."],
+"Forgot your ${ BRAND_NAME } username? Find it here.": ["هل نسيت اسم المستخدم في ${ BRAND_NAME }؟ اعثر عليه من هنا."],
+"Create your ${ BRAND_NAME } account": ["أنشئ حسابك في ${ BRAND_NAME }"],
+"Create your ${ BRAND_NAME } account with an invitation from your organization.": ["أنشئ حسابك في ${ BRAND_NAME } بدعوة من مؤسستك."]
+},
 "vd:Contacts": {
 "Your contacts' details are encrypted on this device. The server reads only names, email addresses and groups, to list and search them.": [
 "تُشفَّر تفاصيل جهات اتصالك على هذا الجهاز. لا يقرأ الخادم إلا الأسماء وعناوين البريد والمجموعات، لعرضها والبحث فيها."
@@ -3388,6 +3395,10 @@
 ],
 "Download the PDF to read it in another app.": [
 "نزّل ملف PDF لقراءته في تطبيق آخر."
+],
+"Having problems? Ask your administrator.": ["هل تواجه مشكلة؟ اطلب المساعدة من مسؤول النظام."],
+"Your files are being indexed on this device. Results will appear here as soon as it finishes.": [
+"تجري فهرسة ملفاتك على هذا الجهاز. ستظهر النتائج هنا فور انتهائها."
 ],
 "Members from your organization see the team and can share with all of it.": [
 "يرى أعضاء مؤسستك الفريق ويمكنهم المشاركة معه كاملًا."
@@ -10397,6 +10408,9 @@
 ]
 },
 "Title": {
+"Still preparing search": [
+"لا يزال البحث قيد التجهيز"
+],
 "${ LUMO_APP_NAME } API": [
 "API لـ ${ LUMO_APP_NAME }"
 ],
@@ -19364,6 +19378,30 @@
 ],
 "Contacts": [
 "جهات الاتصال"
+],
+"Recovery email": [
+"البريد الإلكتروني للاسترداد"
+],
+"You'll still need your second sign-in step to sign in afterwards.": [
+"ستظل بحاجة إلى خطوة تسجيل الدخول الثانية لتسجيل الدخول بعد ذلك."
+],
+"We use your recovery email to contact you about your account. If you turn on recovery by email, it can also get a code to reset your password.": [
+"نستخدم بريدك الإلكتروني للاسترداد للتواصل معك بشأن حسابك. وإذا فعّلت الاسترداد بالبريد الإلكتروني، فيمكن أن يصلك عليه أيضًا رمز لإعادة تعيين كلمة المرور."
+],
+"We use your recovery email to contact you about your account, for example if we notice suspicious activity. On this account it can't reset your password: keep your recovery phrase for that.": [
+"نستخدم بريدك الإلكتروني للاسترداد للتواصل معك بشأن حسابك، مثلًا إذا لاحظنا نشاطًا مريبًا. لا يمكن استخدامه في هذا الحساب لإعادة تعيين كلمة المرور، فاحتفظ بعبارة الاسترداد لذلك."
+],
+"If this account can be reset by email, a code is on its way to its recovery email. If it doesn't arrive in a few minutes, check your spam folder.": [
+"إذا كان من الممكن إعادة تعيين هذا الحساب بالبريد الإلكتروني، فإن رمزًا في طريقه إلى بريده الإلكتروني للاسترداد. إذا لم يصل خلال بضع دقائق، فتحقّق من مجلد الرسائل غير المرغوب فيها."
+],
+"A reset by email gets you back into your account, but not your files from before: they stay locked, and can't be opened for now. Your recovery phrase gets you back in and keeps your files.": [
+"تعيدك إعادة التعيين بالبريد الإلكتروني إلى حسابك، لكن دون ملفاتك السابقة: فهي تبقى مقفلة ولا يمكن فتحها حاليًا. أما عبارة الاسترداد فتعيدك إلى حسابك وتحتفظ بملفاتك."
+],
+"An address for messages about your account. Where your server allows it, it can also reset a forgotten password, but your files from before then stay locked. Your recovery phrase resets your password and keeps your files.": [
+"عنوان لتلقّي الرسائل المتعلقة بحسابك. ويمكن أيضًا استخدامه لإعادة تعيين كلمة مرور منسية إذا سمح خادمك بذلك، لكن ملفاتك السابقة تبقى عندها مقفلة. أما عبارة الاسترداد فتعيد تعيين كلمة المرور وتحتفظ بملفاتك."
+],
+"Due to end-to-end encryption, you can reset your password, but ${ DataLockedText }: your files, calendars and contacts from before are kept, but can't be opened for now. If you have your recovery phrase, go back and use it instead: it keeps them.": [
+"بسبب التشفير التام بين الطرفين، يمكنك إعادة تعيين كلمة المرور، لكن ${ DataLockedText }: ملفاتك وتقاويمك وجهات اتصالك السابقة محفوظة، لكن لا يمكن فتحها حاليًا. إذا كانت لديك عبارة الاسترداد، فارجع واستخدمها بدلًا من ذلك: فهي تحتفظ بها."
 ],
 "Also show Hijri dates": [
 "إظهار التاريخ الهجري أيضًا"

@@ -110,20 +110,20 @@ const onEnter = (action: () => void) => (e: KeyboardEvent) => {
 };
 
 // The file-name rule (Ledger, decision 16): the base in its own direction and truncating, the
-// extension a dimmer left-to-right unit that never truncates.
+// extension a dimmer left-to-right unit that never truncates. The whole name is isolated and takes
+// the base's direction (dir="auto" reads the base: the extension, a <bdi> with its own dir, does
+// not count), so an English name on an Arabic page reads "New document.docx", not ".docxNew document".
 const Name = ({ name }: { name: string }) => {
     const [base, ext] = splitExtension(name);
     return (
-        <span className="vd-fn" title={name}>
-            <bdi dir="auto" className="vd-fn-base">
-                {base}
-            </bdi>
+        <bdi dir="auto" className="vd-fn" title={name}>
+            <span className="vd-fn-base">{base}</span>
             {ext && (
                 <bdi dir="ltr" className="vd-fn-ext">
                     .{ext}
                 </bdi>
             )}
-        </span>
+        </bdi>
     );
 };
 
