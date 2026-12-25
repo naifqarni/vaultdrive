@@ -16833,9 +16833,15 @@
 ]
 },
 "vd:SharedDrives": {
-"No shared drives yet": ["لا توجد أقراص مشتركة بعد"],
-"A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.": ["القرص المشترك ملك لمؤسستك وليس لشخص واحد. أنشئ قرصًا وافتحه وشاركه مع من يحتاجه."],
-"Drives your organization shares with you show up here.": ["تظهر هنا الأقراص التي تشاركها مؤسستك معك."],
+"No shared drives yet": [
+"لا توجد أقراص مشتركة بعد"
+],
+"A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.": [
+"القرص المشترك ملك لمؤسستك وليس لشخص واحد. أنشئ قرصًا وافتحه وشاركه مع من يحتاجه."
+],
+"Drives your organization shares with you show up here.": [
+"تظهر هنا الأقراص التي تشاركها مؤسستك معك."
+],
 "Shared drives": [
 "الأقراص المشتركة"
 ],
@@ -17182,7 +17188,7 @@
 "Looking through your old drive": [
 "جارٍ البحث في سحابتك القديمة"
 ],
-"Move from old drive": [
+"Move from old cloud": [
 "النقل من السحابة القديمة"
 ],
 "Move my files": [
@@ -19353,9 +19359,15 @@
 ]
 },
 "vd:Drive": {
-"Anyone who has the link, and its password if you set one, can open it, inside or outside your organization, unless you require an email code.": ["يستطيع أي شخص لديه الرابط، وكلمة مروره إن عيّنتها، فتحه من داخل مؤسستك أو خارجها، ما لم تطلب رمز البريد الإلكتروني."],
-"This link could not be opened": ["تعذّر فتح هذا الرابط"],
-"Something went wrong while opening the link. Try again in a few minutes. If it keeps happening, ask the person who sent it for a new link.": ["حدث خطأ أثناء فتح الرابط. حاول مرة أخرى بعد بضع دقائق. وإن تكرر ذلك، فاطلب رابطًا جديدًا ممن أرسله."],
+"Anyone who has the link, and its password if you set one, can open it, inside or outside your organization, unless you require an email code.": [
+"يستطيع أي شخص لديه الرابط، وكلمة مروره إن عيّنتها، فتحه من داخل مؤسستك أو خارجها، ما لم تطلب رمز البريد الإلكتروني."
+],
+"This link could not be opened": [
+"تعذّر فتح هذا الرابط"
+],
+"Something went wrong while opening the link. Try again in a few minutes. If it keeps happening, ask the person who sent it for a new link.": [
+"حدث خطأ أثناء فتح الرابط. حاول مرة أخرى بعد بضع دقائق. وإن تكرر ذلك، فاطلب رابطًا جديدًا ممن أرسله."
+],
 "Decrypted in your browser. The part of the link after # and the password you typed are never sent to ${ host }.": [
 "فُكّ التشفير في متصفحك. الجزء الذي بعد # في الرابط وكلمة المرور التي أدخلتها لا يُرسَلان أبدًا إلى ${ host }."
 ],
@@ -19714,8 +19726,8 @@
 "Your organization manages this account": [
 "مؤسستك تدير هذا الحساب"
 ],
-"Its administrators can open your account if they need to, for example to restore your access. Each time is recorded in the audit log, and you are emailed at any outside address on your account.": [
-"يستطيع مسؤولو المؤسسة فتح حسابك عند الحاجة، مثلًا لاستعادة وصولك. وتُسجَّل كل مرة في سجل التدقيق، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
+"Its administrators can restore your access, and its owner can sign in to your account. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.": [
+"يستطيع مسؤولو المؤسسة استعادة وصولك، ويستطيع مالكها تسجيل الدخول إلى حسابك. وتُسجَّل كل مرة في سجل تدقيق المؤسسة، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
 ],
 "Only your account holds your keys": [
 "مفاتيحك في حسابك وحده"
@@ -19920,6 +19932,12 @@
 ],
 "Your recovery phrase is out of date.": [
 "عبارة الاسترداد قديمة."
+],
+"Encrypted": [
+"مشفَّر"
+],
+"Close the tour": [
+"إغلاق الجولة"
 ]
 },
 "vd:OrgOverview storage": {

@@ -38,8 +38,20 @@ import { uploadManager } from '@proton/drive/modules/upload';
 import { generateNodeUid } from '@proton/drive/sdk';
 import { IcArrowRight } from '@proton/icons/icons/IcArrowRight';
 import { IcCheckmark } from '@proton/icons/icons/IcCheckmark';
+import { IcArrowsRotate } from '@proton/icons/icons/IcArrowsRotate';
+import { IcBuildings } from '@proton/icons/icons/IcBuildings';
 import { IcCircle } from '@proton/icons/icons/IcCircle';
+import { IcCross } from '@proton/icons/icons/IcCross';
+import { IcEye } from '@proton/icons/icons/IcEye';
 import { IcFileArrowInUp } from '@proton/icons/icons/IcFileArrowInUp';
+import { IcKey } from '@proton/icons/icons/IcKey';
+import { IcLink } from '@proton/icons/icons/IcLink';
+import { IcLock } from '@proton/icons/icons/IcLock';
+import { IcDesktop } from '@proton/icons/icons/IcDesktop';
+import { IcServers } from '@proton/icons/icons/IcServers';
+import { IcShield } from '@proton/icons/icons/IcShield';
+import { IcUser } from '@proton/icons/icons/IcUser';
+import { IcUsers } from '@proton/icons/icons/IcUsers';
 import { getWelcomeToText } from '@proton/shared/lib/apps/text';
 import { DRIVE_APP_NAME } from '@proton/shared/lib/constants';
 import { useNavigate } from 'react-router-dom-v5-compat';
@@ -62,10 +74,15 @@ import './VdFirstUse.scss';
 const session = () => (typeof window === 'undefined' ? undefined : window.sessionStorage);
 
 // One line of the walkthrough: a short claim in weight, then the plain detail under it.
-const Point = ({ title, children }: { title: string; children: ReactNode }) => (
+const Point = ({ icon, title, children }: { icon?: ReactNode; title: string; children: ReactNode }) => (
     <li className="vd-fu-point">
-        <span className="vd-fu-point-title">{title}</span>
-        <span className="vd-fu-point-text">{children}</span>
+        <span className="vd-fu-point-icon" aria-hidden="true">
+            {icon}
+        </span>
+        <span className="vd-fu-point-body">
+            <span className="vd-fu-point-title">{title}</span>
+            <span className="vd-fu-point-text">{children}</span>
+        </span>
     </li>
 );
 
@@ -80,30 +97,29 @@ const Fact = ({ done, children, action }: { done: boolean; children: ReactNode; 
     </li>
 );
 
-// The encryption shown as what happens, in three places: this device, the way there, the server.
+// The encryption shown as what happens: this device locks the file, it travels already
+// encrypted, and the server keeps only the locked copy.
 const Flow = ({ host, file }: { host: string; file?: string }) => (
     <ol className="vd-fu-flow" data-active={file ? 'true' : 'false'} aria-label={c('vd:FirstUse').t`How a file is stored`}>
-        <li className="vd-fu-flow-stop">
-            <span className="vd-fu-flow-place">{c('vd:FirstUse').t`This device`}</span>
-            <span className="vd-fu-flow-what">{c('vd:FirstUse').t`Encrypted here, before anything is sent`}</span>
-        </li>
-        <li className="vd-fu-flow-wire" aria-hidden="true">
-            <span className="vd-fu-flow-packet" />
-        </li>
-        <li className="vd-fu-flow-stop">
-            <span className="vd-fu-flow-place">{c('vd:FirstUse').t`On the way`}</span>
-            <span className="vd-fu-flow-what">{c('vd:FirstUse').t`Already encrypted, inside a secure connection`}</span>
-        </li>
-        <li className="vd-fu-flow-wire" aria-hidden="true">
-            <span className="vd-fu-flow-packet" />
-        </li>
-        <li className="vd-fu-flow-stop">
-            <span className="vd-fu-flow-place">
-                <bdi className="ledger-v" dir="ltr">
-                    {host}
-                </bdi>
+        <li className="vd-fu-flow-end">
+            <IcDesktop className="vd-fu-flow-icon shrink-0" size={6} />
+            <span className="vd-fu-flow-text">
+                <span className="vd-fu-flow-place">{c('vd:FirstUse').t`This device`}</span>
+                <span className="vd-fu-flow-what">{c('vd:FirstUse').t`Encrypted here, before anything is sent`}</span>
             </span>
-            <span className="vd-fu-flow-what">{c('vd:FirstUse').t`Stored encrypted, its name too. The server has no key to open it.`}</span>
+        </li>
+        <li className="vd-fu-flow-pill">
+            <IcLock size={3.5} className="shrink-0" />
+            <span>{c('vd:FirstUse').t`Encrypted`}</span>
+        </li>
+        <li className="vd-fu-flow-end vd-fu-flow-server">
+            <span className="vd-fu-flow-text">
+                <span className="vd-fu-flow-place">
+                    <bdi dir="ltr">{host}</bdi>
+                </span>
+                <span className="vd-fu-flow-what">{c('vd:FirstUse').t`Stored encrypted, its name too. The server has no key to open it.`}</span>
+            </span>
+            <IcServers className="vd-fu-flow-icon shrink-0" size={6} />
         </li>
     </ol>
 );
@@ -198,21 +214,21 @@ export const VdFirstUse = () => {
             title: c('vd:FirstUse').t`Your files are locked before they leave this device`,
             content: (
                 <ul className="vd-fu-points">
-                    <Point title={c('vd:FirstUse').t`Encrypted on your device`}>
+                    <Point icon={<IcLock />} title={c('vd:FirstUse').t`Encrypted on your device`}>
                         {c('vd:FirstUse')
                             .t`Every file and file name is encrypted in this browser before it is uploaded. The server stores only the encrypted copy and never holds the keys to open it.`}
                     </Point>
-                    <Point title={c('vd:FirstUse').t`Your password stays with you`}>
+                    <Point icon={<IcKey />} title={c('vd:FirstUse').t`Your password stays with you`}>
                         {c('vd:FirstUse')
                             .t`The server checks your password without ever receiving it, so it cannot leak from there.`}
                     </Point>
                     {person.managed ? (
-                        <Point title={c('vd:FirstUse').t`Your organization manages this account`}>
+                        <Point icon={<IcUsers />} title={c('vd:FirstUse').t`Your organization manages this account`}>
                             {c('vd:FirstUse')
-                                .t`Its administrators can open your account if they need to, for example to restore your access. Each time is recorded in the audit log, and you are emailed at any outside address on your account.`}
+                                .t`Its administrators can restore your access, and its owner can sign in to your account. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.`}
                         </Point>
                     ) : (
-                        <Point title={c('vd:FirstUse').t`Only your account holds your keys`}>
+                        <Point icon={<IcShield />} title={c('vd:FirstUse').t`Only your account holds your keys`}>
                             {c('vd:FirstUse')
                                 .t`Not the server, and not your organization's administrators: nobody can open your files unless you share them.`}
                         </Point>
@@ -265,23 +281,23 @@ export const VdFirstUse = () => {
             content: (
                 <>
                     <ul className="vd-fu-points">
-                        <Point title={c('vd:FirstUse').t`Your password unlocks your keys`}>
+                        <Point icon={<IcKey />} title={c('vd:FirstUse').t`Your password unlocks your keys`}>
                             {c('vd:FirstUse')
                                 .t`Because the server cannot open your files, it cannot reset your way into them either. A recovery phrase is how you get back in if you forget your password.`}
                         </Point>
                         {person.managed ? (
-                            <Point title={c('vd:FirstUse').t`Your organization can help too`}>
+                            <Point icon={<IcUsers />} title={c('vd:FirstUse').t`Your organization can help too`}>
                                 {c('vd:FirstUse')
                                     .t`Your organization manages this account, so an administrator can also restore your access.`}
                             </Point>
                         ) : (
-                            <Point title={c('vd:FirstUse').t`Only you can restore access`}>
+                            <Point icon={<IcShield />} title={c('vd:FirstUse').t`Only you can restore access`}>
                                 {c('vd:FirstUse')
                                     .t`Your keys are yours alone, so without a recovery phrase a forgotten password can mean losing your files.`}
                             </Point>
                         )}
                         {person.admin ? (
-                            <Point title={c('vd:FirstUse').t`Your account also unlocks the organization`}>
+                            <Point icon={<IcBuildings />} title={c('vd:FirstUse').t`Your account also unlocks the organization`}>
                                 {c('vd:FirstUse')
                                     .t`As an administrator you hold the organization's key, so save your recovery phrase before anything else.`}
                             </Point>
@@ -315,11 +331,11 @@ export const VdFirstUse = () => {
             content: (
                 <>
                     <ul className="vd-fu-points">
-                        <Point title={c('vd:FirstUse').t`What administrators can do`}>
+                        <Point icon={<IcUsers />} title={c('vd:FirstUse').t`What administrators can do`}>
                             {c('vd:FirstUse')
                                 .t`Add and remove people, require two-step sign-in, decide what can be shared outside, and read the audit log.`}
                         </Point>
-                        <Point title={c('vd:FirstUse').t`What they cannot`}>
+                        <Point icon={<IcEye />} title={c('vd:FirstUse').t`What they cannot`}>
                             {c('vd:FirstUse')
                                 .t`Open the files of members who keep their own keys. For accounts the organization manages, opening one is a deliberate step, recorded in the audit log each time.`}
                         </Point>
@@ -349,22 +365,22 @@ export const VdFirstUse = () => {
             title: c('vd:FirstUse').t`You decide who can open what, and for how long`,
             content: (
                 <ul className="vd-fu-points">
-                    <Point title={c('vd:FirstUse').t`Share with people by name`}>
+                    <Point icon={<IcUser />} title={c('vd:FirstUse').t`Share with people by name`}>
                         {c('vd:FirstUse')
                             .t`Each person gets their own access, and the file stays encrypted for everyone else. Share shows exactly who can open it.`}
                         {person.managed
                             ? ` ${c('vd:FirstUse').t`Because your organization manages this account, its administrators can too.`}`
                             : null}
                     </Point>
-                    <Point title={c('vd:FirstUse').t`Links carry their own key`}>
+                    <Point icon={<IcLink />} title={c('vd:FirstUse').t`Links carry their own key`}>
                         {c('vd:FirstUse')
                             .t`The key sits in the part of the link after #, which never reaches the server. Send a link like a password, and give it an end date.`}
                     </Point>
-                    <Point title={c('vd:FirstUse').t`Take access back at any time`}>
+                    <Point icon={<IcArrowsRotate />} title={c('vd:FirstUse').t`Take access back at any time`}>
                         {c('vd:FirstUse')
                             .t`Remove a person or stop sharing, and they can no longer open it. Copies already downloaded stay with whoever downloaded them.`}
                     </Point>
-                    <Point title={c('vd:FirstUse').t`Your organization's rules apply`}>
+                    <Point icon={<IcBuildings />} title={c('vd:FirstUse').t`Your organization's rules apply`}>
                         {c('vd:FirstUse').t`Sharing outside your organization follows the policy your administrators set.`}
                     </Point>
                 </ul>
@@ -453,16 +469,28 @@ export const VdFirstUse = () => {
             data-step={step}
         >
             <ModalTwoContent className="vd-fu-content">
-                <div className="vd-fu-head">
-                    <span className="vd-fu-eyebrow">{eyebrow}</span>
-                    <span className="vd-fu-count">
-                        {c('vd:FirstUse').t`Step ${stepNumber} of ${stepCount}`}
-                    </span>
-                </div>
                 <div className="vd-fu-progress" aria-hidden="true">
                     {steps.map((s, i) => (
                         <span key={s} data-on={i <= at ? 'true' : 'false'} />
                     ))}
+                </div>
+                <div className="vd-fu-head">
+                    <span className="vd-fu-meta">
+                        {c('vd:FirstUse').t`Step ${stepNumber} of ${stepCount}`}
+                        <span aria-hidden="true"> · </span>
+                        <span className="vd-fu-eyebrow">{eyebrow}</span>
+                    </span>
+                    <Button
+                        icon
+                        shape="ghost"
+                        size="small"
+                        className="vd-fu-close shrink-0"
+                        onClick={finish}
+                        title={c('vd:FirstUse').t`Close the tour`}
+                        data-testid="vd-first-use-close"
+                    >
+                        <IcCross alt={c('vd:FirstUse').t`Close the tour`} />
+                    </Button>
                 </div>
                 <h2 className="vd-fu-title" id="vd-first-use-title">
                     {title}
