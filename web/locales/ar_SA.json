@@ -1462,6 +1462,27 @@
 ],
 "Your desktop app free trial ends on ${ formattedEndDate }. ${ upgradeButton }": [
 "تنتهي الفترة التجريبية المجانية لتطبيق سطح المكتب في ${ formattedEndDate }. ${ upgradeButton }"
+],
+"Close": [
+"أغلق"
+],
+"Save": [
+"احفظ"
+],
+"Send code": [
+"إرسال الرمز"
+],
+"Verify and open": [
+"التحقق والفتح"
+],
+"Send a new code": [
+"إرسال رمز جديد"
+],
+"Use another email": [
+"استخدام بريد إلكتروني آخر"
+],
+"Download": [
+"تنزيل"
 ]
 },
 "Action subscription": {
@@ -3012,6 +3033,12 @@
 ],
 "Your Zoom connection has expired. Please reconnect to continue.": [
 "انتهت صلاحية اتصالك بـ Zoom. يُرجى إعادة الاتصال للمتابعة."
+],
+"Could not save the email addresses": [
+"تعذّر حفظ عناوين البريد الإلكتروني"
+],
+"Something went wrong. Please try again.": [
+"حدث خطأ ما. يُرجى المحاولة مرة أخرى."
 ]
 },
 "Error importing calendar": {
@@ -6664,6 +6691,27 @@
 ],
 "You’ve reached the limit of booking slots (${ numberOfSlots }/${ MAX_BOOKING_SLOTS })": [
 "بلغت حد فترات الحجز (${ numberOfSlots }/${ MAX_BOOKING_SLOTS })"
+],
+"Only people you list can open the link": [
+"لا يفتح الرابط إلا الأشخاص الذين تدرجهم"
+],
+"Needs a mail server on this drive": [
+"يتطلب خادم بريد لهذا الخادم"
+],
+"Visitors enter their email and a code we send them. Files stay end-to-end encrypted.": [
+"يُدخل الزوار بريدهم الإلكتروني ورمزًا نرسله إليهم. تبقى الملفات مشفرة من طرف إلى طرف."
+],
+"Files stay end-to-end encrypted. The code only proves who you are.": [
+"تبقى الملفات مشفرة من طرف إلى طرف. الرمز يثبت هويتك فقط."
+],
+"The owner shared this link with specific people. Enter your email address to get a code.": [
+"شارك المالك هذا الرابط مع أشخاص محددين. أدخل عنوان بريدك الإلكتروني للحصول على رمز."
+],
+"If ${ shownEmail } may open this link, a 6-digit code is on its way. It expires in 10 minutes.": [
+"إذا كان مسموحًا لـ ${ shownEmail } بفتح هذا الرابط، فرمز من 6 أرقام في طريقه إليك. تنتهي صلاحيته خلال 10 دقائق."
+],
+"The addresses on your account. People share files, folders and calendars with you at these addresses.": [
+"العناوين المرتبطة بحسابك. يشارك الآخرون معك الملفات والمجلدات والتقويمات على هذه العناوين."
 ]
 },
 "Info (Scribe)": {
@@ -7578,6 +7626,18 @@
 "مشاركين",
 "مشاركًا",
 "مشارك"
+],
+"Require an email code": [
+"طلب رمز عبر البريد الإلكتروني"
+],
+"Email address": [
+"عنوان البريد الإلكتروني"
+],
+"Code": [
+"الرمز"
+],
+"Name": [
+"الاسم"
 ]
 },
 "Label BYOE": {
@@ -8457,6 +8517,12 @@
 ],
 "Passcode copied to clipboard": [
 "نُسخ رمز المرور إلى الحافظة"
+],
+"Only the listed email addresses can open the link": [
+"لا يمكن فتح الرابط إلا لعناوين البريد الإلكتروني المدرجة"
+],
+"Anyone with the link can open it": [
+"يمكن لأي شخص لديه الرابط فتحه"
 ]
 },
 "Notification in share calendar modal": {
@@ -9108,6 +9174,9 @@
 ],
 "Search events": [
 "البحث في الأحداث"
+],
+"name@example.com, one per line": [
+"name@example.com، عنوان في كل سطر"
 ]
 },
 "Placeholder for contact group name": {
@@ -11537,6 +11606,12 @@
 ],
 "Your booking pages live here": [
 "صفحات الحجز الخاصة بك هنا"
+],
+"Verify your email": [
+"تحقق من بريدك الإلكتروني"
+],
+"Check your inbox": [
+"تحقق من صندوق الوارد"
 ]
 },
 "Title header for keys table": {
@@ -18787,6 +18862,11 @@
 ],
 "What should people know about this appointment?": [
 "ما الذي يجب أن يعرفه الناس عن هذا الموعد؟"
+]
+},
+"Recovery score item": {
+"Recovery email verified": [
+"تم التحقق من بريد الاسترداد"
 ]
 }
 },

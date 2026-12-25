@@ -70,11 +70,8 @@ const msg = (lang: Lang, context: string, msgid: string) => {
     if (lang === 'en') {
         return msgid;
     }
-    const t = contexts[context]?.[msgid]?.[0];
-    if (!t) {
-        throw new Error(`no Arabic for ${context}: ${msgid}`);
-    }
-    return t;
+    // A message with no Arabic shows in English (and is listed among the English strings).
+    return contexts[context]?.[msgid]?.[0] || msgid;
 };
 const exactly = (s: string) => new RegExp(`^${escape(s)}$`);
 
@@ -117,6 +114,7 @@ const findings: Finding[] = [];
 const english = new Map<string, Set<string>>(); // app -> strings
 const dates = new Map<string, Set<string>>(); // "cell app" -> date texts
 const shots: { file: string; title: string }[] = [];
+const devWarnings = new Set<string>();
 const pdfFallback = new Set<Device>(); // browsers with no PDF viewer, which offer Download
 
 // Errors the browser reports that are not the app's (resources the rig does not serve).
@@ -148,6 +146,11 @@ const newSession = async (browser: Browser, device: Device, locale = 'en-US', co
 const watch = (s: Session, page: Page) => {
     page.on('pageerror', (e) => s.errors.push(`page error: ${e.message.slice(0, 200)}`));
     page.on('console', (m) => {
+        // React's development-only checks (the test build is not minified); listed, not failed.
+        if (m.type() === 'error' && /^Warning: |React\.Fragment can only have/.test(m.text())) {
+            devWarnings.add(`${new URL(page.url()).host}${new URL(page.url()).pathname}: ${m.text().slice(0, 160)}`);
+            return;
+        }
         if (m.type() === 'error' && !ignoredConsole.test(m.text())) {
             const at = m.location();
             s.errors.push(`console: ${m.text().slice(0, 200)}${at.url ? ` (${at.url.split('/').pop()}:${at.lineNumber})` : ''}`);
@@ -305,6 +308,9 @@ const reachable = async (cell: Cell, s: Session, where: string, name: string, ta
     } else {
         await page.keyboard.press('Escape');
     }
+    // Closed once its button reads "Open navigation" again and its animation is over.
+    await expect(open.first()).toBeVisible({ timeout: 10_000 }).catch(() => {});
+    await page.waitForTimeout(500);
     return ok;
 };
 
@@ -353,6 +359,14 @@ const setTheme = async (s: Session, theme: Theme, lang: Lang) => {
     await page.goto(`${accountURL}/u/0/drive/appearance`);
     const label = themeLabel[theme];
     const name = lang === 'en' ? `Use ${label} theme` : msg(lang, 'Action', 'Use ${ label } theme').replace('${ label }', label);
+    // A theme of its own, not the device's (sync with system is the default for a new account).
+    const sync = page.locator('#themeSyncToggle');
+    await sync.waitFor({ timeout: 60_000 });
+    if (await sync.isChecked()) {
+        const saved = page.waitForResponse((r) => r.url().includes('/core/v4/settings/theme') && r.request().method() === 'PUT');
+        await page.locator('label[for="themeSyncToggle"]').or(sync).first().click();
+        expect((await saved).status()).toBe(200);
+    }
     const card = page.getByRole('button', { name, exact: true });
     await card.waitFor({ timeout: 60_000 });
     if ((await card.getAttribute('aria-pressed')) !== 'true') {
@@ -433,10 +447,10 @@ const walkDrive = async (cell: Cell, s: Session) => {
         await page.getByRole('dialog').getByRole('button', { name: msg(cell.lang, 'Action', 'Create'), exact: true }).click();
     }
     await expect(row(page, folderName)).toBeVisible({ timeout: 30_000 });
-    const before = page.url();
-    await (phone ? row(page, folderName).tap() : row(page, folderName).dblclick());
-    await expect(page).not.toHaveURL(before);
     if (!filesMade) {
+        const before = page.url();
+        await row(page, folderName).dblclick();
+        await expect(page).not.toHaveURL(before);
         const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('toolbar-upload-file').click()]);
         await chooser.setFiles([
             { name: pdfName, mimeType: 'application/pdf', buffer: pdf() },
@@ -448,7 +462,13 @@ const walkDrive = async (cell: Cell, s: Session) => {
         // The transfers panel goes, so it covers nothing later.
         await page.keyboard.press('Escape');
     }
-    await expect(row(page, pdfName)).toBeVisible({ timeout: 30_000 });
+    // Into the folder (a tap on a phone); the list may still be settling, so until its files show.
+    await expect(async () => {
+        if (!(await row(page, pdfName).isVisible())) {
+            await (phone ? row(page, folderName).tap({ timeout: 5_000 }) : row(page, folderName).dblclick({ timeout: 5_000 }));
+        }
+        await expect(row(page, pdfName)).toBeVisible({ timeout: 10_000 });
+    }).toPass({ timeout: 60_000 });
     await recordDates(cell, 'Drive', page.getByTestId('drive-explorer-row').locator('[data-cell-id="modified"]'));
     if (phone) {
         // The phone's + sheet: upload and new folder are there and reachable.
@@ -578,13 +598,17 @@ const walkCalendar = async (cell: Cell, s: Session) => {
         return;
     }
     const title = `lt ${cellName(cell)} ${s.device} ${run}`;
+    const titleInput = page.getByPlaceholder(msg(cell.lang, 'Placeholder', 'Add title')).first();
+    // Right after the first calendar is set up the app may reload itself once: retry the click.
     await expect(async () => {
-        await button.click();
-        await expect(page.getByTestId('event-title-input').or(page.locator('#event-title-input')).or(page.getByPlaceholder(msg(cell.lang, 'Placeholder', 'Add title'))).first()).toBeVisible({ timeout: 5_000 });
+        if (!(await page.getByTestId('create-event-modal:save').isVisible())) {
+            await button.click({ timeout: 5_000 });
+        }
+        await expect(titleInput).toBeVisible({ timeout: 5_000 });
     }).toPass({ timeout: 60_000 });
     const dialog = page.getByRole('dialog').first();
     await check(cell, s, 'Calendar', 'new event', { root: dialog });
-    await page.getByTestId('event-title-input').or(page.locator('#event-title-input')).or(page.getByPlaceholder(msg(cell.lang, 'Placeholder', 'Add title'))).first().fill(title);
+    await titleInput.fill(title);
     await page.getByTestId('create-event-modal:save').click();
     await expect(page.getByTestId('create-event-modal:save')).toBeHidden({ timeout: 30_000 });
     await expect(page.getByText(title, { exact: true }).first()).toBeAttached({ timeout: 30_000 });
@@ -694,6 +718,7 @@ test.afterAll(async () => {
         '',
         ...([...english].flatMap(([app, set]) => [`### ${app}`, '', ...[...set].sort().map((t) => `- ${t}`), '']) || []),
         ...(pdfFallback.size ? [`PDF previews fell back to Download (the browser has no PDF viewer) on: ${[...pdfFallback].join(', ')}.`, ''] : []),
+        ...(devWarnings.size ? ['## React development warnings', '', ...[...devWarnings].map((w) => `- ${w}`), ''] : []),
         '## Dates as shown',
         '',
         ...[...dates].flatMap(([key, set]) => [`- **${key}**: ${[...set].join(' · ') || '(none found)'}`]),

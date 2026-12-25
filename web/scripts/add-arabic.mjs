@@ -137,6 +137,23 @@ for (const app of apps) {
         }
     }
 
+    // Our components and patches also use Proton's own contexts ("Action", "Label", ...) for
+    // messages no Proton catalogue has (the link email codes, Teams). Every such message of
+    // web/locales goes to every app, or the app would show it in English.
+    for (const [ctx, msgs] of Object.entries(ours.contexts)) {
+        if (ctx.startsWith('vd:')) {
+            continue;
+        }
+        for (const [id, forms] of Object.entries(msgs)) {
+            const key = rebrand(id);
+            if (!contexts[rebrand(ctx)]?.[key]) {
+                (contexts[rebrand(ctx)] ||= {})[key] = forms.map(rebrand);
+                fromUs++;
+                total++;
+            }
+        }
+    }
+
     writeFileSync(join(dir, `${LOCALE}.json`), JSON.stringify({ headers: proton.headers, contexts }));
     // The language pickers offer English and Arabic only: our own pages exist in those two, so any
     // other language would show a mix of it and English.
