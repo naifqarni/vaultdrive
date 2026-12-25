@@ -17,7 +17,7 @@ sent (migration `20261210234500_calendar_core.sql`):
 | `calendar_members` | who has the calendar, through which address, with which permissions; each member's own name, colour, display and priority. The owner is the first member, with permissions 127 |
 | `calendar_passphrases`, `calendar_member_passphrases` | the calendar passphrase, one encrypted copy per member (the client sends key and data packets, the server joins them into an armored message) |
 | `calendar_keys` | the calendar's private keys, locked with the passphrase |
-| `calendar_settings` | each member's settings for a calendar (default duration and notifications, busy) |
+| `calendar_settings` | each member's settings for a calendar (default duration and notifications, busy). A new member starts with the web client's default reminders (`DEFAULT_PART_DAY_NOTIFICATIONS`, `DEFAULT_FULL_DAY_NOTIFICATIONS`): a device and an email reminder 15 minutes before a timed event and 15 hours before a full-day one, which the client applies only when the field is missing. Holidays calendars keep what the client sends when joining, and no part-day reminders. Rows made before migration `20261225113933_calendar_default_notifications.sql` keep what they hold: a stored `[]` cannot be told apart from a member who removed every reminder |
 | `calendar_user_settings` | the account's Calendar settings, as changes over the defaults |
 | `calendar_events` | encrypted event cards, with the cleartext the server needs to answer queries: start, end, time zones, full day, RRULE, recurrence ID, exdates, UID |
 | `calendar_model_events` | each calendar's own event loop (`modelevents`) |
@@ -30,6 +30,31 @@ account event loop (`core/v4|v5/events`, fields `Calendars`,
 `CalendarMembers`, `CalendarUserSettings`) as user events of kinds 10 to 12.
 Changes inside a calendar (events, keys, settings, alarms, links) travel on
 the calendar's own loop.
+
+### Alarms on the calendar loop
+
+The web client fetches each calendar's device reminders once for the next
+two days (`GET /calendar/v1/{id}/alarms`, computed from the events,
+`calendar_busy.go`) and then updates that cache only from the
+`CalendarAlarms` entries of the calendar loop
+(`useCalendarAlarmsEventListener`). So every write that can change alarms
+(`events/sync` creations, edits and deletions, `personal`, invitation copies
+made, updated or deleted by the organizer's changes,
+`attendee_delete_single_edit`, a subscription sync that changed something,
+and new default reminders in `PUT .../settings`) compares the near-term
+alarms it touches (now to two days and 15 minutes ahead, at most 100 per
+member and write) before and after, and writes a DELETE entry
+`{ID, Action: 0}` for each alarm that went away and a CREATE entry
+`{ID, Action: 1, Alarm: {ID, CalendarID, Occurrence, Trigger, Action, EventID, MemberID}}`
+for each new one, with the IDs `GET .../alarms` gives
+(`internal/server/calendar_alarm_events.go`). A rescheduled event thus stops
+firing at its old time. Alarms are a member's own (their defaults, personal
+part and primary time zone), so each entry is stored with its member and
+sent only to that member, and only for the member `GET .../alarms` answers
+for (the user's member with the most rights). Not sent: alarms that move
+because the user changed their primary time zone (the client's cache is
+refilled within two days), and anything for a deleted calendar or a member
+who left (the account loop removes the whole calendar).
 
 ## Who serves what
 
@@ -225,5 +250,6 @@ for holidays calendars only. Other directory types are empty.
 ## Limits
 
 An account may own 25 calendars, subscribed ones included. Calendar names
-are counted in characters, as the app counts them (it shortens a URL used
+(100) and descriptions (255) are counted in characters, at creation and when
+a member edits theirs, as the app counts them (it shortens a URL used
 as a name to 100 with an ellipsis).
