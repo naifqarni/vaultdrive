@@ -24,7 +24,8 @@ import (
 // GET /calendar/v1/{emailAddress}/busy-schedule shows a colleague's busy
 // times in the event editor. Only times leave the server, and only to a
 // signed-in non-guest user of the same organization as the address's owner,
-// or of an organization linked to it (org_links.go). Anyone else gets
+// or of an organization linked to it (org_links.go) when neither
+// organization's sharing policy is internal only. Anyone else gets
 // IsDataAccessible false, the same answer as for an address that does not
 // exist here.
 //
