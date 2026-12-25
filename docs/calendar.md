@@ -138,16 +138,21 @@ only the shared event, the attendee's address and the session key packet
 the organizer's app encrypted to that address (the server cannot read it;
 the copy delivered later is the same as one delivered at once). It is made
 only when the organizer may reach the attendee (the sharing rule above),
-and that is checked again at delivery, with the address and the event.
-Limits: 500 waiting per attendee, 2000 per sender (the sync operation is
-refused beyond them, with a message, so nothing is dropped silently), a
-4 KiB key packet, 180 days (`RunGC` prunes older ones). Removing the
+and that is checked again at delivery, with the address and the event,
+which must still list the attendee (their token). Limits: 2000 waiting per
+sender (the sync operation is refused beyond it, with a message), 500 per
+attendee and 50 per sender and attendee (beyond those the event saves and
+the invitation is not held: refusing would let one sender block everyone's
+invitations to an attendee, and would tell that the attendee has an
+account with no calendar), a 4 KiB key packet, 180 days (`RunGC` prunes
+older ones). Removing the
 attendee, deleting the event or its calendar, the attendee leaving the
 organization (for invitations from colleagues) or being deleted drops it.
 When mail can reach the attendee's address (another domain, with SMTP
 set up), they are told by email (`calendar_invitation_waiting`, English or
-Arabic) that an invitation from the organizer waits in Calendar; the email
-names only the organizer, since the event is encrypted.
+Arabic, at most one a day to an address, sent to the address as stored)
+that an invitation from the organizer waits in Calendar; the email names
+only the organizer, since the event is encrypted.
 
 ## Keys, reset and reactivation
 

@@ -48,15 +48,25 @@ const (
 	// heldInvitesPerSender bounds the invitations one account has waiting
 	// for others.
 	heldInvitesPerSender = 2000
+	// heldInvitesPerPair bounds the invitations one account has waiting for
+	// one attendee, so that no single sender fills an attendee's
+	// heldInvitesPerInvitee.
+	heldInvitesPerPair = 50
+	// heldInviteMailEvery is how often at most an attendee is emailed about
+	// invitations waiting for them, however many arrive.
+	heldInviteMailEvery = 24 * time.Hour
 	// heldInviteKeyPacketMax bounds the base64 key packet: a PKESK packet
 	// for one key is well under 1 KB.
 	heldInviteKeyPacketMax = 4096
 )
 
-var (
-	errHeldInvitesInvitee = errf(422, codeNotAllowed, "This attendee has too many invitations waiting")
-	errHeldInvitesSender  = errf(422, codeNotAllowed, "You have too many invitations waiting for attendees")
-)
+// errHeldInvitesSender refuses an organizer with too many invitations
+// waiting. An attendee with too many waiting (overall, or from this
+// sender) gets the invitation not held instead, with no error: an error
+// would let anyone who may reach an attendee stop everyone else's events
+// from saving, and would tell the organizer the attendee has an account
+// with no calendar.
+var errHeldInvitesSender = errf(422, codeNotAllowed, "You have too many invitations waiting for attendees")
 
 // holdInvite holds the invitation to the organizer's event e for the
 // attendee userID, who has no calendar yet. Holding it again (the
@@ -77,24 +87,25 @@ func (s *Server) holdInvite(c *ctx, q querier, e *calEvent, userID, addressID, e
 			WHERE shared_event_id=? AND invitee_user_id=?`, addressID, keyPacket, c.userID, expires, e.SharedEventID, userID)
 		return err
 	}
-	var forInvitee, bySender int
+	var forInvitee, bySender, pair int
 	if err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM calendar_held_invites WHERE invitee_user_id=?1 AND expires>?3),
-		(SELECT COUNT(*) FROM calendar_held_invites WHERE sender_user_id=?2 AND expires>?3)`,
-		userID, c.userID, now.Unix()).Scan(&forInvitee, &bySender); err != nil {
+		(SELECT COUNT(*) FROM calendar_held_invites WHERE sender_user_id=?2 AND expires>?3),
+		(SELECT COUNT(*) FROM calendar_held_invites WHERE invitee_user_id=?1 AND sender_user_id=?2 AND expires>?3)`,
+		userID, c.userID, now.Unix()).Scan(&forInvitee, &bySender, &pair); err != nil {
 		return err
-	}
-	if forInvitee >= heldInvitesPerInvitee {
-		return errHeldInvitesInvitee
 	}
 	if bySender >= heldInvitesPerSender {
 		return errHeldInvitesSender
+	}
+	if forInvitee >= heldInvitesPerInvitee || pair >= heldInvitesPerPair {
+		return nil
 	}
 	if _, err := q.Exec(`INSERT INTO calendar_held_invites(id,shared_event_id,invitee_user_id,invitee_address_id,sender_user_id,
 		address_key_packet,created,expires) VALUES(?,?,?,?,?,?,?,?)`,
 		store.NewID(), e.SharedEventID, userID, addressID, c.userID, keyPacket, now.Unix(), expires); err != nil {
 		return err
 	}
-	return s.mailHeldInvite(c, q, e, email)
+	return s.mailHeldInvite(c, q, e, addressID)
 }
 
 // heldMail is an email about an invitation held for an attendee.
@@ -102,14 +113,23 @@ type heldMail struct{ to, organizer string }
 
 // mailHeldInvite notes that the attendee should be told, when mail reaches
 // their address, that an invitation waits for them in Calendar. The event's
-// details are encrypted, so the message names only the organizer. The sync
-// sends it once committed (sendHeldMails).
-func (s *Server) mailHeldInvite(c *ctx, q querier, e *calEvent, email string) error {
+// details are encrypted, so the message names only the organizer. It goes
+// to the attendee's address as stored, not as the organizer's app spelled
+// it. The sync sends it once committed (sendHeldMails).
+func (s *Server) mailHeldInvite(c *ctx, q querier, e *calEvent, addressID string) error {
+	var email string
+	err := q.QueryRow(`SELECT email FROM addresses WHERE id=?`, addressID).Scan(&email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	if !s.mailable(c, email) {
 		return nil
 	}
 	var organizer string
-	err := q.QueryRow(`SELECT email FROM calendar_members WHERE calendar_id=? AND user_id=?`, e.CalendarID, c.userID).Scan(&organizer)
+	err = q.QueryRow(`SELECT email FROM calendar_members WHERE calendar_id=? AND user_id=?`, e.CalendarID, c.userID).Scan(&organizer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -121,9 +141,26 @@ func (s *Server) mailHeldInvite(c *ctx, q querier, e *calEvent, email string) er
 }
 
 // sendHeldMails sends the emails mailHeldInvite noted, after the sync's
-// commit.
+// commit: at most one to an address every heldInviteMailEvery, so that
+// adding and removing an attendee over and over sends no stream of mail.
 func (s *Server) sendHeldMails(c *ctx) {
+	sent := map[string]bool{}
+	since := s.now().Add(-heldInviteMailEvery).Unix()
 	for _, m := range c.heldMails {
+		key := normEmail(m.to)
+		if sent[key] {
+			continue
+		}
+		sent[key] = true
+		var n int
+		if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM mail_outbox WHERE kind=? AND LOWER(recipient)=LOWER(?) AND created>?`,
+			mailCalendarHeld, m.to, since).Scan(&n); err != nil {
+			s.log.Error("calendar: held invitation mail", "err", err)
+			continue
+		}
+		if n > 0 {
+			continue
+		}
 		subject, body := calendarHeldInviteMail(s.mailLang(c.db(), m.to, c.userID), s.brand(), m.organizer, m.to, c.mailAppURL("calendar", m.to))
 		s.queueMail(mailCalendarHeld, m.to, subject, body)
 	}
@@ -191,7 +228,7 @@ func (s *Server) deliverHeldInvites(c *ctx, q querier) error {
 		if err != nil {
 			return err
 		}
-		ok, err := s.heldInviteAllowed(q, c.userID, r.addressID, r.senderID, e.CalendarID)
+		ok, err := s.heldInviteAllowed(q, c.userID, r.addressID, r.senderID, e)
 		if err != nil {
 			return err
 		}
@@ -217,12 +254,24 @@ func (s *Server) deliverHeldInvites(c *ctx, q querier) error {
 	return nil
 }
 
-// heldInviteAllowed checks a held invitation again at delivery: the
-// address is still the attendee's, and the sender and the owner of the
-// organizer's calendar may still reach them (the calendar sharing rule).
-func (s *Server) heldInviteAllowed(q querier, inviteeID, addressID, senderID, calendarID string) (bool, error) {
+// heldInviteAllowed checks a held invitation to the organizer's event e
+// again at delivery: the address is still the attendee's, it is still
+// among the event's attendees (its token), and the sender and the owner of
+// the organizer's calendar may still reach them (the calendar sharing
+// rule).
+func (s *Server) heldInviteAllowed(q querier, inviteeID, addressID, senderID string, e *calEvent) (bool, error) {
+	calendarID := e.CalendarID
+	var email string
+	err := q.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, addressID, inviteeID).Scan(&email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
 	var n int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, addressID, inviteeID).Scan(&n); err != nil || n == 0 {
+	if err := q.QueryRow(`SELECT COUNT(*) FROM calendar_event_attendees WHERE shared_event_id=? AND token=?`,
+		e.SharedEventID, attendeeToken(e.UID, email)).Scan(&n); err != nil || n == 0 {
 		return false, err
 	}
 	sender, err := tenantOf(q, senderID)

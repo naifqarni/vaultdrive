@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -480,7 +481,7 @@ func inviteCalendar(q querier, userID, uid string) (string, error) {
 // invitation held for them.
 func cancelInviteFor(q querier, e *calEvent, email string) error {
 	var userID string
-	err := q.QueryRow(`SELECT user_id FROM addresses WHERE LOWER(email)=?`, normEmail(email)).Scan(&userID)
+	err := q.QueryRow(`SELECT user_id FROM addresses WHERE email=? COLLATE NOCASE`, strings.TrimSpace(email)).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

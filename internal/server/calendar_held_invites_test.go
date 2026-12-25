@@ -166,11 +166,34 @@ func TestCalendarHeldInviteLimits(t *testing.T) {
 		WHERE u.name='bob'`); err != nil {
 		t.Fatal(err)
 	}
-	if r := alice.sync(cal, member, J{"Overwrite": 0, "Event": ev("full")})[0]; r["Code"] != float64(2011) ||
-		!strings.Contains(r["Error"].(string), "too many invitations") {
+	// The organizer's event still saves (an error would let one sender
+	// block everyone's invitations to bob, and tell that he has no
+	// calendar); nothing more is held for bob, carol's is.
+	if r := alice.sync(cal, member, J{"Overwrite": 0, "Event": ev("full")})[0]; r["Code"] != float64(1000) {
 		t.Fatalf("over the limit: %v", r)
 	}
-	if _, err := st.SystemQ("test").Exec(`DELETE FROM calendar_held_invites WHERE id LIKE 'fill-%'`); err != nil {
+	if n := heldCount(t, st, "id NOT LIKE 'fill-%' AND invitee_user_id=(SELECT id FROM users WHERE name='bob')"); n != 0 {
+		t.Fatalf("held for bob over the limit: %d", n)
+	}
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM calendar_held_invites WHERE id LIKE 'fill-%' OR
+		invitee_user_id=(SELECT id FROM users WHERE name='carol')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// One sender may hold only heldInvitesPerPair for one attendee.
+	if _, err := st.SystemQ("test").Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50)
+		INSERT INTO calendar_held_invites(id,shared_event_id,invitee_user_id,invitee_address_id,sender_user_id,address_key_packet,created,expires)
+		SELECT 'pair-'||i, 'gone-'||i, u.id, a.id, (SELECT id FROM users WHERE name='alice'), 'AAAA', 1, 9999999999
+		FROM n, users u JOIN addresses a ON a.user_id=u.id WHERE u.name='bob'`); err != nil {
+		t.Fatal(err)
+	}
+	if r := alice.sync(cal, member, J{"Overwrite": 0, "Event": ev("pair")})[0]; r["Code"] != float64(1000) {
+		t.Fatalf("over the pair limit: %v", r)
+	}
+	if n := heldCount(t, st, "id NOT LIKE 'pair-%' AND invitee_user_id=(SELECT id FROM users WHERE name='bob')"); n != 0 {
+		t.Fatalf("held for bob over the pair limit: %d", n)
+	}
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM calendar_held_invites`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -219,4 +242,44 @@ func TestCalendarHeldInviteEmail(t *testing.T) {
 		t.Fatalf("email: %+v", m)
 	}
 	mails.none(t)
+
+	// Removing and adding carol again, or a second event, sends no stream
+	// of mail: one a day at most, to the address as stored.
+	props := []string{"UID:mail-2@proton.me", "DTSTAMP:20261201T100000Z", "DTSTART:20270105T090000Z", "DTEND:20270105T100000Z"}
+	two := alice.created(cal, member, invite(s, props, []string{"carol@mail.test"}, nil, "CAROL@mail.test"))
+	for range 3 {
+		off := invite(s, props, nil, nil)
+		off["RemovedAttendeeAddresses"] = []string{"carol@mail.test"}
+		alice.sync(cal, member, J{"ID": two["ID"], "Event": off})
+		alice.sync(cal, member, J{"ID": two["ID"], "Event": invite(s, props, []string{"carol@mail.test"}, nil, "carol@mail.test")})
+	}
+	if n := heldCount(t, st, "1=1"); n != 3 {
+		t.Fatalf("held: %d", n)
+	}
+	mails.none(t)
+}
+
+// An attendee the organizer dropped from the event's attendee list is not
+// delivered the invitation held for them, even when the organizer's app
+// did not name them as removed.
+func TestCalendarHeldInviteAttendeeDropped(t *testing.T) {
+	st, u, cal, member := heldUsers(t, server.Config{})
+	alice, bob := u["alice"], u["bob"]
+	s := newEventSigner(t)
+	props := []string{"UID:drop-1@proton.me", "DTSTAMP:20261201T100000Z", "DTSTART:20270104T090000Z", "DTEND:20270104T100000Z"}
+	org := alice.created(cal, member, invite(s, props, []string{"bob@acme.test"}, nil, "bob@acme.test"))
+	if n := heldCount(t, st, "1=1"); n != 1 {
+		t.Fatalf("held: %d", n)
+	}
+	// The attendee list loses bob, with no RemovedAttendeeAddresses.
+	if r := alice.sync(cal, member, J{"ID": org["ID"], "Event": invite(s, props, []string{"carol@acme.test"}, nil)})[0]; r["Code"] != float64(1000) {
+		t.Fatalf("update: %v", r)
+	}
+	bobCal, _ := bob.newCalendar("My calendar")
+	if n := len(bob.calEvents(bobCal)); n != 0 {
+		t.Fatalf("bob got an invitation he was dropped from: %d", n)
+	}
+	if n := heldCount(t, st, "1=1"); n != 0 {
+		t.Fatalf("held left: %d", n)
+	}
 }
