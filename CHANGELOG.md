@@ -18,15 +18,51 @@ manual step).
 
 ### Added
 
+- Password reset by text message, off until the operator configures a text
+  message provider (`VAULTDRIVE_SMS_PROVIDER=twilio` with
+  `VAULTDRIVE_SMS_TWILIO_*`, or `webhook` with `VAULTDRIVE_SMS_WEBHOOK_URL`
+  and an optional HMAC signing secret, for a local provider) and sets
+  `VAULTDRIVE_SMS_PASSWORD_RESET=true`. People add a recovery phone in
+  Settings, under Recovery (`PUT core/v4/settings/phone`, with the password),
+  verify it with a code sent to it (`POST core/v4/verify/phone`), and turn on
+  "Allow recovery by phone" (`PUT core/v4/settings/phone/reset`, with the
+  password and second factor). It then works as the reset by email: the same
+  answer for every username, without a masked number, the same limits and
+  refusals, a code bound to the number it went to, every device signed out,
+  the second factor kept, and the recovery email and the phone told. Against
+  SMS pumping, codes go only to a verified number the owner stored, the server
+  sends at most `VAULTDRIVE_SMS_MAX_PER_HOUR` messages an hour (100), and
+  `VAULTDRIVE_SMS_ALLOWED_COUNTRIES` can limit the countries. The Recovery
+  page shows the phone only where the reset is offered.
+- Old keys come back after a password reset by email: the web app's "Recover
+  data" (old password, recovery file or a device backup) can reactivate a user
+  key the reset left inactive (`PUT /core/v4/keys/user/{id}`, with the
+  password), and the address keys locked to it become active again. Only the
+  same key can come back.
+- Drive's locked volumes after a password reset by email: once the old keys
+  are back, the web app lists the locked shares (`GET drive/shares?ShowAll=1`
+  with `Locked`, `PossibleKeyPackets` and `RootLinkRecoveryPassphrase`) and
+  offers to restore or delete them. `PUT drive/volumes/{id}/restore` moves
+  the old files into a "Restored files" folder of the new volume, re-keys
+  the old devices and moves old photos into the new photos volume for the
+  app to bring back; `PUT drive/volumes/{id}/delete_locked` deletes the
+  locked volume and its data. Only the owner, only locked volumes; both are
+  in the audit log. This works for volumes made before this release too.
 - Password reset by email, off until the operator sets
   `VAULTDRIVE_EMAIL_PASSWORD_RESET=true` (needs mail). A person turns on
-  "Allow recovery by email" (with their password and second factor), then
+  "Allow recovery by email" (with their password, and second factor if they
+  have one), then
   "Forgot password" sends an 8-digit code to their verified recovery email
   (15 minutes, 5 tries, void once the address or password changes). The reset
   gives the account back but not the old files: the old keys are kept,
-  locked, and Drive starts a new volume. Unlocking them comes in a later
-  release, so the recovery phrase stays the better way back. Unlike Proton,
-  the second factor stays on. Every other session is signed out and the
+  locked, and Drive starts a new volume; the old password, a recovery file
+  or a device backup unlocks them later, and the recovery phrase keeps them
+  from the start. In an organization (one with a key or more than one
+  member) it is off unless the Owner turns it on with the
+  `PasswordResetByCodeDisabled` organization setting; changes, and each
+  person's own choice, are in the audit log. Unlike Proton,
+  the second factor stays on; an account without one is as safe as its
+  recovery mailbox. Every other session is signed out and the
   recovery email is told. Accounts that sign in through single sign-on, that
   an organization manages, or that administer an organization can't use it.
   Every username gets the same answer, without a masked address, so the page
@@ -101,6 +137,11 @@ manual step).
 - The server image cross-compiles for linux/amd64 and linux/arm64.
 
 ### Fixed
+
+- Arabic shows one set of digits everywhere: sizes, dates and times in Drive,
+  Account, Calendar and Docs are written 0-9, as Saudi government services do,
+  where some pages mixed in Arabic-Indic digits (٠١٢). The Account app's time
+  format choices read "1:00 م" in Arabic instead of "1:00pm".
 
 - Interrupted uploads re-upload blocks correctly.
 

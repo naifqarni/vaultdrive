@@ -166,6 +166,49 @@ judged. `tools/loadtest -scenario org -clients 100 -speed 10 -duration 45s
 Whole-file operations, a share cycle and the search walk are made of
 requests that are judged on their own lines.
 
+### Docs relay under load (2026-12-25)
+
+The load-test workflow failed on main (commit 8aaab74, Postgres) with Docs
+acknowledgement and delivery p95 at 250 ms, the service level, while every
+metadata call met its own. The relay handled a room's messages one at a
+time, each in its own transaction, under the room's lock: a slow write (a
+busy CPU, a slow `fsync`) held up every update behind it, and the queue
+fed on itself. Every 100 updates it also wrote a commit, which reads and
+rewrites the whole document, under the same lock, so the stall grew with
+the document. And both writes locked the document's whole volume on
+Postgres, so editing waited for every other write to that volume (an
+organization's shared drive) and for its other documents.
+
+Now a room stores whatever queued during the previous write in one
+transaction (group commit), commits in the background while updates go on,
+and locks only the document's link and folders (`FOR SHARE`), which only
+trashing, moving or deleting them waits for. Updates are still durable
+before they are acknowledged or relayed, in arrival order, and refused for a
+deleted or trashed document (`TestUpdatesAreStoredTogetherInOrder`,
+`TestUpdatesFlowDuringCommit`, `TestDocsRelayLocksTheDocumentNotTheVolume`).
+
+The org scenario as the workflow runs it (200 clients, `-speed 10`, 90 s,
+20 editors in rooms of 5, about 100 updates a second), with the load
+generator, vaultdrive and Postgres 16 pinned together to the cores shown, on
+a 4-vCPU Xeon (2.1 GHz). Docs acknowledgement, before / after (delivery is
+within 1 ms of it):
+
+| | p95 | p99 |
+|---|---:|---:|
+| 1 core, Postgres (3 runs before, 2 after) | 368 ms, 673 ms, 1.28 s / 204 ms, 200 ms | 745 ms, 1.40 s, 1.82 s / 358 ms, 318 ms |
+| 2 cores, Postgres | 21 ms / 16 ms | 86 ms / 56 ms |
+| 2 cores, SQLite | 11 ms / 6 ms | 30 ms / 22 ms |
+| 4 cores, Postgres | 6 ms / 4 ms | 14 ms / 8 ms |
+
+On one core everything misses its level; before, the Docs tail swung from
+run to run as the rooms' queues built up, and after, it stays at about the
+level of the metadata calls. Commits still rewrite the whole document, so
+a document that is never squashed (the web editor squashes one of more than
+500 updates only behind its `DocsClientSquashingEnabled` flag, which this
+server does not serve; the load test never squashes) costs more to commit as
+it grows, now off the path of
+the updates on Postgres; on SQLite a commit still holds the one writer.
+
 ### Many people behind one address
 
 Requests without a session are limited to 120 a minute per address, and

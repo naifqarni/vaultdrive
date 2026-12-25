@@ -94,8 +94,15 @@ still run one after the other:
 | `org:<id>` | sharing out organization storage (`checkOrgCapacity`) and changing organization settings |
 | `session:<uid>` | token refresh |
 | `events:<volume>`, `user_events:<user>`, `doc_updates:<doc>` | appending to an event log, so its rows commit in ID order (readers page by ID) |
+| `doc:<doc>` | writing a document's commits (the relay's commit, squash lock and commit, the first commit) and reading them to copy the document |
 | `gc` | the garbage collector, so one runs at a time across nodes |
 | `schema_migrations` | applying a migration, so nodes starting together take turns |
+
+The Docs relay does not lock the volume: storing a document's updates takes `doc_updates:<doc>`
+and holds the document's link and its folders with `FOR SHARE` (`lockLiveDocument`), so editing
+waits only for a change to those rows (trashing, moving, deleting) and not for every write to the
+volume. `deleteTree` deletes a link before the document's rows, so it waits for the relay and then
+removes what the relay stored.
 
 Rules for new code:
 

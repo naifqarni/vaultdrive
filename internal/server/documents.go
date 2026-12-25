@@ -2,7 +2,6 @@ package server
 
 import (
 	"database/sql"
-	"net/http"
 )
 
 // Documents, share migrations and volume recovery routes that the web app
@@ -90,25 +89,4 @@ func (s *Server) migrateShares(c *ctx) (J, error) {
 		errs = append(errs, J{"ShareID": p.ShareID, "Error": "This share does not need migration", "Code": codeInvalidRequirements})
 	}
 	return J{"ShareIDs": []string{}, "Errors": errs}, nil
-}
-
-// Volumes are locked only when a password reset loses the keys, which this
-// server does not do, so there is no locked volume to restore or delete.
-func (s *Server) restoreVolume(c *ctx) (J, error) {
-	a, err := c.access()
-	if err != nil {
-		return nil, err
-	}
-	if err := a.ownerOnly(); err != nil {
-		return nil, err
-	}
-	return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The volume is not locked")
-}
-
-func (s *Server) deleteLockedVolumes(c *ctx) (J, error) {
-	a, err := c.access()
-	if err != nil {
-		return nil, err
-	}
-	return J{}, a.ownerOnly()
 }

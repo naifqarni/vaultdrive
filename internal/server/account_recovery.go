@@ -618,8 +618,8 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 
 func (s *Server) recoveryMethods(c *ctx) (J, error) {
 	name := c.r.URL.Query().Get("Username")
-	if s.emailResetEnabled() {
-		return s.recoveryMethodsWithEmail(name)
+	if s.emailResetEnabled() || s.smsResetEnabled() {
+		return s.recoveryMethodsWithCodes(name)
 	}
 	none := errf(http.StatusUnprocessableEntity, codeNoResetMethods, "This account has no recovery method that works on this server")
 	userID, _, _, err := s.lookupLogin(name)

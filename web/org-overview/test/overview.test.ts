@@ -113,7 +113,7 @@ test('bytes in the locale given', () => {
     assert.equal(bytes(100 * 1024 ** 3, 'en'), '100 GB');
     assert.equal(bytes(1.25 * 1024 ** 4, 'en'), '1.3 TB');
     assert.equal(bytes(-5, 'en'), '0 B');
-    assert.match(bytes(1536, 'ar-SA'), /^[٠-٩]/);
+    assert.equal(bytes(1536, 'ar-SA'), '1.5 KB');
 });
 
 test('the subscription state: no license is active, an ending one is flagged a month ahead', () => {

@@ -161,6 +161,97 @@ func TestPasswordResetByEmail(t *testing.T) {
 	c.bootstrap()
 }
 
+// After a reset by email the old user key comes back with the old password
+// (or a recovery file or device backup, which give the same key): the
+// client sends it locked with the current password, and the address keys
+// locked to it become active again (account_extras.go reactivateUserKey).
+func TestReactivateOldKeysAfterReset(t *testing.T) {
+	mails := make(fakeMailer, 16)
+	c, _ := newAliceWith(t, server.Config{Mailer: mails, Domain: "example.test", EmailReset: true})
+	anon := &client{t: t, base: c.base}
+	oldUser := c.ok("GET", "/core/v4/users", nil)["User"].(J)["Keys"].([]any)[0].(J)
+	oldSalt, _ := base64.StdEncoding.DecodeString(c.ok("GET", "/core/v4/keys/salts", nil)["KeySalts"].([]any)[0].(J)["KeySalt"].(string))
+	oldAddrKey := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["Keys"].([]any)[0].(J)
+	resetReady(t, c, mails)
+	anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
+	code := resetCode(t, mails)
+	info := anon.ok("GET", "/core/v4/reset/alice/"+code, nil)
+	body, _ := newResetKeys(t, anon, info, "new password")
+	anon.ok("POST", "/core/v4/keys/reset", merge(body, J{"Username": "alice", "Token": code}))
+	mails.next(t)
+	if status, res := c.login("alice", "new password"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+
+	// The client opens the old key with the old password and its old salt,
+	// and locks it with the current key password.
+	oldPass, _ := account.KeyPassphrase([]byte("correct horse"), oldSalt)
+	oldKey, err := crypto.NewKeyFromArmored(oldUser["PrivateKey"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldKey, err = oldKey.Unlock(oldPass); err != nil {
+		t.Fatal(err)
+	}
+	newSalt, _ := base64.StdEncoding.DecodeString(body["KeySalt"].(string))
+	newPass, _ := account.KeyPassphrase([]byte("new password"), newSalt)
+	relocked, err := oldKey.Lock(newPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm, _ := relocked.Armor()
+	addrPub, _ := crypto.NewKeyFromArmored(oldAddrKey["PrivateKey"].(string))
+	// The address's new list: its new primary key, and the old one back.
+	newUserKey, err := c.unlockUserKey("new password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, _ := crypto.NewKeyRing(newUserKey)
+	if err := kr.AddKey(oldKey); err != nil {
+		t.Fatal(err)
+	}
+	addr := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)
+	addrID := addr["ID"].(string)
+	unlocked := unlockedAddressKeys(t, c, kr, addrID)
+	var entries []sklEntry
+	var signer *crypto.Key
+	for _, k := range addr["Keys"].([]any) {
+		kj := k.(J)
+		primary := int(kj["Primary"].(float64))
+		entries = append(entries, sklEntry{kj["PublicKey"].(string), primary, 3})
+		if primary == 1 {
+			signer = unlocked[kj["ID"].(string)]
+		}
+	}
+	skl := signedKeyListOf(t, entries, v3Key(t, signer))
+	req := J{"PrivateKey": arm, "AddressKeyFingerprints": []string{addrPub.GetFingerprint()}, "SignedKeyLists": J{addrID: skl}}
+	path := "/core/v4/keys/user/" + oldUser["ID"].(string)
+
+	// Not without the password, and only the same key.
+	c.ok("PUT", "/core/v4/users/lock", nil)
+	c.refused("PUT", path, req, 403, 9101)
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("new password"))
+	_, other := lockedKey(t, "alice@example.test", newPass)
+	c.refused("PUT", path, merge(req, J{"PrivateKey": other}), 422, 2001)
+	c.ok("PUT", path, req)
+	c.refused("PUT", path, req, 422, 2000)
+
+	ks := c.ok("GET", "/core/v4/users", nil)["User"].(J)["Keys"].([]any)
+	if len(ks) != 2 || ks[0].(J)["Active"] != 1.0 || ks[1].(J)["Active"] != 1.0 {
+		t.Fatalf("user keys: %v", ks)
+	}
+	ak := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["Keys"].([]any)
+	if len(ak) != 2 || ak[0].(J)["Active"] != 1.0 || ak[1].(J)["Active"] != 1.0 {
+		t.Fatalf("address keys: %v", ak)
+	}
+	// Both keys open with the current password now.
+	for _, s := range c.ok("GET", "/core/v4/keys/salts", nil)["KeySalts"].([]any) {
+		if s.(J)["KeySalt"] != body["KeySalt"] {
+			t.Fatalf("salts: %v", s)
+		}
+	}
+}
+
 // A code is good for five tries, then gone.
 func TestPasswordResetCodeTries(t *testing.T) {
 	mails := make(fakeMailer, 16)
@@ -278,6 +369,54 @@ func TestPasswordResetByEmailRefusals(t *testing.T) {
 		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
 		noMail(t, mails)
 		c.refused("PUT", "/core/v4/settings/email/reset", merge(J{"Reset": 1}, c.proof("correct horse")), 422, 2011)
+	})
+	// An organization can turn reset by code off for its members: nothing is
+	// sent, a code sent before stops working, and turning it back on asks
+	// for the password again.
+	t.Run("turned off by the organization", func(t *testing.T) {
+		c, anon, mails, st := setup(t)
+		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
+		code := resetCode(t, mails)
+		c.ok("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": true})
+		if o := c.ok("GET", "/core/v4/organizations/settings", nil); o["PasswordResetByCodeDisabled"] != true {
+			t.Fatalf("organization settings: %v", o)
+		}
+		if status, _ := anon.call("GET", "/core/v4/reset/alice/"+code, nil); status == 200 {
+			t.Fatal("a code sent before the organization turned reset off still works")
+		}
+		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
+		noMail(t, mails)
+		// The switch stays shown, to turn it off, but doesn't count as a way in.
+		if e := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)["Email"].(J); e["Reset"] != 0.0 {
+			t.Fatalf("settings: %v", e)
+		}
+		c.refused("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": false}, 403, 9101)
+		c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
+		c.ok("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": false})
+		// The code sent while it was off doesn't come back to life.
+		if status, _ := anon.call("GET", "/core/v4/reset/alice/"+code, nil); status == 200 {
+			t.Fatal("a code from before the switch works again")
+		}
+		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
+		resetCode(t, mails)
+		for _, a := range []string{"organization.password_reset_by_code_off", "organization.password_reset_by_code_on", "account.recovery_reset_option"} {
+			var n int
+			if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action=?`, a).Scan(&n); err != nil || n == 0 {
+				t.Errorf("no %s in the audit log (%v)", a, err)
+			}
+		}
+	})
+	// A real organization (with a key or other members) has it off unless
+	// it turns it on.
+	t.Run("off by default in an organization", func(t *testing.T) {
+		c, _, _, st := setup(t)
+		if o := c.ok("GET", "/core/v4/organizations/settings", nil); o["PasswordResetByCodeDisabled"] != false {
+			t.Fatalf("an account's own organization: %v", o["PasswordResetByCodeDisabled"])
+		}
+		exec(t, st, `UPDATE organizations SET private_key='key'`)
+		if o := c.ok("GET", "/core/v4/organizations/settings", nil); o["PasswordResetByCodeDisabled"] != true {
+			t.Fatalf("a real organization: %v", o["PasswordResetByCodeDisabled"])
+		}
 	})
 	// A closed account (removed from its organization) does not open again.
 	t.Run("closed account", func(t *testing.T) {

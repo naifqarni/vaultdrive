@@ -8,15 +8,19 @@
  *
  * Independent of the other specs: it signs in by itself and deletes its folder at the end.
  */
-import { type BrowserContext, type Page, expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
-import { ApiRecorder, deleteForever, handleOnboarding, row } from './helpers';
+import { type BrowserContext, type Page, devices, expect, test } from '@playwright/test';
+
+import { ApiRecorder, deleteForever, handleOnboarding, readDownload, row } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 
 const run = Date.now().toString(36);
 const folderName = `e2e-phone-${run}`;
+// Not a prefix of folderName's row: Drive shows a name and its extension apart.
+const pdfName = `phone-pdf-${run}.pdf`;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -41,10 +45,10 @@ test.afterAll(async () => {
     try {
         if (page && !page.isClosed()) {
             await page.setViewportSize({ width: 1280, height: 800 });
-            await deleteForever(page, [folderName]);
+            await deleteForever(page, [folderName, pdfName]);
         }
     } catch (error) {
-        console.warn(`phone layout flow: could not delete ${folderName}: ${String(error)}`);
+        console.warn(`phone layout flow: could not delete ${folderName} and ${pdfName}: ${String(error)}`);
     }
     await context?.close();
 });
@@ -202,6 +206,93 @@ test('phone layout: the app switcher hangs from the top bar', async () => {
     expect((await sheet.boundingBox())?.y).toBeGreaterThanOrEqual(48);
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
+});
+
+/** A one-page PDF with a line of text. */
+const makePdf = (text: string) => {
+    const objects = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+        '',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ];
+    const stream = `BT /F1 18 Tf 20 100 Td (${text}) Tj ET`;
+    objects[3] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
+    let out = '%PDF-1.4\n';
+    const offsets: number[] = [];
+    objects.forEach((body, i) => {
+        offsets.push(out.length);
+        out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const xref = out.length;
+    out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (const o of offsets) {
+        out += `${String(o).padStart(10, '0')} 00000 n \n`;
+    }
+    out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return Buffer.from(out, 'latin1');
+};
+
+// Android Chrome has no PDF viewer of its own, and a phone browser shows at most the first page
+// of a PDF embedded in a page. A PDF opened on a phone shows either its first page drawn in the
+// page or "Preview not available on this device" with a Download that saves the file
+// (web/scripts/layout-fixes.mjs), never an endless "Loading preview" or the plugin's error.
+test('phone layout: a PDF opened on a phone offers Download', async ({ browser }) => {
+    test.skip(!username || !password, 'Set E2E_USERNAME and E2E_PASSWORD.');
+    test.setTimeout(240_000);
+    const pdf = makePdf(`Phone PDF ${run}`);
+    const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        (async () => {
+            await page.getByTestId('vd-phone-new').getByRole('button', { name: 'New' }).tap();
+            await page.getByTestId('dropdown-upload-file').tap();
+        })(),
+    ]);
+    await chooser.setFiles({ name: pdfName, mimeType: 'application/pdf', buffer: pdf });
+    await expect(row(page, pdfName)).toBeVisible({ timeout: 60_000 });
+
+    // The phones as Playwright describes them (screen, touch and the browser's user agent), in
+    // the browser this run uses.
+    for (const name of ['Pixel 7', 'iPhone 15'] as const) {
+        const { defaultBrowserType: _, ...device } = devices[name];
+        const phone = await browser.newContext(device);
+        try {
+            const p = await phone.newPage();
+            await handleOnboarding(p);
+            await p.goto('/login');
+            await p.locator('#username').fill(username);
+            await p.locator('#password').fill(password);
+            await p.getByRole('button', { name: 'Sign in' }).click();
+            const item = row(p, pdfName);
+            await expect(item).toBeVisible({ timeout: 60_000 });
+            await item.tap();
+
+            const preview = p.getByTestId('file-preview');
+            await expect(preview).toBeVisible();
+            await expect(preview.getByTestId('preview:file-name')).toContainText(pdfName);
+            const fallback = preview.getByTestId('file-preview:unsupported-preview-text');
+            // A first page drawn in the page (pdf.js); an <object> is the browser plugin a phone lacks.
+            const inline = preview.locator('canvas');
+            await expect(fallback.or(inline).first()).toBeVisible({ timeout: 60_000 });
+            await expect(preview.getByText('Loading preview')).toHaveCount(0);
+            if (await fallback.isVisible()) {
+                await expect(fallback).toHaveText('Preview not available on this device');
+                // Download gives the file itself.
+                const buttons = fallback.locator('..');
+                const saved = await readDownload(p, () => buttons.getByRole('button', { name: 'Download', exact: true }).tap());
+                expect(saved.name).toBe(pdfName);
+                expect(readFileSync(saved.path).equals(pdf)).toBe(true);
+                // An iPhone has the file in the page already, and can open it in its own viewer.
+                if (name === 'iPhone 15') {
+                    await expect(buttons.getByRole('button', { name: 'Open', exact: true })).toBeVisible();
+                }
+            }
+            await p.screenshot({ path: test.info().outputPath(`pdf-${name.replace(/ /g, '-')}.png`) });
+        } finally {
+            await phone.close();
+        }
+    }
 });
 
 test('phone layout: none of it on a wide screen', async () => {

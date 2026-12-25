@@ -94,7 +94,11 @@ export const openFolder = async (page: Page, name: string) => {
     const item = row(page, name);
     await expect(item).toBeVisible();
     const before = page.url();
-    await item.dblclick();
+    // One click opens (web/scripts/ledger-drive.mjs, section 7): on the row's name side, since its
+    // middle and end hold the sharing and action buttons. (A double click's second click can land
+    // on a row of the folder it just opened.)
+    const box = await item.first().boundingBox();
+    await item.first().click(box ? { position: { x: Math.round(box.width * 0.25), y: Math.round(box.height / 2) } } : {});
     // The address names the folder. (Waiting for the row to go is not enough: row() matches
     // any text in a row, so a child row's "Today" still matches a folder named "a".)
     await expect(page).not.toHaveURL(before);
@@ -148,16 +152,10 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
         });
     }
-    // An organization's admin who has not made its key yet is reminded in Drive
-    // (web/org-setup); Drive's flows put it off.
-    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
-    await page.addLocatorHandler(orgSetup, async () => {
-        await orgSetup.click();
-    });
     // The guided first use (web/first-use) in place of Proton's dialog: its first step has
     // "Skip the tour", which marks it seen.
     const firstUse = page.getByTestId('vd-first-use');
-    await page.addLocatorHandler(firstUse, async () => {
+    const skipFirstUse = async () => {
         const skip = firstUse.getByTestId('vd-first-use-skip');
         if (await skip.isVisible().catch(() => false)) {
             await skip.click();
@@ -165,7 +163,24 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             await page.keyboard.press('Escape');
         }
         await firstUse.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
+    };
+    // An organization's admin who has not made its key yet is reminded in Drive
+    // (web/org-setup); Drive's flows put it off. A new admin gets the first use too, and its
+    // dialog opens over this one: skip it first, or it takes the click on "Later".
+    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
+    // (The first use can also open just after the check, so a click that it takes is tried again.)
+    await page.addLocatorHandler(orgSetup, async () => {
+        for (let i = 0; i < 5; i++) {
+            if (await firstUse.isVisible().catch(() => false)) {
+                await skipFirstUse();
+            }
+            if (await orgSetup.click({ timeout: 5_000 }).then(() => true, () => false)) {
+                return;
+            }
+        }
+        await orgSetup.click();
     });
+    await page.addLocatorHandler(firstUse, skipFirstUse);
     const modal = page.getByTestId('drive-onboarding-v2');
     const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {
@@ -193,6 +208,20 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
         console.warn(`welcome dialog still shown after its last step on ${page.url()}: ${text}`);
         await page.reload();
     });
+};
+
+/**
+ * Sign-up's last step asks for a recovery email or phone ("Set up a recovery method") now that it
+ * makes no recovery phrase (web/scripts/pqc-default.mjs): the flows put it off, as a person may,
+ * with "Maybe later" and the warning's "Confirm".
+ */
+export const skipRecoveryMethod = async (page: Page) => {
+    const step = page.getByRole('heading', { name: 'Set up a recovery method' });
+    await expect(step).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: 'Maybe later', exact: true }).click();
+    const warning = page.getByRole('dialog').filter({ hasText: 'Proceed without recovery method?' });
+    await warning.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(step).toBeHidden({ timeout: 30_000 });
 };
 
 /**
