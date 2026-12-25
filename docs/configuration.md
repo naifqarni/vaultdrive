@@ -124,7 +124,10 @@ Every email carries a `Message-ID` on the From address's domain, `Auto-Submitted
 (so out-of-office replies are not sent back), and is quoted-printable, so any relay takes it.
 Activity digests, the only emails people sign up for, carry `List-Unsubscribe` pointing to the
 Activity page where they are turned off. Links in emails are built from `VAULTDRIVE_PUBLIC_URL`
-(or an organization's own verified address), never from the request's host name: set it.
+(or an organization's own verified address). Without it, an email sent while answering a request
+takes its links from the request's host name, which the client chooses: set it on any server that
+sends email. Direction controls (U+202A to U+202E, U+2066 to U+2069) are taken out of every
+email, so a name someone chose cannot make an address read as another.
 
 ### Delivery: SPF, DKIM and DMARC
 
