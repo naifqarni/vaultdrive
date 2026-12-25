@@ -16767,6 +16767,66 @@
 ]
 },
 "vd:Ledger": {
+"Create account": [
+"إنشاء الحساب"
+],
+"Your account has no recovery options set up. If you lose your password, you'll permanently lose access to your files, calendars and contacts.": [
+"لم تُعدّ أي خيارات استرداد لحسابك. إذا فقدت كلمة المرور، ستفقد الوصول إلى ملفاتك وتقويماتك وجهات اتصالك نهائيًا."
+],
+"Your recovery setup is barely there. If you lose your password, you could permanently lose access to your files, calendars and contacts.": [
+"إعدادات الاسترداد لديك شبه معدومة. إذا فقدت كلمة المرور، فقد تفقد الوصول إلى ملفاتك وتقويماتك وجهات اتصالك نهائيًا."
+],
+"You're still at high risk. If you forget your password, you could permanently lose your files, calendars and contacts.": [
+"ما زال الخطر مرتفعًا. إذا نسيت كلمة المرور، فقد تفقد ملفاتك وتقويماتك وجهات اتصالك نهائيًا."
+],
+"Your recovery setup is incomplete. A forgotten password could still mean losing access to your files, calendars and contacts.": [
+"إعدادات الاسترداد لديك غير مكتملة. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك وتقويماتك وجهات اتصالك."
+],
+"Your account isn't fully protected. A forgotten password could still mean losing access to your files, calendars and contacts.": [
+"حسابك غير محمي بالكامل. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك وتقويماتك وجهات اتصالك."
+],
+"You're partly there, but not safe yet. A forgotten password could still mean losing your files, calendars and contacts.": [
+"قطعت جزءًا من الطريق، لكن حسابك ليس آمنًا بعد. قد يعني نسيان كلمة المرور فقدان ملفاتك وتقويماتك وجهات اتصالك."
+],
+"End-to-end encrypted": [
+"تشفير تام بين الطرفين"
+],
+"Help": [
+"المساعدة"
+],
+"Source code": [
+"الشيفرة المصدرية"
+],
+"Before you type your password, check that your browser's address bar shows ${ value }.": [
+"قبل كتابة كلمة المرور، تحقّق من أن شريط العنوان في المتصفح يعرض ${ value }."
+],
+"You stay signed in on a device until you sign out there, change your password, or leave it unused for 90 days (less if your organization sets a shorter time). Sign out any device you don't recognize, then change your password.": [
+"يبقى الجهاز مسجّل الدخول حتى تسجّل الخروج منه، أو تغيّر كلمة المرور، أو يبقى دون استخدام لمدة 90 يومًا (أو أقل إذا حدّدت مؤسستك مدة أقصر). سجّل الخروج من أي جهاز لا تعرفه، ثم غيّر كلمة المرور."
+],
+"Sign out of all other sessions": [
+"تسجيل الخروج من كل الجلسات الأخرى"
+],
+"Every other browser and app signed in to your account is signed out. This one stays signed in.": [
+"سيُسجَّل الخروج من كل المتصفحات والتطبيقات الأخرى المتصلة بحسابك، ويبقى هذا الجهاز مسجّل الدخول."
+],
+"Signed out of all other sessions": [
+"تم تسجيل الخروج من كل الجلسات الأخرى"
+],
+"Device": [
+"الجهاز"
+],
+"Signed in": [
+"وقت تسجيل الدخول"
+],
+"This device": [
+"هذا الجهاز"
+],
+"Sign out": [
+"تسجيل الخروج"
+],
+"Where you are signed in": [
+"الأجهزة المسجّل دخولها"
+],
 "Light": [
 "فاتح"
 ],
