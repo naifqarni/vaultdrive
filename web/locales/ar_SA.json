@@ -1,5 +1,12 @@
 {
 "contexts": {
+"Metadata title": {
+"Sign in to ${ BRAND_NAME } to reach your organization's encrypted files, calendar and contacts.": ["سجّل الدخول إلى ${ BRAND_NAME } للوصول إلى ملفات مؤسستك وتقويمها وجهات اتصالها المشفّرة."],
+"Forgot your ${ BRAND_NAME } password? Reset it here.": ["هل نسيت كلمة مرور ${ BRAND_NAME }؟ أعد تعيينها من هنا."],
+"Forgot your ${ BRAND_NAME } username? Find it here.": ["هل نسيت اسم المستخدم في ${ BRAND_NAME }؟ اعثر عليه من هنا."],
+"Create a ${ BRAND_NAME } account": ["إنشاء حساب في ${ BRAND_NAME }"],
+"Create a ${ BRAND_NAME } account with an invitation from your organization.": ["أنشئ حسابًا في ${ BRAND_NAME } بدعوة من مؤسستك."]
+},
 "vd:Contacts": {
 "Your contacts' details are encrypted on this device. The server reads only names, email addresses and groups, to list and search them.": [
 "تُشفَّر تفاصيل جهات اتصالك على هذا الجهاز. لا يقرأ الخادم إلا الأسماء وعناوين البريد والمجموعات، لعرضها والبحث فيها."
@@ -3380,6 +3387,7 @@
 ]
 },
 "Info": {
+"Having problems? Ask your administrator.": ["هل تواجه مشكلة؟ اطلب المساعدة من مسؤول النظام."],
 "Your files are being indexed on this device. Results will appear here as soon as it finishes.": [
 "تجري فهرسة ملفاتك على هذا الجهاز. ستظهر النتائج هنا فور انتهائها."
 ],
