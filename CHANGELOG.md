@@ -184,6 +184,16 @@ manual step).
 
 ### Security
 
+- Organizations' members now stay signed in at most 24 hours from sign-in
+  and 1 hour without use (an open app counts as use) until their
+  administrator sets their own session rules, the reauthentication timeouts
+  NIST SP 800-63B-4 recommends at AAL2. It used to be the server's 180 days,
+  which is how long someone disabled at the organization's own identity
+  provider, without SCIM or back-channel logout, kept a session. `0` in the
+  session rules now means this default; rules may go up to the server's
+  limits. `VAULTDRIVE_ORG_SESSION_MAX_AGE` and
+  `VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT` move the default for the whole
+  server. Accounts outside an organization keep the server's limits.
 - The operator panel in `deploy/compose.admin.yaml` no longer listens on
   `0.0.0.0` inside Docker, where every container of the stack could reach it
   over plain HTTP. It listens only on vaultdrive's address in an `admin`
@@ -223,6 +233,13 @@ manual step).
 
 ### Upgrade notes
 
+- Members of organizations without their own session rules are signed out
+  24 hours after sign-in, or after 1 hour without use, from the first request
+  after the upgrade. To keep the old behaviour for an organization, its
+  administrator sets `MaxSessionHours` and `IdleTimeoutMinutes`
+  (docs/org-sessions.md); for the whole server, set
+  `VAULTDRIVE_ORG_SESSION_MAX_AGE=-1s` and
+  `VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT=-1s`.
 - 17 schema migrations run on first start. On SQLite a copy of the database is
   written to `<data>/migration-backups/` first; on Postgres take a `pg_dump`
   before upgrading. `vaultdrive migrate` lists them without applying.

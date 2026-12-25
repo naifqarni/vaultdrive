@@ -174,6 +174,12 @@ type Config struct {
 	// SessionIdleTimeout ends a session that has not refreshed for this
 	// long. Zero means 90 days.
 	SessionIdleTimeout time.Duration
+	// OrgSessionMaxAge and OrgSessionIdleTimeout are the session lifetime
+	// and idle timeout of organizations' members while their administrator
+	// has not set their own (org_sessions.go). Zero means 24 hours and 1
+	// hour; negative leaves the server's limits.
+	OrgSessionMaxAge      time.Duration
+	OrgSessionIdleTimeout time.Duration
 	// MaxLinks caps the files and folders (trashed and draft included) on
 	// one user's volumes. Zero means 1,000,000.
 	MaxLinks int

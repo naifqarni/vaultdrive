@@ -125,7 +125,10 @@ func TestAuditChainNewestRemovedAndRetention(t *testing.T) {
 	// Events carry the server's clock, which the test moves on.
 	var clock atomic.Int64
 	clock.Store(time.Now().Unix())
-	c, st, srv := newServerWith(t, server.Config{Now: func() time.Time { return time.Unix(clock.Load(), 0) }, AuditRetention: 24 * time.Hour})
+	c, st, srv := newServerWith(t, server.Config{Now: func() time.Time { return time.Unix(clock.Load(), 0) }, AuditRetention: 24 * time.Hour,
+		// The clock moves days ahead; organizations' default session
+		// limits (org_sessions.go) are not what this test is about.
+		OrgSessionMaxAge: -1, OrgSessionIdleTimeout: -1})
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
 		t.Fatal(err)
 	}

@@ -36,7 +36,10 @@ func TestOrganizationRemindersReachMembers(t *testing.T) {
 	mails := make(fakeMailer, 8)
 	now := time.Now()
 	alice, st := newAliceWith(t, server.Config{Mailer: mails, PublicURL: "https://drive.example.com", Domain: "example.com",
-		Now: func() time.Time { return now }})
+		Now: func() time.Time { return now },
+		// The clock moves past organizations' default idle timeout
+		// (org_sessions.go), which this test is not about.
+		OrgSessionMaxAge: -1, OrgSessionIdleTimeout: -1})
 	// alice@example.test is outside the server's domain, so she can be mailed.
 	if res := alice.ok("POST", "/core/v4/organizations/2fa/remind", nil); res["Sent"] != float64(1) {
 		t.Fatalf("2FA reminder: %v", res)

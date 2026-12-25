@@ -592,7 +592,10 @@ func TestOrganizationTwoFactorSelfLockoutNoServerGrace(t *testing.T) {
 // organization's audit log, once an hour for each account.
 func TestOrganizationTwoFactorRefusalAudited(t *testing.T) {
 	var shift time.Duration
-	alice, bob, st, acme := acmeWith(t, server.Config{Now: func() time.Time { return time.Now().Add(shift) }}, true)
+	// The clock moves past the default idle timeout of organizations'
+	// sessions (org_sessions.go), which this test is not about.
+	alice, bob, st, acme := acmeWith(t, server.Config{Now: func() time.Time { return time.Now().Add(shift) },
+		OrgSessionMaxAge: -1, OrgSessionIdleTimeout: -1}, true)
 	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})
 	passGrace(t, st, acme)
 	refusals := func() int {
