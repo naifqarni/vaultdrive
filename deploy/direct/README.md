@@ -1,0 +1,54 @@
+# Direct deploys to a dev server
+
+`deploy/direct/deploy.sh` builds the server and the web apps on your own machine and puts them on
+a dev server in a couple of minutes, instead of waiting for CI's images. It is for a dev server
+only: it skips the tests (CI still runs them on every pull request) and deploys the working tree
+as it is, uncommitted changes included. Releases and production go through CI.
+
+```sh
+cp deploy/direct/deploy.env.example deploy/direct/deploy.env   # then edit it
+deploy/direct/deploy.sh            # server and web apps
+deploy/direct/deploy.sh server     # only the server
+WEB_APPS=drive deploy/direct/deploy.sh web   # only the Drive app
+deploy/direct/deploy.sh status     # what is live
+deploy/direct/deploy.sh rollback   # undo the last direct deploy
+deploy/direct/deploy.sh rollback --restore-db   # the same, when it changed the schema (see below)
+DRY_RUN=1 deploy/direct/deploy.sh  # build and upload, but switch nothing
+```
+
+Needs Go and Node (versions in go.mod and e2e/webclients.lock), rsync, and ssh to the server with
+a key of its own and a pinned host key. Works on Linux and macOS; on macOS the script maps the two
+GNU-only commands web/build.sh uses onto the system's own.
+
+## What it does
+
+1. Reads the live image from the server's `.env` and refuses to go on if it changes under it.
+2. Builds the server for linux/amd64 (pure Go, no C compiler) and, on the server, an image from
+   the same distroless base as the repository's Dockerfile, tagged `vaultdrive:dev-<commit>[-dirty]-<time>`.
+3. Builds the web apps with web/build.sh and the branding in deploy.env, plus the landing page.
+4. Sends only what changed: the server's files go to `/root/vd-<id>/`; the web apps go to
+   `web-next/`, which starts as hard links to the live files, so unchanged files cost neither
+   upload nor disk.
+5. Goes live with `remote-golive.sh`, the way CI-built releases are put live on ranlab.dev, and all
+   or nothing: checks free disk and builds the image first, backs up `.env`, `vaultdrive.env`,
+   `compose.yaml` and `Caddyfile` (mode 700), stops the server, copies the SQLite database with
+   its -wal and -shm into the data volume's `migration-backups/`, switches the image and waits up
+   to 120 s for it to be healthy, then swaps the web apps (the old ones move to `web-prev/`). If
+   any step fails, it puts the previous image, web apps and (when the schema may have changed and
+   the new server ran) the database copy back, keeping the database the failed version left.
+6. Checks the URLs in `HEALTH_URLS` from outside.
+7. Keeps only what a rollback needs plus one older copy: older `web-prev/` copies, `/root/vd-dev-*`,
+   backups of direct deploys and their database copies, and older `vaultdrive` images are removed.
+
+`deploy.sh rollback` runs `remote-rollback.sh` for the last release that went live, and only that
+one. It checks first that everything it needs is still there (previous image, web apps, database
+copy) and changes nothing if not. When the release may have changed the schema (anything under
+`internal/store` differs from the live version, untracked files included, or the live version
+can't be compared), the previous server may not read the database, so the copy from before
+go-live has to come back and everything written since is lost. It does that only with
+`--restore-db`, and keeps the database it replaces in `migration-backups/`.
+
+Only the `vaultdrive` and `web` services are restarted (`--no-deps --pull never`). Chat, Keycloak
+and the other services are never touched, nor is `vaultdrive.env` beyond its backup copy.
+`deploy/direct/test-remote.sh` (run by `go test ./deploy/` on Linux) exercises the go-live and
+rollback scripts against a stub docker.
