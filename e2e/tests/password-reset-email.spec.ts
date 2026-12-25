@@ -92,8 +92,9 @@ test('forgot password: a code by email, a warning about the old files, a new pas
     await page.getByLabel('Enter code').fill(code);
     await page.getByRole('button', { name: 'Verify' }).click();
 
-    // The account is signed in elsewhere, so the page first asks whether that session can be used
-    // (it could reset the password without locking anything). This journey answers no.
+    // The page offers the recovery phrase first (it keeps the files), then, as the account is
+    // signed in elsewhere, whether that session can be used. This journey has neither.
+    await page.getByRole('button', { name: "I don't have my phrase" }).click({ timeout: 60_000 });
     const sessionPrompt = page.getByText('Can you access your session in the browser?');
     const warning = page.getByText(/can't be opened for now/);
     await expect(sessionPrompt.or(warning)).toBeVisible({ timeout: 60_000 });
