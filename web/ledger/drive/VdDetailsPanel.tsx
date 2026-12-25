@@ -56,6 +56,8 @@ type Loaded = {
     node: NodeEntity;
     location: string;
     sharing?: ShareResult;
+    /** getSharingInfo failed: say so, rather than an empty list that reads as "nobody else". */
+    sharingFailed?: boolean;
 };
 
 const authorName = (a: NodeEntity['keyAuthor'] | undefined) => {
@@ -98,6 +100,7 @@ export const VdDetailsPanel = () => {
     const item = useFolderStore(useShallow((s) => (uid ? s.items.get(uid) : undefined)));
     const [loaded, setLoaded] = useState<Loaded | undefined>();
     const [failed, setFailed] = useState(false);
+    const [refresh, setRefresh] = useState(0);
     const { sharingModal, showSharingModal } = useSharingModal();
     const { detailsModal, showDetailsModal } = useDetailsModal();
 
@@ -113,12 +116,16 @@ export const VdDetailsPanel = () => {
             const node = await drive.getNode(uid);
             const location = await getFormattedNodeLocation(drive, node);
             // Only the item's managers can read who it is shared with (as in the sharing dialog).
-            const sharing =
-                node.directRole === MemberRole.Admin && node.isShared
-                    ? await drive.getSharingInfo(uid).catch(() => undefined)
-                    : undefined;
+            let sharing: ShareResult | undefined;
+            let sharingFailed = false;
+            if (node.directRole === MemberRole.Admin && node.isShared) {
+                sharing = await drive.getSharingInfo(uid).catch(() => {
+                    sharingFailed = true;
+                    return undefined;
+                });
+            }
             if (!cancelled) {
-                setLoaded({ node, location, sharing });
+                setLoaded({ node, location, sharing, sharingFailed });
             }
         })().catch(() => {
             if (!cancelled) {
@@ -128,8 +135,26 @@ export const VdDetailsPanel = () => {
         return () => {
             cancelled = true;
         };
-        // isShared and the modify time: refresh after sharing changes or a new version.
-    }, [isOpen, uid, item?.isShared, item?.isSharedPublicly, item?.fileModifyTime?.valueOf()]);
+        // isShared and the modify time: refresh after sharing changes or a new version; refresh:
+        // after any dialog closes (the sharing dialog can change the people without isShared).
+    }, [isOpen, uid, item?.isShared, item?.isSharedPublicly, item?.fileModifyTime?.valueOf(), refresh]);
+
+    useEffect(() => {
+        if (!isOpen) {
+            setFailed(false);
+            return;
+        }
+        let dialogs = document.querySelectorAll('.modal-two').length;
+        const observer = new MutationObserver(() => {
+            const now = document.querySelectorAll('.modal-two').length;
+            if (now < dialogs) {
+                setRefresh((n) => n + 1);
+            }
+            dialogs = now;
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        return () => observer.disconnect();
+    }, [isOpen]);
 
     if (!isOpen || !vdDetailsPanelFits()) {
         return null;
@@ -178,11 +203,8 @@ export const VdDetailsPanel = () => {
             {window.location.host}
         </bdi>
     );
-    const a = (
-        <bdi key="a" className="email">
-            {authorName(node?.activeRevision?.contentAuthor ?? node?.keyAuthor)}
-        </bdi>
-    );
+    const author = node?.activeRevision?.contentAuthor ?? node?.keyAuthor;
+    const anonymous = !!author && author.ok && author.value === null;
     const people = sharing
         ? [
               ...sharing.members.map((m) => ({ key: m.uid, email: m.inviteeEmail, role: m.role, pending: false })),
@@ -255,8 +277,14 @@ export const VdDetailsPanel = () => {
                                         <span className="vd-dp-role">{roleLabel(sharing.urlAccess.role)}</span>
                                     </li>
                                 ) : null}
+                                {loaded?.sharingFailed ? (
+                                    <li className="vd-dp-only">{c('vd:LedgerDrive').t`Couldn't load who has access.`}</li>
+                                ) : null}
                                 {!node.isShared ? (
-                                    <li className="vd-dp-only">{c('vd:LedgerDrive').t`Only you. It isn't shared.`}</li>
+                                    <li className="vd-dp-only">
+                                        {c('vd:LedgerDrive')
+                                            .t`Not shared directly. People with access to a folder above it can also open it.`}
+                                    </li>
                                 ) : null}
                             </ul>
                         ) : node ? (
@@ -311,7 +339,17 @@ export const VdDetailsPanel = () => {
 
                     <section className="vd-dp-section" data-testid="vd-details-panel:proof">
                         <h3>{c('vd:LedgerDrive').t`Proof`}</h3>
-                        {proof ? (
+                        {proof && anonymous ? (
+                            <p className="vd-dp-proof">
+                                <span className="dot is-quiet" aria-hidden="true" />
+                                <span>
+                                    <strong>{c('vd:LedgerDrive').t`No signature`}</strong>
+                                    <span className="why">
+                                        {c('vd:LedgerDrive').t`Uploaded anonymously, so there is no signature to check.`}
+                                    </span>
+                                </span>
+                            </p>
+                        ) : proof ? (
                             <p className={proof.ok ? 'vd-dp-proof is-ok' : 'vd-dp-proof is-bad'}>
                                 <span className="dot" aria-hidden="true" />
                                 <span>
@@ -320,13 +358,7 @@ export const VdDetailsPanel = () => {
                                             ? c('vd:LedgerDrive').t`Signature verified`
                                             : c('vd:LedgerDrive').t`Signature problem`}
                                     </strong>
-                                    <span className="why">
-                                        {proof.ok ? (
-                                            c('vd:LedgerDrive').jt`Last version signed by ${a}`
-                                        ) : (
-                                            proof.message
-                                        )}
-                                    </span>
+                                    <span className="why">{proof.message}</span>
                                 </span>
                             </p>
                         ) : null}
@@ -335,7 +367,7 @@ export const VdDetailsPanel = () => {
                             <span>
                                 <strong>{c('vd:LedgerDrive').t`End-to-end encrypted`}</strong>
                                 <span className="why">
-                                    {c('vd:LedgerDrive').jt`${h} stores it but can't read it.`}
+                                    {c('vd:LedgerDrive').jt`${h} stores it but can't read its contents or name.`}
                                 </span>
                             </span>
                         </p>

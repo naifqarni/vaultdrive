@@ -445,8 +445,12 @@
 			background: var(--text-hint);
 		}
 
-		strong {
+		> span > strong {
 			display: block;
+			font-weight: 500;
+		}
+
+		.why strong {
 			font-weight: 500;
 		}
 
@@ -461,7 +465,7 @@
 				background: var(--seal);
 			}
 
-			strong {
+			> span > strong {
 				color: var(--seal);
 			}
 		}
@@ -471,7 +475,7 @@
 				background: var(--danger);
 			}
 
-			strong {
+			> span > strong {
 				color: var(--danger);
 			}
 		}
