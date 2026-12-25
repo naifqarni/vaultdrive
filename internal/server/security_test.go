@@ -2,7 +2,9 @@ package server_test
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -315,5 +317,40 @@ func TestMetadataLimits(t *testing.T) {
 		"MIMEType": "text/plain", "NodeKey": "k", "NodePassphrase": "p", "NodePassphraseSignature": "s",
 		"ContentKeyPacket": base64.StdEncoding.EncodeToString(randBytes(96))}); status != 422 || code(res) != 200002 {
 		t.Fatalf("link cap for files: %d %v", status, res)
+	}
+}
+
+// F5 (security review 2026-12-25): a client flooding the anonymous limiter
+// from many addresses, such as the /64s of one IPv6 allocation, used to fill
+// its table and then have every new client refused. The oldest buckets now
+// make room, so a fresh client is still served, and a client that used up
+// its allowance is still limited.
+func TestAnonLimiterFloodDoesNotLockOutNewClients(t *testing.T) {
+	defer server.SetMaxBuckets(256)()
+	_, _, srv := newServerWith(t, server.Config{AnonRateLimit: 2})
+	get := func(xff string) int {
+		r := httptest.NewRequest("GET", "/core/v4/auth/modulus", nil)
+		r.RemoteAddr = "127.0.0.1:4000" // the proxy
+		r.Header.Set("X-Forwarded-For", xff)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w.Code
+	}
+	// One /64 after another, each using its whole allowance.
+	for i := range 4000 {
+		ip := fmt.Sprintf("2001:db8:%x:%x::1", i>>16, i&0xffff)
+		get(ip)
+		get(ip)
+	}
+	if code := get("2001:db8:ffff:1::1"); code != 200 {
+		t.Fatalf("a new client after the flood: %d", code)
+	}
+	if code := get("198.51.100.20"); code != 200 {
+		t.Fatalf("a new IPv4 client after the flood: %d", code)
+	}
+	// The limit itself still holds.
+	get("198.51.100.20")
+	if code := get("198.51.100.20"); code != 422 {
+		t.Fatalf("over the limit: %d", code)
 	}
 }

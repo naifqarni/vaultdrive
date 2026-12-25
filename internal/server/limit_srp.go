@@ -2,6 +2,7 @@ package server
 
 import (
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -60,13 +61,58 @@ func loginFailKey(sess *srpSession, username string) string {
 	return "name:" + strings.ToLower(strings.TrimSpace(username))
 }
 
+// failTable holds the failed-attempt counters, in a map with a queue in the
+// order they were made (security review 2026-12-25, F5). Counters expire in
+// that order, so each new counter drops the expired ones at the front of the
+// queue: every counter is queued once and dropped once, constant time per
+// insert on average, rather than a scan of the whole map under the server's
+// lock once it is large. The queue, and so the map, holds at most
+// maxFailEntries counters; past that the oldest is dropped, which takes
+// failures from hundreds of addresses within loginFailWindow (each stops
+// at maxIPFails). Its own lock keeps it off the server's.
+type failTable struct {
+	mu   sync.Mutex
+	m    map[string]*failCount
+	q    []failRef
+	head int
+}
+
+type failRef struct {
+	key string
+	fc  *failCount
+}
+
+func newFailTable() *failTable { return &failTable{m: map[string]*failCount{}} }
+
+// prune drops the counters at the front of the queue that expired, were
+// removed, or are past the cap.
+func (t *failTable) prune(now time.Time) {
+	for t.head < len(t.q) {
+		r := t.q[t.head]
+		live := t.m[r.key] == r.fc
+		if live && now.Sub(r.fc.since) <= loginFailWindow && len(t.q)-t.head < maxFailEntries {
+			break
+		}
+		if live {
+			delete(t.m, r.key)
+		}
+		t.q[t.head] = failRef{}
+		t.head++
+	}
+	if t.head > 64 && t.head*2 >= len(t.q) {
+		t.q = append([]failRef(nil), t.q[t.head:]...)
+		t.head = 0
+	}
+}
+
 // blocked reports whether a key has used up its limit failed attempts.
 func (s *Server) blocked(key string, limit int) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	fc := s.fails[key]
+	t := s.fails
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	fc := t.m[key]
 	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		delete(s.fails, key)
+		delete(t.m, key)
 		return false
 	}
 	return fc != nil && fc.n >= limit
@@ -74,26 +120,23 @@ func (s *Server) blocked(key string, limit int) bool {
 
 // failed records a failed attempt.
 func (s *Server) failed(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	fc := s.fails[key]
-	if fc == nil || time.Since(fc.since) > loginFailWindow {
-		if len(s.fails) >= maxFailEntries {
-			for k, v := range s.fails {
-				if time.Since(v.since) > loginFailWindow {
-					delete(s.fails, k)
-				}
-			}
-		}
-		fc = &failCount{since: time.Now()}
-		s.fails[key] = fc
+	t := s.fails
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	fc := t.m[key]
+	if fc == nil || now.Sub(fc.since) > loginFailWindow {
+		t.prune(now)
+		fc = &failCount{since: now}
+		t.m[key] = fc
+		t.q = append(t.q, failRef{key, fc})
 	}
 	fc.n++
 }
 
 // succeeded clears the failed attempts of a key.
 func (s *Server) succeeded(key string) {
-	s.mu.Lock()
-	delete(s.fails, key)
-	s.mu.Unlock()
+	s.fails.mu.Lock()
+	delete(s.fails.m, key)
+	s.fails.mu.Unlock()
 }

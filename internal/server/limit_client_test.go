@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -102,5 +103,67 @@ func TestTrustedProxyHosts(t *testing.T) {
 	}
 	if got := a.clientIP(xffRequest("172.18.0.1:4000", "203.0.113.5")); got != "172.18.0.1" {
 		t.Fatalf("admin from the gateway: %s", got)
+	}
+}
+
+// F5: the failed-attempt counters stay bounded however many keys fail, the
+// expired ones are dropped as new ones come, and a live counter keeps
+// counting.
+func TestFailTableBounded(t *testing.T) {
+	old := maxFailEntries
+	maxFailEntries = 100
+	t.Cleanup(func() { maxFailEntries = old })
+	s := &Server{fails: newFailTable()}
+	for i := range 5000 {
+		s.failed(fmt.Sprintf("name:%d", i))
+	}
+	if n := len(s.fails.m); n > maxFailEntries {
+		t.Fatalf("%d counters kept, cap %d", n, maxFailEntries)
+	}
+	if n := len(s.fails.q) - s.fails.head; n > maxFailEntries {
+		t.Fatalf("%d queued, cap %d", n, maxFailEntries)
+	}
+	for range 5 {
+		s.failed("ip:198.51.100.1")
+	}
+	if !s.blocked("ip:198.51.100.1", 5) || s.blocked("ip:198.51.100.1", 6) {
+		t.Fatal("a live counter does not count")
+	}
+	s.succeeded("ip:198.51.100.1")
+	if s.blocked("ip:198.51.100.1", 1) {
+		t.Fatal("a cleared counter still blocks")
+	}
+	// Expired counters go first, without a scan: make every counter old.
+	s.fails.mu.Lock()
+	for _, fc := range s.fails.m {
+		fc.since = time.Now().Add(-2 * loginFailWindow)
+	}
+	s.fails.mu.Unlock()
+	s.failed("name:new")
+	if n := len(s.fails.m); n != 1 {
+		t.Fatalf("%d counters after expiry, want 1", n)
+	}
+}
+
+// F5: the anonymous buckets stay bounded, and the bucket dropped to make
+// room is the one used longest ago.
+func TestAnonTableEvictsOldest(t *testing.T) {
+	tb := newAnonTable(anonShards * 4)
+	now := time.Unix(1000, 0)
+	for i := range 10000 {
+		tb.take(fmt.Sprintf("10.0.%d.%d", i>>8, i&255), 2, now)
+	}
+	if n := tb.size(); n > anonShards*4 {
+		t.Fatalf("%d buckets kept", n)
+	}
+	// A key used up now is limited...
+	tb.take("a", 2, now)
+	tb.take("a", 2, now)
+	if tb.take("a", 2, now) || !tb.exhausted("a", 2, now) {
+		t.Fatal("over the limit")
+	}
+	// ...and, once refilled, is the same as no bucket.
+	if !tb.take("a", 2, now.Add(time.Minute)) {
+		t.Fatal("no refill")
 	}
 }

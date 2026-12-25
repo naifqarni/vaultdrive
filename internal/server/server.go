@@ -311,8 +311,10 @@ type Server struct {
 	srpPruned time.Time
 	// retentionRan is when the retention run last started (retention.go).
 	retentionRan time.Time
-	fails        map[string]*failCount
-	buckets      map[string]*bucket
+	// fails holds the failed sign-in counters (limit_srp.go), anon the
+	// anonymous rate-limit buckets (limit_client.go); each has its own locks.
+	fails *failTable
+	anon  *anonTable
 	// proxyHosts holds the addresses of Config.TrustedProxyHosts.
 	proxyHosts *proxyHosts
 	// twoFAFails counts wrong second factors per session.
@@ -390,7 +392,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
-		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
+		srp: map[string]*srpSession{}, fails: newFailTable(), anon: newAnonTable(maxBuckets),
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 		proxyHosts: newProxyHosts(cfg.TrustedProxyHosts),
 	}

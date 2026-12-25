@@ -1,7 +1,9 @@
 package server
 
 import (
+	"container/list"
 	"context"
+	"hash/maphash"
 	"net"
 	"net/http"
 	"net/netip"
@@ -32,8 +34,9 @@ const (
 	maxAccountFails = 100
 )
 
-// maxBuckets caps the rate-limit buckets kept in memory. A variable so tests
-// can lower it.
+// maxBuckets caps the anonymous rate-limit buckets kept in memory; past it
+// the least recently used are dropped (anonTable). A variable so tests can
+// lower it.
 var maxBuckets = 100000
 
 var errRateLimited = errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many requests. Please try again later")
@@ -233,36 +236,103 @@ func (s *Server) allowAnon(r *http.Request) error {
 	if rate == 0 {
 		return nil
 	}
-	ip := s.clientIP(r)
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	refill := func(b *bucket) {
-		b.tokens = min(rate, b.tokens+now.Sub(b.at).Minutes()*rate)
-		b.at = now
-	}
-	b := s.buckets[ip]
-	if b == nil {
-		if len(s.buckets) >= maxBuckets {
-			// A full bucket is the same as no bucket.
-			for k, v := range s.buckets {
-				if refill(v); v.tokens >= rate {
-					delete(s.buckets, k)
-				}
-			}
-			if len(s.buckets) >= maxBuckets {
-				return errRateLimited
-			}
-		}
-		b = &bucket{tokens: rate, at: now}
-		s.buckets[ip] = b
-	}
-	refill(b)
-	if b.tokens < 1 {
+	if !s.anon.take(s.clientIP(r), rate, time.Now()) {
 		return errRateLimited
 	}
-	b.tokens--
 	return nil
+}
+
+// anonShards is how many locks the anonymous buckets are spread over.
+const anonShards = 64
+
+// anonTable holds the anonymous rate-limit buckets, at most maxBuckets of
+// them (security review 2026-12-25, F5). Each shard keeps its buckets in
+// least-recently-used order and, when full, drops the one used longest ago
+// to make room: that bucket has refilled the most, and a full bucket is the
+// same as none. So filling the table, such as from many IPv6 /64s, costs the
+// clients evicted at worst a fresh allowance, and never refuses a new client
+// because of others. Shards are picked by a hash with a random seed, so a
+// client cannot aim at one.
+type anonTable struct {
+	seed  maphash.Seed
+	per   int // buckets per shard
+	shard [anonShards]anonShard
+}
+
+type anonShard struct {
+	mu  sync.Mutex
+	m   map[string]*list.Element // of *anonBucket
+	lru list.List                // most recently used first
+}
+
+type anonBucket struct {
+	key string
+	bucket
+}
+
+func newAnonTable(capacity int) *anonTable {
+	t := &anonTable{seed: maphash.MakeSeed(), per: max(1, capacity/anonShards)}
+	for i := range t.shard {
+		t.shard[i].m = map[string]*list.Element{}
+	}
+	return t
+}
+
+func (t *anonTable) shardOf(key string) *anonShard {
+	return &t.shard[maphash.String(t.seed, key)%anonShards]
+}
+
+// take takes one token from key's bucket, which holds rate tokens and
+// refills at rate per minute.
+func (t *anonTable) take(key string, rate float64, now time.Time) bool {
+	sh := t.shardOf(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	var b *anonBucket
+	if e := sh.m[key]; e != nil {
+		sh.lru.MoveToFront(e)
+		b = e.Value.(*anonBucket)
+		b.tokens = min(rate, b.tokens+now.Sub(b.at).Minutes()*rate)
+		b.at = now
+	} else {
+		if sh.lru.Len() >= t.per {
+			old := sh.lru.Back()
+			sh.lru.Remove(old)
+			delete(sh.m, old.Value.(*anonBucket).key)
+		}
+		b = &anonBucket{key: key, bucket: bucket{tokens: rate, at: now}}
+		sh.m[key] = sh.lru.PushFront(b)
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+// exhausted reports whether key's bucket has no token left, without taking
+// one or making a bucket.
+func (t *anonTable) exhausted(key string, rate float64, now time.Time) bool {
+	sh := t.shardOf(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	e := sh.m[key]
+	if e == nil {
+		return false
+	}
+	b := e.Value.(*anonBucket)
+	return b.tokens+now.Sub(b.at).Minutes()*rate < 1
+}
+
+// size is how many buckets are kept.
+func (t *anonTable) size() int {
+	n := 0
+	for i := range t.shard {
+		t.shard[i].mu.Lock()
+		n += t.shard[i].lru.Len()
+		t.shard[i].mu.Unlock()
+	}
+	return n
 }
 
 // failLimit is one counter a failed attempt is charged to.
