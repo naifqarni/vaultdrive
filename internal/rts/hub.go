@@ -41,6 +41,14 @@ const (
 	DefaultRecheckInterval = 30 * time.Second
 	DefaultWriteRecheck    = 5 * time.Second
 	maxFailedChecks        = 5 // rights checks in a row that may fail to answer
+
+	// One token can be used for any number of connections while it is valid,
+	// and a public link's visitors need no account: connections are counted
+	// so that nobody can exhaust the server's memory by opening them. As in
+	// the office relay (internal/officerelay).
+	DefaultMaxRoomConns     = 64  // connections to one document
+	DefaultMaxUserConns     = 32  // connections of one signed-in user, to all documents
+	DefaultMaxShareURLConns = 128 // connections through one public link, to all its documents
 )
 
 // ErrRevoked is what Hub.Check returns when the holder of a token may no
@@ -91,15 +99,31 @@ type Hub struct {
 	RecheckInterval time.Duration
 	WriteRecheck    time.Duration
 
-	mu    sync.Mutex
-	rooms map[Doc]*room
+	// Connection limits; see the defaults.
+	MaxRoomConns     int
+	MaxUserConns     int
+	MaxShareURLConns int
+
+	mu     sync.Mutex
+	rooms  map[Doc]*room
+	holder map[string]int // connections per holder (connHolder), in all rooms
 }
 
 // NewHub creates a hub.
 func NewHub(b Backend, log *slog.Logger) *Hub {
-	return &Hub{backend: b, log: log, rooms: map[Doc]*room{},
+	return &Hub{backend: b, log: log, rooms: map[Doc]*room{}, holder: map[string]int{},
 		CommitInterval: defaultCommitInterval, CommitThreshold: defaultCommitThreshold,
-		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck}
+		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck,
+		MaxRoomConns: DefaultMaxRoomConns, MaxUserConns: DefaultMaxUserConns, MaxShareURLConns: DefaultMaxShareURLConns}
+}
+
+// connHolder is who a connection is counted against, and how many that one
+// may have open: the signed-in user, else the public link.
+func (h *Hub) connHolder(c *Claims) (string, int) {
+	if c.UserID != "" {
+		return "user:" + c.UserID, h.MaxUserConns
+	}
+	return "url:" + c.ShareURLID, h.MaxShareURLConns
 }
 
 type room struct {
@@ -249,6 +273,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 		code, reason := CloseInternalError, "Internal error"
 		if errors.Is(err, errStale) {
 			code, reason = CloseStaleCommitID, "Stale commit ID"
+		} else if errors.Is(err, errFull) {
+			code, reason = ClosePolicyViolation, "Too many connections"
 		} else {
 			h.log.Error("rts join", "err", err)
 		}
@@ -350,6 +376,7 @@ func (c *conn) writeLoop(ctx context.Context) {
 var (
 	errStale  = errors.New("rts: stale commit")
 	errTooBig = errors.New("rts: update too large")
+	errFull   = errors.New("rts: too many connections")
 )
 
 func (h *Hub) room(doc Doc) *room {
@@ -376,7 +403,19 @@ func (h *Hub) join(doc Doc, c *conn) (*room, error) {
 			rm.mu.Unlock()
 			continue
 		}
-		err := rm.admit(c)
+		holder, most := h.connHolder(c.claims)
+		h.mu.Lock()
+		full := len(rm.conns) >= h.MaxRoomConns || h.holder[holder] >= most
+		if !full {
+			h.holder[holder]++ // taken back by leave
+		}
+		h.mu.Unlock()
+		err := errFull
+		if !full {
+			if err = rm.admit(c); err != nil {
+				h.release(holder)
+			}
+		}
 		rm.mu.Unlock()
 		if err != nil {
 			h.leave(rm, nil)
@@ -435,8 +474,10 @@ func (rm *room) admit(c *conn) error {
 func (h *Hub) leave(rm *room, c *conn) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	if c != nil {
+	if c != nil && rm.conns[c] {
 		delete(rm.conns, c)
+		holder, _ := h.connHolder(c.claims)
+		h.release(holder)
 	}
 	if len(rm.conns) > 0 {
 		return
@@ -455,6 +496,15 @@ func (h *Hub) leave(rm *room, c *conn) {
 		delete(h.rooms, rm.doc)
 	}
 	h.mu.Unlock()
+}
+
+// release gives back one of a holder's connections.
+func (h *Hub) release(holder string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.holder[holder]--; h.holder[holder] <= 0 {
+		delete(h.holder, holder)
+	}
 }
 
 func (rm *room) updates(from *conn, updates [][]byte) error {
@@ -497,7 +547,10 @@ func (rm *room) events(from *conn, events []*Event) {
 		case EventPresence, EventComment, EventRequestState:
 			relay = append(relay, e)
 		case EventDebugCommit:
-			rm.commit()
+			// A database write: not for viewers or public-link readers.
+			if from.claims.CanWrite() {
+				rm.commit()
+			}
 		}
 	}
 	if len(relay) == 0 {

@@ -28,7 +28,7 @@ are filled and the gaps in [README.md](README.md) are reviewed.
 | B1 | Is there a secure development process? | **Partial.** Every change goes through a pull request; CI runs `go vet`, `golangci-lint`, race detector, contract and behaviour tests, fuzz seeds and a coverage floor (`docs/quality.md`). Nightly longer fuzzing and race runs. |
 | B2 | Static and dependency analysis? | **Partial.** Lint only. No SAST tool, no `govulncheck`, no dependency or container scanning, no SBOM (G14). |
 | B3 | Third-party penetration test? | **No.** Two internal reviews (`docs/security-review.md`, and a second in progress). (G14) |
-| B4 | OWASP Top 10 protections? | **Yes**, for the API: parameterized SQL everywhere; anti-CSRF header requirement and SameSite cookies; no CORS; per-field size limits; rate limits; SSRF guard on the Nextcloud relay. **Partial** for the web app: no CSP or HSTS on the main site in the default proxy config (G9). |
+| B4 | OWASP Top 10 protections? | **Yes**, for the API: parameterized SQL everywhere; anti-CSRF header requirement and SameSite cookies; no CORS; per-field size limits; rate limits; SSRF guard on the Nextcloud relay. **Partial** for the web app: HSTS, `nosniff` and `frame-ancestors` (the apps' own hosts only) on every app host, but no script-src policy (G9). |
 | B5 | Are APIs authenticated? | **Yes.** Session tokens for users, HMAC-signed URLs for block transfer, SRP sessions for public links, bearer tokens for SCIM, a separate token for the operator panel. |
 
 ## C. Business continuity and resilience (BCR)
