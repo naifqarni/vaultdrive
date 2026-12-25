@@ -715,7 +715,7 @@ func deviceLabel(name string) string {
 // unlocked.
 func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, userID).Scan(&n); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND active=1`, userID).Scan(&n); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -723,7 +723,7 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 		// The same key under a new passphrase, never another key: whoever
 		// sends these could otherwise swap a member's keys for their own.
 		var stored string
-		err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, k.ID, userID).Scan(&stored)
+		err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=? AND active=1`, k.ID, userID).Scan(&stored)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
 		}

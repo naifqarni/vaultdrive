@@ -45,6 +45,7 @@ var sweepUncovered = map[string]string{
 	"iconName":     "payment icons, not tenant data",
 	"projectID":    "crash report sink",
 	"bookingUID":   "calendar booking pages are not offered: every booking route answers that the page does not exist (calendar_core.go)",
+	"username":     "password reset by email: the username and the emailed code together are the credential, and the same answer is given for a wrong code or an unknown username (TestPasswordResetCodeTries)",
 	"accessA":      "emergency access is not offered: every account/v1/access route but the two empty lists is refused (refused_web.go)",
 	"accessB":      "as accessA",
 	"slotID":       "a slot of a booking page, which is not offered (calendar_core.go)",

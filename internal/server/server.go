@@ -199,6 +199,10 @@ type Config struct {
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
+	// EmailReset offers password reset by email, with a Mailer
+	// (account_reset_email.go). Off by default while a reset can't yet
+	// unlock the old files.
+	EmailReset bool
 	// BrandName is the product name used in emails; empty means FSS.
 	BrandName string
 

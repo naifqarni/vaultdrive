@@ -332,22 +332,34 @@ patch('packages/components/containers/layout/helper.ts', 'settings pages the ser
     ],
 ]);
 
-// "Allow recovery by email": the server has no password reset by email (forgot password offers
-// the recovery phrase only, and PUT core/v4/settings/email/reset refuses Reset 1), so the switch
-// and the recovery score's "Enable email recovery" step go, a verified recovery email counts as
-// done, and the page says what the address is used for.
+// "Allow recovery by email": a server offers password reset by email only when it sends mail and
+// the operator left it on, and never to accounts that sign in through single sign-on or that an
+// organization manages (internal/server/account_reset_email.go). The server says so per account in
+// UserSettings.Email.VDResetAvailable: the switch shows only then, and the page says what the
+// address does either way. A reset by email gets the person back in, but not their old files.
 patch('packages/settings/src/containers/account/recovery/recoverySubpages/RecoveryEmailSubpage.tsx', 'allow recovery by email switch', [
-    [/\n {24}\{!!emailRecovery\.value && \(\s*<div className="fade-in">\s*<DashboardCardDivider \/>\s*<SettingsToggleRow\s+id="passwordEmailResetToggle"[\s\S]*?<\/div>\s*\)\}/, ''],
     [
-        /\.t`We can use your recovery email to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`/,
-        ".t`We use your recovery email to contact you about your account, for example if we notice suspicious activity. It can't be used to reset your password: keep your recovery phrase for that.`",
+        '                        {!!emailRecovery.value && (\n                            <div className="fade-in">\n                                <DashboardCardDivider />\n                                <SettingsToggleRow\n                                    id="passwordEmailResetToggle"',
+        '                        {!!emailRecovery.value && vdResetAvailable && (\n                            <div className="fade-in">\n                                <DashboardCardDivider />\n                                <SettingsToggleRow\n                                    id="passwordEmailResetToggle"',
     ],
-    ['DashboardCardContent, DashboardCardDivider }', 'DashboardCardContent }'],
-    [/\nimport \{ SettingsToggleRow \} from '[^']+';/, ''],
-    [/\nimport \{ BRAND_NAME \} from '@proton\/shared\/lib\/constants';/, ''],
+    [
+        '    const accountRecovery = useUpdateAccountRecovery();\n',
+        '    const accountRecovery = useUpdateAccountRecovery();\n    // vaultdrive: whether this server can reset this account by email (web/scripts/minimal.mjs).\n    const [vdUserSettings] = useUserSettings();\n    const vdResetAvailable = !!(vdUserSettings as any)?.Email?.VDResetAvailable;\n',
+    ],
+    ["import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\n", "import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\nimport { useUserSettings } from '@proton/account/userSettings/hooks';\n"],
+    [
+        /\{c\('Info'\)\s*\.t`We can use your recovery email to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`\}/,
+        "{vdResetAvailable\n                            ? c('vd:Ledger')\n                                  .t`We use your recovery email to contact you about your account. If you turn on recovery by email, it can also get a code to reset your password.`\n                            : c('vd:Ledger')\n                                  .t`We use your recovery email to contact you about your account, for example if we notice suspicious activity. On this account it can't reset your password: keep your recovery phrase for that.`}",
+    ],
+    [
+        /\.t`If disabled, \$\{BRAND_NAME\} will still use your recovery email to send security notifications\.`/,
+        ".t`A reset by email gets you back into your account, but not your files from before: they stay locked, and can't be opened for now. Your recovery phrase gets you back in and keeps your files.`",
+    ],
 ]);
 patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'email recovery in the recovery score', [
     ['isEnabled: accountRecoveryData.emailRecovery.perfect,', 'isEnabled: !!accountRecoveryData.emailRecovery.value && accountRecoveryData.emailRecovery.isVerified,'],
+    // The safety review's "Enable email recovery" card isn't offered: where the server can't
+    // reset by email it would ask for nothing, and where it can, the Recovery page has the switch.
     [/(id: 'enableRecoveryEmail',\s*recoveryItem: \{\s*\.\.\.recoveryItem,\s*)isAvailable: recoveryItem\.isAvailable && recoveryItem\.data\.hasValue,/, '$1isAvailable: false,'],
 ]);
 patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.ts', 'enable email recovery score item', [

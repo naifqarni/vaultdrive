@@ -118,6 +118,7 @@ email invitations and sign-up email codes are unavailable. Check the settings wi
 | `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP password. |
 | `VAULTDRIVE_SMTP_FROM` | | | Sender, such as `Drive <noreply@example.com>`. Required with a host. |
 | `VAULTDRIVE_BRAND_NAME` | | `vaultdrive` | Product name used in emails. |
+| `VAULTDRIVE_EMAIL_PASSWORD_RESET` | `-email-password-reset` | `false` | *bool.* Offer password reset by email (needs mail). A person who turns on "Allow recovery by email" (with their password and second factor) can then reset a forgotten password with a code sent to their verified recovery email. The reset gets them back in, but their files from before stay locked and can't be opened yet; the recovery phrase keeps them. Never offered to accounts that sign in through single sign-on, that an organization manages, or that administer an organization. The second factor stays on. |
 
 ## Operations
 
