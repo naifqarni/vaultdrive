@@ -233,6 +233,10 @@ func (s *Server) restoreVolume(c *ctx) (J, error) {
 	if err := a.ownerOnly(); err != nil {
 		return nil, err
 	}
+	// It rewrites the old volume's keys for good: not from a session alone.
+	if _, err := s.requirePassword(c, srpProof{}); err != nil {
+		return nil, err
+	}
 	var req struct {
 		SignatureAddress, AddressKeyID string
 		MainShares                     []restoreMainShare
@@ -262,6 +266,11 @@ func (s *Server) restoreVolume(c *ctx) (J, error) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		photos, err := lockedVolume(tx, c.userID, from)
 		if err != nil {
+			return err
+		}
+		// A hold keeps the ciphertext and its keys as they are (org_holds.go),
+		// and a restore replaces some of them.
+		if err := refuseIfVolumeHeld(tx, from); err != nil {
 			return err
 		}
 		key, err := restoreSigningKey(tx, c.userID, req.AddressKeyID, req.SignatureAddress)
@@ -393,6 +402,9 @@ func (s *Server) restoreVolume(c *ctx) (J, error) {
 			if err := deleteOwnedRows(tx, sets, nil); err != nil {
 				return err
 			}
+			if _, err := tx.Exec(`DELETE FROM watermark_policies WHERE scope='share' AND scope_id=?`, m.LockedShareID); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, m.LockedShareID); err != nil {
 				return err
 			}
@@ -418,7 +430,18 @@ func (s *Server) restoreVolume(c *ctx) (J, error) {
 				return err
 			}
 		}
-		// The locked volume is empty now.
+		// The locked volume is empty now: what holds data must have moved, or
+		// the restore fails rather than drop it.
+		for _, q := range []string{`SELECT COUNT(*) FROM links WHERE volume_id=?`, `SELECT COUNT(*) FROM blocks WHERE volume_id=?`,
+			`SELECT COUNT(*) FROM revisions WHERE volume_id=?`, `SELECT COUNT(*) FROM shares WHERE volume_id=?`} {
+			var left int
+			if err := tx.QueryRow(q, from).Scan(&left); err != nil {
+				return err
+			}
+			if left > 0 {
+				return fmt.Errorf("restore of volume %s left rows behind: %s", from, q)
+			}
+		}
 		if err := deleteOwnedRows(tx, map[string][]any{"volume": {from}}, nil); err != nil {
 			return err
 		}
@@ -464,6 +487,10 @@ func (s *Server) deleteLockedVolumes(c *ctx) (J, error) {
 		return nil, err
 	}
 	if err := a.ownerOnly(); err != nil {
+		return nil, err
+	}
+	// Nothing can bring the data back: not from a session alone.
+	if _, err := s.requirePassword(c, srpProof{}); err != nil {
 		return nil, err
 	}
 	volumeID := a.volumeID

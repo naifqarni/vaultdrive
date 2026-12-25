@@ -312,6 +312,11 @@ func TestContractLockedVolumeRestore(t *testing.T) {
 		return b
 	}
 
+	// Not without the password.
+	c.ok("PUT", "/core/v4/users/lock", nil)
+	cdExpectErr(c, 403, 9101, "PUT", path, body)
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("new password"))
+	d.bob.ok("PUT", "/core/v4/users/unlock", d.bob.proof("password bob"))
 	// Refusals: no session, someone else, an unlocked or unknown volume.
 	cdExpectErr(&client{t: t, base: c.base}, 401, 401, "PUT", path, body)
 	cdExpectErr(d.bob, 422, 2501, "PUT", path, body)
@@ -423,6 +428,9 @@ func TestContractLockedVolumeDelete(t *testing.T) {
 	d := newLockedDrive(t)
 	c := d.c
 	path := "/drive/volumes/" + d.oldVol + "/delete_locked"
+	c.ok("PUT", "/core/v4/users/lock", nil)
+	cdExpectErr(c, 403, 9101, "PUT", path, nil)
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("new password"))
 	cdExpectErr(&client{t: t, base: c.base}, 401, 401, "PUT", path, nil)
 	cdExpectErr(d.bob, 422, 2501, "PUT", path, nil)
 	cdExpectErr(c, 422, 2000, "PUT", "/drive/volumes/"+d.newVol+"/delete_locked", nil)

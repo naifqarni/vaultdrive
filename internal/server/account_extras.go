@@ -196,9 +196,10 @@ func (s *Server) reactivateUserKey(c *ctx) (J, error) {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This key is already active")
 		}
-		// The account's inactive address keys with a listed fingerprint.
+		// The account's address keys that a reset turned off, with a listed
+		// fingerprint; not those the owner turned off themselves.
 		rows, err := tx.Query(`SELECT k.id, k.address_id, k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
-			JOIN inactive_address_keys i ON i.key_id=k.id WHERE a.user_id=?`, c.userID)
+			JOIN inactive_address_keys i ON i.key_id=k.id WHERE a.user_id=? AND i.by_reset=1`, c.userID)
 		if err != nil {
 			return err
 		}

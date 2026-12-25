@@ -566,7 +566,7 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 			store.NewID(), userID, req.PrimaryKey, version); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO inactive_address_keys(key_id) SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id
+		if _, err := tx.Exec(`INSERT INTO inactive_address_keys(key_id, by_reset) SELECT k.id, 1 FROM address_keys k JOIN addresses a ON a.id=k.address_id
 			WHERE a.user_id=? AND k.id NOT IN (SELECT key_id FROM inactive_address_keys)`, userID); err != nil {
 			return err
 		}
