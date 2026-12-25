@@ -267,6 +267,14 @@ func parseSharedAddresses(v string) ([]server.SharedAddress, error) {
 			}
 			p = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
 		}
+		if p.Addr().Is4In6() {
+			// ::ffff:a.b.c.d/N would never match: client addresses are
+			// unmapped to IPv4 before they are compared.
+			if p.Bits() < 96 {
+				return nil, fmt.Errorf("shared addresses: %q mixes IPv4 and IPv6 addresses", where)
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
 		out = append(out, server.SharedAddress{Prefix: p.Masked(), People: n})
 	}
 	return out, nil

@@ -270,9 +270,18 @@ func (s *Server) sharedBy(r *http.Request) int {
 	if !ok {
 		return 1
 	}
+	// IPv6 clients are counted by /64 (clientIP), so an entry covers the
+	// whole /64 it falls in: otherwise the /64's shared bucket and failure
+	// counter would take the raised allowance from some of its addresses
+	// and not others.
+	in := func(p netip.Prefix) bool { return p.Contains(addr) }
+	if addr.Is6() {
+		net64, _ := addr.Prefix(64)
+		in = func(p netip.Prefix) bool { return p.Overlaps(net64) }
+	}
 	people, bits := 1, -1
 	for _, sa := range s.cfg.SharedAddresses {
-		if sa.Prefix.Contains(addr) && sa.Prefix.Bits() > bits && sa.People > 0 {
+		if in(sa.Prefix) && sa.Prefix.Bits() > bits && sa.People > 0 {
 			people, bits = sa.People, sa.Prefix.Bits()
 		}
 	}

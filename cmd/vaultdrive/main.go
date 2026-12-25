@@ -336,7 +336,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "trusted_proxies", *proxies, "allow_signup", *allowSignup, "mail", mailer != nil)
+	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "trusted_proxies", *proxies, "shared_addresses", *shared, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 

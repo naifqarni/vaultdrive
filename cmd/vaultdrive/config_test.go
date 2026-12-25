@@ -115,7 +115,10 @@ func TestParseSharedAddresses(t *testing.T) {
 	if got, err := parseSharedAddresses(""); err != nil || len(got) != 0 {
 		t.Fatalf("empty: %v, %v", got, err)
 	}
-	for _, bad := range []string{"203.0.113.7", "203.0.113.7=0", "203.0.113.7=many", "office=10", "203.0.113.7=1000000"} {
+	if got, err := parseSharedAddresses("::ffff:203.0.113.0/120=5,::ffff:198.51.100.1=2"); err != nil || got[0].Prefix.String() != "203.0.113.0/24" || got[1].Prefix.String() != "198.51.100.1/32" {
+		t.Fatalf("IPv4-mapped: %v, %v", got, err)
+	}
+	for _, bad := range []string{"::ffff:0.0.0.0/64=5", "203.0.113.7", "203.0.113.7=0", "203.0.113.7=many", "office=10", "203.0.113.7=1000000"} {
 		if _, err := parseSharedAddresses(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

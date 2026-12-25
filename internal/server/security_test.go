@@ -222,6 +222,22 @@ func TestSharedAddressAllowances(t *testing.T) {
 	alone.refused("GET", "/core/v4/auth/modulus", nil, 422, 2028)
 }
 
+// IPv6 clients are counted by /64, so a listed IPv6 address raises the
+// allowance of its /64, whichever address of it the request comes from.
+func TestSharedAddressIPv6By64(t *testing.T) {
+	c, _, _ := newServerWith(t, server.Config{AnonRateLimit: 2, SharedAddresses: []server.SharedAddress{
+		{Prefix: netip.MustParsePrefix("2001:db8:1:2::7/128"), People: 3},
+	}})
+	for i := 0; i < 6; i++ { // two other addresses of the /64, taking turns
+		(&client{t: t, base: c.base, xff: "2001:db8:1:2::" + strconv.Itoa(100+i%2)}).ok("GET", "/core/v4/auth/modulus", nil)
+	}
+	(&client{t: t, base: c.base, xff: "2001:db8:1:2::7"}).refused("GET", "/core/v4/auth/modulus", nil, 422, 2028)
+	other := &client{t: t, base: c.base, xff: "2001:db8:1:3::7"}
+	other.ok("GET", "/core/v4/auth/modulus", nil)
+	other.ok("GET", "/core/v4/auth/modulus", nil)
+	other.refused("GET", "/core/v4/auth/modulus", nil, 422, 2028)
+}
+
 // Failed sign-ins from a shared address: the address takes its people's
 // failures, but one account still locks after its own ten.
 func TestSharedAddressLoginFailures(t *testing.T) {
