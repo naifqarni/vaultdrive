@@ -621,12 +621,13 @@ func TestAccountMisc(t *testing.T) {
 	c.ok("PUT", "/core/v4/features/SomeFlag/value", J{"Value": true})
 	// Only the kill switches of what the server cannot offer (Sheets, Calendar
 	// booking pages), recently-accessed reporting (for Recent) and the
-	// post-quantum keys opt-in (keys_pqc.go) are on.
+	// post-quantum keys opt-in (keys_pqc.go) and the Users page's "Disable
+	// user" are on.
 	tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any)
-	if len(tg) != 4 {
+	if len(tg) != 5 {
 		t.Fatalf("toggles: %v", tg)
 	}
-	for i, name := range []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled"} {
+	for i, name := range []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled", "AccountSettingsUserDisableFE"} {
 		if g := tg[i].(J); g["name"] != name || g["enabled"] != true {
 			t.Fatalf("toggle: %v", g)
 		}
