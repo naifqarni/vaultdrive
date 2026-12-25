@@ -16,14 +16,19 @@ import { c } from 'ttag';
 import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import { VdAppFrame, VdPageHead, VdSideItem } from '@proton/components/containers/app/vaultdrive/VdAppFrame';
 import { VdAppIcon } from '@proton/components/containers/app/vaultdrive/VdAppIcon';
-import { VdAppSwitcher } from '@proton/components/containers/app/vaultdrive/VdAppSwitcher';
-import UserDropdown from '@proton/components/containers/heading/UserDropdown';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
 import { MimeDoc } from '@proton/file-icons/icons/MimeDoc';
 import { MimePpt } from '@proton/file-icons/icons/MimePpt';
 import { MimeXls } from '@proton/file-icons/icons/MimeXls';
+import { IcArrowOutSquare } from '@proton/icons/icons/IcArrowOutSquare';
 import { IcArrowUpLine } from '@proton/icons/icons/IcArrowUpLine';
+import { IcGrid2 } from '@proton/icons/icons/IcGrid2';
+import { IcClock } from '@proton/icons/icons/IcClock';
+import { IcFileLines } from '@proton/icons/icons/IcFileLines';
+import { IcPlus } from '@proton/icons/icons/IcPlus';
+import { IcPresentationScreen } from '@proton/icons/icons/IcPresentationScreen';
 import { IcFolder } from '@proton/icons/icons/IcFolder';
 import { IcGrid3 } from '@proton/icons/icons/IcGrid3';
 import { IcListBullets } from '@proton/icons/icons/IcListBullets';
@@ -64,11 +69,11 @@ const kindLabel = (kind: OfficeKind) =>
         presentation: c('vd:Docs').t`Presentation`,
     })[kind];
 
-const blankLabel = (kind: OfficeKind) =>
+const newLabel = (kind: OfficeKind) =>
     ({
-        document: c('vd:Docs').t`Blank document`,
-        spreadsheet: c('vd:Docs').t`Blank spreadsheet`,
-        presentation: c('vd:Docs').t`Blank presentation`,
+        document: c('vd:Docs').t`New document`,
+        spreadsheet: c('vd:Docs').t`New spreadsheet`,
+        presentation: c('vd:Docs').t`New presentation`,
     })[kind];
 
 const filterLabel = (f: Filter) =>
@@ -79,12 +84,19 @@ const filterLabel = (f: Filter) =>
         presentation: c('vd:Docs').t`Presentations`,
     })[f];
 
+const SIDE_ICONS: Record<Filter, ReactNode> = {
+    all: <IcClock />,
+    document: <IcFileLines />,
+    spreadsheet: <IcGrid2 />,
+    presentation: <IcPresentationScreen />,
+};
+
 const LAYOUT_KEY = 'vd-docs-layout';
 const readLayout = (): Layout => {
     try {
-        return window.localStorage.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'grid';
+        return window.localStorage.getItem(LAYOUT_KEY) === 'grid' ? 'grid' : 'list';
     } catch {
-        return 'grid';
+        return 'list';
     }
 };
 
@@ -97,12 +109,20 @@ const onEnter = (action: () => void) => (e: KeyboardEvent) => {
     }
 };
 
+// The file-name rule (Ledger, decision 16): the base in its own direction and truncating, the
+// extension a dimmer left-to-right unit that never truncates.
 const Name = ({ name }: { name: string }) => {
     const [base, ext] = splitExtension(name);
     return (
-        <span className="text-ellipsis" title={name}>
-            {base}
-            {ext && <span className="vd-ext">.{ext}</span>}
+        <span className="vd-fn" title={name}>
+            <bdi dir="auto" className="vd-fn-base">
+                {base}
+            </bdi>
+            {ext && (
+                <bdi dir="ltr" className="vd-fn-ext">
+                    .{ext}
+                </bdi>
+            )}
         </span>
     );
 };
@@ -230,6 +250,25 @@ export const VdDocsApp = () => {
     const [layout, setLayoutState] = useState<Layout>(readLayout);
     const [busy, setBusy] = useState<OfficeKind | 'upload'>();
     const upload = useRef<HTMLInputElement>(null);
+    const [newOpen, setNewOpen] = useState(false);
+    const newMenuRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!newOpen) {
+            return;
+        }
+        const onDown = (e: MouseEvent) => {
+            if (!newMenuRef.current?.contains(e.target as Node)) {
+                setNewOpen(false);
+            }
+        };
+        const onKey = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && setNewOpen(false);
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [newOpen]);
     // Drive sends opening an old Proton document here (web/scripts/office.mjs).
     const [oldDoc, setOldDoc] = useState(() => new URLSearchParams(window.location.search).has('old-doc'));
 
@@ -315,166 +354,220 @@ export const VdDocsApp = () => {
         return (rows || []).filter((r) => (filter === 'all' || r.kind === filter) && (!q || r.name.toLocaleLowerCase().includes(q)));
     }, [rows, filter, query]);
 
-    return (
-        <div className="vd-docs-app flex flex-column flex-nowrap h-full w-full" data-testid="vd-docs-app">
-            <header className="vd-docs-top flex flex-nowrap items-center shrink-0">
-                <VdAppIcon app="docs" size={32} />
-                <h1 className="vd-docs-title">{title}</h1>
-                <label className="vd-docs-search flex flex-nowrap items-center">
-                    <IcMagnifier className="shrink-0" alt="" />
-                    <input
-                        type="search"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder={c('vd:Docs').t`Search documents`}
-                        aria-label={c('vd:Docs').t`Search documents`}
-                        data-testid="vd-docs-search"
-                    />
-                </label>
-                <span className="flex-1" />
-                <VdAppSwitcher />
-                <UserDropdown app={APPS.PROTONDRIVE} />
-            </header>
-            <main className="vd-docs-main flex-1 overflow-auto">
-                <div className="vd-docs-inner">
-                    {oldDoc && (
-                        <div className="vd-docs-notice flex flex-nowrap items-start" role="alert" data-testid="vd-docs-old-doc">
-                            <p className="m-0 flex-1">
-                                {c('vd:Docs')
-                                    .t`That file was made in the previous Docs editor, which is no longer available, so it can't be opened here. It is still in your Drive, unchanged. New documents, spreadsheets and presentations are made below.`}
-                            </p>
+    const head = filter === 'all' ? c('vd:Docs').t`Recent` : filterLabel(filter);
+    const count = rows ? rows.length : 0;
+    const countText = rows
+        ? filter === 'all' && !query
+            ? c('vd:Docs').t`${count} files in your Drive that Docs can open`
+            : c('vd:Docs').t`${shown.length} of ${count} files in your Drive that Docs can open`
+        : '';
+
+    const sidebar = (
+        <>
+            <div className="vd-docs-new-wrap" ref={newMenuRef}>
+                <button
+                    type="button"
+                    className="vd-frame-new"
+                    aria-haspopup="menu"
+                    aria-expanded={newOpen}
+                    onClick={() => setNewOpen((v) => !v)}
+                    disabled={!!busy}
+                    data-testid="vd-docs-new"
+                >
+                    <IcPlus alt="" />
+                    {c('vd:Docs').t`New`}
+                </button>
+                {newOpen && (
+                    <ul className="vd-docs-new-menu unstyled m-0" role="menu">
+                        {KINDS.map((kind) => {
+                            const Icon = ICONS[kind];
+                            return (
+                                <li key={kind} role="none">
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                            setNewOpen(false);
+                                            create(kind);
+                                        }}
+                                        data-testid={`vd-docs-menu-new-${kind}`}
+                                    >
+                                        <Icon size={5} alt="" />
+                                        {newLabel(kind)}
+                                    </button>
+                                </li>
+                            );
+                        })}
+                        <li role="none" className="vd-docs-new-menu-sep">
                             <button
                                 type="button"
-                                className="vd-docs-notice-close"
-                                onClick={() => setOldDoc(false)}
-                                aria-label={c('Action').t`Close`}
-                                title={c('Action').t`Close`}
+                                role="menuitem"
+                                onClick={() => {
+                                    setNewOpen(false);
+                                    upload.current?.click();
+                                }}
                             >
-                                ×
+                                <IcArrowUpLine size={5} alt="" />
+                                {c('vd:Docs').t`Upload a file`}
                             </button>
-                        </div>
-                    )}
-                    <section className="vd-docs-new" aria-labelledby="vd-docs-new-title">
-                        <h2 id="vd-docs-new-title" className="vd-docs-heading">
-                            {c('vd:Docs').t`Start a new file`}
-                        </h2>
-                        <ul className="vd-docs-tiles unstyled m-0">
-                            {KINDS.map((kind) => {
-                                const Icon = ICONS[kind];
-                                return (
-                                    <li key={kind}>
-                                        <button
-                                            type="button"
-                                            className={clsx('vd-docs-tile', `is-${kind}`)}
-                                            onClick={() => create(kind)}
-                                            disabled={!!busy}
-                                            aria-busy={busy === kind}
-                                            data-testid={`vd-docs-new-${kind}`}
-                                        >
-                                            <span className="vd-docs-tile-art" aria-hidden="true">
-                                                {busy === kind ? <CircleLoader size="medium" /> : <Icon size={10} />}
-                                            </span>
-                                            <span className="vd-docs-tile-label">{blankLabel(kind)}</span>
-                                        </button>
-                                    </li>
-                                );
-                            })}
-                            <li>
-                                <button
-                                    type="button"
-                                    className="vd-docs-tile is-upload"
-                                    onClick={() => upload.current?.click()}
-                                    disabled={!!busy}
-                                    aria-busy={busy === 'upload'}
-                                    data-testid="vd-docs-upload"
-                                >
-                                    <span className="vd-docs-tile-art" aria-hidden="true">
-                                        {busy === 'upload' ? <CircleLoader size="medium" /> : <IcArrowUpLine size={8} />}
-                                    </span>
-                                    <span className="vd-docs-tile-label">{c('vd:Docs').t`Upload a file`}</span>
-                                </button>
-                                <input
-                                    ref={upload}
-                                    type="file"
-                                    multiple
-                                    accept={OFFICE_UPLOAD_ACCEPT}
-                                    className="sr-only"
-                                    tabIndex={-1}
-                                    onChange={onUpload}
-                                    data-testid="vd-docs-upload-input"
-                                />
-                            </li>
-                        </ul>
-                    </section>
+                        </li>
+                    </ul>
+                )}
+            </div>
+            {(['all', ...KINDS] as Filter[]).map((f) => (
+                <VdSideItem
+                    key={f}
+                    icon={SIDE_ICONS[f]}
+                    label={f === 'all' ? c('vd:Docs').t`Recent` : filterLabel(f)}
+                    current={filter === f}
+                    onClick={() => setFilter(f)}
+                    data-testid={`vd-docs-filter-${f}`}
+                />
+            ))}
+            <div className="vd-side-sep" aria-hidden="true" />
+            <VdSideItem icon={<IcFolder />} label={c('vd:Docs').t`Open in Drive`} href="/" end={<IcArrowOutSquare size={3.5} />} />
+            <p className="vd-side-note">
+                {c('vd:Docs')
+                    .t`Docs shows the documents, spreadsheets and presentations in your Drive. Moving or sharing one here changes it in Drive too.`}
+            </p>
+        </>
+    );
 
-                    <section className="vd-docs-files" aria-labelledby="vd-docs-files-title">
-                        <div className="vd-docs-files-head flex flex-wrap items-center">
-                            <h2 id="vd-docs-files-title" className="vd-docs-heading m-0">
-                                {c('vd:Docs').t`Your files`}
-                            </h2>
-                            <div className="vd-docs-filters flex flex-nowrap" role="tablist">
-                                {(['all', ...KINDS] as Filter[]).map((f) => (
-                                    <button
-                                        key={f}
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={filter === f}
-                                        className={clsx('vd-docs-filter', filter === f && 'is-current')}
-                                        onClick={() => setFilter(f)}
-                                        data-testid={`vd-docs-filter-${f}`}
-                                    >
-                                        {filterLabel(f)}
-                                    </button>
-                                ))}
-                            </div>
-                            <span className="flex-1" />
-                            <div className="vd-docs-layout flex flex-nowrap" role="group" aria-label={c('vd:Docs').t`View`}>
+    const search = (
+        <label className="vd-frame-field">
+            <IcMagnifier className="shrink-0" alt="" />
+            <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={c('vd:Docs').t`Search documents, spreadsheets and presentations`}
+                aria-label={c('vd:Docs').t`Search documents`}
+                data-testid="vd-docs-search"
+            />
+        </label>
+    );
+
+    return (
+        <VdAppFrame
+            app={APPS.PROTONDOCS}
+            home="/docs"
+            search={search}
+            sidebar={sidebar}
+            className="vd-docs-app"
+            data-testid="vd-docs-app"
+        >
+            <VdPageHead
+                title={head}
+                actions={
+                    <div className="vd-docs-layout flex flex-nowrap" role="group" aria-label={c('vd:Docs').t`View`}>
+                        <button
+                            type="button"
+                            className={clsx(layout === 'list' && 'is-current')}
+                            aria-pressed={layout === 'list'}
+                            title={c('vd:Docs').t`List`}
+                            onClick={() => setLayout('list')}
+                            data-testid="vd-docs-layout-list"
+                        >
+                            <IcListBullets alt={c('vd:Docs').t`List`} />
+                        </button>
+                        <button
+                            type="button"
+                            className={clsx(layout === 'grid' && 'is-current')}
+                            aria-pressed={layout === 'grid'}
+                            title={c('vd:Docs').t`Grid`}
+                            onClick={() => setLayout('grid')}
+                            data-testid="vd-docs-layout-grid"
+                        >
+                            <IcGrid3 alt={c('vd:Docs').t`Grid`} />
+                        </button>
+                    </div>
+                }
+                sub={
+                    <>
+                        {KINDS.map((kind) => {
+                            const Icon = ICONS[kind];
+                            return (
                                 <button
+                                    key={kind}
                                     type="button"
-                                    className={clsx(layout === 'grid' && 'is-current')}
-                                    aria-pressed={layout === 'grid'}
-                                    title={c('vd:Docs').t`Grid`}
-                                    onClick={() => setLayout('grid')}
-                                    data-testid="vd-docs-layout-grid"
+                                    className={clsx('vd-btn vd-docs-tile', `is-${kind}`)}
+                                    onClick={() => create(kind)}
+                                    disabled={!!busy}
+                                    aria-busy={busy === kind}
+                                    data-testid={`vd-docs-new-${kind}`}
                                 >
-                                    <IcGrid3 alt={c('vd:Docs').t`Grid`} />
+                                    {busy === kind ? <CircleLoader size="small" /> : <Icon size={5} alt="" />}
+                                    {newLabel(kind)}
                                 </button>
-                                <button
-                                    type="button"
-                                    className={clsx(layout === 'list' && 'is-current')}
-                                    aria-pressed={layout === 'list'}
-                                    title={c('vd:Docs').t`List`}
-                                    onClick={() => setLayout('list')}
-                                    data-testid="vd-docs-layout-list"
-                                >
-                                    <IcListBullets alt={c('vd:Docs').t`List`} />
-                                </button>
-                            </div>
-                        </div>
-                        {!rows && (
-                            <div className="flex justify-center py-8">
-                                <CircleLoader size="medium" />
-                            </div>
-                        )}
-                        {rows && shown.length > 0 && (layout === 'grid' ? <Grid rows={shown} /> : <List rows={shown} />)}
-                        {rows && rows.length === 0 && (
-                            <Empty
-                                icon={<VdAppIcon app="docs" size={48} />}
-                                title={c('vd:Docs').t`No documents yet`}
-                                text={c('vd:Docs').t`Start a blank file above, or upload a Word, Excel or PowerPoint file. Everything is end-to-end encrypted.`}
-                            />
-                        )}
-                        {rows && rows.length > 0 && shown.length === 0 && (
-                            <Empty
-                                icon={<IcMagnifier size={8} />}
-                                title={c('vd:Docs').t`Nothing matches`}
-                                text={c('vd:Docs').t`Try another name or filter.`}
-                            />
-                        )}
-                    </section>
+                            );
+                        })}
+                        <button
+                            type="button"
+                            className="vd-btn vd-docs-tile is-upload"
+                            onClick={() => upload.current?.click()}
+                            disabled={!!busy}
+                            aria-busy={busy === 'upload'}
+                            data-testid="vd-docs-upload"
+                        >
+                            {busy === 'upload' ? <CircleLoader size="small" /> : <IcArrowUpLine alt="" />}
+                            {c('vd:Docs').t`Upload a file`}
+                        </button>
+                        <input
+                            ref={upload}
+                            type="file"
+                            multiple
+                            accept={OFFICE_UPLOAD_ACCEPT}
+                            className="sr-only"
+                            tabIndex={-1}
+                            onChange={onUpload}
+                            data-testid="vd-docs-upload-input"
+                        />
+                        <span className="vd-docs-saved-in">{c('vd:Docs').t`New files are saved in My files.`}</span>
+                    </>
+                }
+            />
+            {oldDoc && (
+                <div className="vd-docs-notice flex flex-nowrap items-start" role="alert" data-testid="vd-docs-old-doc">
+                    <p className="m-0 flex-1">
+                        {c('vd:Docs')
+                            .t`That file was made in the previous Docs editor, which is no longer available, so it can't be opened here. It is still in your Drive, unchanged. New documents, spreadsheets and presentations are made below.`}
+                    </p>
+                    <button
+                        type="button"
+                        className="vd-docs-notice-close"
+                        onClick={() => setOldDoc(false)}
+                        aria-label={c('Action').t`Close`}
+                        title={c('Action').t`Close`}
+                    >
+                        ×
+                    </button>
                 </div>
-            </main>
-        </div>
+            )}
+            <section className="vd-docs-files" aria-label={head}>
+                {!rows && (
+                    <div className="flex justify-center py-8">
+                        <CircleLoader size="medium" />
+                    </div>
+                )}
+                {rows && shown.length > 0 && (layout === 'grid' ? <Grid rows={shown} /> : <List rows={shown} />)}
+                {rows && rows.length === 0 && (
+                    <Empty
+                        icon={<VdAppIcon app="docs" size={48} />}
+                        title={c('vd:Docs').t`No documents yet`}
+                        text={c('vd:Docs')
+                            .t`Start a blank file above, or upload a Word, Excel or PowerPoint file. Files are encrypted on this device before they are uploaded.`}
+                    />
+                )}
+                {rows && rows.length > 0 && shown.length === 0 && (
+                    <Empty
+                        icon={<IcMagnifier size={8} />}
+                        title={c('vd:Docs').t`Nothing matches`}
+                        text={c('vd:Docs').t`Try another name or filter.`}
+                    />
+                )}
+                {rows && rows.length > 0 && <p className="vd-docs-count" data-testid="vd-docs-count">{countText}</p>}
+            </section>
+        </VdAppFrame>
     );
 };
 

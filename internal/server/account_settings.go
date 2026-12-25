@@ -37,7 +37,10 @@ func defaultSettings() J {
 		"Password": J{"Mode": 1, "ExpirationTime": nil},
 		"2FA":      J{"Enabled": 0, "Allowed": 0, "ExpirationTime": nil, "RegisteredKeys": []any{}},
 		"News":     0, "Locale": "en_US", "LogAuth": 0, "InvoiceText": "", "Density": 0,
-		"Theme": nil, "ThemeType": 0, "WeekStart": 0, "DateFormat": 0, "TimeFormat": 0,
+		"Theme": nil, "ThemeType": 0, "DateFormat": 0,
+		// The Ledger design (FINAL.md 20, 24): weeks start on Sunday and times are 24-hour in
+		// both languages, as in Saudi government and business use. People can still change both.
+		"WeekStart": 7, "TimeFormat": 1,
 		"Welcome": 0, "WelcomeFlag": 0, "EarlyAccess": 0,
 		"Flags": J{"Welcomed": 0, "SupportPgpV6Keys": 0, "EdmOptOut": 0},
 		// The Apple clients decode Referral, TOTP and PasswordMode as required

@@ -16633,6 +16633,9 @@
 ],
 "New presentation": [
 "عرض تقديمي جديد"
+],
+"Saved · encrypted on this device": [
+"تم الحفظ · مشفّر على هذا الجهاز"
 ]
 },
 "vd:Calendar": {
@@ -16764,6 +16767,42 @@
 ],
 "That file was made in the previous Docs editor, which is no longer available, so it can't be opened here. It is still in your Drive, unchanged. New documents, spreadsheets and presentations are made below.": [
 "أُنشئ هذا الملف في محرر المستندات السابق، الذي لم يعد متاحًا، لذا لا يمكن فتحه هنا. لا يزال الملف في Drive دون تغيير. تُنشأ المستندات وجداول البيانات والعروض التقديمية الجديدة أدناه."
+],
+"Recent": [
+"الأحدث"
+],
+"New": [
+"جديد"
+],
+"New document": [
+"مستند جديد"
+],
+"New spreadsheet": [
+"جدول بيانات جديد"
+],
+"New presentation": [
+"عرض تقديمي جديد"
+],
+"Open in Drive": [
+"فتح في Drive"
+],
+"Docs shows the documents, spreadsheets and presentations in your Drive. Moving or sharing one here changes it in Drive too.": [
+"يعرض Docs المستندات وجداول البيانات والعروض التقديمية الموجودة في Drive. نقل أي منها أو مشاركته هنا يغيّره في Drive أيضًا."
+],
+"Search documents, spreadsheets and presentations": [
+"ابحث في المستندات وجداول البيانات والعروض التقديمية"
+],
+"New files are saved in My files.": [
+"تُحفظ الملفات الجديدة في ملفاتي."
+],
+"${ count } files in your Drive that Docs can open": [
+"${ count } ملفات في Drive يمكن فتحها في Docs"
+],
+"${ shown.length } of ${ count } files in your Drive that Docs can open": [
+"${ shown.length } من ${ count } ملفات في Drive يمكن فتحها في Docs"
+],
+"Start a blank file above, or upload a Word, Excel or PowerPoint file. Files are encrypted on this device before they are uploaded.": [
+"أنشئ ملفًا فارغًا من الأعلى، أو ارفع ملف Word أو Excel أو PowerPoint. تُشفَّر الملفات على هذا الجهاز قبل رفعها."
 ]
 },
 "vd:Ledger": {
@@ -16798,6 +16837,9 @@
 "جارٍ رفع ${ count } ملفات",
 "جارٍ رفع ${ count } ملفًا",
 "جارٍ رفع ${ count } ملف"
+],
+"Contacts": [
+"جهات الاتصال"
 ]
 }
 },
