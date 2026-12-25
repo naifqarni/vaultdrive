@@ -33,9 +33,11 @@ import (
 // The server cannot read the old keys, and a code proves only that someone
 // reads the recovery mailbox, so a reset gives the account back but not the
 // old data: files, calendars and contacts stay locked under the old keys.
-// They are kept (inactive), so that the recovery phrase, a recovery file,
-// a device backup or the old password can open them again later; the
-// Recovery page and the reset page say so before anyone resets.
+// They are kept (inactive), so that a later release can open them again
+// with a recovery file, a device backup or the old password. Nothing does
+// yet, and the reset marks the recovery phrase outdated (it held the old
+// keys), so the Recovery page and the reset page say before anyone resets
+// that the old files stay locked, and the done mail asks for a new phrase.
 //
 // Who can reset by email: an account with a verified recovery email whose
 // owner turned on "Allow recovery by email" (Email.Reset), on a server that
@@ -202,11 +204,15 @@ func (s *Server) resetCodeHash(userID, addr string, srpSalt []byte, code string)
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// resetCodeBinding is what a code is bound to now (resetCodeHash).
+// resetCodeBinding is what a code is bound to now (resetCodeHash): the
+// password's salt and verifier, so that any password change voids it.
 func resetCodeBinding(q querier, userID string) ([]byte, error) {
-	var salt []byte
-	err := q.QueryRow(`SELECT srp_salt FROM users WHERE id=?`, userID).Scan(&salt)
-	return salt, err
+	var salt, verifier []byte
+	if err := q.QueryRow(`SELECT srp_salt, srp_verifier FROM users WHERE id=?`, userID).Scan(&salt, &verifier); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(append(append([]byte{}, salt...), verifier...))
+	return sum[:], nil
 }
 
 // reserveAll takes one attempt from every counter, or none when one is used
@@ -272,11 +278,13 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 	if userID != "" {
 		account = userID
 	}
-	if !s.reserveAll([]failLimit{
-		{"resetsend:" + account, resetSendsAccount},
-		{"resetsend-ip:" + s.clientIP(c.r), resetSendsIP},
-	}) {
+	// Only the client address's limit says so: an account's limit, shared
+	// by its names, would tell which names belong to an account.
+	if !s.reserveAll([]failLimit{{"resetsend-ip:" + s.clientIP(c.r), resetSendsIP}}) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Too many codes were asked for. Please try again later")
+	}
+	if !s.reserveAll([]failLimit{{"resetsend:" + account, resetSendsAccount}}) {
+		return J{}, nil
 	}
 	addr, err := s.resetEmailOf(s.st.DB, userID)
 	if err != nil {
@@ -326,8 +334,12 @@ func (s *Server) checkResetCode(c *ctx, username, code string) (string, error) {
 		account = userID
 	}
 	limits := s.loginLimits(c.r, "reset:"+account)
-	if !s.reserveAll(limits) {
+	// As for sending: only the client address's limit says so.
+	if !s.reserveAll(limits[:1]) {
 		return "", errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
+	}
+	if !s.reserveAll(limits[1:]) {
+		return "", wrong
 	}
 	if userID == "" || len(code) != resetCodeDigits {
 		return "", wrong
@@ -605,7 +617,7 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 			ip: s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
 			return err
 		}
-		mails, err = s.resetDoneMails(tx, userID, recovery)
+		mails, err = s.resetDoneMails(tx, userID, recovery, c.serverBaseURL())
 		return err
 	})
 	if err != nil {
@@ -617,7 +629,7 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 
 // resetDoneMails tells the account's recovery email and its own addresses
 // that the password was reset, in tx.
-func (s *Server) resetDoneMails(tx *sql.Tx, userID, recovery string) ([]int64, error) {
+func (s *Server) resetDoneMails(tx *sql.Tx, userID, recovery, base string) ([]int64, error) {
 	to := []string{recovery}
 	rows, err := tx.Query(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
 	if err != nil {
@@ -630,7 +642,7 @@ func (s *Server) resetDoneMails(tx *sql.Tx, userID, recovery string) ([]int64, e
 			return nil, err
 		}
 		// Addresses on this server's own domain receive no mail (notify.go).
-		if e = normEmail(publicEmail(e)); e != recovery && s.outsideAddress(e, s.cfg.PublicURL) {
+		if e = normEmail(publicEmail(e)); e != recovery && s.outsideAddress(e, base) {
 			to = append(to, e)
 		}
 	}
@@ -644,7 +656,8 @@ func (s *Server) resetDoneMails(tx *sql.Tx, userID, recovery string) ([]int64, e
 		id, err := s.enqueueMailTx(tx, mailPasswordResetDone, addr, fmt.Sprintf("Your %s password was reset", brand), fmt.Sprintf(
 			"The password of your %s account was reset with a code sent to its recovery email, at %s (UTC). "+
 				"Every device was signed out.\n\n"+
-				"Your files, calendars and contacts from before are kept, locked, and can't be opened for now.\n\n"+
+				"Your files, calendars and contacts from before are kept, locked, and can't be opened for now. "+
+				"Your old recovery phrase no longer works: sign in and make a new one in Settings, under Recovery.\n\n"+
 				"If you did not do this, someone can read your recovery email. Reset your password again from a "+
 				"safe device, change your recovery email's password, and tell your administrator.\n",
 			brand, time.Now().UTC().Format("2006-01-02 15:04")))

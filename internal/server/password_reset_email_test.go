@@ -320,6 +320,17 @@ func TestPasswordResetByEmailRefusals(t *testing.T) {
 		c.ok("PUT", "/core/v4/settings/email/reset", merge(J{"Reset": 1}, c.proof("correct horse")))
 		anon.refused("GET", "/core/v4/reset/alice/"+code, nil, 422, 2001)
 	})
+	// An account's own limit, shared by its names, answers like any other
+	// name: only the client address's limit says it is used up.
+	t.Run("account limit hides", func(t *testing.T) {
+		_, anon, mails, _ := setup(t)
+		for range 3 {
+			anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
+			mails.next(t)
+		}
+		anon.ok("POST", "/core/v4/reset", J{"Username": "alice@example.test", "Method": "email"})
+		noMail(t, mails)
+	})
 	// Parallel guesses get no more than five tries.
 	t.Run("parallel guesses", func(t *testing.T) {
 		_, anon, mails, _ := setup(t)

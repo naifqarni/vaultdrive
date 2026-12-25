@@ -103,7 +103,11 @@ func (s *Server) loadSettings(userID string) (J, error) {
 			continue
 		}
 		if k == "Email" {
-			m["VDResetAvailable"] = emailReset
+			// An account that opted in and can't be reset any more (it now
+			// administers an organization, say) still sees the switch, to
+			// turn it off; turning it on is refused.
+			stored, _ := m["Reset"].(float64)
+			m["VDResetAvailable"] = emailReset || (optedIn && stored == 1)
 			if emailReset && optedIn {
 				continue
 			}
