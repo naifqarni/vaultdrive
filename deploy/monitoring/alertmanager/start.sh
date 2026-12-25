@@ -24,6 +24,7 @@ awk '
 	/# env: [A-Z_]+$/ {
 		name = $NF
 		v = ENVIRON[name]
+		if (v ~ /[\r\n]/) { print "start.sh: " name " must be on one line" > "/dev/stderr"; exit 1 }
 		gsub(/\047/, "\047\047", v)
 		key = $0
 		sub(/^[ \t-]*/, "", key)

@@ -417,6 +417,15 @@ jobs:
               -v /tmp/alert-token:/etc/alertmanager/alert-token:ro \
               prom/alertmanager:v0.35.1 /etc/alertmanager/start.sh check
           done
+          # A value on two lines is refused, not written into the YAML.
+          if docker run --rm --entrypoint /bin/sh -e ALERT_SMTP_SMARTHOST=smtp.example.com:465 -e ALERT_EMAIL_TO=ops@example.com \
+            -e ALERT_SMTP_FROM=a@example.com -e "ALERT_SMTP_PASSWORD=$(printf 'a\nrequire_tls: false')" \
+            -v "$PWD/deploy/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
+            -v "$PWD/deploy/monitoring/alertmanager/start.sh:/etc/alertmanager/start.sh:ro" \
+            -v /tmp/alert-token:/etc/alertmanager/alert-token:ro \
+            prom/alertmanager:v0.35.1 /etc/alertmanager/start.sh check; then
+            echo "::error::start.sh accepted a value with a newline"; exit 1
+          fi
       - name: Compose file
         working-directory: deploy/monitoring
         run: |
