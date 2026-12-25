@@ -98,3 +98,43 @@ func TestBookmarkRespectsTokenKeyLimits(t *testing.T) {
 		t.Fatalf("the bookmark list handed out the keys of a link past its access limit: %v", bms)
 	}
 }
+
+// Trashing the folder that holds a shared folder cuts its members and its
+// public link off, as trashing the shared folder itself does, until it is
+// restored.
+func TestTrashedParentCutsShareAccess(t *testing.T) {
+	alice, bob := twoUsers(t)
+	v, root := alice.bootstrap()
+	bob.bootstrap()
+	projects := alice.folder(v, root, "projects")
+	team := alice.folder(v, projects, "team")
+	inner := alice.folder(v, team, "inner")
+	shareID := alice.newShare(v, team)
+	bob.ok("POST", "/drive/v2/shares/invitations/"+alice.invite(shareID, "bob@example.test", 4)+"/accept", J{"SessionKeySignature": "sks"})
+	token, _ := alice.publicURL(shareID, "link password", 0)
+	anon := &client{t: t, base: alice.base}
+	if status, res := publicLogin(anon, token, "link password"); status != 200 {
+		t.Fatalf("open the link: %d %v", status, res)
+	}
+	vp := "/drive/v2/volumes/" + v
+	bob.ok("GET", vp+"/folders/"+inner+"/children", nil)
+	anon.ok("GET", "/drive/unauth/v2/volumes/"+v+"/folders/"+inner+"/children", nil)
+
+	alice.ok("POST", vp+"/trash_multiple", J{"LinkIDs": []string{projects}})
+	if status, res := bob.call("GET", vp+"/folders/"+inner+"/children", nil); status == 200 {
+		t.Fatalf("a member still lists a shared folder whose parent is in the trash: %v", res)
+	}
+	if got := bob.ok("GET", "/drive/v2/sharedwithme", nil)["Links"].([]any); len(got) != 0 {
+		t.Fatalf("shared with me lists an item in the trash: %v", got)
+	}
+	if status, res := anon.call("GET", "/drive/unauth/v2/volumes/"+v+"/folders/"+inner+"/children", nil); status == 200 {
+		t.Fatalf("a link session still lists a folder whose parent is in the trash: %v", res)
+	}
+	if status, res := (&client{t: t, base: alice.base}).call("GET", "/drive/urls/"+token+"/info", nil); status == 200 {
+		t.Fatalf("a link in a trashed folder still opens: %v", res)
+	}
+
+	alice.ok("PUT", vp+"/trash/restore_multiple", J{"LinkIDs": []string{projects}})
+	bob.ok("GET", vp+"/folders/"+inner+"/children", nil)
+	anon.ok("GET", "/drive/unauth/v2/volumes/"+v+"/folders/"+inner+"/children", nil)
+}

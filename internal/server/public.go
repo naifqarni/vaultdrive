@@ -140,6 +140,12 @@ func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
 		WHERE l.id=?`, u.LinkID).Scan(&state, &suspended, &tenant); err != nil || state != stateActive || suspended != 0 {
 		return nil, errNotFound
 	}
+	// Nor in a folder the owner has trashed.
+	if trashed, err := underTrashedFolder(q, u.VolumeID, u.LinkID); err != nil {
+		return nil, err
+	} else if trashed {
+		return nil, errNotFound
+	}
 	if on, err := publicLinksAllowed(q, tenant); err != nil {
 		return nil, err
 	} else if !on {

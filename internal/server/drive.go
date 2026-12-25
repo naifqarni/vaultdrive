@@ -286,6 +286,11 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	type step struct {
+		id      string
+		trashed bool
+	}
+	var chain []step
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 		var parent sql.NullString
 		var state int
@@ -296,12 +301,19 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		// A shared folder the owner has trashed grants nothing until it is
-		// restored, as Proton hides trashed shares from members.
-		if state != stateTrashed {
-			perms |= a.roots[cur]
-		}
+		chain = append(chain, step{cur, state == stateTrashed})
 		cur = parent.String
+	}
+	// A shared folder the owner has trashed, or put in a folder they
+	// trashed, grants nothing until it is restored, as Proton hides
+	// trashed shares from members. Walk down from the top so that a share
+	// counts only when nothing at or above it is in the trash.
+	trashed := false
+	for i := len(chain) - 1; i >= 0; i-- {
+		trashed = trashed || chain[i].trashed
+		if !trashed {
+			perms |= a.roots[chain[i].id]
+		}
 	}
 	return perms, nil
 }
