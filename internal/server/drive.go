@@ -1479,10 +1479,13 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 		if err := deleteSharesOf(tx, volumeID, id); err != nil {
 			return err
 		}
-		if err := deleteDocumentData(tx, volumeID, id); err != nil {
+		// The link first: on Postgres the relay holds it (FOR SHARE) while
+		// it stores a document's updates or commit, so this waits for those
+		// and the next statement, which reads anew, removes them too.
+		if _, err := tx.Exec(`DELETE FROM links WHERE volume_id=? AND id=?`, volumeID, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM links WHERE volume_id=? AND id=?`, volumeID, id); err != nil {
+		if err := deleteDocumentData(tx, volumeID, id); err != nil {
 			return err
 		}
 	}
