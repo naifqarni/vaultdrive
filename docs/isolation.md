@@ -71,8 +71,33 @@ These gaps were found by a review of every route and closed:
    and other members' files) are removed too, so whoever they gave a link to
    loses it with them; neither the sharing policy nor the item's owner keeps
    such a link, and the owner can make a new one. Links on the leaver's own
-   files go with those files. Each removal is in the share's activity, under
-   the person who left or the administrator who removed them.
+   files go with those files. Someone who leaves with an account of their
+   own also loses the addresses the organization gave them (on its domains,
+   or outside addresses an administrator added): those emails stop being
+   theirs, so they can no longer sign in, be found or pass an email check
+   with them, and the organization can give them to someone else. The
+   address keys stay, so what they encrypted with them still opens. Each removal is in the share's activity, under
+   the person who left or the administrator who removed them, and each
+   public link removed is in the organization's audit log
+   (`drive.public_link_stop`).
+
+   A member whose account the organization made is not left with an
+   account of their own: deleting them closes the account. Its own files
+   stay on the server for the organization (share succession), but the
+   public links on them and its calendar links are removed in the same
+   step and recorded in the organization's audit log
+   (`drive.public_link_stop`, `calendar.public_link_stop`), so they do not
+   go on serving the organization's files outside its public link policy
+   once the account is out of it. Its calendars are deleted, as when an
+   account is deleted, and it is taken out of colleagues' calendars. As a
+   second line, a link whose holder's account is closed never opens, and
+   its policy and audit log are the organization's that closed it.
+
+   While a member is disabled or suspended (by the operator, SCIM or the
+   realm sync), their public links do not open: those on their own files
+   and calendars, and those they made on a colleague's folder or a shared
+   drive. Nothing is deleted, so enabling them again brings the links
+   back.
 2. **An invitation reveals nothing about other organizations.** Inviting an
    address answers the same way whether the address is unknown, belongs to
    another organization or is a guest, so an administrator cannot use
@@ -115,11 +140,12 @@ These gaps were found by a review of every route and closed:
 | `TestCrossTenantIsolation` | The same sweep between two accounts with files, and a check that nothing the second can list names anything of the first. |
 | `TestCrossOrganizationIsolation` | Members, their sign-in devices, identity provider settings and the unprivatization records, between two organizations. |
 | `isolation_boundary_test.go`, `sharing_policy_test.go`, `TestOrgDomainSignIn` | One test for each fix above, each of which fails on the code before this release. |
+| `org_offboard_test.go` | A deleted member's own Drive and calendar links stop and are in the organization's audit log; a closed account's links never open; a disabled member's or a SCIM-deactivated member's links close and come back; a member who used Calendar can be deleted. |
 | `TestQueryWithoutScopeFails` (package store) | Queries on drive data without an organization scope fail, whether run directly, in a transaction, as a prepared statement, through a join or a subquery, and nothing they would have changed is changed. The same queries run with a scope. On SQLite and on Postgres. |
 | `TestPostgresRowLevelSecurity` (package store) | Two organizations on Postgres, on one reused database connection. Under one organization's scope, a query with no filter at all sees only that organization's rows in every scoped table; it cannot read, update or delete the other's rows by ID, put a file into the other's volume, or move its own volume to the other. A system scope sees both. |
 | `TestScopedTablesCoverVolumeData` (package store) | Every table with a volume, share or link column is guarded. A new table that is not fails the test. |
 
-To run them: `go test ./internal/server -run 'Isolation|Sweep|Leaving|Invitation|Claimed|Joining|AuditLog|Realtime|EventCursor|Tightening|OrgDomainSignIn'`
+To run them: `go test ./internal/server -run 'Isolation|Sweep|Leaving|Invitation|Claimed|Joining|AuditLog|Realtime|EventCursor|Tightening|OrgDomainSignIn|DeletedMember|ClosedAccount|DisabledMemberPublic|DeleteMemberWith|SCIMDeactivation'`
 and `go test ./internal/store -run 'Scope|RowLevel'`. The whole server suite
 also runs with the database guard on, so every handler is checked for a
 query without a scope.

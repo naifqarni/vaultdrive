@@ -57,6 +57,10 @@ var specialRanges = []netip.Prefix{
 	netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001::/32"),
 	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
+	// IPv4-compatible addresses (::a.b.c.d, deprecated) reach the IPv4
+	// address on hosts with an automatic tunnel; site-local (deprecated) and
+	// the discard prefix are no public destinations either.
+	netip.MustParsePrefix("::/96"), netip.MustParsePrefix("fec0::/10"), netip.MustParsePrefix("100::/64"),
 }
 
 // publicAddr reports whether a is a public unicast address.

@@ -260,6 +260,8 @@ func TestSignedKeyLists(t *testing.T) {
 	skl4 := signedKeyListOf(t, two, first)
 	c.ok("PUT", "/core/v4/keys/address/"+secondID, J{"PrivateKey": arm, "Token": token, "Signature": tsig, "SignedKeyList": skl4})
 	arm, token, tsig = tokenFor(t, userKR, second)
+	// Replacing a token that exists needs the password (account_keys.go).
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
 	c.refused("POST", "/core/v4/keys/migrate", J{
 		"AddressKeys":    []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": tsig}},
 		"SignedKeyLists": J{addrID: skl3},

@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
+
+	"github.com/naifqarni/vaultdrive/internal/cryptocompat"
 )
 
 // Address key maintenance the web client runs after sign-in
@@ -194,6 +196,7 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 			ID, PrivateKey, Token, Signature string
 		}
 		SignedKeyLists map[string]*signedKeyList
+		srpProof
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -203,6 +206,24 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 	}
 	seen := map[string]bool{}
 	var addresses []string
+	relock := false // a key that already has a token gets a new one
+	for _, k := range req.AddressKeys {
+		var token string
+		if err := s.st.DB.QueryRow(`SELECT k.token FROM address_keys k JOIN addresses a ON a.id=k.address_id
+			WHERE k.id=? AND a.user_id=?`, k.ID, c.userID).Scan(&token); err == nil && token != "" {
+			relock = true
+		}
+	}
+	// The server cannot tell whether a new token opens the key: a token that
+	// does not would lock the owner out of the address key, and out of all
+	// that is shared with the address. Migration proper gives a token to a
+	// key that has none (which no key on this server lacks); replacing one
+	// needs the password, as PUT /core/v4/keys/tokens does.
+	if relock {
+		if _, err := s.requirePassword(c, req.srpProof); err != nil {
+			return nil, err
+		}
+	}
 	for _, k := range req.AddressKeys {
 		if seen[k.ID] {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A key is listed twice")
@@ -217,6 +238,12 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 		}
 		if k.Token == "" || k.Signature == "" {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
+		}
+		if _, err := cryptocompat.Dearmor(k.Token, cryptocompat.ArmorMessage); err != nil {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid token")
+		}
+		if err := cryptocompat.ValidateArmoredSignature(k.Signature); err != nil {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid signature")
 		}
 		if err := sameKey(k.PrivateKey, pub); err != nil {
 			return nil, err

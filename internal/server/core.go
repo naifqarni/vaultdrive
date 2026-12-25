@@ -223,8 +223,15 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		// Answer unknown names with stable fake parameters, so the response
 		// does not reveal which accounts exist.
 		userID = ""
+		// Seeded with the name as the lookup reads it, so that the
+		// spellings of one name, which would all find the same account,
+		// all get the same parameters too.
+		fake := strings.ToLower(strings.TrimSpace(req.Username))
+		if local, domain, ok := strings.Cut(fake, "@"); ok && strings.EqualFold(domain, c.domain()) {
+			fake = local
+		}
 		m := hmac.New(sha256.New, s.secret)
-		m.Write([]byte("fake-login:" + strings.ToLower(req.Username)))
+		m.Write([]byte("fake-login:" + fake))
 		seed := m.Sum(nil)
 		salt = seed[:10]
 		verifier = make([]byte, 256)

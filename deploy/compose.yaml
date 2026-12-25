@@ -21,6 +21,12 @@ services:
       # A daily backup set in the backups volume: 7 daily and 4 weekly
       # snapshots (docs/backup-restore.md). Copy /backups off the machine.
       VAULTDRIVE_BACKUP_DIR: /backups/set
+      # X-Forwarded-For is believed only from Caddy: its container, found by
+      # name because Docker picks its address. Not from any other address on a
+      # private network (docs/deploy-behind-proxy.md, "Client addresses").
+      # Set in the shell or deploy/.env to change it: this line wins over
+      # vaultdrive.env.
+      VAULTDRIVE_TRUSTED_PROXIES: ${VAULTDRIVE_TRUSTED_PROXIES:-caddy}
     volumes:
       - vaultdrive-data:/data
       # The scheduled backup set (/backups/set) and any `vaultdrive backup

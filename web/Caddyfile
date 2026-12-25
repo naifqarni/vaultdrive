@@ -48,6 +48,7 @@
 
 (api) {
 	reverse_proxy {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
+		header_up X-Forwarded-For {client_ip}
 		# Block uploads and downloads stream; do not buffer them.
 		flush_interval -1
 	}
@@ -121,13 +122,38 @@
 # navigates itself elsewhere, such as a compromised editor taking a document with it, is blocked.
 (drive_frames) {
 	@drivehost header_regexp drivebase Host ^drive\.([^:]+)(:[0-9]+)?$
-	header @drivehost Content-Security-Policy "frame-src 'self' blob: data: *.{re.drivebase.1}{re.drivebase.2}"
+	header @drivehost +Content-Security-Policy "frame-src 'self' blob: data: *.{re.drivebase.1}{re.drivebase.2}"
+}
+
+# The web apps' headers (docs/security/README.md, G9), on the hosts the apps and the API answer
+# on. Only what cannot break Proton's apps: HSTS for this host (a year; its subdomains are left
+# alone), no MIME sniffing, no full referrer to other sites, and frame-ancestors: only the apps
+# themselves (drive., account., calendar. under the same domain) may frame a page, so no other
+# site can lay Drive or Account under a click trap or embed the API's challenge frame. Only a
+# host whose first label is one of ours (orgHostLabels in internal/server/org_domains.go) has
+# app siblings: vault.duckdns.org's "drive.duckdns.org", or example.com's "drive.com", may be
+# anyone's, so those hosts get 'self' alone. The pages
+# that need a stricter policy (the office editor, the verify app, the landing page) set their own,
+# which replaces this one. A script-src policy is not sent: Proton's builds have inline scripts
+# and would need nonces or hashes. The policy is added (+) so that drive_frames' frame-src adds
+# to it in either order.
+(app_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	@appsibling header_regexp appbase Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
+	header @appsibling +Content-Security-Policy "frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}; base-uri 'self'"
+	@appalone not header_regexp Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
+	header @appalone +Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'"
 }
 
 # A static app with the API under /api on its own host.
 (app) {
 	encode zstd gzip
 	import caching
+	import app_headers
 	@sameapi path /api/* /internal-api/*
 	handle @sameapi {
 		import api
@@ -142,6 +168,7 @@
 (drive_site) {
 	encode zstd gzip
 	import caching
+	import app_headers
 	import drive_frames
 
 	# The API, for the web apps under /api and for the SDK, the CLI and the
@@ -196,6 +223,7 @@
 (office_site) {
 	encode zstd gzip
 	import caching
+	import app_headers
 	@officefiles {
 		path /assets/office/*
 		header_regexp officebase Host ^office\.([^:]+)(:[0-9]+)?$
@@ -264,6 +292,7 @@
 		not header Cookie *vd-password=1*
 	}
 	forward_auth @orgsignin {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
+		header_up X-Forwarded-For {client_ip}
 		uri /api/auth/sso/org?direct=1
 	}
 }
@@ -378,6 +407,7 @@
 # Docs' real-time relay, and the API hosts: everything goes to the server.
 {$VAULTDRIVE_SCHEME:https}://docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://drive-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://account-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://calendar-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
 	import site_tls
+	import app_headers
 	import api
 }
 
@@ -442,7 +472,9 @@
 	handle @office {
 		import office_site
 	}
+	# The API hosts (drive-api.acme.com, ...): the same headers as the main domain's.
 	handle {
+		import app_headers
 		import api
 	}
 }

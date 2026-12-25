@@ -225,16 +225,31 @@ var errBadCard = errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid
 func icsLines(data string) []string {
 	data = strings.ReplaceAll(data, "\r\n", "\n")
 	data = strings.ReplaceAll(data, "\r", "\n")
+	// A logical line is built once from its folded pieces: appending each
+	// piece to a string would copy the line again for every fold, which
+	// is quadratic in a hostile feed of one long folded line.
 	var out []string
+	var cur strings.Builder
+	open := false
+	flush := func() {
+		if open && cur.Len() > 0 {
+			out = append(out, cur.String())
+		}
+		cur.Reset()
+		open = false
+	}
 	for _, l := range strings.Split(data, "\n") {
-		if (strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t")) && len(out) > 0 {
-			out[len(out)-1] += l[1:]
+		if (strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t")) && open {
+			cur.WriteString(l[1:])
 			continue
 		}
 		if l != "" {
-			out = append(out, l)
+			flush()
+			cur.WriteString(l)
+			open = true
 		}
 	}
+	flush()
 	return out
 }
 

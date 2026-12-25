@@ -127,6 +127,12 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	}
 	secret := req.ClientSecret
 	if secret == "" {
+		// The stored secret is the current provider's: it is never sent
+		// to another issuer's token endpoint, where whoever runs that one
+		// would read it.
+		if issuer != strings.TrimRight(current.issuer, "/") {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Enter the client secret: a new issuer needs the secret of its own client")
+		}
 		secret = current.clientSecret
 	}
 	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=?, required=?, org_set=? WHERE org_id=?`,

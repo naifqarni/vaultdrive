@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // Settings come from, in order of precedence: command-line flags, environment
@@ -68,6 +70,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SMTP_SECURITY":                 true,
 	"VAULTDRIVE_BRAND_NAME":                    true,
 	"VAULTDRIVE_ADMIN_ADDR":                    true,
+	"VAULTDRIVE_ADMIN_TRUSTED_PROXIES":         true,
 	"VAULTDRIVE_ADMIN_TOKEN":                   true,
 	"VAULTDRIVE_DB":                            true,
 	"VAULTDRIVE_BLOCKS":                        true,
@@ -254,31 +257,65 @@ func parseUpstreams(v string) (map[string]string, error) {
 	return out, nil
 }
 
-// parseProxies reads a comma-separated list of networks or addresses.
-// "default" keeps the built-in list (loopback and private networks) and
-// "none" trusts no proxy.
-func parseProxies(v string) ([]netip.Prefix, error) {
+// parseProxies reads a comma-separated list of networks, addresses and host
+// names of trusted proxies. "default" (or nothing) keeps the built-in list,
+// loopback only; "none" trusts no proxy; "private" stands for the private
+// and unique local networks. A host name, such as a proxy container's
+// ("caddy"), is resolved by the server and again whenever it may have
+// changed. A list replaces the default: name loopback too if a proxy runs
+// on the same machine.
+func parseProxies(v string) ([]netip.Prefix, []string, error) {
 	switch strings.TrimSpace(v) {
 	case "", "default":
-		return nil, nil
+		return nil, nil, nil
 	case "none":
-		return []netip.Prefix{}, nil
+		return []netip.Prefix{}, nil, nil
 	}
 	out := []netip.Prefix{}
+	var hosts []string
 	for _, f := range strings.Split(v, ",") {
 		f = strings.TrimSpace(f)
-		if f == "" {
+		switch {
+		case f == "":
+			continue
+		case f == "private":
+			out = append(out, server.PrivateNetworks...)
+			continue
+		case f == "loopback":
+			out = append(out, server.DefaultTrustedProxies...)
 			continue
 		}
 		if p, err := netip.ParsePrefix(f); err == nil {
 			out = append(out, p.Masked())
 			continue
 		}
-		a, err := netip.ParseAddr(f)
-		if err != nil {
-			return nil, fmt.Errorf("trusted proxies: %q is not an address or network", f)
+		if a, err := netip.ParseAddr(f); err == nil {
+			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+			continue
 		}
-		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		if !proxyHostName(f) {
+			return nil, nil, fmt.Errorf("trusted proxies: %q is not an address, network or host name", f)
+		}
+		hosts = append(hosts, strings.ToLower(f))
 	}
-	return out, nil
+	return out, hosts, nil
+}
+
+// proxyHostName reports whether f is a DNS host name: labels of letters,
+// digits and hyphens, one letter at least.
+func proxyHostName(f string) bool {
+	if len(f) > 253 || strings.IndexFunc(f, func(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' }) < 0 {
+		return false
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(f, "."), ".") {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for _, r := range l {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
