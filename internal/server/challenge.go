@@ -1,6 +1,10 @@
 package server
 
-import "net/http"
+import (
+	"net/http"
+	"regexp"
+	"strings"
+)
 
 // The anti-abuse challenge frame (GET /challenge/v4/html and /challenge/v5/html).
 //
@@ -16,8 +20,16 @@ import "net/http"
 // This server scores nothing, so the frame only implements the messaging
 // (see packages/challenge/src/v4/ChallengeFrame.tsx in WebClients) and
 // answers with an empty fingerprint. Messages go only to the page that
-// embedded the frame: its origin is taken from document.referrer and
-// confirmed by the parent's env.loaded message.
+// embedded the frame: its origin is taken from document.referrer.
+//
+// The parent's "html" message is rendered as HTML in the API's origin, which
+// on the apps' own hosts (drive.<domain>/api/...) is the app's origin. So
+// only the web apps may embed the frame: the response's frame-ancestors
+// names them (challengeFrameAncestors), and the frame talks only to a parent
+// it recognises as one of them (its own origin, or drive., account. or
+// calendar. under the same parent domain, same scheme and port). Any other
+// site could otherwise frame it, send it <img onerror=...> and run script
+// as Drive.
 const challengeFrameHTML = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Challenge</title><style id="s"></style></head>
 <body><div id="root"></div>
@@ -29,6 +41,14 @@ const challengeFrameHTML = `<!DOCTYPE html>
   var parentOrigin = '';
   try { parentOrigin = new URL(document.referrer).origin; } catch (e) {}
   if (!parentOrigin || window.parent === window) return;
+  var ours = function (origin) {
+    if (origin === location.origin) return true;
+    var u = new URL(origin);
+    var base = location.hostname.slice(location.hostname.indexOf('.') + 1);
+    if (location.hostname.indexOf('.') < 0 || u.protocol !== location.protocol || u.port !== location.port) return false;
+    return ['drive.', 'account.', 'calendar.'].some(function (app) { return u.hostname === app + base; });
+  };
+  if (!ours(parentOrigin)) return;
   var send = function (msg) { window.parent.postMessage(msg, parentOrigin); };
   var root = document.getElementById('root');
   var observer;
@@ -82,10 +102,29 @@ func (s *Server) challengeRoutes() {
 		s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors "+challengeFrameAncestors(r.Host))
+			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Write([]byte(challengeFrameHTML))
 			if s.OnSuccess != nil {
 				s.OnSuccess(pattern)
 			}
 		})
 	}
+}
+
+var reHostPort = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?$`)
+
+// challengeFrameAncestors is who may embed the challenge frame served on
+// host: the host itself, and the web apps on its sibling hosts (drive-api.x
+// is embedded by drive.x, and drive.x/api by drive.x itself).
+func challengeFrameAncestors(host string) string {
+	out := "'self'"
+	if !reHostPort.MatchString(host) {
+		return out
+	}
+	_, base, _ := strings.Cut(host, ".")
+	for _, app := range []string{"drive.", "account.", "calendar."} {
+		out += " " + app + base
+	}
+	return out
 }
