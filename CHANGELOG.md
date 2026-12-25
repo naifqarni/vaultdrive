@@ -22,7 +22,16 @@ manual step).
   data" (old password, recovery file or a device backup) can reactivate a user
   key the reset left inactive (`PUT /core/v4/keys/user/{id}`, with the
   password), and the address keys locked to it become active again. Only the
-  same key can come back. Drive's locked volumes are not restored yet.
+  same key can come back.
+- Drive's locked volumes after a password reset by email: once the old keys
+  are back, the web app lists the locked shares (`GET drive/shares?ShowAll=1`
+  with `Locked`, `PossibleKeyPackets` and `RootLinkRecoveryPassphrase`) and
+  offers to restore or delete them. `PUT drive/volumes/{id}/restore` moves
+  the old files into a "Restored files" folder of the new volume, re-keys
+  the old devices and moves old photos into the new photos volume for the
+  app to bring back; `PUT drive/volumes/{id}/delete_locked` deletes the
+  locked volume and its data. Only the owner, only locked volumes; both are
+  in the audit log. This works for volumes made before this release too.
 - Password reset by email, off until the operator sets
   `VAULTDRIVE_EMAIL_PASSWORD_RESET=true` (needs mail). A person turns on
   "Allow recovery by email" (with their password and second factor), then

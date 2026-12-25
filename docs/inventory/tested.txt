@@ -778,6 +778,7 @@ PUT /drive/v2/volumes/{volumeID}/trash/restore_multiple
 PUT /drive/volumes/{volumeID}/delete_locked
 PUT /drive/volumes/{volumeID}/links/move-multiple
 PUT /drive/volumes/{volumeID}/links/transfer-multiple
+PUT /drive/volumes/{volumeID}/restore
 PUT /keys/private
 PUT /kt/v1/verifiedepoch/{addressID}
 PUT /permissions/v1/members/{id}/roles
