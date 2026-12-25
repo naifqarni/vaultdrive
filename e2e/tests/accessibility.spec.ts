@@ -35,7 +35,7 @@ import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { deleteForever, handleOnboarding, handleOrgSetup, row } from './helpers';
+import { deleteForever, handleOnboarding, handleOrgSetup, row, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -489,7 +489,7 @@ test.describe.serial('pages', () => {
         notes.push(`${lang}: upload finished, live region says: "${said || '(no live region)'}"`);
 
         // The share dialog of the file.
-        await row(drive, fileName).click();
+        await selectOnly(row(drive, fileName));
         await drive.getByTestId('toolbar-share-link').click();
         await expect(drive.getByTestId('share-modal-shareWithAnyoneSection')).toBeVisible({ timeout: 30_000 });
         await expectNamedModal(drive, `${lang}: share dialog`, drive.getByTestId('share-modal-shareWithAnyoneSection'));
@@ -613,12 +613,12 @@ test.describe.serial('pages', () => {
         await expect(row(drive, fileName)).toBeVisible({ timeout: 60_000 });
         await expect(row(drive, lockedName)).toBeVisible({ timeout: 60_000 });
 
-        await row(drive, fileName).click();
+        await selectOnly(row(drive, fileName));
         await drive.getByTestId('toolbar-share-link').click();
         fileLink = await makePublicLink(drive);
         await closeDialogs(drive);
 
-        await row(drive, lockedName).click();
+        await selectOnly(row(drive, lockedName));
         await drive.getByTestId('toolbar-share-link').click();
         await makePublicLink(drive);
         await drive.getByTestId('public-link-settings-button').click();
@@ -718,11 +718,11 @@ test.describe.serial('pages', () => {
 
     test('no new serious or critical violations, and the screen reader checks hold', async () => {
         writeReport();
-        const fresh = findings.filter(isNew).map((f) => `${f.page} (${f.lang}): ${f.rule} [${f.impact}] ${f.help} — ${f.nodes[0]?.target}`);
+        const fresh = findings.filter(isNew).map((f) => `${f.page} (${f.lang}): ${f.rule} [${f.impact}] ${f.help} — ${f.nodes[0]?.target} ${f.nodes[0]?.html.slice(0, 160)}`);
         const failing = problems.filter((p) => !isKnownProblem(p));
-        // One line each in the CI log, where GitHub shows them as annotations.
-        for (const line of [...fresh, ...failing]) {
-            console.log(`::error title=accessibility::${line.replace(/\r?\n/g, ' ')}`);
+        // One annotation in the CI log (GitHub shows ten per step), a line each.
+        if (fresh.length || failing.length) {
+            console.log(`::error title=accessibility::${[...fresh, ...failing].map((l) => l.replace(/\r?\n/g, ' ').replace(/%/g, '%25')).join('%0A')}`);
         }
         expect(scanned.length, 'pages scanned').toBeGreaterThan(5);
         expect.soft(failing, 'screen reader checks (lang/dir, dialogs, live regions, names), see results/accessibility.md').toEqual([]);
@@ -733,7 +733,16 @@ test.describe.serial('pages', () => {
 // On its own (a fresh browser, its own folder), so it runs whatever the scans found.
 test('keyboard only: sign in, sidebar, folder, upload, menu, rename, share, copy link, Escape', async ({ browser }) => {
     test.setTimeout(300_000);
-    await keyboardJourney(browser);
+    // What broke, as an annotation in the CI log.
+    const annotate = (errors: string[]) =>
+        errors.length && console.log(`::error title=keyboard::${errors.map((e) => e.replace(/\u001b\[[0-9;]*m/g, '').split('\n')[0].replace(/%/g, '%25')).join('%0A')}`);
+    try {
+        await keyboardJourney(browser);
+    } catch (e) {
+        annotate([...test.info().errors.map((x) => x.message || ''), String((e as Error).message || e)]);
+        throw e;
+    }
+    annotate(test.info().errors.map((x) => x.message || ''));
 });
 
 // ---- the keyboard journey -------------------------------------------------------------------

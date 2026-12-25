@@ -86,12 +86,16 @@ node "$here/../web/scripts/crypto-profile.mjs" "$src"
 node "$here/../web/scripts/link-email-codes.mjs" "$src"
 # Encryption and keys stays reachable in the Account app (web/scripts/account-settings.mjs).
 node "$here/../web/scripts/account-settings.mjs" "$src"
+# "Disable user" on the Users page for every member who joined (web/scripts/member-disable.mjs).
+node "$here/../web/scripts/member-disable.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 # A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).
 node "$here/../web/scripts/modal-reopen.mjs" "$src"
 # Accessibility fixes: a live upload status, no popup on focus (web/scripts/a11y.mjs).
 node "$here/../web/scripts/a11y.mjs" "$src"
+# Search that keeps up with uploads and renames, and says when it is still indexing (web/scripts/search-fresh.mjs).
+node "$here/../web/scripts/search-fresh.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # One app switcher for every app, and Contacts as an app of its own (web/scripts/app-switcher.mjs).
 node "$here/../web/scripts/app-switcher.mjs" "$src"
@@ -103,7 +107,10 @@ node "$here/../web/scripts/no-desktop-check.mjs" "$src"
 # whose components it builds on (web/ledger/README.md); the guided first use imports its parts.
 node "$here/../web/scripts/ledger.mjs" "$src"
 node "$here/../web/scripts/ledger-drive.mjs" "$src"
+# The admin pages in Ledger and the FSS parts, as web/build.sh applies them: what customers run.
+node "$here/../web/scripts/admin-look.mjs" "$src"
 node "$here/../web/scripts/ledger-auth.mjs" "$src"
+node "$here/../web/scripts/fss-parts.mjs" "$src"
 node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
 # Key transparency against this server's log (web/scripts/key-transparency.mjs). With E2E_KT_TEST=1
 # (CI's e2e build, and ci-run.sh key-transparency) the clients also trust a test authority's roots,

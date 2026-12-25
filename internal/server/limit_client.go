@@ -251,6 +251,43 @@ type bucket struct {
 	at     time.Time
 }
 
+// SharedAddress is an address, or a network of addresses, that many people
+// share, such as an office's NAT or a VPN's exit (Config.SharedAddresses).
+// Each address in it has People times the per-address allowances: requests
+// without a session and failed sign-ins. Per-account limits are unchanged.
+type SharedAddress struct {
+	Prefix netip.Prefix
+	People int
+}
+
+// sharedBy is how many people the request's address stands for: the People
+// of the most specific SharedAddress that contains it, else 1.
+func (s *Server) sharedBy(r *http.Request) int {
+	if len(s.cfg.SharedAddresses) == 0 {
+		return 1
+	}
+	addr, ok := s.clientAddr(r)
+	if !ok {
+		return 1
+	}
+	// IPv6 clients are counted by /64 (clientIP), so an entry covers the
+	// whole /64 it falls in: otherwise the /64's shared bucket and failure
+	// counter would take the raised allowance from some of its addresses
+	// and not others.
+	in := func(p netip.Prefix) bool { return p.Contains(addr) }
+	if addr.Is6() {
+		net64, _ := addr.Prefix(64)
+		in = func(p netip.Prefix) bool { return p.Overlaps(net64) }
+	}
+	people, bits := 1, -1
+	for _, sa := range s.cfg.SharedAddresses {
+		if in(sa.Prefix) && sa.Prefix.Bits() > bits && sa.People > 0 {
+			people, bits = sa.People, sa.Prefix.Bits()
+		}
+	}
+	return people
+}
+
 func (s *Server) anonRate() float64 {
 	switch {
 	case s.cfg.AnonRateLimit < 0:
@@ -267,6 +304,9 @@ func (s *Server) allowAnon(r *http.Request) error {
 	if rate == 0 {
 		return nil
 	}
+	// The bucket of a shared address holds and refills its people's
+	// allowances together.
+	rate *= float64(s.sharedBy(r))
 	if !s.anon.take(s.clientIP(r), rate, time.Now()) {
 		return errRateLimited
 	}
@@ -378,7 +418,7 @@ type failLimit struct {
 func (s *Server) loginLimits(r *http.Request, account string) []failLimit {
 	ip := s.clientIP(r)
 	return []failLimit{
-		{"ip:" + ip, maxIPFails},
+		{"ip:" + ip, maxIPFails * s.sharedBy(r)},
 		{account + "|" + ip, maxLoginFails},
 		{account, maxAccountFails},
 	}

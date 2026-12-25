@@ -260,3 +260,141 @@ input[autocomplete='username'] {
 :root:lang(ar) .container-section-sticky-section h2 {
 	font: 600 var(--t-section) var(--font-sans);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Journey: every signed-out page and every sign-up step share one side panel on wide screens
+// (LedgerAuthAside). A deep teal sheet with the lockup, one sentence, and a field of sheets drawn
+// from the mark, one of them sealed. No gradient, no picture. On narrow screens the panel goes
+// and a thin teal edge at the top of the page keeps the thread.
+.ledger-auth-aside {
+	display: none;
+}
+
+.ledger-auth-split {
+	--auth-aside-w: clamp(22rem, 38vw, 36rem);
+	--auth-aside-bg: oklch(0.33 0.055 189);
+	--auth-aside-line: oklch(1 0 0 / 0.14);
+	--auth-aside-text: oklch(0.98 0.01 189);
+	--auth-aside-weak: oklch(0.86 0.03 189);
+	--auth-aside-seal: oklch(0.86 0.09 189);
+
+	border-block-start: 3px solid var(--ink);
+}
+
+[data-theme-mode='dark'] .ledger-auth-split {
+	--auth-aside-bg: var(--raised);
+	--auth-aside-line: var(--line-strong);
+	--auth-aside-text: var(--text);
+	--auth-aside-weak: var(--text-weak);
+	--auth-aside-seal: var(--ink);
+}
+
+@media (min-width: 64em) {
+	.ledger-auth-split {
+		padding-inline-start: var(--auth-aside-w);
+		border-block-start: 0;
+		background: var(--bg) !important;
+
+		// The lockup lives in the panel; the header keeps language and theme.
+		header .ledger-lockup,
+		header .logo.with-wordmark {
+			visibility: hidden;
+		}
+
+		// The form sits on the page beside the panel, not in a second box.
+		.sign-layout {
+			border: 0 !important;
+			background: transparent !important;
+		}
+
+		&.signup-v2-wrapper .single-box:has(form) {
+			border: 0;
+			background: transparent;
+		}
+	}
+
+	.ledger-auth-aside {
+		position: fixed;
+		inset-block: 0;
+		inset-inline-start: 0;
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		inline-size: var(--auth-aside-w);
+		padding: var(--s-8) var(--s-12) var(--s-10);
+		overflow: hidden;
+		background: var(--auth-aside-bg);
+		color: var(--auth-aside-text);
+		border-inline-end: var(--hair-w, 1px) solid var(--auth-aside-line);
+
+		.ledger-lockup {
+			color: var(--auth-aside-text);
+		}
+	}
+}
+
+.ledger-auth-aside-brand {
+	min-block-size: 36px;
+}
+
+// The field of sheets: hairline outlines, a few faintly filled, one whole with its fold lit.
+.ledger-sheets {
+	align-self: center;
+	inline-size: min(100%, 26rem);
+	block-size: auto;
+	margin-block: var(--s-8);
+
+	.ledger-sheets-sheet,
+	.ledger-sheets-fold {
+		fill: none;
+		stroke: var(--auth-aside-line);
+		stroke-width: 1.25;
+		stroke-linejoin: round;
+	}
+
+	.is-filled .ledger-sheets-sheet {
+		fill: var(--auth-aside-line);
+	}
+
+	.is-sealed {
+		.ledger-sheets-sheet {
+			fill: var(--auth-aside-text);
+			stroke: var(--auth-aside-text);
+		}
+
+		.ledger-sheets-fold {
+			fill: var(--auth-aside-seal);
+			stroke: var(--auth-aside-seal);
+		}
+	}
+}
+
+[dir='rtl'] .ledger-sheets {
+	transform: scaleX(-1);
+}
+
+.ledger-auth-aside-line {
+	max-inline-size: 22ch;
+	margin: 0;
+	font: 500 30px/38px var(--font-sans);
+	letter-spacing: -0.01em;
+	text-wrap: balance;
+}
+
+:root:lang(ar) .ledger-auth-aside-line {
+	font: 500 30px/46px var(--font-sans);
+	letter-spacing: 0;
+}
+
+.ledger-auth-aside-meta {
+	margin: var(--s-4) 0 0;
+	color: var(--auth-aside-weak);
+	font: var(--t-meta) var(--font-sans);
+}
+
+@media (forced-colors: active) {
+	.ledger-auth-aside {
+		border-inline-end: 1px solid CanvasText;
+	}
+}

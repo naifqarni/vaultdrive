@@ -21,8 +21,10 @@ const patch = (file, from, to, what) => {
     } catch {
         return; // not in this checkout (the Docs pin has no Drive app, and so on)
     }
-    if (text.includes(to)) {
-        return true; // patched already (a second run on the same checkout)
+    // Patched already (a second run on the same checkout): the new text is there and the old one
+    // is gone, or the new text contains the old one.
+    if (text.includes(to) && (to.includes(from) || !text.includes(from))) {
+        return true;
     }
     if (!text.includes(from)) {
         console.warn(`a11y: ${file}: ${what} not patched, the code changed`);
@@ -98,13 +100,22 @@ if (
     );
 }
 
-// The share dialog's public link switch had no name: a screen reader said "checkbox, not
+// The share dialog's public link switch and the field with the link had no name: a screen reader said "checkbox, not
 // checked" and nothing about a public link (WCAG 4.1.2, 1.3.1).
 patch(
     'packages/drive/modals/sharingModal/internal/PublicSharing/PublicSharing.tsx',
     `<Toggle checked={!!url} loading={isLoading} onChange={handleToggle} />`,
     "<Toggle checked={!!url} loading={isLoading} onChange={handleToggle} aria-label={c('Title').t`Public link`} />",
     'public link switch name'
+);
+patch(
+    'packages/drive/modals/sharingModal/internal/PublicSharing/CopyPublicLink.tsx',
+    `                readOnly
+                value={url ?? getAppHref('', APPS.PROTONDRIVE)}`,
+    `                readOnly
+                aria-label={c('Title').t` + '`Public link`' + `}
+                value={url ?? getAppHref('', APPS.PROTONDRIVE)}`,
+    'public link field name'
 );
 
 // File and folder names cut in the middle ("report…25.txt") had their full name in an aria-label

@@ -585,3 +585,204 @@
 		padding-inline: var(--s-4, 16px);
 	}
 }
+
+// ---- Ported from the parallel Drive pass (claude/ledger-drive): empty mark, link tag, error page.
+// ---------------------------------------------------------------------------------------------
+// Empty states: the FSS sheet, one true sentence, one button. No illustrations.
+.vd-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--s-2, 8px);
+	margin: auto;
+	padding: var(--s-12, 48px) var(--s-6, 24px);
+	text-align: center;
+	max-inline-size: 34rem;
+}
+
+.vd-empty-mark {
+	margin-block-end: var(--s-4, 16px);
+
+	.vd-empty-mark-sheet {
+		fill: var(--bg);
+		stroke: var(--text);
+		stroke-width: 1.5;
+		stroke-linejoin: round;
+	}
+
+	.vd-empty-mark-fold {
+		fill: var(--signal);
+	}
+
+	.vd-empty-mark-lines {
+		fill: none;
+		stroke: var(--line-strong);
+		stroke-width: 1.5;
+		stroke-linecap: round;
+	}
+}
+
+.vd-empty-title {
+	margin: 0;
+	font: 600 var(--t-title, 18px/26px) var(--font-sans, inherit);
+	color: var(--text);
+}
+
+.vd-empty-text {
+	margin: 0;
+	color: var(--text-weak);
+	font: 400 var(--t-body, 14px/20px) var(--font-sans, inherit);
+}
+
+.vd-empty-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: var(--s-2, 8px);
+	margin-block-start: var(--s-4, 16px);
+
+	.button-large {
+		min-block-size: var(--control-h, 36px);
+		padding-block: 0;
+		font-size: inherit;
+		font-weight: 500 !important;
+	}
+}
+
+// Recent and Starred (files-look's VdEmptyState) use the same mark.
+.vd-empty-state-icon:has(.vd-empty-mark) {
+	inline-size: auto;
+	block-size: auto;
+	border-radius: 0;
+	background: none;
+}
+
+// The link rung's tag: "Public" on a link anyone can open.
+.vd-tag {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px var(--s-2, 8px);
+	border: var(--hair-w, 1px) solid var(--line-strong);
+	border-radius: var(--r-control, 4px);
+	color: var(--text-weak);
+	font: 500 var(--t-label, 12px/16px) var(--font-sans, inherit);
+	white-space: nowrap;
+}
+
+.vd-tag--public {
+	border-color: var(--warning-line);
+	background: var(--warning-soft);
+	color: var(--warning);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Error pages (decision 15): what happened, what to do, then Code / Time / Server for support.
+.vd-error {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-3, 12px);
+	inline-size: 100%;
+	max-inline-size: 40rem;
+	margin: auto;
+	padding: var(--s-12, 48px) var(--s-6, 24px);
+
+	.vd-empty-mark {
+		margin: 0;
+	}
+}
+
+.vd-error-title {
+	margin: 0;
+	font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
+	color: var(--text);
+}
+
+.vd-error-text {
+	margin: 0;
+	color: var(--text);
+	font: 400 var(--t-section, 15px/22px) var(--font-sans, inherit);
+}
+
+.vd-error-hint {
+	margin: 0;
+	color: var(--text-weak);
+}
+
+.vd-error-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--s-2, 8px);
+	margin-block: var(--s-2, 8px);
+}
+
+.vd-error-facts {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: start;
+	gap: var(--s-3, 12px) var(--s-4, 16px);
+	padding-block: var(--s-4, 16px);
+	border-block: var(--hair-w, 1px) solid var(--rule);
+}
+
+.vd-error-facts-list {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: var(--s-2, 8px) var(--s-6, 24px);
+	margin: 0;
+
+	dt {
+		color: var(--text-weak);
+		font: 400 var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	}
+
+	dd {
+		margin: 0;
+	}
+}
+[dir='rtl'] .vd-error-facts dd {
+	text-align: right;
+}
+
+// One click on a name opens it (ledger-drive.mjs, section 7): over the name, it reads as a link.
+.vd-name-hover [data-testid='name-cell'] {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+// The narrow (collapsed) sidebar: "New" is a square ink button with its plus centred, and each
+// place a 40px square with its icon at full size (the wide sidebar's paddings squeezed them).
+.sidebar.sidebar--collapsed {
+	.button-large.button-solid-norm {
+		inline-size: 40px !important;
+		min-inline-size: 40px !important;
+		max-inline-size: 40px;
+		padding-inline: 0 !important;
+		margin-inline: auto !important;
+		justify-content: center;
+
+		svg {
+			margin: 0 !important;
+			inline-size: 20px;
+			block-size: 20px;
+		}
+	}
+
+	.navigation-item {
+		display: flex;
+		justify-content: center;
+	}
+
+	.navigation-link {
+		inline-size: 40px;
+		min-inline-size: 40px;
+		padding-inline: 0 !important;
+		justify-content: center;
+
+		svg.navigation-icon {
+			inline-size: 18px;
+			block-size: 18px;
+			min-inline-size: 18px;
+		}
+	}
+}

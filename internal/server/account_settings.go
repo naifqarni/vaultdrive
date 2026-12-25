@@ -550,7 +550,14 @@ func (s *Server) accountMiscRoutes() {
 // CalendarBookingsDisabled is Proton's kill switch for Calendar booking
 // pages, which this server does not offer (calendar_core.go): with it on,
 // Calendar and Mail offer no booking pages and do not ask for them.
-var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled"}
+//
+// AccountSettingsUserDisableFE shows "Disable user" and "Enable user" in the
+// actions of a member on the Account app's Users page (PUT
+// core/v4/members/{id}/disable and /enable, org_members.go), together with
+// web/scripts/member-disable.mjs. Without it an administrator could only
+// remove someone who leaves, not suspend them first.
+var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled",
+	"AccountSettingsUserDisableFE"}
 
 func featureJSON(code string) J {
 	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,

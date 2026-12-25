@@ -209,7 +209,7 @@ export const VdFirstUse = () => {
                     {person.managed ? (
                         <Point title={c('vd:FirstUse').t`Your organization manages this account`}>
                             {c('vd:FirstUse')
-                                .t`Its administrators can open your account if they need to, for example to restore your access. Each time is recorded in the audit log, and you are emailed at any outside address on your account.`}
+                                .t`It keeps a copy of your keys: its owner can sign in to your account, and administrators who manage users can restore your access. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.`}
                         </Point>
                     ) : (
                         <Point title={c('vd:FirstUse').t`Only your account holds your keys`}>

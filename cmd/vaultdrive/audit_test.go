@@ -306,3 +306,95 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
+// After an older backup is restored onto the same data directory, the
+// witness remembers a newer signed head: `audit verify` fails and prints the
+// setting that accepts the rollback, and a server started with it signs the
+// log again.
+func TestAuditVerifyAfterRestorePrintsAcceptRollback(t *testing.T) {
+	data := t.TempDir()
+	st, err := openStore(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv, err := server.New(server.Config{DataDir: data}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	appendEvent(t, st, "org-r", 1000)
+	if _, err := srv.SignAuditHeads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The backup: the chain's head row as it is now.
+	var head struct {
+		seq, signedSeq, signedTime int64
+		hash, signedHash, keyID    string
+		sig                        []byte
+	}
+	if err := st.DB.QueryRow(`SELECT seq,hash,signed_seq,signed_hash,signed_time,key_id,signature FROM audit_chain_heads WHERE tenant_id='org-r'`).
+		Scan(&head.seq, &head.hash, &head.signedSeq, &head.signedHash, &head.signedTime, &head.keyID, &head.sig); err != nil {
+		t.Fatal(err)
+	}
+	appendEvent(t, st, "org-r", 1001)
+	if n, err := srv.SignAuditHeads(ctx); n != 1 || err != nil {
+		t.Fatalf("signed %d: %v", n, err)
+	}
+	// The restore takes the database back to the backup.
+	if _, err := st.DB.Exec(`DELETE FROM audit_events WHERE tenant_id='org-r' AND seq>?`, head.seq); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE audit_chain_heads SET seq=?,hash=?,signed_seq=?,signed_hash=?,signed_time=?,key_id=?,signature=? WHERE tenant_id='org-r'`,
+		head.seq, head.hash, head.signedSeq, head.signedHash, head.signedTime, head.keyID, head.sig); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = auditVerify([]string{"-data", data}, &out)
+	if !errors.Is(err, errAuditFailed) || !strings.Contains(out.String(), "rolled back") {
+		t.Fatalf("after the restore: %v\n%s", err, out.String())
+	}
+	_, after, _ := strings.Cut(out.String(), "VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=")
+	setting, _, _ := strings.Cut(after, "\n")
+	if !strings.HasPrefix(setting, "org-r:2:") || len(setting) != len("org-r:2:")+12 {
+		t.Fatalf("no setting to accept the rollback:\n%s", out.String())
+	}
+	restarted, err := server.New(server.Config{DataDir: data, AuditAcceptRollback: setting}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restarted.SignAuditHeads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := auditVerify([]string{"-data", data}, &out); err != nil || strings.Contains(out.String(), "ACCEPT_ROLLBACK") {
+		t.Fatalf("after accepting: %v\n%s", err, out.String())
+	}
+
+	// A log changed in place is not offered as a rollback.
+	if _, err := st.DB.Exec(`UPDATE audit_events SET action='member.delete' WHERE tenant_id='org-r' AND seq=1`); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := auditVerify([]string{"-data", data}, &out); !errors.Is(err, errAuditFailed) || strings.Contains(out.String(), "ACCEPT_ROLLBACK") {
+		t.Fatalf("edited: %v\n%s", err, out.String())
+	}
+
+	// A restore that also changed an event below the stored signed head is
+	// not offered as a rollback either: accepting would not clear it.
+	if _, err := st.DB.Exec(`UPDATE audit_chain_heads SET seq=?,hash=?,signed_seq=?,signed_hash=?,signed_time=?,key_id=?,signature=? WHERE tenant_id='org-r'`,
+		head.seq, head.hash, head.signedSeq, head.signedHash, head.signedTime, head.keyID, head.sig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`DELETE FROM audit_events WHERE tenant_id='org-r' AND seq>?`, head.seq); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE audit_events SET action='member.delete' WHERE tenant_id='org-r' AND seq=1`); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := auditVerify([]string{"-data", data}, &out); !errors.Is(err, errAuditFailed) || !strings.Contains(out.String(), "rolled back") ||
+		strings.Contains(out.String(), "ACCEPT_ROLLBACK=") || !strings.Contains(out.String(), "not offered") {
+		t.Fatalf("restored and edited: %v\n%s", err, out.String())
+	}
+}

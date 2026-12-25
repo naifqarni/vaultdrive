@@ -92,6 +92,15 @@ test('forgot password: a code by email, a warning about the old files, a new pas
     await page.getByLabel('Enter code').fill(code);
     await page.getByRole('button', { name: 'Verify' }).click();
 
+    // The account is signed in elsewhere, so the page first asks whether that session can be used
+    // (it could reset the password without locking anything). This journey answers no.
+    const sessionPrompt = page.getByText('Can you access your session in the browser?');
+    const warning = page.getByText(/can't be opened for now/);
+    await expect(sessionPrompt.or(warning)).toBeVisible({ timeout: 60_000 });
+    if (await sessionPrompt.isVisible()) {
+        await page.getByRole('button', { name: 'No', exact: true }).click();
+    }
+
     // Before anything changes, the page says the old files stay locked.
     await expect(page.getByText(/can't be opened for now/)).toBeVisible({ timeout: 60_000 });
     await page.screenshot({ path: join(results, 'password-reset-email-warning.png') });

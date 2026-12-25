@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -30,7 +31,7 @@ const usage = `Usage:
                          [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
-                         [-trusted-proxies LIST] [-rate-limit N] [-session-rate-limit N] [-tenant-rate-limit N]
+                         [-trusted-proxies LIST] [-shared-addresses LIST] [-rate-limit N] [-session-rate-limit N] [-tenant-rate-limit N]
                          [-session-max-age DURATION] [-two-factor-grace DURATION] [-max-links N]
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
@@ -198,6 +199,7 @@ func serve(args []string) error {
 	ktEpochInterval := fs.Duration("kt-epoch-interval", envDuration("VAULTDRIVE_KT_EPOCH_INTERVAL", server.KTEpochEvery), "how often to start a key transparency epoch (env VAULTDRIVE_KT_EPOCH_INTERVAL; 0 turns epochs off)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated addresses, networks or host names of proxies whose X-Forwarded-For is believed; \"default\" is loopback only, \"private\" the private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
+	shared := fs.String("shared-addresses", envString("VAULTDRIVE_SHARED_ADDRESSES", ""), "comma-separated ADDRESS=PEOPLE or NETWORK=PEOPLE: addresses that many people share, such as an office's NAT; each gets that many people's allowance of -rate-limit and failed sign-ins (env VAULTDRIVE_SHARED_ADDRESSES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
@@ -226,6 +228,7 @@ func serve(args []string) error {
 	backupKeep := fs.Int("backup-keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -backup-dir: newest backups to keep (env VAULTDRIVE_BACKUP_KEEP)")
 	backupWeekly := fs.Int("backup-keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -backup-dir: also keep the newest backup of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
 	adminProxies := fs.String("admin-trusted-proxies", envString("VAULTDRIVE_ADMIN_TRUSTED_PROXIES", ""), "comma-separated addresses or networks of proxies in front of the admin listener whose X-Forwarded-For it believes; by default it believes none, not even -trusted-proxies (env VAULTDRIVE_ADMIN_TRUSTED_PROXIES)")
+	adminPasswordOnly := fs.Bool("admin-password-only", envBool("VAULTDRIVE_ADMIN_PASSWORD_ONLY", false), "let operators set up and sign in to the admin panel with a password alone, without an authenticator code; for development servers only, never in production (env VAULTDRIVE_ADMIN_PASSWORD_ONLY; default off)")
 	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; operators sign in with their own accounts, see vaultdrive operator (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
@@ -256,6 +259,10 @@ func serve(args []string) error {
 	if len(adminHosts) > 0 {
 		return fmt.Errorf("-admin-trusted-proxies takes addresses and networks, not host names such as %q", adminHosts[0])
 	}
+	sharedAddrs, err := parseSharedAddresses(*shared)
+	if err != nil {
+		return err
+	}
 	smtpSender, err := smtpFromEnv()
 	if err != nil {
 		return err
@@ -263,6 +270,10 @@ func serve(args []string) error {
 	var mailer mail.Sender
 	if smtpSender != nil {
 		mailer = smtpSender
+	}
+	mailLang := strings.ToLower(envString("VAULTDRIVE_MAIL_LANGUAGE", "en"))
+	if !slices.Contains(server.MailLanguages, mailLang) {
+		return fmt.Errorf("VAULTDRIVE_MAIL_LANGUAGE is %q: use en or ar", mailLang)
 	}
 
 	st, err := openStore(*data, *db)
@@ -295,7 +306,9 @@ func serve(args []string) error {
 		TrustedProxies:          trusted,
 		TrustedProxyHosts:       trustedHosts,
 		AdminTrustedProxies:     adminTrusted,
+		AdminPasswordOnly:       *adminPasswordOnly,
 		AnonRateLimit:           *rateLimit,
+		SharedAddresses:         sharedAddrs,
 		SessionMaxAge:           *sessionMaxAge,
 		TwoFactorGrace:          graceConfig(*twoFactorGrace),
 		SessionRateLimit:        *sessionRate,
@@ -315,6 +328,7 @@ func serve(args []string) error {
 		NextcloudUpstreams:      upstreams,
 		NextcloudDemoLogin:      envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword:   envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
+		MailLanguage:            mailLang,
 		OIDCAllowPrivate:        *oidcPrivate,
 		SourceURL:               *sourceURL,
 		CalendarFetchPrivate:    *calendarPrivate,
@@ -332,7 +346,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "trusted_proxies", *proxies, "allow_signup", *allowSignup, "mail", mailer != nil)
+	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "trusted_proxies", *proxies, "shared_addresses", *shared, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 
