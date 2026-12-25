@@ -3,7 +3,18 @@ package server
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+)
+
+// Commit is the git commit the server was built from, set at build time with
+// -ldflags "-X github.com/naifqarni/vaultdrive/internal/server.Commit=<sha>".
+// GET /source prefers it to Version.
+var Commit = ""
+
+var (
+	hexCommit   = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	trailingSHA = regexp.MustCompile(`(?:^|[-+_.])([0-9a-f]{7,40})$`)
 )
 
 // DefaultSourceURL is where the source of this server and its web apps is
@@ -18,7 +29,7 @@ const DefaultSourceURL = "https://github.com/naifqarni/vaultdrive/tree/{version}
 func (s *Server) sourceRoutes() {
 	s.routes = append(s.routes, "GET /source")
 	s.mux.HandleFunc("GET /source", func(w http.ResponseWriter, r *http.Request) {
-		target := sourceURL(s.cfg.SourceURL, Version)
+		target := sourceURL(s.cfg.SourceURL, sourceRef(Commit, Version))
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, target, http.StatusFound)
@@ -26,6 +37,20 @@ func (s *Server) sourceRoutes() {
 			s.OnSuccess("GET /source")
 		}
 	})
+}
+
+// sourceRef is the git ref that holds the source of this build: the commit when
+// the build recorded one, else a commit at the end of the version name (a
+// deployment's image tag such as "main-94fb87a"), else the version itself (a
+// release tag such as "v1.2.3"). "dev" and "" mean an unknown build: "main".
+func sourceRef(commit, version string) string {
+	if hexCommit.MatchString(commit) {
+		return commit
+	}
+	if m := trailingSHA.FindStringSubmatch(version); m != nil {
+		return m[1]
+	}
+	return version
 }
 
 // sourceURL fills {version} in tmpl (DefaultSourceURL when empty).
