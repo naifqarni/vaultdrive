@@ -231,3 +231,140 @@ func TestCalendarSubscriptionAlarms(t *testing.T) {
 		t.Fatalf("entries after the feed moved the event: %+v", got)
 	}
 }
+
+// One write makes at most 20 alarm entries per member, the soonest to fire:
+// a change to many near-term alarms at once does not flood the loop.
+func TestCalendarModelEventsAlarmsCap(t *testing.T) {
+	alice, bob, st := calendarUsers(t)
+	s := newEventSigner(t)
+	cal, aliceMember := alice.newCalendar("Team")
+	bobMember := addCalendarMember(t, st, bob, cal)
+
+	// 25 events in the next two days, one reminder each.
+	start := time.Now().Add(time.Hour).Truncate(time.Minute)
+	for i := 0; i < 25; i++ {
+		at := start.Add(time.Duration(i) * time.Hour)
+		alice.created(cal, aliceMember, s.eventData([]string{fmt.Sprintf("UID:e%d@example.test", i), "DTSTAMP:20261201T100000Z",
+			"DTSTART:" + icsUTC(at), "DTEND:" + icsUTC(at.Add(30*time.Minute))}, nil))
+	}
+	if near := nearAlarms(t, alice, cal, aliceMember); len(near) != 25 {
+		t.Fatalf("GET /alarms: %d alarms", len(near))
+	}
+	cursor := latestCursor(alice, cal)
+	before := countRows(t, st, `SELECT COUNT(*) FROM calendar_model_events WHERE calendar_id=? AND kind=4`, cal)
+
+	// New default reminders change all 25: 50 changes, the 20 soonest
+	// written (the new reminder and the old one of the first 10 events).
+	alice.ok("PUT", "/calendar/v1/"+cal+"/settings", J{"DefaultPartDayNotifications": []J{{"Type": 1, "Trigger": "-PT30M"}}})
+	got, _ := alarmEntries(t, alice, cal, aliceMember, cursor)
+	if len(got) != 20 {
+		t.Fatalf("%d entries for 50 changes", len(got))
+	}
+	near := nearAlarms(t, alice, cal, aliceMember)
+	created := map[string]bool{}
+	for _, a := range near {
+		created[a.ID] = true
+	}
+	dels, creates := 0, 0
+	for _, a := range got {
+		if a.Action == 0 {
+			dels++
+			continue
+		}
+		creates++
+		if !created[a.ID] || a.Alarm["Trigger"] != "-PT30M" || int64(a.Alarm["Occurrence"].(float64)) >= start.Add(10*time.Hour).Unix()-1800 {
+			t.Fatalf("created %+v: not among the soonest", a)
+		}
+	}
+	if dels != 10 || creates != 10 {
+		t.Fatalf("%d deletions, %d creations", dels, creates)
+	}
+	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_model_events WHERE calendar_id=? AND kind=4`, cal) - before; n != 20 {
+		t.Fatalf("%d alarm entries written", n)
+	}
+	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_model_events WHERE calendar_id=? AND kind=4 AND member_id=?`, cal, bobMember); n != 25 {
+		t.Fatalf("bob: %d alarm entries, want one per event", n)
+	}
+}
+
+// Other members' entries do not take up the caller's page of the calendar
+// loop, and the cursor still moves past them.
+func TestCalendarModelEventsOtherMembersFlood(t *testing.T) {
+	alice, bob, st := calendarUsers(t)
+	s := newEventSigner(t)
+	cal, aliceMember := alice.newCalendar("Team")
+	bobMember := addCalendarMember(t, st, bob, cal)
+	cursor := latestCursor(alice, cal)
+	for i := 0; i < 250; i++ {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO calendar_model_events(calendar_id,kind,object_id,action,member_id,created)
+			VALUES(?,4,?,0,?,?)`, cal, fmt.Sprintf("%s ev %d -PT15M", bobMember, i), bobMember, time.Now().Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now().Add(3 * time.Hour).Truncate(time.Minute)
+	alice.created(cal, aliceMember, s.eventData([]string{"UID:mine@example.test", "DTSTAMP:20261201T100000Z",
+		"DTSTART:" + icsUTC(start), "DTEND:" + icsUTC(start.Add(time.Hour))}, nil))
+	for i := 0; i < 250; i++ {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO calendar_model_events(calendar_id,kind,object_id,action,member_id,created)
+			VALUES(?,4,?,0,?,?)`, cal, fmt.Sprintf("%s ev2 %d -PT15M", bobMember, i), bobMember, time.Now().Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One page, without More, holds alice's event and alarm.
+	res := alice.ok("GET", "/calendar/v1/"+cal+"/modelevents/"+cursor, nil)
+	if res["More"] != float64(0) || len(res["CalendarEvents"].([]any)) != 1 || len(res["CalendarAlarms"].([]any)) != 1 {
+		t.Fatalf("alice's page after bob's flood: %v", res)
+	}
+	if res["CalendarModelEventID"] != latestCursor(alice, cal) {
+		t.Fatalf("cursor %v, newest %v", res["CalendarModelEventID"], latestCursor(alice, cal))
+	}
+	// Bob reads his own entries, a page at a time.
+	if res := bob.ok("GET", "/calendar/v1/"+cal+"/modelevents/"+cursor, nil); res["More"] != float64(1) {
+		t.Fatalf("bob's first page: More %v", res["More"])
+	}
+}
+
+// Personal reminders are a member's: those a user set as another member of
+// the same calendar do not change the alarms of the member the loop is for.
+func TestCalendarModelEventsAlarmsPersonalByMember(t *testing.T) {
+	alice, _, st := calendarUsers(t)
+	s := newEventSigner(t)
+	cal, aliceMember := alice.newCalendar("Team")
+	var userID string
+	if err := st.SystemQ("test").QueryRow(`SELECT user_id FROM calendar_members WHERE id=?`, aliceMember).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	other := "second-" + aliceMember
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES('second-address',?,'alice2@example.test',5)`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,color,flags,created)
+		VALUES(?,?,?,?,?,?,?,?,?,?)`, other, cal, userID, "second-address", "alice2@example.test", 16|32, "Second", "#DB60D6", 1, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Add(3 * time.Hour).Truncate(time.Minute)
+	event := func(at time.Time, seq int) J {
+		return s.eventData([]string{"UID:twice@example.test", "DTSTAMP:20261201T100000Z", "DTSTART:" + icsUTC(at),
+			"DTEND:" + icsUTC(at.Add(time.Hour)), fmt.Sprintf("SEQUENCE:%d", seq)}, nil)
+	}
+	id := alice.created(cal, aliceMember, event(start, 0))["ID"].(string)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO calendar_event_personal(event_id,member_id,calendar_id,notifications,color)
+		VALUES(?,?,?,?,NULL)`, id, other, cal, `[{"Type":1,"Trigger":"-PT1H"}]`); err != nil {
+		t.Fatal(err)
+	}
+	cursor := latestCursor(alice, cal)
+	later := start.Add(time.Hour)
+	if r := alice.sync(cal, aliceMember, J{"ID": id, "Event": event(later, 1)})[0]; r["Code"] != float64(1000) {
+		t.Fatalf("update: %v", r)
+	}
+	got, _ := alarmEntries(t, alice, cal, aliceMember, cursor)
+	if len(got) != 2 || got[0].Action != 0 || got[1].Action != 1 || got[1].Alarm["Trigger"] != "-PT15M" ||
+		int64(got[1].Alarm["Occurrence"].(float64)) != later.Unix()-900 {
+		t.Fatalf("alice's entries: %+v", got)
+	}
+	// The other member's own reminder is theirs.
+	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_model_events WHERE calendar_id=? AND kind=4 AND member_id=? AND object_id LIKE '% -PT1H'`,
+		cal, other); n != 2 {
+		t.Fatalf("%d entries for the other member's reminder", n)
+	}
+}

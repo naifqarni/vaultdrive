@@ -162,7 +162,17 @@ func (s *Server) accountState(c *ctx) (accountState, error) {
 	}
 	st.addresses = make(map[string]string, len(addrs))
 	for _, a := range addrs {
-		if st.addresses[a["ID"].(string)], err = hashJSON(a); err != nil {
+		// Type and DomainID depend on the host the request came in on when
+		// the server has no configured domain, so they stay out of the hash:
+		// polling through two host names would otherwise announce every
+		// address on every poll.
+		h := make(J, len(a))
+		for k, v := range a {
+			if k != "Type" && k != "DomainID" {
+				h[k] = v
+			}
+		}
+		if st.addresses[a["ID"].(string)], err = hashJSON(h); err != nil {
 			return st, err
 		}
 	}

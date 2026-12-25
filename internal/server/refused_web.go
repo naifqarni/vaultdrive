@@ -26,9 +26,9 @@ func (s *Server) refusedWebRoutes() {
 	// register side by side.
 	da := refuse(errNoDelegatedAccess)
 	s.handle("POST /account/v1/access", true, da)
-	s.handle("GET /account/v1/access/{a}/{b}", true, da)
+	s.handle("GET /account/v1/access/{accessA}/{accessB}", true, da)
 	s.handle("PUT /account/v1/access/{id}", true, da)
-	s.handle("PUT /account/v1/access/{a}/{b}", true, da)
+	s.handle("PUT /account/v1/access/{accessA}/{accessB}", true, da)
 	s.handle("POST /account/v1/access/{id}/auth", true, da)
 	// Account > Sign-in protection (restrict sign-in to some addresses).
 	s.handle("PUT /core/v4/settings/loginidentifierpolicy", true, refuse(errNoSignInRestriction))

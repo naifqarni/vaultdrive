@@ -56,6 +56,18 @@ because the user changed their primary time zone (the client's cache is
 refilled within two days), and anything for a deleted calendar or a member
 who left (the account loop removes the whole calendar).
 
+The entries are bounded: one write makes at most 20 alarm entries per
+member and 400 in all (with more members than 20 each allows, each member
+with changes gets an equal share, at least one), keeping each member's
+soonest-firing changes. The web client has no signal that reloads its alarm
+cache (it refetches a calendar's alarms only when the two-day cache runs
+out, or on a reload, and the loop's `Refresh` is not read for alarms), so
+changes past the bound reach the client at that refetch; the reminders
+about to fire are the ones kept current. The loop query leaves out other
+members' entries (`member_id` is `''` or one of the caller's members), so
+they never take up the caller's page, and on the last page the cursor moves
+to the calendar's newest entry. Personal reminders are read per member.
+
 ## Who serves what
 
 | File | Routes |

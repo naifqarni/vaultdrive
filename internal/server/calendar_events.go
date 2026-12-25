@@ -1490,8 +1490,17 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 			}
 		}
 	}
+	own[self.ID] = self
+	// Other members' entries (their settings and alarms) are left out in
+	// the query, so that they never take up the caller's page.
+	args := []any{calID, since}
+	for id := range own {
+		args = append(args, id)
+	}
+	args = append(args, calModelEventsPage+1)
 	rows, err := c.db().Query(`SELECT id, kind, object_id, action, member_id FROM calendar_model_events
-		WHERE calendar_id=? AND id>? ORDER BY id LIMIT ?`, calID, since, calModelEventsPage+1)
+		WHERE calendar_id=? AND id>? AND (member_id='' OR member_id IN (?`+strings.Repeat(",?", len(own)-1)+`))
+		ORDER BY id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1512,9 +1521,6 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 		}
 		n++
 		last = id
-		if member != "" && own[member] == nil {
-			continue // another member's settings or alarms
-		}
 		if kinds[kind] == nil {
 			kinds[kind] = &coalesced{}
 			order = append(order, kind)
@@ -1532,6 +1538,12 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	} else if since < floor {
 		res["CalendarModelEventID"], res["Refresh"] = latest, calRefreshAll
 		return res, nil
+	}
+	// Past the last page the cursor moves over the other members' entries
+	// too, up to the newest entry read before the page, so that it never
+	// lags behind retention for want of entries of the caller's.
+	if latestID, _ := strconv.ParseInt(latest, 10, 64); more == 0 && latestID > last {
+		last = latestID
 	}
 	res["CalendarModelEventID"], res["More"] = strconv.FormatInt(last, 10), more
 	sort.Ints(order)

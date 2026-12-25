@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -42,6 +43,12 @@ const (
 	// earliest first (the client's page size): an event cannot sensibly
 	// remind anyone more often than that in two days.
 	alarmLoopMax = alarmPageSize
+	// alarmLoopMemberMax bounds the alarm entries one write makes for one
+	// member, and alarmLoopWriteMax those it makes in all (flush): an edit
+	// of an event with many reminders and occurrences, in a calendar shared
+	// with many members, would otherwise write thousands of entries.
+	alarmLoopMemberMax = 20
+	alarmLoopWriteMax  = 400
 )
 
 // alarmTracker is a snapshot of the near-term alarms of some events of a
@@ -85,6 +92,14 @@ func newAlarmTracker(q querier, t *alarmTracker) (*alarmTracker, error) {
 
 // flush writes the loop entries for the alarms that changed since the
 // snapshot: deletions first, then creations.
+//
+// The entries a write makes are bounded (limitAlarmChanges): at most
+// alarmLoopMemberMax per member and alarmLoopWriteMax in all, the soonest
+// to fire first. The client has no signal that reloads its alarm cache
+// (useCalendarsAlarms refetches a calendar's alarms only when the cache
+// runs out, every two days, or on a reload; the calendar loop's Refresh is
+// not read for alarms), so the changes past the bound are left for that
+// refetch: the reminders about to fire are the ones kept up to date.
 func (t *alarmTracker) flush(q querier) error {
 	if t == nil {
 		return nil
@@ -93,21 +108,72 @@ func (t *alarmTracker) flush(q querier) error {
 	if err != nil {
 		return err
 	}
+	var changes []alarmChange
 	for _, pass := range []struct {
 		from, other map[string]bool
 		action      int
 	}{{t.before, after, calActionDelete}, {after, t.before, calActionCreate}} {
-		for _, key := range sortedKeys(pass.from) {
-			if pass.other[key] {
-				continue
-			}
-			member, _, _ := strings.Cut(key, " ")
-			if err := addCalendarModelEvent(q, t.calID, calModelAlarm, key, pass.action, member); err != nil {
-				return err
+		for key := range pass.from {
+			if !pass.other[key] {
+				changes = append(changes, alarmChange{key: key, action: pass.action})
 			}
 		}
 	}
+	for _, ch := range limitAlarmChanges(changes) {
+		member, _, _ := strings.Cut(ch.key, " ")
+		if err := addCalendarModelEvent(q, t.calID, calModelAlarm, ch.key, ch.action, member); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// alarmChange is an alarm entry to write: an alarmObject key and its action.
+type alarmChange struct {
+	key    string
+	action int
+}
+
+// limitAlarmChanges keeps, of the changes of one write, the soonest to
+// fire of each member: alarmLoopMemberMax each, or fewer when that many
+// for every member with changes would pass alarmLoopWriteMax (but at least
+// one). They come back deletions first, then creations, each by key.
+func limitAlarmChanges(changes []alarmChange) []alarmChange {
+	type fired struct {
+		alarmChange
+		fire int64
+	}
+	byMember := map[string][]fired{}
+	for _, ch := range changes {
+		member, _, fire, _, _ := parseAlarmObject(ch.key)
+		byMember[member] = append(byMember[member], fired{ch, fire})
+	}
+	per := alarmLoopMemberMax
+	if len(byMember) > 0 && per*len(byMember) > alarmLoopWriteMax {
+		per = max(1, alarmLoopWriteMax/len(byMember))
+	}
+	var out []alarmChange
+	for _, list := range byMember {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].fire != list[j].fire {
+				return list[i].fire < list[j].fire
+			}
+			if list[i].action != list[j].action {
+				return list[i].action < list[j].action // the deletion first
+			}
+			return list[i].key < list[j].key
+		})
+		for _, f := range list[:min(len(list), per)] {
+			out = append(out, f.alarmChange)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].action != out[j].action {
+			return out[i].action < out[j].action
+		}
+		return out[i].key < out[j].key
+	})
+	return out
 }
 
 // alarmObject is the object_id of an alarm entry: what the alarm is made
@@ -148,12 +214,12 @@ func (t *alarmTracker) alarms(q querier) (map[string]bool, error) {
 	for i, e := range events {
 		ids[i] = e.ID
 	}
-	own, err := personalNotificationsByUser(q, ids)
+	own, err := personalNotificationsByMember(q, ids)
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range members {
-		list := computeAlarms(events, own[m.userID], m.defaults, t.lo, t.hi, m.tz)
+		list := computeAlarms(events, own[m.id], m.defaults, t.lo, t.hi, m.tz)
 		for _, a := range list[:min(len(list), alarmLoopMax)] {
 			out[alarmObject(m.id, a.EventID, a.Fire, a.Trigger)] = true
 		}
@@ -243,9 +309,9 @@ func alarmMembers(q querier, calID, memberID string) ([]alarmMember, error) {
 	return out, rows.Err()
 }
 
-// personalNotificationsByUser returns the reminders users set for some
-// events, by user and event ID, as personalParts reads them for one user.
-func personalNotificationsByUser(q querier, eventIDs []string) (map[string]map[string]sql.NullString, error) {
+// personalNotificationsByMember returns the reminders members set for some
+// events (their personal parts), by member and event ID.
+func personalNotificationsByMember(q querier, eventIDs []string) (map[string]map[string]sql.NullString, error) {
 	out := map[string]map[string]sql.NullString{}
 	const chunk = 200
 	for len(eventIDs) > 0 {
@@ -255,23 +321,22 @@ func personalNotificationsByUser(q querier, eventIDs []string) (map[string]map[s
 		for i, id := range ids {
 			args[i] = id
 		}
-		rows, err := q.Query(`SELECT m.user_id, p.event_id, p.notifications FROM calendar_event_personal p
-			JOIN calendar_members m ON m.id=p.member_id
+		rows, err := q.Query(`SELECT p.member_id, p.event_id, p.notifications FROM calendar_event_personal p
 			WHERE p.event_id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var user, id string
+			var member, id string
 			var n sql.NullString
-			if err := rows.Scan(&user, &id, &n); err != nil {
+			if err := rows.Scan(&member, &id, &n); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			if out[user] == nil {
-				out[user] = map[string]sql.NullString{}
+			if out[member] == nil {
+				out[member] = map[string]sql.NullString{}
 			}
-			out[user][id] = n
+			out[member][id] = n
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {

@@ -52,13 +52,13 @@ DELETE /logs/organization/auth
 # the safety review's code-based recovery email check (Recovery > Email verifies by
 # link), and Zoom links in calendar events. The web build hides what leads to them.
 POST /account/v1/access
-GET /account/v1/access/{a}/{b}
+GET /account/v1/access/{accessA}/{accessB}
 GET /account/v1/access/incoming/{id}
 GET /account/v1/access/outgoing/{id}
 GET /account/v1/access/{id}/keys
 GET /account/v1/access/{id}/token
 PUT /account/v1/access/{id}
-PUT /account/v1/access/{a}/{b}
+PUT /account/v1/access/{accessA}/{accessB}
 PUT /account/v1/access/{id}/delete
 PUT /account/v1/access/{id}/reset
 PUT /account/v1/access/{id}/recover
