@@ -211,14 +211,17 @@ const finishUpload = async (page: Page, name: string, { timeout = 300_000, retri
     }
 };
 
-/** Waits until no upload is running or waiting in a tab. */
+/**
+ * Waits until no upload is running or waiting in a tab. A running upload reads "Encrypting on
+ * this device as it uploads" (web/scripts/ledger-drive.mjs).
+ */
 const waitIdle = async (page: Page, timeout = 300_000) => {
     await expect
         .poll(
             async () => {
                 const out: string[] = [];
                 for (const s of await page.getByTestId('transfer-row:status').allTextContents()) {
-                    if (/Uploading|Preparing|Waiting|Paused/.test(s)) {
+                    if (/Uploading|Encrypting|Preparing|Waiting|Paused/.test(s)) {
                         out.push(s);
                     }
                 }

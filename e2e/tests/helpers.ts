@@ -148,16 +148,10 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
         });
     }
-    // An organization's admin who has not made its key yet is reminded in Drive
-    // (web/org-setup); Drive's flows put it off.
-    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
-    await page.addLocatorHandler(orgSetup, async () => {
-        await orgSetup.click();
-    });
     // The guided first use (web/first-use) in place of Proton's dialog: its first step has
     // "Skip the tour", which marks it seen.
     const firstUse = page.getByTestId('vd-first-use');
-    await page.addLocatorHandler(firstUse, async () => {
+    const skipFirstUse = async () => {
         const skip = firstUse.getByTestId('vd-first-use-skip');
         if (await skip.isVisible().catch(() => false)) {
             await skip.click();
@@ -165,7 +159,18 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             await page.keyboard.press('Escape');
         }
         await firstUse.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
+    };
+    // An organization's admin who has not made its key yet is reminded in Drive
+    // (web/org-setup); Drive's flows put it off. A new admin gets the first use too, and its
+    // dialog opens over this one: skip it first, or it takes the click on "Later".
+    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
+    await page.addLocatorHandler(orgSetup, async () => {
+        if (await firstUse.isVisible().catch(() => false)) {
+            await skipFirstUse();
+        }
+        await orgSetup.click();
     });
+    await page.addLocatorHandler(firstUse, skipFirstUse);
     const modal = page.getByTestId('drive-onboarding-v2');
     const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {
