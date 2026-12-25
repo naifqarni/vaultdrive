@@ -87,7 +87,7 @@ func (s *Server) resetPhoneOf(q querier, userID string) (string, error) {
 	if ok, err := s.resettable(q, userID, phoneResetOptInKey); err != nil || !ok {
 		return "", err
 	}
-	st, err := s.loadSettings(userID)
+	st, _, err := storedSettings(q, userID)
 	if err != nil {
 		return "", err
 	}
@@ -112,9 +112,10 @@ func settingPhone(st J) (string, float64, float64) {
 	return phone, status, reset
 }
 
-// verifiedRecoveryEmail is the account's recovery email if it is verified.
-func (s *Server) verifiedRecoveryEmail(userID string) (string, error) {
-	st, err := s.loadSettings(userID)
+// verifiedRecoveryEmail is the account's recovery email if it is verified,
+// read through q (the reset's transaction).
+func (s *Server) verifiedRecoveryEmail(q querier, userID string) (string, error) {
+	st, _, err := storedSettings(q, userID)
 	if err != nil {
 		return "", err
 	}

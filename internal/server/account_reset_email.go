@@ -104,7 +104,7 @@ func (s *Server) resetEmailOf(q querier, userID string) (string, error) {
 	if ok, err := s.resettable(q, userID, emailResetOptInKey); err != nil || !ok {
 		return "", err
 	}
-	st, err := s.loadSettings(userID)
+	st, _, err := storedSettings(q, userID)
 	if err != nil {
 		return "", err
 	}
@@ -753,7 +753,7 @@ func (s *Server) resetDoneMails(tx *sql.Tx, userID, channel, recovery, base stri
 		how, ifNot = "a code sent by text message to its recovery phone", "someone can read your recovery phone's messages. "+
 			"Reset your password again from a safe device, and tell your administrator and your phone company."
 		var err error
-		if recovery, err = s.verifiedRecoveryEmail(userID); err != nil {
+		if recovery, err = s.verifiedRecoveryEmail(tx, userID); err != nil {
 			return nil, err
 		}
 	}
