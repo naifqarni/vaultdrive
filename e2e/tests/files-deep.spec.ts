@@ -709,13 +709,23 @@ test('upload a folder over an existing one (merge)', async () => {
     const dialog = page.getByRole('dialog').filter({ hasText: 'Duplicate found' });
     let answered = 0;
     const asked: string[] = [];
+    let stuck = 0;
     for (let i = 0; i < 100 && answered < 5 && (await dialog.waitFor({ timeout: 10_000 }).then(() => true, () => false)); i++) {
         // The next question can reuse the same dialog: answer each name once.
         const name = (await dialog.locator('strong').first().textContent().catch(() => null)) || '';
         if (!name || asked.includes(name)) {
+            // Still the question just answered after a few seconds: the Continue click did not
+            // take (seen in Firefox), so answer it again.
+            if (name && name === asked[asked.length - 1] && ++stuck >= 15) {
+                stuck = 0;
+                await dialog.getByTestId('replace-existing').click();
+                await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+                continue;
+            }
             await page.waitForTimeout(200);
             continue;
         }
+        stuck = 0;
         asked.push(name);
         await dialog.getByTestId('replace-existing').click();
         await expect(dialog.getByTestId('strategy-replace')).toBeChecked();
