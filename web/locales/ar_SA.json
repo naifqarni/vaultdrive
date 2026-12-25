@@ -2128,6 +2128,9 @@
 ]
 },
 "Error": {
+"Enter 6 digits": [
+"أدخل 6 أرقام"
+],
 "${ DRIVE_APP_NAME } has updated. Please refresh the page.": [
 "تم تحديث ${ DRIVE_APP_NAME }. يرجى تحديث الصفحة."
 ],

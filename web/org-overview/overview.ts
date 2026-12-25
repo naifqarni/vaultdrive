@@ -148,7 +148,8 @@ export const ordered = (all: Step[]): Step[] =>
         .map(({ s }) => s);
 
 // Bytes as people read them, in powers of 1024 with the unit names the Account app uses
-// elsewhere; locale decides the digits and the decimal mark (Arabic gets Arabic digits).
+// elsewhere; locale decides the decimal mark. Digits are Western in every language, as in every
+// other app (web/locales/western-digits.ts).
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 export const bytes = (n: number, locale?: string): string => {
     let v = Math.max(0, n || 0);
@@ -158,5 +159,5 @@ export const bytes = (n: number, locale?: string): string => {
         u++;
     }
     const digits = u === 0 || v >= 100 ? 0 : 1;
-    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(v)} ${UNITS[u]}`;
+    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits, numberingSystem: 'latn' }).format(v)} ${UNITS[u]}`;
 };
