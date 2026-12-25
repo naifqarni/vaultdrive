@@ -30,10 +30,32 @@
 	respond /assets/office/oo/document_editor_service_worker.js 404
 }
 
+# The web apps' headers (docs/security/README.md, G9), on the hosts the apps and the API answer
+# on. Only what cannot break Proton's apps: HSTS for this host (a year; its subdomains are left
+# alone), no MIME sniffing, no full referrer to other sites, and frame-ancestors: only the apps
+# themselves (drive., account., calendar. under the same domain) may frame a page, so no other
+# site can lay Drive or Account under a click trap or embed the API's challenge frame. The pages
+# that need a stricter policy (the office editor, the verify app, the landing page) set their own,
+# which replaces this one. A script-src policy is not sent: Proton's builds have inline scripts
+# and would need nonces or hashes. The policy is added (+) so that drive_frames' frame-src adds
+# to it in either order.
+(app_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	@appsibling header_regexp appbase Host ^[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*\.([A-Za-z0-9.-]+)(:[0-9]+)?$
+	header @appsibling +Content-Security-Policy "frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}; base-uri 'self'"
+	@appalone not header_regexp Host ^[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*\.[A-Za-z0-9.-]+(:[0-9]+)?$
+	header @appalone +Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'"
+}
+
 # The site: the API and the web client. Served on the main host and on
 # organizations' custom domains alike.
 (vaultdrive_site) {
 	encode zstd gzip
+	import app_headers
 
 	# The API. The web client calls it under /api; the native apps, the SDK
 	# and the CLI call it at the root. deploy/caddyfile_test.go checks that

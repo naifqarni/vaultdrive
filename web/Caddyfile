@@ -84,13 +84,35 @@
 # navigates itself elsewhere, such as a compromised editor taking a document with it, is blocked.
 (drive_frames) {
 	@drivehost header_regexp drivebase Host ^drive\.([^:]+)(:[0-9]+)?$
-	header @drivehost Content-Security-Policy "frame-src 'self' blob: data: *.{re.drivebase.1}{re.drivebase.2}"
+	header @drivehost +Content-Security-Policy "frame-src 'self' blob: data: *.{re.drivebase.1}{re.drivebase.2}"
+}
+
+# The web apps' headers (docs/security/README.md, G9), on the hosts the apps and the API answer
+# on. Only what cannot break Proton's apps: HSTS for this host (a year; its subdomains are left
+# alone), no MIME sniffing, no full referrer to other sites, and frame-ancestors: only the apps
+# themselves (drive., account., calendar. under the same domain) may frame a page, so no other
+# site can lay Drive or Account under a click trap or embed the API's challenge frame. The pages
+# that need a stricter policy (the office editor, the verify app, the landing page) set their own,
+# which replaces this one. A script-src policy is not sent: Proton's builds have inline scripts
+# and would need nonces or hashes. The policy is added (+) so that drive_frames' frame-src adds
+# to it in either order.
+(app_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	@appsibling header_regexp appbase Host ^[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*\.([A-Za-z0-9.-]+)(:[0-9]+)?$
+	header @appsibling +Content-Security-Policy "frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}; base-uri 'self'"
+	@appalone not header_regexp Host ^[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*\.[A-Za-z0-9.-]+(:[0-9]+)?$
+	header @appalone +Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'"
 }
 
 # A static app with the API under /api on its own host.
 (app) {
 	encode zstd gzip
 	import caching
+	import app_headers
 	@sameapi path /api/* /internal-api/*
 	handle @sameapi {
 		import api
@@ -105,6 +127,7 @@
 (drive_site) {
 	encode zstd gzip
 	import caching
+	import app_headers
 	import drive_frames
 
 	# The API, for the web apps under /api and for the SDK, the CLI and the
@@ -157,6 +180,7 @@
 (office_site) {
 	encode zstd gzip
 	import caching
+	import app_headers
 	@officefiles {
 		path /assets/office/*
 		header_regexp officebase Host ^office\.([^:]+)(:[0-9]+)?$
@@ -339,6 +363,7 @@
 # Docs' real-time relay, and the API hosts: everything goes to the server.
 {$VAULTDRIVE_SCHEME:https}://docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://drive-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://account-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://calendar-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
 	import site_tls
+	import app_headers
 	import api
 }
 

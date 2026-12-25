@@ -292,3 +292,43 @@ func TestCaddyOffersPostQuantumTLS(t *testing.T) {
 		}
 	}
 }
+
+// The web apps' own headers (docs/security/README.md, G9) are the same in every Caddyfile and
+// reach every app: HSTS, no sniffing, and a frame-ancestors list of the apps themselves.
+func TestAppHeadersEverywhere(t *testing.T) {
+	want := snippet(t, "../web/Caddyfile", "app_headers")
+	for _, s := range []string{`Strict-Transport-Security "max-age=31536000"`, `X-Content-Type-Options "nosniff"`,
+		"frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2};",
+		"frame-ancestors 'self';", "+Content-Security-Policy"} {
+		if !strings.Contains(want, s) {
+			t.Errorf("(app_headers) lacks %q", s)
+		}
+	}
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile"} {
+		if got := snippet(t, file, "app_headers"); got != want {
+			t.Errorf("%s: (app_headers) differs from web/Caddyfile's:\n%s\nwant:\n%s", file, got, want)
+		}
+	}
+	// Where it is imported: the snippets that serve the apps.
+	for file, snippets := range map[string][]string{
+		"../web/Caddyfile": {"drive_site", "app", "office_site"},
+		"Caddyfile":        {"vaultdrive_site"},
+	} {
+		for _, name := range snippets {
+			if !strings.Contains(snippet(t, file, name), "\timport app_headers\n") {
+				t.Errorf("%s: (%s) does not import app_headers", file, name)
+			}
+		}
+	}
+	b, err := os.ReadFile("proxy/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), ":80 {\n\tencode zstd gzip\n\timport app_headers\n") {
+		t.Error("proxy/Caddyfile: the :80 site does not import app_headers")
+	}
+	// drive_frames adds its frame-src (+), so that neither policy replaces the other.
+	if !strings.Contains(snippet(t, "../web/Caddyfile", "drive_frames"), "+Content-Security-Policy") {
+		t.Error("(drive_frames) replaces the apps' policy instead of adding to it")
+	}
+}
