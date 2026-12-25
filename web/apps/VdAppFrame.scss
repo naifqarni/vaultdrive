@@ -283,7 +283,10 @@
 
 .vd-editor-name {
 	display: flex;
+	// It carries the name's own direction: kept at the bar's start, not stretched across it.
+	align-self: flex-start;
 	min-inline-size: 0;
+	max-inline-size: 100%;
 	font: 500 var(--t-section, 15px/22px) var(--font-sans, inherit);
 
 	.base {

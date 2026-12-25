@@ -391,7 +391,11 @@ a:has(> .ledger-lockup):hover {
 
 // Calm Teal: the top bar does not name the host (it stays in Settings and the details panel). Drive
 // keeps the transfer state alone, as a quiet borderless chip ("All synced", "Uploading 1 file").
-.topnav-list .vd-host-chip {
+// The same in every top bar: Proton's (Drive, Calendar), our own apps' (Contacts, Docs, the
+// office editor, web/apps/VdAppFrame) and Drive's phone header (web/files-look/VdPhoneNav, its
+// look in files-look-phone.scss).
+.topnav-list .vd-host-chip,
+.vd-frame-host.vd-host-chip {
 	border: 0;
 	background: transparent;
 	color: var(--text-weak);
@@ -405,7 +409,9 @@ a:has(> .ledger-lockup):hover {
 	}
 }
 
-.topnav-list .vd-host-chip-item:not(:has(.vd-host-chip-status)) {
+.topnav-list .vd-host-chip-item:not(:has(.vd-host-chip-status)),
+.vd-frame-host.vd-host-chip:not(:has(.vd-host-chip-status)),
+.vd-phone-host:not(:has(.vd-host-chip-status)) {
 	display: none;
 }
 
@@ -435,6 +441,12 @@ a:has(> .ledger-lockup):hover {
 
 .checkbox-fakecheck {
 	border-radius: 3px;
+}
+
+// Proton's radios share the checkbox-fakecheck class: keep them round, so a one-of-several
+// choice does not look like checkboxes.
+.radio-fakeradio.checkbox-fakecheck {
+	border-radius: 50%;
 }
 
 // A ticked box is a selection: the signal blue (Proton draws it in the action colour, ink here).
