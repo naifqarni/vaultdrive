@@ -139,7 +139,7 @@ Either way, they then:
 2. add users, or ask you to set up single sign-on below.
 
 An account that already exists can also start an organization by itself, from the same
-Multi-user support page; it then appears in the panel.
+Organization profile page; it then appears in the panel.
 
 Once the key exists, the organization's administrators land on **Organization, Overview**
 in the Account app. It shows their subscription (the plan, seats and storage), seats and
