@@ -301,11 +301,13 @@ func signInPlain(t *testing.T, p *fakeIdP, base, challenge string, claims J, tam
 	get := func(u string) (int, *url.URL) {
 		req, _ := http.NewRequest("GET", u, nil)
 		req.Header.Set("X-Forwarded-Proto", "http")
+		ssoBrowserSend(req, "")
 		res, err := noRedirect.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		res.Body.Close()
+		ssoBrowserSaw(req, res)
 		loc, _ := url.Parse(res.Header.Get("Location"))
 		return res.StatusCode, loc
 	}

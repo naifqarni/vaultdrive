@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
@@ -333,6 +335,37 @@ func (c *ctx) requestOrigin() string {
 	return scheme + "://" + c.r.Host
 }
 
+// ssoBrowserCookie holds a random value that ties a sign-in to the browser
+// that started it (sso_logins.browser_hash). It is sent back with the
+// provider's redirect to the callback, a top-level navigation (SameSite
+// Lax), and with the Account app's POST /core/v4/auth on the same origin.
+const ssoBrowserCookie = "sso-browser"
+
+// ssoBrowser is this browser's value, set in its cookie if it has none
+// yet. A browser keeps one value, so that sign-ins in two tabs do not undo
+// each other.
+func (c *ctx) ssoBrowser() string {
+	if ck, err := c.r.Cookie(ssoBrowserCookie); err == nil && len(ck.Value) == 43 {
+		if _, err := base64.RawURLEncoding.DecodeString(ck.Value); err == nil {
+			return ck.Value
+		}
+	}
+	v := newToken()
+	http.SetCookie(c.w, &http.Cookie{Name: ssoBrowserCookie, Value: v, Path: "/api/", HttpOnly: true, Secure: c.secure(),
+		SameSite: http.SameSiteLaxMode})
+	return v
+}
+
+// fromSSOBrowser reports whether the request comes from the browser whose
+// cookie value hashes to want.
+func (c *ctx) fromSSOBrowser(want string) bool {
+	ck, err := c.r.Cookie(ssoBrowserCookie)
+	if err != nil || ck.Value == "" || want == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(hashToken(ck.Value)), []byte(want)) == 1
+}
+
 func ssoRedirectURI(origin string) string { return origin + "/api/auth/sso/callback" }
 
 // ssoFail shows the person in the provider tab what went wrong. The tab was
@@ -435,8 +468,9 @@ func (s *Server) ssoStartToken(c *ctx, challenge string) {
 		return
 	}
 	state, nonce, verifier, origin := newToken(), newToken(), newToken(), c.requestOrigin()
-	res, err := c.db().ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=? WHERE challenge_hash=? AND state_hash IS NULL`,
-		hashToken(state), nonce, verifier, origin, hash)
+	browser := c.ssoBrowser()
+	res, err := c.db().ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=?, browser_hash=? WHERE challenge_hash=? AND state_hash IS NULL`,
+		hashToken(state), nonce, verifier, origin, hashToken(browser), hash)
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
 		return
@@ -470,17 +504,25 @@ func (s *Server) ssoCallback(c *ctx) {
 		return
 	}
 	stateHash := hashToken(state)
-	var orgID, nonce, verifier, origin, guest string
+	var orgID, nonce, verifier, origin, guest, browserHash string
 	var expires int64
 	var done sql.NullString
-	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash FROM sso_logins WHERE state_hash=?`, stateHash).
-		Scan(&orgID, &nonce, &verifier, &origin, &guest, &expires, &done)
+	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash, browser_hash FROM sso_logins WHERE state_hash=?`, stateHash).
+		Scan(&orgID, &nonce, &verifier, &origin, &guest, &expires, &done, &browserHash)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (expires < s.now().Unix() || done.Valid)) {
 		s.ssoFail(c, http.StatusBadRequest, "This sign-in has expired or was already used.")
 		return
 	}
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
+		return
+	}
+	// The answer is taken only in the browser that went to the provider: a
+	// link to this callback with someone else's code and state must not
+	// sign this browser in to their account.
+	if !c.fromSSOBrowser(browserHash) {
+		s.m.signIns.With("sso_rejected").Inc()
+		s.ssoFail(c, http.StatusBadRequest, "This sign-in was started in another browser. Start it again here.")
 		return
 	}
 	if e := q.Get("error"); e != "" {
@@ -733,12 +775,18 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	hash := hashToken(token)
 	var userID sql.NullString
 	var expires int64
-	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires)
+	var browserHash string
+	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires, browser_hash FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires, &browserHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, invalid
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Only the browser that signed in at the provider starts the session:
+	// a response token sent to someone else signs nobody in.
+	if !c.fromSSOBrowser(browserHash) {
+		return nil, invalid
 	}
 	// One use, whoever gets there first.
 	res, err := c.db().ExecContext(c.Context(), `DELETE FROM sso_logins WHERE response_hash=?`, hash)
