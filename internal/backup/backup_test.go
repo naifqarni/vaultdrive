@@ -475,3 +475,28 @@ func TestRestoreRefusesNewerSchema(t *testing.T) {
 		t.Fatalf("restore of a newer schema: %v", err)
 	}
 }
+
+// The snapshot's database holds every server-side secret (TOTP secrets,
+// identity provider client secrets, the session and storage URL keys):
+// it must be readable by its owner only, even in a directory that already
+// existed with looser permissions.
+func TestSnapshotDatabaseIsPrivate(t *testing.T) {
+	st, _ := openSQLite(t)
+	dir := filepath.Join(t.TempDir(), "out")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Snapshot(context.Background(), st, newDir(t), dir, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, DBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		t.Fatalf("snapshot database mode %o, want no access for group or others", perm)
+	}
+}

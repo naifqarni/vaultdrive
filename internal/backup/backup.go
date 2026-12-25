@@ -113,8 +113,17 @@ func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir str
 	if err := os.Remove(filepath.Join(dir, ManifestName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	tmp := filepath.Join(dir, fmt.Sprintf(".%s.%d", DBName, time.Now().UnixNano()))
-	defer os.Remove(tmp)
+	// The copy holds every server-side secret in the database (second
+	// factor secrets, identity provider client secrets, the server's own
+	// keys), so it is written in a directory only the owner can open and
+	// made owner-only before it takes its place: SQLite creates files
+	// readable by everyone, and dir may be an existing, looser directory.
+	work, err := os.MkdirTemp(dir, ".snapshot-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(work)
+	tmp := filepath.Join(work, DBName)
 	switch st.Dialect {
 	case "sqlite":
 		if _, err := st.DB.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
@@ -130,6 +139,9 @@ func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir str
 	// A previous copy's WAL files must not be replayed over the new one.
 	for _, suffix := range []string{"-wal", "-shm"} {
 		os.Remove(filepath.Join(dir, DBName+suffix))
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		return nil, err
 	}
 	dbPath := filepath.Join(dir, DBName)
 	if err := os.Rename(tmp, dbPath); err != nil {
