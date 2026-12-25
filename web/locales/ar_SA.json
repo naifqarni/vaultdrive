@@ -1486,6 +1486,9 @@
 ],
 "Download": [
 "تنزيل"
+],
+"Details": [
+"التفاصيل"
 ]
 },
 "Action subscription": {
@@ -6754,6 +6757,9 @@
 ],
 "The addresses on your account. People share files, folders and calendars with you at these addresses.": [
 "العناوين المرتبطة بحسابك. يشارك الآخرون معك الملفات والمجلدات والتقويمات على هذه العناوين."
+],
+"Loading": [
+"جارٍ التحميل"
 ]
 },
 "Info (Scribe)": {
