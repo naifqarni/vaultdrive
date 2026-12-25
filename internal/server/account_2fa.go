@@ -46,6 +46,12 @@ const (
 	twoFactorNeededText = "Two-factor authentication is required"
 )
 
+// maxTwoFactorAccountFails is how many wrong second factors an account
+// accepts per loginFailWindow, from all its sessions together. The
+// per-session limit alone is no limit: whoever knows the password signs in
+// again for five more guesses each time.
+const maxTwoFactorAccountFails = 10
+
 // Routes a limited session may call, by limit kind.
 var sessionLimitRoutes = map[string]map[string]bool{
 	limitTwoFactor: {
@@ -200,6 +206,12 @@ func (s *Server) authSecondFactor(c *ctx) (J, error) {
 		if err := s.setSessionLimit(c.uid, ""); err != nil {
 			return nil, err
 		}
+		// When, for reactivating the recovery phrase right after sign-in
+		// (setMnemonic). It does not unlock the "password" scope.
+		if _, err := c.db().Exec(`INSERT INTO session_info(uid,second_factor_at) VALUES(?,?)
+			ON CONFLICT(uid) DO UPDATE SET second_factor_at=excluded.second_factor_at`, c.uid, store.Now()); err != nil {
+			return nil, err
+		}
 	}
 	full := sessionJSON("", "", "")
 	return J{"Scope": full["Scope"], "Scopes": full["Scopes"]}, nil
@@ -220,15 +232,37 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		}
 		return false, nil
 	}
+	// Each attempt is counted, against the session and the account, before
+	// it is checked, and refused if either has no attempts left: parallel
+	// guesses cannot all pass the limits before any of them is counted.
+	tooMany := errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	s.mu.Lock()
 	fc := s.twoFAFails[c.uid]
 	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		delete(s.twoFAFails, c.uid)
 		fc = nil
 	}
-	s.mu.Unlock()
 	if fc != nil && fc.n >= maxTwoFactorFails {
-		return false, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
+		s.mu.Unlock()
+		return false, tooMany
+	}
+	if fc == nil {
+		fc = &failCount{since: time.Now()}
+		s.twoFAFails[c.uid] = fc
+	}
+	fc.n++
+	n := fc.n
+	s.mu.Unlock()
+	unreserveSession := func() {
+		s.mu.Lock()
+		if cur := s.twoFAFails[c.uid]; cur == fc && cur.n > 0 {
+			cur.n--
+		}
+		s.mu.Unlock()
+	}
+	accountKey := "2fa-user:" + userID
+	if !s.reserve(accountKey, maxTwoFactorAccountFails) {
+		unreserveSession()
+		return false, tooMany
 	}
 	ok := false
 	switch {
@@ -238,18 +272,14 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		ok, err = s.checkTOTPOrRecoveryCode(userID, code)
 	}
 	if err != nil {
+		unreserveSession()
+		s.unreserve(accountKey)
 		return false, err
 	}
 	if !ok {
-		s.mu.Lock()
-		if s.twoFAFails[c.uid] == nil {
-			s.twoFAFails[c.uid] = &failCount{since: time.Now()}
-		}
-		s.twoFAFails[c.uid].n++
-		n := s.twoFAFails[c.uid].n
-		s.mu.Unlock()
-		// A sign-in that keeps failing its second factor is ended, so a
-		// guessed password does not allow unlimited code guesses.
+		// Counted already. A sign-in that keeps failing its second factor
+		// is ended, so a guessed password does not allow unlimited code
+		// guesses.
 		if n >= maxTwoFactorFails && s.sessionLimit(c.uid) == limitTwoFactor {
 			s.m.sessionsEnded.With("twofactor").Inc()
 			if err := s.endSession(c, c.uid, false); err != nil {
@@ -261,7 +291,16 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 	s.mu.Lock()
 	delete(s.twoFAFails, c.uid)
 	s.mu.Unlock()
+	s.succeeded(accountKey)
 	return true, nil
+}
+
+// signInSecondFactorRecent reports whether the session gave its second
+// factor to sign in within the "password" scope's lifetime.
+func (s *Server) signInSecondFactorRecent(c *ctx) bool {
+	var at int64
+	c.db().QueryRow(`SELECT second_factor_at FROM session_info WHERE uid=?`, c.uid).Scan(&at)
+	return at > 0 && at >= time.Now().Add(-passwordScopeTTL).Unix()
 }
 
 // hasTwoFactorScope reports whether the session proved the second factor
@@ -475,6 +514,11 @@ func (s *Server) disableTOTP(c *ctx) (J, error) {
 	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return s.removeTOTP(tx, c.userID) }); err != nil {
 		return nil, err
 	}
+	// Removing a factor ends every other session, as a new password does:
+	// a stolen session must not outlive the factor it got past.
+	if err := s.endOtherSessions(c); err != nil {
+		return nil, err
+	}
 	return s.settingsResponse(c.userID, proof)
 }
 
@@ -499,21 +543,28 @@ func (s *Server) disableTwoFactor(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The caller's session stays; every other one ends (disableTOTP).
+	if err := s.endOtherSessions(c); err != nil {
+		return nil, err
+	}
 	return s.settingsResponse(c.userID, proof)
 }
 
 // DisableTwoFactor removes every second factor of a user. It is the
 // administrator's way out for a user who lost the factor and has no
-// recovery phrase.
+// recovery phrase. Someone other than the user removed the factors, so
+// every session of the user ends (endUserSessionsTx, with the sessions
+// they opened as members of their organization): whoever holds one signs
+// in again, with the password and without the factor, as the user will.
 func DisableTwoFactor(st *store.Store, userName string) error {
-	var userID string
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, userName).Scan(&userID); err != nil {
+	var userID, tenant string
+	if err := st.DB.QueryRow(`SELECT id, tenant_id FROM users WHERE name=?`, userName).Scan(&userID, &tenant); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("no user %q", userName)
 		}
 		return err
 	}
-	return st.Tx(func(tx *sql.Tx) error {
+	err := st.Tx(func(tx *sql.Tx) error {
 		for _, q := range []string{
 			`DELETE FROM totp WHERE user_id=?`,
 			`DELETE FROM totp_recovery_codes WHERE user_id=?`,
@@ -523,6 +574,18 @@ func DisableTwoFactor(st *store.Store, userName string) error {
 				return err
 			}
 		}
-		return nil
+		if err := endUserSessionsTx(tx, userID); err != nil {
+			return err
+		}
+		// In the account's audit log with the change, so its
+		// organization's administrators see it (operator_panel.go, record).
+		if tenant == "" {
+			return nil
+		}
+		return appendAuditTx(tx, auditRecord{tenant: tenant, user: "operator", action: "operator.user_2fa_disable", target: "user=" + userID})
 	})
+	if err != nil {
+		return err
+	}
+	return logCLIAction(st, tenant, "operator.user_2fa_disable", "user="+userID)
 }

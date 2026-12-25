@@ -12,15 +12,9 @@ name: Load test
 # artifact loadtest-<database>.
 
 on:
-  pull_request:
-    paths:
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "internal/**"
-      - "cmd/**"
-      - "tools/**"
-      - ".github/workflows/load.yml"
+  # Pull requests get only the quick check (CI: make test, make coverage, lint,
+  # Docker). This suite runs on main, nightly and on demand (workflow_dispatch
+  # on a branch); a failure on main opens the "main is red" issue.
   push:
     branches: [main]
   schedule:

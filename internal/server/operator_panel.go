@@ -104,7 +104,15 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
 	mux.Handle("GET /app.css", files)
-	mux.Handle("GET /inter.woff2", files)
+	mux.Handle("GET /ledger-themes.css", files)
+	// The Ledger fonts, one route each, so that the folder itself is never listed.
+	fonts, err := fs.Glob(static, "fonts/*.woff2")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range fonts {
+		mux.Handle("GET /"+f, files)
+	}
 	a.operatorRoutes(mux)
 	a.handle(mux, "GET /api/overview", a.overview)
 	a.handle(mux, "GET /api/users", a.users)
@@ -220,7 +228,7 @@ func (a *adminAPI) handle(mux *adminMux, pattern string, h adminHandler) {
 		if err != nil {
 			var ae *adminError
 			if !errors.As(err, &ae) {
-				a.s.log.Error("admin: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+				a.s.log.Error("admin: internal error", "method", r.Method, "path", redactPath(r.URL.Path), "err", err)
 				ae = &adminError{http.StatusInternalServerError, "Internal error"}
 			}
 			writeJSON(w, ae.status, J{"Error": ae.msg})
@@ -246,7 +254,7 @@ func (a *adminAPI) record(r *http.Request, tenant, action, target string) {
 		tenant = "operator"
 	}
 	ctx := context.WithoutCancel(r.Context())
-	a.s.appendAudit(ctx, auditRecord{tenant: tenant, user: "operator", action: action, target: target, ip: a.s.clientIP(r)})
+	a.s.appendAudit(ctx, auditRecord{tenant: tenant, user: "operator", action: action, target: target, ip: a.clientIP(r)})
 }
 
 func (a *adminAPI) overview(r *http.Request) (any, error) {
@@ -501,6 +509,11 @@ func suspendUserTx(tx *sql.Tx, id string) error {
 // beside each one, and drops the forks it approved that no app has pulled
 // yet.
 func endUserSessionsTx(tx querier, id string) error {
+	// The sessions they opened as members of their organization go first,
+	// while their own still lead to them (org_sessions.go).
+	if err := endSessionsOpenedAsMembers(tx, id); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
 		`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,

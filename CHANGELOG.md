@@ -95,12 +95,37 @@ manual step).
 
 - golang.org/x/net 0.62.0 (GO-2026-6860, GO-2026-6866) and
   github.com/klauspost/compress 1.20.2 (GO-2026-6865), found by the new Grype scan.
+- `X-Forwarded-For` is believed only from loopback by default, no longer from
+  every private network: a client on a VPN or office network could name its own
+  address and pass an organization's network allow-list, escape the rate
+  limits and choose the address it was audited under. `-trusted-proxies` now
+  takes host names (the compose files name their Caddy container) and the
+  keywords `private` and `loopback`.
+- Without `VAULTDRIVE_PUBLIC_URL`, links in mail (forgot username, sharing,
+  notifications), public-link URLs and the single sign-on redirect use the
+  request's `Host` only when it is loopback, `VAULTDRIVE_DOMAIN` or one of its
+  app hosts, or a verified organization domain; otherwise `VAULTDRIVE_DOMAIN`
+  or the server's own address. An anonymous client could have a genuine
+  forgot-username mail point to a host of its choice.
+- The single sign-on browser routes (`/auth/sso/...`) are rate-limited per
+  client address like the other routes without a session, and back-channel
+  logouts get their own per-address allowance (1200 a minute, then 429 with
+  `Retry-After`). They had no limit.
+- The anonymous rate limiter drops the least recently used client when full
+  instead of refusing every new one, and the failed sign-in counters expire in
+  order under their own lock: filling either from many addresses no longer
+  locks out new visitors or slows every request.
 
 ### Upgrade notes
 
 - 17 schema migrations run on first start. On SQLite a copy of the database is
   written to `<data>/migration-backups/` first; on Postgres take a `pg_dump`
   before upgrading. `vaultdrive migrate` lists them without applying.
+- `VAULTDRIVE_TRUSTED_PROXIES` defaults to loopback only. The shipped compose
+  files set it to their Caddy container and need nothing. A proxy, ingress or
+  load balancer that reaches vaultdrive from a private address must now be
+  listed (`=10.0.4.12`, or `=private` for the old behaviour), or every client
+  shares the proxy's address (docs/deploy-behind-proxy.md, "Client addresses").
 
 ## [0.1.0-alpha.2] - 2026-12-10
 

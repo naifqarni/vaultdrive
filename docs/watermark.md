@@ -266,7 +266,7 @@ client.report(item, 'download', out.watermarked);
   opens the item's settings at the Watermark section: organization default, custom, or none, with
   a live sample and "Also show it to me, the owner".
 - Organization: Account settings → Watermark (in the organization part of the sidebar, after
-  Multi-user support), with "Lock" and "Also show it to the owner". Organization admins only.
+  Organization profile), with "Lock" and "Also show it to the owner". Organization admins only.
 - The Activity monitor (Account → Activity monitor, Organization tab) lists views, downloads,
   prints and policy changes.
 - ZIP and folder downloads: each image and PDF inside is stamped as a single download would be,

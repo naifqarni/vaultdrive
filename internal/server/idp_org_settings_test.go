@@ -75,10 +75,15 @@ func TestOrganizationSSOSettings(t *testing.T) {
 	alice.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"Issuer": other.URL + "/nowhere"}), 422, 2001)
 	alice.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"ClientID": " "}), 422, 2001)
 
+	// The stored secret is never sent to another issuer: a new issuer
+	// needs its own.
+	alice.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"ClientSecret": ""}), 422, 2001)
+
 	// A change: the domain in the request is ignored, an empty secret keeps
-	// the stored one, and leaving Enabled out keeps it as it was.
-	set := alice.ok("PUT", "/core/v4/organizations/sso", merge(change, J{"Domain": "rival.test", "ClientSecret": ""}))
-	if sso := set["SSO"].(J); sso["Domain"] != "acme.test" || sso["Issuer"] != other.URL || sso["ClientID"] != "drive" || sso["Enabled"] != true {
+	// the stored one for the same issuer, and leaving Enabled out keeps it
+	// as it was.
+	set := alice.ok("PUT", "/core/v4/organizations/sso", merge(change, J{"Domain": "rival.test", "Issuer": idp.URL, "ClientSecret": ""}))
+	if sso := set["SSO"].(J); sso["Domain"] != "acme.test" || sso["Issuer"] != idp.URL || sso["ClientID"] != "drive" || sso["Enabled"] != true {
 		t.Fatalf("after the change: %v", set)
 	}
 	var secret string

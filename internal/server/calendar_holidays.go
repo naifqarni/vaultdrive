@@ -389,7 +389,9 @@ func (s *Server) joinHolidaysCalendar(c *ctx) (J, error) {
 			{`INSERT INTO calendars(id,owner_user_id,type,created) VALUES(?,?,?,?)`, []any{calID, c.userID, calTypeHolidays, now}},
 			{`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,description,color,display,priority,flags,created)
 				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, []any{memberID, calID, c.userID, addressID, email, calPermOwns, name, "", color, 1, priority, calFlagActive, now}},
-			{`INSERT INTO calendar_settings(id,member_id,calendar_id,default_full_day_notifications,makes_user_busy) VALUES(?,?,?,?,0)`,
+			// Holidays are full-day events: no part-day reminders, and only
+			// the full-day ones the client asked for (not the column defaults).
+			{`INSERT INTO calendar_settings(id,member_id,calendar_id,default_part_day_notifications,default_full_day_notifications,makes_user_busy) VALUES(?,?,?,'[]',?,0)`,
 				[]any{store.NewID(), memberID, calID, notif}},
 			{`INSERT INTO calendar_passphrases(id,calendar_id,flags,created) VALUES(?,?,?,?)`, []any{passID, calID, calFlagActive, now}},
 			{`INSERT INTO calendar_member_passphrases(passphrase_id,member_id,passphrase,signature) VALUES(?,?,?,?)`,

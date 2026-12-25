@@ -479,6 +479,12 @@ func (s *Server) setShareWatermark(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The watermark is the owner's and the administrators' policy. An
+	// editor who manages access only because the owner lets editors share
+	// holds that lent, and must not turn it off or weaken it (sharing.go).
+	if err := sh.mayGrant(permAdmin); err != nil {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only the owner or an administrator can change the watermark")
+	}
 	var req watermarkSetReq
 	if err := c.body(&req); err != nil {
 		return nil, err

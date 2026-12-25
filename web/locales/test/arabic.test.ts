@@ -56,6 +56,46 @@ test("every message on vaultdrive's own pages has an Arabic translation", () => 
     assert.deepEqual(missing, []);
 });
 
+// vaultdrive's own components (not the patch scripts, which reuse Proton's messages in Proton's
+// code) may use Proton's contexts too; their messages must be in web/locales as well, since no
+// Proton catalogue has most of them (add-arabic.mjs gives every app all of web/locales).
+const usedByComponents = () => {
+    const found = new Map<string, string>();
+    const walk = (dir: string) => {
+        for (const name of readdirSync(dir)) {
+            const path = join(dir, name);
+            if (['node_modules', 'test', 'locales', 'scripts'].includes(name)) {
+                continue;
+            }
+            if (statSync(path).isDirectory()) {
+                walk(path);
+            } else if (/\.(tsx?|js)$/.test(name)) {
+                const text = readFileSync(path, 'utf8');
+                for (const m of text.matchAll(/c\('([^']+)'\)\s*\.(?:t|jt)`((?:[^`\\]|\\[^`])*)`/g)) {
+                    if (!m[1].startsWith('vd:')) {
+                        found.set(`${m[1]}\u0004${norm(m[2])}`, path.slice(web.length + 1));
+                    }
+                }
+            }
+        }
+    };
+    walk(web);
+    return found;
+};
+
+test("every message of vaultdrive's own components, in any context, has an Arabic translation", () => {
+    const messages = usedByComponents();
+    assert.ok(messages.size > 20, `only ${messages.size} messages found`);
+    const missing = [];
+    for (const [key, file] of messages) {
+        const [ctx, id] = key.split('\u0004');
+        if (!ours[ctx]?.[id]?.some((f: string) => f)) {
+            missing.push(`${file}: ${ctx} "${id}"`);
+        }
+    }
+    assert.deepEqual(missing, []);
+});
+
 test('Arabic translations keep the placeholders of their message', () => {
     const broken = [];
     for (const [key] of used()) {
@@ -93,12 +133,17 @@ test('add-arabic gives each app the messages of the vaultdrive pages it shows', 
         const account = contexts('account');
         const drive = contexts('drive');
         // The organization's Watermark, single sign-on and Outside sharing pages are Account's.
-        for (const ctx of ['vd:Watermark', 'vd:OrgSSO', 'vd:OutsideSharing']) {
+        for (const ctx of ['vd:Watermark', 'vd:OrgSSO', 'vd:OutsideSharing', 'vd:OrgOverview', 'vd:OrgSetup']) {
             assert.ok(account.includes(ctx), `account lacks ${ctx}`);
         }
         // Drive's sharing dialog has the Watermark section.
-        for (const ctx of ['vd:Watermark', 'vd:Activity', 'vd:SharedDrives', 'vd:Office']) {
+        for (const ctx of ['vd:Watermark', 'vd:Activity', 'vd:SharedDrives', 'vd:Office', 'vd:OrgSetup']) {
             assert.ok(drive.includes(ctx), `drive lacks ${ctx}`);
+        }
+        // Messages of our own components in Proton's contexts reach the apps too.
+        const messages = (app: string) => JSON.parse(readFileSync(join(root, 'applications', app, 'locales/ar_SA.json'), 'utf8')).contexts;
+        for (const app of ['account', 'drive']) {
+            assert.ok(messages(app).Label?.['Require an email code'], `${app} lacks a component message`);
         }
     } finally {
         rmSync(root, { recursive: true, force: true });

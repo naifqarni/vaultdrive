@@ -113,14 +113,30 @@ func (s *Server) ssoBackchannelLogout(c *ctx) {
 		fail(http.StatusBadRequest, "unknown issuer")
 		return
 	}
-	m, err := s.oidc.discover(c.Context(), providers[0].issuer)
-	if err != nil {
-		fail(http.StatusBadRequest, "the issuer's metadata could not be read")
-		return
+	// The keys are fetched the way sign-in fetches them for that provider
+	// (oidcContext): one an organization's administrator set is reached at
+	// public addresses only, so that this unauthenticated endpoint cannot
+	// have the server request addresses on its own network. Only the
+	// providers the token claims to be for are tried.
+	unverifiedAud := oidcClaims{Audience: unverified.Audience}
+	var p *ssoProvider
+	var payload []byte
+	for i := range providers {
+		if !unverifiedAud.hasAudience(providers[i].clientID) {
+			continue
+		}
+		ctx := s.oidcContext(c.Context(), providers[i])
+		m, err := s.oidc.discover(ctx, providers[i].issuer)
+		if err != nil {
+			continue
+		}
+		if payload, err = s.oidc.verifyJWT(ctx, m, token); err == nil {
+			p = &providers[i]
+			break
+		}
 	}
-	payload, err := s.oidc.verifyJWT(c.Context(), m, token)
-	if err != nil {
-		fail(http.StatusBadRequest, "logout_token signature does not verify")
+	if p == nil {
+		fail(http.StatusBadRequest, "logout_token signature does not verify for any client it names")
 		return
 	}
 	var cl logoutClaims
@@ -129,13 +145,8 @@ func (s *Server) ssoBackchannelLogout(c *ctx) {
 		return
 	}
 	now := s.now()
-	aud := oidcClaims{Audience: cl.Audience}
-	var p *ssoProvider
-	for i := range providers {
-		if aud.hasAudience(providers[i].clientID) {
-			p = &providers[i]
-			break
-		}
+	if aud := (oidcClaims{Audience: cl.Audience}); !aud.hasAudience(p.clientID) {
+		p = nil
 	}
 	_, isLogout := cl.Events[backchannelLogoutEvent]
 	switch {

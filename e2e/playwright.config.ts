@@ -18,6 +18,38 @@ if (process.env.E2E_ALLOW_REMOTE !== '1') {
     }
 }
 
+// Which browser runs the specs: chromium (the default), firefox, webkit (Safari's engine), or
+// msedge (Chromium as Microsoft Edge ships it, an installed Edge). Customers use all four.
+const browserChoice = process.env.E2E_BROWSER || 'chromium';
+const browsers: Record<string, { browserName: 'chromium' | 'firefox' | 'webkit'; channel?: string }> = {
+    chromium: { browserName: 'chromium' },
+    firefox: { browserName: 'firefox' },
+    webkit: { browserName: 'webkit' },
+    msedge: { browserName: 'chromium', channel: 'msedge' },
+};
+if (!browsers[browserChoice]) {
+    throw new Error(`E2E_BROWSER=${browserChoice}: use one of ${Object.keys(browsers).join(', ')}`);
+}
+const { browserName, channel } = browsers[browserChoice];
+
+// The app copies share links to the clipboard. Each engine names what it lets a page grant
+// differently: Chromium has both clipboard permissions, WebKit only clipboard-read (writing
+// needs only the click), Firefox neither (its preferences below allow reading without the
+// paste prompt instead). Granting a name an engine does not know fails every test.
+const permissions = { chromium: ['clipboard-read', 'clipboard-write'], webkit: ['clipboard-read'], firefox: [] }[browserName];
+const launchOptions =
+    browserName === 'firefox'
+        ? {
+              firefoxUserPrefs: {
+                  'dom.events.asyncClipboard.readText': true,
+                  'dom.events.testing.asyncClipboard': true,
+              },
+          }
+        : browserName === 'chromium' && !channel && process.env.E2E_CHROMIUM_PATH
+          ? // Use an already installed Chromium instead of the one `npx playwright install` fetches.
+            { executablePath: process.env.E2E_CHROMIUM_PATH }
+          : {};
+
 export default defineConfig({
     testDir: './tests',
     // The flows build on each other (the folder made by one is used by the next), so one worker.
@@ -35,9 +67,10 @@ export default defineConfig({
         ignoreHTTPSErrors: process.env.E2E_IGNORE_HTTPS_ERRORS === '1',
         screenshot: 'only-on-failure',
         trace: 'off',
-        permissions: ['clipboard-read', 'clipboard-write'],
-        // Use an already installed Chromium instead of the one `npx playwright install` fetches.
-        launchOptions: process.env.E2E_CHROMIUM_PATH ? { executablePath: process.env.E2E_CHROMIUM_PATH } : {},
+        browserName,
+        ...(channel ? { channel } : {}),
+        permissions,
+        launchOptions,
     },
     // Set E2E_BASE_URL to test a client that is already being served somewhere else.
     webServer: process.env.E2E_BASE_URL

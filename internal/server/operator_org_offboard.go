@@ -498,7 +498,7 @@ func (a *adminAPI) handleStream(mux *adminMux, pattern string, h func(w http.Res
 				writeJSON(w, ae.status, J{"Error": ae.msg})
 				return
 			}
-			a.s.log.Error("admin: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+			a.s.log.Error("admin: internal error", "method", r.Method, "path", redactPath(r.URL.Path), "err", err)
 			// The answer has begun: cut it off, so the download fails
 			// rather than ending short without a sign.
 			panic(http.ErrAbortHandler)

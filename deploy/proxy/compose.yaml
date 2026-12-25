@@ -20,6 +20,11 @@ services:
     environment:
       VAULTDRIVE_DATA: /data
       VAULTDRIVE_LISTEN: 0.0.0.0:8080
+      # X-Forwarded-For is believed only from the web container (Caddy),
+      # found by name because Docker picks its address
+      # (docs/deploy-behind-proxy.md, "Client addresses"). Set in the shell or
+      # .env next to this file to change it: this line wins over vaultdrive.env.
+      VAULTDRIVE_TRUSTED_PROXIES: ${VAULTDRIVE_TRUSTED_PROXIES:-web}
     volumes:
       - vaultdrive-data:/data
       - vaultdrive-backups:/backups
@@ -48,7 +53,8 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # The web app builds: web/drive, web/account, web/calendar,
-      # web/docs, web/docs-editor, and the landing page in web/landing.
+      # web/docs, web/docs-editor, the landing page in web/landing and the help
+      # pages in web/help (package.sh builds them; served at /help/).
       - ./web:/srv/web:ro
     networks:
       backend: {}

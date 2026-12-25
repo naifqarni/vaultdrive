@@ -308,12 +308,18 @@ func (s *Server) deleteCalendarLink(c *ctx) (J, error) {
 		if _, err := calendarLinkByID(tx, calID, urlID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM calendar_urls WHERE id=? AND calendar_id=?`, urlID, calID); err != nil {
-			return err
-		}
-		return addCalendarModelEvent(tx, calID, calModelURL, urlID, calActionDelete, "")
+		return removeCalendarURL(tx, calID, urlID)
 	})
 	return nil, err
+}
+
+// removeCalendarURL deletes a calendar's public link and tells the
+// calendar's members' apps it is gone.
+func removeCalendarURL(tx *sql.Tx, calID, urlID string) error {
+	if _, err := tx.Exec(`DELETE FROM calendar_urls WHERE id=? AND calendar_id=?`, urlID, calID); err != nil {
+		return err
+	}
+	return addCalendarModelEvent(tx, calID, calModelURL, urlID, calActionDelete, "")
 }
 
 // ---- The feed ----
@@ -382,18 +388,20 @@ func (s *Server) calendarFeedICS(r *http.Request, urlID string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	// A suspended owner's links, and those of an organization that no
-	// longer allows public links, are closed, as Drive's are.
-	var suspended int
+	// A suspended or closed owner's links, and those of an organization
+	// that no longer allows public links, are closed, as Drive's are
+	// (activeURLIn).
+	var off bool
 	var tenant string
-	if err := db.QueryRowContext(r.Context(), `SELECT u.suspended, u.tenant_id FROM calendars c JOIN users u ON u.id=c.owner_user_id WHERE c.id=?`,
-		calID).Scan(&suspended, &tenant); err != nil {
+	if err := db.QueryRowContext(r.Context(), `SELECT `+linkHolderOff("u")+`, `+linkPolicyTenant("u", "u.tenant_id")+`
+		FROM calendars c JOIN users u ON u.id=c.owner_user_id WHERE c.id=?`,
+		calID).Scan(&off, &tenant); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errCalendarLink
 		}
 		return nil, err
 	}
-	if suspended != 0 {
+	if off {
 		return nil, errCalendarLink
 	}
 	if on, err := publicLinksAllowed(db, tenant); err != nil {

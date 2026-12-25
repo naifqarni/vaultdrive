@@ -397,6 +397,9 @@ func TestCalendarEventsModelEvents(t *testing.T) {
 	s := newEventSigner(t)
 	cal, member := alice.newCalendar("Mine")
 	path := "/calendar/v1/" + cal + "/modelevents/"
+	// No default reminders: these events fall in the coming days, and
+	// their alarm entries (TestCalendarModelEventsAlarms) are not counted.
+	alice.ok("PUT", "/calendar/v1/"+cal+"/settings", J{"DefaultPartDayNotifications": []J{}, "DefaultFullDayNotifications": []J{}})
 	start := alice.ok("GET", path+"latest", nil)["CalendarModelEventID"].(string)
 
 	// 101 events, in two batches.

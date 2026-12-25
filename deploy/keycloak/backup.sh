@@ -5,16 +5,15 @@
 #   themes.tar     custom login themes, when KC_THEMES names a folder
 #   SHA256SUMS
 # Keycloak keeps everything else in its database. Keep its settings
-# (KC_DB_PASSWORD, the admin user) with your other secrets: on ranlab.dev
-# they share /opt/nextcloud/.env with other services, so this script does not
-# copy that file.
+# (KC_DB_PASSWORD, the bootstrap admin) with your other secrets: this script
+# does not copy them.
 #
-#   KC_DB_CONTAINER=nextcloud-kcdb-1 KC_THEMES=/opt/nextcloud/zt/keycloak-themes \
-#     ./backup.sh /root/backups/keycloak/$(date -u +%Y%m%dT%H%M%SZ)
-# Restore with restore.sh. Drilled on ranlab.dev: docs/backup-drill.md.
+#   KC_DB_CONTAINER=keycloak-db-1 KC_THEMES=/srv/keycloak/themes \
+#     ./backup.sh /srv/backups/keycloak/$(date -u +%Y%m%dT%H%M%SZ)
+# Restore with restore.sh. Runbook and drill: docs/runbook.md.
 set -eu
 out=${1:?usage: backup.sh OUT_DIR}
-db_container=${KC_DB_CONTAINER:-nextcloud-kcdb-1}
+db_container=${KC_DB_CONTAINER:?set KC_DB_CONTAINER to the Postgres container of Keycloak}
 db_user=${KC_DB_USER:-keycloak}
 db_name=${KC_DB_NAME:-keycloak}
 umask 077

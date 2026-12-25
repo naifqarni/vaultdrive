@@ -95,11 +95,17 @@ var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request
 
 func getNoRedirect(t *testing.T, u string) (int, *url.URL) {
 	t.Helper()
-	res, err := noRedirect.Get(u)
+	req, err := http.NewRequest("GET", u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssoBrowserSend(req, "")
+	res, err := noRedirect.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
+	ssoBrowserSaw(req, res)
 	loc, _ := url.Parse(res.Header.Get("Location"))
 	return res.StatusCode, loc
 }

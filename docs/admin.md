@@ -61,6 +61,19 @@ in as a user.
   is refused: an organization admin removes it first (or suspend it instead).
 - **Quota** sets the account's storage limit. The apps pick it up at their next event poll.
 
+**Calendars go with the account.** Deleting an account here, and an organization
+administrator deleting a member whose account the organization made (`DELETE
+/core/v4/members/{id}`, which closes the account), permanently deletes every calendar the
+account owns, as Proton does when an account is deleted: the calendars' keys are locked to
+the account's addresses, which go with it. That includes calendars the person shared with
+colleagues: the colleagues lose them, every event included, and their apps are told the
+calendar is gone. It cannot be undone. Before deleting someone whose calendars others still
+use, hand those over: the owner (or an administrator signed in as a managed member) exports
+the calendar from the Calendar app's settings as an .ics file, and a colleague imports it
+into a calendar of their own and shares that one. The person's memberships of colleagues'
+calendars only end; those calendars stay. Leaving the organization (an account that keeps
+existing), being disabled or being suspended deletes no calendar.
+
 Every action is written to the operator log with the operator who took it, and to the
 audit log (`audit_events`, actor `operator`), where the organization's admins see it.
 
@@ -105,7 +118,7 @@ activity digests, calendar invitations, deletion notices) goes through the mail 
 it is stored first, sent in the background, and tried again with growing pauses (1, 5 and
 30 minutes, 2 and 6 hours) while the provider refuses it. The **Email** tab lists the
 outbox with each message's kind, recipient, subject, tries and the provider's last error,
-never its text (sign-up and shared-link codes are hidden from the subject too). A message given up after its last try stays as **Failed** for 7 days with
+never its text (sign-up and shared-link codes are hidden from the subject too, and so is the whole subject of a share or calendar invitation, which names the file, calendar or event). A message given up after its last try stays as **Failed** for 7 days with
 its text, so you can **Send again** once the provider works, or **Discard** it; a failed
 code is not kept, since it has expired by then. A waiting
 message can be sent at once. Sent messages are listed, without their text, for 7 days.
@@ -139,7 +152,7 @@ Either way, they then:
 2. add users, or ask you to set up single sign-on below.
 
 An account that already exists can also start an organization by itself, from the same
-Multi-user support page; it then appears in the panel.
+Organization profile page; it then appears in the panel.
 
 Once the key exists, the organization's administrators land on **Organization, Overview**
 in the Account app. It shows their subscription (the plan, seats and storage), seats and
@@ -474,13 +487,18 @@ What the provider can then do:
   server cannot make keys for them. A seat is taken at that first sign-in, not before.
 - While provisioning is on, **only assigned, active addresses** get a new account at their
   first sign-in. Without provisioning, anyone the provider signs in on the domain gets one.
-- **Deactivate a user**: the account is suspended and its sessions end at once. Activating
+- **Deactivate a user**: the account is suspended and its sessions end at once, with the
+  sessions it opened as other members, and the public links it holds or made stop opening
+  (on its own files and calendars, and on colleagues' folders and shared drives). Activating
   it again lifts that suspension, and no other: an account the operator suspended stays
   suspended, and unsuspending the organization in the panel does not bring back someone the
   provider deactivated.
 - **Remove a user**: the same as deactivating. The account and its files are kept until an
   administrator deletes the user, because encrypted files cannot be brought back after a
-  mistaken delete.
+  mistaken delete. Deleting the member in Drive is what hands over their shared drives,
+  detaches the organization's addresses or closes the account, and removes their links.
+  Closing the account also deletes the calendars it owns, those shared with colleagues
+  included ("Calendars go with the account", above): hand them over first.
 - **Rename a user**: a single sign-on account takes its display name from the provider.
 - People who were members before provisioning are listed, so the provider matches them by
   email address instead of failing to create them.
@@ -672,7 +690,14 @@ Browsers signed in with the token are signed out by the upgrade.
 
 - Separate listener, off unless configured; keep it off the internet. If you do put it
   behind your reverse proxy, use its own host name over HTTPS, and preferably restrict it
-  to your own addresses.
+  to your own addresses. The panel records and rate-limits the address each request
+  comes from; it believes `X-Forwarded-For` only from proxies named for it in
+  `-admin-trusted-proxies` (`VAULTDRIVE_ADMIN_TRUSTED_PROXIES`, addresses or networks), never
+  from those of `-trusted-proxies`, so that neither the public proxy nor another container
+  on its network can choose the address it records. Behind a proxy of its own, name that
+  proxy there. The compose files set none: the operator log records the address requests
+  reach the panel from, which through the published loopback port is the Docker network's
+  gateway.
 - Each person has their own account with a password (PBKDF2-SHA256, 600,000 rounds) and a
   TOTP second factor; a code works once. Ten failed sign-ins from one address, or for one
   name, (100 from everywhere) lock sign-in for 15 minutes. Setup codes and API tokens are

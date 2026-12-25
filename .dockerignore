@@ -15,3 +15,4 @@ deploy/proxy/web
 deploy/proxy/vaultdrive.env
 deploy/proxy/.env
 dist
+web/help/dist

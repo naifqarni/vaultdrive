@@ -3,8 +3,12 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -97,9 +101,10 @@ func onProviderDomain(p ssoProvider, email string) bool {
 // ssoAddressAllowed reports whether a provider may vouch for an address
 // that is new here. A provider matched by email domain vouches for its
 // domain alone. One matched by realm vouches for the domains the operator
-// listed for it, except a domain that another organization signs in by
-// domain: that organization's provider, not this realm, speaks for those
-// addresses.
+// listed for it, except a domain that another organization claims (by its
+// provider's domain or its custom domain, or a domain above it:
+// domainClaimedByOther): that organization, not this realm, speaks for
+// those addresses.
 func ssoAddressAllowed(q querier, p ssoProvider, email string) (bool, error) {
 	_, domain, ok := cutLastAt(email)
 	if !ok || !onProviderDomain(p, email) {
@@ -108,9 +113,8 @@ func ssoAddressAllowed(q querier, p ssoProvider, email string) (bool, error) {
 	if !p.byRealm {
 		return true, nil
 	}
-	var other int
-	err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>? AND match_by='domain'`, strings.ToLower(domain), p.orgID).Scan(&other)
-	return other == 0, err
+	claimed, err := domainClaimedByOther(q, domain, p.orgID)
+	return !claimed && err == nil, err
 }
 
 // parseRealmDomains reads the email domains of a provider matched by
@@ -132,14 +136,14 @@ func parseRealmDomains(list string) (domains []string, ok bool) {
 func validRealmDomains(list string) bool { _, ok := parseRealmDomains(list); return ok }
 
 // realmDomainsFree refuses email domains for a provider matched by realm
-// that another organization signs in by domain.
+// that another organization claims (domainClaimedByOther).
 func realmDomainsFree(q querier, orgID string, domains []string) error {
 	for _, d := range domains {
-		var other int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>? AND match_by='domain'`, d, orgID).Scan(&other); err != nil {
+		claimed, err := domainClaimedByOther(q, d, orgID)
+		if err != nil {
 			return err
 		}
-		if other > 0 {
+		if claimed {
 			return adminErr(http.StatusConflict, "Another organization signs in addresses on "+d)
 		}
 	}
@@ -238,10 +242,55 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 }
 
 func (s *Server) ssoRoutes() {
-	s.rawRoute("GET /auth/sso/callback", s.ssoCallback)
-	s.rawRoute("GET /auth/sso/{token}", s.ssoStart)
-	s.rawRoute("GET /auth/sso/org", s.ssoOrgStart)
-	s.rawRoute("POST /auth/sso/backchannel-logout", s.ssoBackchannelLogout)
+	s.anonRawRoute("GET /auth/sso/callback", s.ssoCallback)
+	s.anonRawRoute("GET /auth/sso/{token}", s.ssoStart)
+	s.anonRawRoute("GET /auth/sso/org", s.ssoOrgStart)
+	s.rawRoute("POST /auth/sso/backchannel-logout", s.limitBackchannel(s.ssoBackchannelLogout))
+}
+
+// anonRawRoute is rawRoute for a route anyone may open: each request is
+// charged to its client address, as the API's routes without a session are
+// (allowAnon), so the routes that look up providers and challenges, and
+// reach identity providers, cannot be called without limit.
+func (s *Server) anonRawRoute(pattern string, h func(c *ctx)) {
+	s.rawRoute(pattern, func(c *ctx) {
+		if err := s.allowAnon(c.r); err != nil {
+			// The web proxy's question before it serves the Account app
+			// (?direct=1, ssoOrgStart): the page is served, with the
+			// password form, rather than an error in place of the page.
+			if c.r.URL.Query().Get("direct") == "1" {
+				c.w.Header().Set("Cache-Control", "no-store")
+				c.w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			s.writeErr(c.w, c.r, err)
+			return
+		}
+		h(c)
+	})
+}
+
+// backchannelRate is how many back-channel logouts one address may send per
+// minute. Identity providers send one per session they end, all from their
+// own address, and a refused logout leaves a session open, so it is well
+// above the browser routes' allowance.
+const backchannelRate = 1200
+
+// limitBackchannel limits back-channel logouts per client address. A
+// refusal is 429 with Retry-After, which a provider can act on.
+func (s *Server) limitBackchannel(h func(c *ctx)) func(c *ctx) {
+	l := newLimiter(backchannelRate)
+	return func(c *ctx) {
+		if ok, wait := l.take(s.clientIP(c.r), time.Now()); !ok {
+			s.m.rateLimited.With("backchannel").Inc()
+			c.w.Header().Set("Content-Type", "application/json")
+			c.w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+			c.w.WriteHeader(http.StatusTooManyRequests)
+			json.NewEncoder(c.w).Encode(J{"error": "temporarily_unavailable", "error_description": "too many requests"})
+			return
+		}
+		h(c)
+	}
 }
 
 // rawRoute registers a route a browser navigates to: no JSON, no session.
@@ -330,7 +379,42 @@ func (c *ctx) requestOrigin() string {
 			return strings.TrimRight(c.s.cfg.PublicURL, "/")
 		}
 	}
-	return scheme + "://" + c.r.Host
+	// Without a public URL, the same rule as serverBaseURL.
+	if c.s.cfg.PublicURL == "" && !c.s.requestHostAllowed(c.r) {
+		return scheme + "://" + c.s.fallbackHost(c.r)
+	}
+	return scheme + "://" + c.s.linkHost(c.r)
+}
+
+// ssoBrowserCookie holds a random value that ties a sign-in to the browser
+// that started it (sso_logins.browser_hash). It is sent back with the
+// provider's redirect to the callback, a top-level navigation (SameSite
+// Lax), and with the Account app's POST /core/v4/auth on the same origin.
+const ssoBrowserCookie = "sso-browser"
+
+// ssoBrowser is this browser's value, set in its cookie if it has none
+// yet. A browser keeps one value, so that sign-ins in two tabs do not undo
+// each other.
+func (c *ctx) ssoBrowser() string {
+	if ck, err := c.r.Cookie(ssoBrowserCookie); err == nil && len(ck.Value) == 43 {
+		if _, err := base64.RawURLEncoding.DecodeString(ck.Value); err == nil {
+			return ck.Value
+		}
+	}
+	v := newToken()
+	http.SetCookie(c.w, &http.Cookie{Name: ssoBrowserCookie, Value: v, Path: "/api/", HttpOnly: true, Secure: c.secure(),
+		SameSite: http.SameSiteLaxMode})
+	return v
+}
+
+// fromSSOBrowser reports whether the request comes from the browser whose
+// cookie value hashes to want.
+func (c *ctx) fromSSOBrowser(want string) bool {
+	ck, err := c.r.Cookie(ssoBrowserCookie)
+	if err != nil || ck.Value == "" || want == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(hashToken(ck.Value)), []byte(want)) == 1
 }
 
 func ssoRedirectURI(origin string) string { return origin + "/api/auth/sso/callback" }
@@ -435,8 +519,9 @@ func (s *Server) ssoStartToken(c *ctx, challenge string) {
 		return
 	}
 	state, nonce, verifier, origin := newToken(), newToken(), newToken(), c.requestOrigin()
-	res, err := c.db().ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=? WHERE challenge_hash=? AND state_hash IS NULL`,
-		hashToken(state), nonce, verifier, origin, hash)
+	browser := c.ssoBrowser()
+	res, err := c.db().ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=?, browser_hash=? WHERE challenge_hash=? AND state_hash IS NULL`,
+		hashToken(state), nonce, verifier, origin, hashToken(browser), hash)
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
 		return
@@ -470,17 +555,25 @@ func (s *Server) ssoCallback(c *ctx) {
 		return
 	}
 	stateHash := hashToken(state)
-	var orgID, nonce, verifier, origin, guest string
+	var orgID, nonce, verifier, origin, guest, browserHash string
 	var expires int64
 	var done sql.NullString
-	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash FROM sso_logins WHERE state_hash=?`, stateHash).
-		Scan(&orgID, &nonce, &verifier, &origin, &guest, &expires, &done)
+	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash, browser_hash FROM sso_logins WHERE state_hash=?`, stateHash).
+		Scan(&orgID, &nonce, &verifier, &origin, &guest, &expires, &done, &browserHash)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (expires < s.now().Unix() || done.Valid)) {
 		s.ssoFail(c, http.StatusBadRequest, "This sign-in has expired or was already used.")
 		return
 	}
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
+		return
+	}
+	// The answer is taken only in the browser that went to the provider: a
+	// link to this callback with someone else's code and state must not
+	// sign this browser in to their account.
+	if !c.fromSSOBrowser(browserHash) {
+		s.m.signIns.With("sso_rejected").Inc()
+		s.ssoFail(c, http.StatusBadRequest, "This sign-in was started in another browser. Start it again here.")
 		return
 	}
 	if e := q.Get("error"); e != "" {
@@ -733,12 +826,21 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	hash := hashToken(token)
 	var userID sql.NullString
 	var expires int64
-	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires)
+	var browserHash, guest string
+	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires, browser_hash, guest_uid FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires, &browserHash, &guest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, invalid
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Only the client that signed in at the provider starts the session: a
+	// response token sent to someone else signs nobody in. That client is
+	// the browser with the cookie, or the session that asked for the
+	// challenge (an app whose web view went to the provider sends its own
+	// session, not the web view's cookies).
+	if !c.fromSSOBrowser(browserHash) && (guest == "" || guest == ssoRedirectFlow || !s.authenticateGuest(c) || c.uid != guest) {
+		return nil, invalid
 	}
 	// One use, whoever gets there first.
 	res, err := c.db().ExecContext(c.Context(), `DELETE FROM sso_logins WHERE response_hash=?`, hash)

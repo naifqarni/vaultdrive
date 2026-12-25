@@ -56,7 +56,7 @@ From the server:
 | `{"t":"leave","id":ID}` | Someone disconnected. |
 | `{"t":"error","code":"..."}` | A frame was refused; the connection stays open. |
 
-Error codes: `read-only` (an edit from a viewer), `too-large` (`d` over its limit), `log-full` (the log holds 64 MiB or 20000 edits, or all rooms' logs together hold 512 MiB: save a checkpoint), `bad-checkpoint` (a checkpoint from a viewer, out of range, or whose revision is not a stored revision of this file), `bad-message` (anything else, such as invalid JSON, an unknown type, a missing field or a binary frame).
+Error codes: `read-only` (an edit from a viewer), `too-large` (`d` over its limit), `log-full` (the log holds 64 MiB or 20000 edits, or all rooms' logs together hold 512 MiB: save a checkpoint), `bad-checkpoint` (a checkpoint from a viewer, out of range, or whose revision is not a stored revision of this file), `too-fast` (presence over 256 KiB a second, with bursts of 512 KiB: dropped), `bad-message` (anything else, such as invalid JSON, an unknown type, a missing field or a binary frame).
 
 The server pings each connection to keep it alive. A connection that does not read fast enough is closed; it reconnects and catches up from the welcome. So is one whose user's rights changed (see "Security model").
 
