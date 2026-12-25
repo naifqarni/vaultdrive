@@ -219,3 +219,11 @@
 	color: var(--text-weak);
 	font-size: 13px;
 }
+
+// Calendar keeps its New event in the sidebar: Drive's rule that moves its own New after the page
+// title (web/ledger/drive/ledger-drive.scss, in the stylesheet every app shares) is not for here.
+@media (min-width: 681px) {
+	.sidebar .button-large.button-solid-norm.md\:flex {
+		display: flex !important;
+	}
+}
