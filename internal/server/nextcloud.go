@@ -222,12 +222,7 @@ func ncNormalize(raw string) (string, *url.URL, error) {
 
 // ncPlainPath reports whether p holds only letters, digits and - . _ ~ /.
 func ncPlainPath(p string) bool {
-	for _, r := range p {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-._~/", r)) {
-			return false
-		}
-	}
-	return true
+	return strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/") == ""
 }
 
 // ncDest is where a relayed request goes.
