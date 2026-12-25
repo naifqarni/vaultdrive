@@ -93,6 +93,14 @@ manual step).
 
 ### Security
 
+- A member whose keys their organization manages can no longer add a user
+  key the organization has no copy of. Turning on post-quantum protection on
+  their own Encryption and keys page did, and an administrator could then
+  never change their password again (every user key must be relocked with the
+  organization's copies). The opt-in is hidden for them, as Proton hides new
+  user keys, and letting the organization manage a member's keys now needs a
+  copy of every one of their user keys. At start-up the server logs how many
+  managed members already hold such a key.
 - golang.org/x/net 0.62.0 (GO-2026-6860, GO-2026-6866) and
   github.com/klauspost/compress 1.20.2 (GO-2026-6865), found by the new Grype scan.
 - `X-Forwarded-For` is believed only from loopback by default, no longer from

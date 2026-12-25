@@ -1140,7 +1140,7 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 		// As at sign-up: post-quantum (v6) keys come with the upgrade (keys_pqc.go).
 		return nil, errV6NotEnabled()
 	}
-	if _, err := parseLockedKey(req.UserKey.OrgPrivateKey); err != nil {
+	if err := sameKey(req.UserKey.OrgPrivateKey, req.UserKey.PrivateKey); err != nil {
 		return nil, err
 	}
 	if req.UserKey.OrgToken == "" {
@@ -1160,6 +1160,13 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 		}
 		if n > 0 {
 			return errf(http.StatusUnprocessableEntity, codeKeysAlreadySet, "Keys are already set up")
+		}
+		var private int
+		if err := tx.QueryRow(`SELECT private FROM org_members WHERE id=?`, r.id).Scan(&private); err != nil {
+			return err
+		}
+		if private == 1 {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Keys of this user are set up by the user")
 		}
 		keyID := store.NewID()
 		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary) VALUES(?,?,?,1)`, keyID, uid, req.UserKey.PrivateKey); err != nil {

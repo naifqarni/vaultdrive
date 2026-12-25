@@ -476,6 +476,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s.mailSendLimiter = newLimiter(defaultMailSendRate)
 	s.registerRoutes()
+	s.warnUncopiedMemberKeys()
 	if cfg.PublicURL == "" {
 		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header when it is loopback, the address domain or a verified organization domain; set VAULTDRIVE_PUBLIC_URL in production")
 		if cfg.AllowSignup && cfg.Domain == "" {

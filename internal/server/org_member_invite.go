@@ -267,7 +267,9 @@ func (s *Server) finishJoin(tx *sql.Tx, userID string, req joinRequest) (bool, e
 	if _, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
 		return false, err
 	}
-	var private bool
+	// No request left (an administrator cancelled it): nothing asks for
+	// the organization's copy, so the keys are the user's own.
+	private := true
 	if err := tx.QueryRow(`SELECT private_intent FROM org_unprivatizations WHERE member_id=?`, memberID).Scan(&private); err != nil &&
 		!errors.Is(err, sql.ErrNoRows) {
 		return false, err
@@ -299,9 +301,15 @@ func storeOrgKeyCopy(tx *sql.Tx, memberID string, req joinRequest) error {
 		return err
 	}
 	keys, _ := json.Marshal([]string{req.OrgPrimaryUserKey})
-	_, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
+	res, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
 		unprivReady, string(keys), req.OrgActivationToken, memberID)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization's request to manage your keys is gone. Ask your administrator")
+	}
+	return nil
 }
 
 // finishSSOJoin completes the first key setup of a member who was created
