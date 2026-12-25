@@ -46,6 +46,12 @@ const (
 	twoFactorNeededText = "Two-factor authentication is required"
 )
 
+// maxTwoFactorAccountFails is how many wrong second factors an account
+// accepts per loginFailWindow, from all its sessions together. The
+// per-session limit alone is no limit: whoever knows the password signs in
+// again for five more guesses each time.
+const maxTwoFactorAccountFails = 10
+
 // Routes a limited session may call, by limit kind.
 var sessionLimitRoutes = map[string]map[string]bool{
 	limitTwoFactor: {
@@ -227,7 +233,8 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		fc = nil
 	}
 	s.mu.Unlock()
-	if fc != nil && fc.n >= maxTwoFactorFails {
+	accountKey := "2fa-user:" + userID
+	if (fc != nil && fc.n >= maxTwoFactorFails) || s.blocked(accountKey, maxTwoFactorAccountFails) {
 		return false, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	}
 	ok := false
@@ -248,6 +255,7 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		s.twoFAFails[c.uid].n++
 		n := s.twoFAFails[c.uid].n
 		s.mu.Unlock()
+		s.failed(accountKey)
 		// A sign-in that keeps failing its second factor is ended, so a
 		// guessed password does not allow unlimited code guesses.
 		if n >= maxTwoFactorFails && s.sessionLimit(c.uid) == limitTwoFactor {
@@ -261,6 +269,7 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 	s.mu.Lock()
 	delete(s.twoFAFails, c.uid)
 	s.mu.Unlock()
+	s.succeeded(accountKey)
 	return true, nil
 }
 
