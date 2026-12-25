@@ -13,15 +13,15 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 355 | 355 (100%) | 333 (93%) | 22 |
+| Web | 355 | 355 (100%) | 343 (96%) | 12 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 639 | 630 (98%) | 591 (92%) | 40 |
+| **All clients (distinct routes)** | 639 | 630 (98%) | 601 (94%) | 30 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 204 | 202 (99%) | 185 (90%) | 18 |
+| Account (login, keys, sessions) | 204 | 202 (99%) | 195 (95%) | 8 |
 | Calendar | 63 | 63 (100%) | 55 (87%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 139 | 137 (98%) | 2 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 137 | 137 (100%) | 0 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 
 ## All routes
@@ -53,19 +53,19 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /account/organization/events/export/organization` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /account/organization/events/organization` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /account/organization/events/organization/event-types` | Account (login, keys, sessions) | Web | yes | yes | – |
-| `POST /account/v1/access` | Account (login, keys, sessions) | Web | yes | – | yes |
+| `POST /account/v1/access` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /account/v1/access/incoming` | Account (login, keys, sessions) | Web | yes | yes | – |
-| `GET /account/v1/access/incoming/{param}` | Account (login, keys, sessions) | Web | yes | – | yes |
+| `GET /account/v1/access/incoming/{param}` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /account/v1/access/outgoing` | Account (login, keys, sessions) | Web | yes | yes | – |
-| `GET /account/v1/access/outgoing/{param}` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `PUT /account/v1/access/{param}` | Account (login, keys, sessions) | Web | yes | – | yes |
+| `GET /account/v1/access/outgoing/{param}` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `PUT /account/v1/access/{param}` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `POST /account/v1/access/{param}/auth` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `PUT /account/v1/access/{param}/delete` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `GET /account/v1/access/{param}/keys` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `PUT /account/v1/access/{param}/recover` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `PUT /account/v1/access/{param}/reset` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `GET /account/v1/access/{param}/token` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `PUT /account/v1/access/{param}/token` | Account (login, keys, sessions) | Web | yes | – | yes |
+| `PUT /account/v1/access/{param}/delete` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `GET /account/v1/access/{param}/keys` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `PUT /account/v1/access/{param}/recover` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `PUT /account/v1/access/{param}/reset` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `GET /account/v1/access/{param}/token` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `PUT /account/v1/access/{param}/token` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /account/v1/access/{param}/trigger` | Account (login, keys, sessions) | Web | yes | – | yes |
 | `POST /account/v1/recovery/session` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `POST /account/v1/recovery/session/abort` | Account (login, keys, sessions) | Android, Apple, Calendar web, Web | yes | yes | – |
@@ -697,8 +697,6 @@ Routes the server implements that no client inventory lists.
 |---|:-:|:-:|
 | `GET /account/organization/events/integrity` | yes | – |
 | `POST /account/organization/events/integrity` | yes | – |
-| `GET /account/v1/access/{accessA}/{accessB}` | – | yes |
-| `PUT /account/v1/access/{accessA}/{accessB}` | – | yes |
 | `GET /account/v4/breaches/unread/count` | yes | – |
 | `GET /account/v4/breaches` | yes | – |
 | `POST /auth/sso/backchannel-logout` | yes | – |

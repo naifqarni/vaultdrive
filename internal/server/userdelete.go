@@ -230,6 +230,7 @@ var userColumns = map[string]string{
 	"activity_settings.user_id": "user", "favorites.user_id": "user", "auth_devices.user_id": "user", "sso_logins.user_id": "user",
 	"nextcloud_migrations.user_id": "user", "chat_recovery.user_id": "user", "sso_subjects.user_id": "user",
 	"calendar_holiday_offers.user_id": "user", "password_reset_codes.user_id": "user",
+	"delegated_accesses.source_user_id": "user", "delegated_accesses.target_user_id": "user",
 	"calendars.owner_user_id": "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
 	"calendar_members.address_id": "address", "calendar_invitations.invitee_user_id": "user",
 	"calendar_invitations.invitee_address_id": "address", "calendar_invitations.inviter_address_id": "address",
@@ -251,10 +252,12 @@ var userColumns = map[string]string{
 	"share_url_emails.share_url_id": "shareurl", "share_url_codes.share_url_id": "shareurl", "share_url_grants.share_url_id": "shareurl",
 
 	"address_keys.address_id": "address", "address_settings.address_id": "address", "kt_verified_epochs.address_id": "address",
-	"signed_key_lists.address_id": "address",
-	"members.address_id":          "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",
+	"signed_key_lists.address_id": "address", "delegated_accesses.source_address_id": "address",
+	"delegated_accesses.target_address_id": "address",
+	"members.address_id":                   "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",
 
 	"inactive_address_keys.key_id": "key", "recovery_secrets.key_id": "key", "mnemonic_keys.key_id": "key",
+	"delegated_accesses.signature_key_id": "key",
 
 	"session_info.uid": "session", "session_limits.uid": "session", "session_scope_2fa.uid": "session",
 	"session_recovery.uid": "session",

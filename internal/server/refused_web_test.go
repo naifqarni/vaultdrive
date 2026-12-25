@@ -8,17 +8,9 @@ import "testing"
 func TestRefusedWebRoutes(t *testing.T) {
 	alice, _ := newAlice(t)
 	for _, r := range []struct{ method, path string }{
-		{"POST", "/account/v1/access"},
-		{"GET", "/account/v1/access/incoming/abc"},
-		{"GET", "/account/v1/access/outgoing/abc"},
-		{"GET", "/account/v1/access/abc/keys"},
-		{"GET", "/account/v1/access/abc/token"},
-		{"PUT", "/account/v1/access/abc"},
-		{"PUT", "/account/v1/access/abc/delete"},
-		{"PUT", "/account/v1/access/abc/reset"},
-		{"PUT", "/account/v1/access/abc/recover"},
+		// Emergency access: asking for it and signing in with it
+		// (recovery contacts are served, recovery_contacts.go).
 		{"PUT", "/account/v1/access/abc/trigger"},
-		{"PUT", "/account/v1/access/abc/token"},
 		{"POST", "/account/v1/access/abc/auth"},
 		{"PUT", "/core/v4/settings/loginidentifierpolicy"},
 		{"POST", "/core/v4/verify/email"},
@@ -30,8 +22,12 @@ func TestRefusedWebRoutes(t *testing.T) {
 			t.Errorf("%s %s without a session: %d, want 401", r.method, r.path, status)
 		}
 	}
-	// The two lists the apps read on load still answer, empty.
+	// An access of the emergency type is refused the same way.
+	alice.refused("POST", "/account/v1/access", J{"Types": 1}, 422, 2011)
+	// The two lists the apps read on load answer, empty.
 	for _, p := range []string{"/account/v1/access/incoming", "/account/v1/access/outgoing"} {
-		alice.ok("GET", p, nil)
+		if l := alice.ok("GET", p, nil)["DelegatedAccesses"].([]any); len(l) != 0 {
+			t.Errorf("%s: %v", p, l)
+		}
 	}
 }

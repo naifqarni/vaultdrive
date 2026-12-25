@@ -1021,6 +1021,7 @@ func (s *Server) registerRoutes() {
 	s.addressKeyMaintenanceRoutes()
 	s.signedKeyListRoutes()
 	s.refusedWebRoutes()
+	s.recoveryContactRoutes() // data recovery contacts, see recovery_contacts.go
 	s.ktRoutes()
 	s.ktClientRoutes()
 	s.orgDomainRoutes()

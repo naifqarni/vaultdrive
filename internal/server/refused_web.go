@@ -8,7 +8,7 @@ import "net/http"
 // web build hides the buttons that lead to them (web/scripts/minimal.mjs).
 // They are listed in docs/inventory/refused.txt.
 var (
-	errNoDelegatedAccess   = errf(http.StatusUnprocessableEntity, codeNotAllowed, "Emergency access and data recovery contacts are not available on this server")
+	errNoDelegatedAccess   = errf(http.StatusUnprocessableEntity, codeNotAllowed, "Emergency access is not available on this server")
 	errNoSignInRestriction = errf(http.StatusUnprocessableEntity, codeNotAllowed, "Sign-in protection is not available on this server")
 	errNoEmailCodeVerify   = errf(http.StatusUnprocessableEntity, codeNotAllowed, "Verify your recovery email from Recovery > Email, with the link we send")
 	errNoVideoConferences  = errf(http.StatusUnprocessableEntity, codeNotAllowed, "Video conferencing links are not available on this server")
@@ -18,18 +18,10 @@ func (s *Server) refusedWebRoutes() {
 	refuse := func(e *apiError) func(c *ctx) (J, error) {
 		return func(c *ctx) (J, error) { return nil, e }
 	}
-	// Delegated access (packages/account/delegatedAccess): handing an
-	// account's keys to an emergency or recovery contact. The two lists
-	// answer empty (web_bootstrap.go); everything that would create, use or
-	// change an access is refused. {a}/{b} covers incoming/{id},
-	// outgoing/{id}, {id}/keys and {id}/token, which Go's router cannot
-	// register side by side.
-	da := refuse(errNoDelegatedAccess)
-	s.handle("POST /account/v1/access", true, da)
-	s.handle("GET /account/v1/access/{accessA}/{accessB}", true, da)
-	s.handle("PUT /account/v1/access/{id}", true, da)
-	s.handle("PUT /account/v1/access/{accessA}/{accessB}", true, da)
-	s.handle("POST /account/v1/access/{id}/auth", true, da)
+	// Delegated access (packages/account/delegatedAccess): recovery
+	// contacts are served (recovery_contacts.go), which also refuses
+	// emergency access, the type that lets a contact sign in as the owner,
+	// with errNoDelegatedAccess.
 	// Account > Sign-in protection (restrict sign-in to some addresses).
 	s.handle("PUT /core/v4/settings/loginidentifierpolicy", true, refuse(errNoSignInRestriction))
 	// The safety review's code-based recovery email check; the link-based

@@ -123,7 +123,11 @@ GET /account/organization/events/integrity
 GET /account/organization/events/organization
 GET /account/organization/events/organization/event-types
 GET /account/v1/access/incoming
+GET /account/v1/access/incoming/{id}
 GET /account/v1/access/outgoing
+GET /account/v1/access/outgoing/{id}
+GET /account/v1/access/{id}/keys
+GET /account/v1/access/{id}/token
 GET /account/v1/session-verifications
 GET /account/v4/breaches
 GET /account/v4/breaches/unread/count
@@ -427,6 +431,7 @@ HEAD /core/v4/tests/ping
 PATCH /core/v4/settings/news
 PATCH /scim/v2/Users/{id}
 POST /account/organization/events/integrity
+POST /account/v1/access
 POST /account/v1/recovery/session
 POST /account/v1/recovery/session/abort
 POST /account/v1/recovery/session/consume
@@ -638,6 +643,11 @@ POST /scim/v2/Users
 POST /users/code
 POST /users/external
 POST /v4/users
+PUT /account/v1/access/{id}
+PUT /account/v1/access/{id}/delete
+PUT /account/v1/access/{id}/recover
+PUT /account/v1/access/{id}/reset
+PUT /account/v1/access/{id}/token
 PUT /auth/v4/devices/{deviceId}/admin
 PUT /auth/v4/devices/{deviceId}/reject
 PUT /auth/v4/sessions/local/key

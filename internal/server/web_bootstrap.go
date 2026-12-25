@@ -51,13 +51,6 @@ func (s *Server) webBootstrapRoutes() {
 	s.handle("GET /importer/v1/importers", true, func(c *ctx) (J, error) {
 		return J{"Importers": []J{}}, nil
 	})
-	// Emergency (delegated) access given to or by the user: none. The
-	// Account app shows "Unknown endpoint" when these are missing.
-	for _, p := range []string{"GET /account/v1/access/incoming", "GET /account/v1/access/outgoing"} {
-		s.handle(p, true, func(c *ctx) (J, error) {
-			return J{"DelegatedAccesses": []J{}}, nil
-		})
-	}
 	// User groups of the organization, and the groups the user belongs to:
 	// none, groups are not offered.
 	s.handle("GET /core/v4/groups", true, func(c *ctx) (J, error) {

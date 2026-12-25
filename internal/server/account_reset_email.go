@@ -508,10 +508,16 @@ func (s *Server) validateResetCode(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The recovery contacts who can help unlock the old keys after the
+	// reset (recovery_contacts.go): the page offers to ask them.
+	accesses, err := resetDelegatedAccessesJSON(c.db(), userID)
+	if err != nil {
+		return nil, err
+	}
 	return J{
 		"UserID": userID, "UserKeys": keys, "Addresses": addresses, "ToMigrate": 0,
 		"SupportPgpV6Keys": boolInt(v6), "PasswordPolicies": []any{}, "PasswordMode": 1,
-		"DelegatedAccesses": []any{}, "Sessions": sessions, "2FA": J{"Enabled": tf["Enabled"]},
+		"DelegatedAccesses": accesses, "Sessions": sessions, "2FA": J{"Enabled": tf["Enabled"]},
 		"Methods": []string{channel},
 	}, nil
 }
@@ -710,6 +716,9 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE volumes SET locked=1 WHERE user_id=? AND org_id='' AND state=1`, userID); err != nil {
+			return err
+		}
+		if err := resetDelegatedAccessesTx(tx, userID); err != nil {
 			return err
 		}
 		if err := addUserEvent(tx, userID, userEventUser); err != nil {
