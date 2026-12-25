@@ -57,3 +57,28 @@ func TestLeaverLosesOrganizationAddresses(t *testing.T) {
 		})
 	}
 }
+
+// A legal hold keeps the keys the organization holds, so whoever can
+// decrypt the data today still can (docs/org-holds.md): an administrator
+// cannot make a held member private, which drops the organization's copies
+// of their keys.
+func TestPrivatizeRefusedUnderHold(t *testing.T) {
+	for _, scope := range []string{"member", "organization"} {
+		t.Run(scope, func(t *testing.T) {
+			alice, _ := newAlice(t)
+			alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+			id := alice.ok("POST", "/core/v4/members", J{"Name": "Ali", "Private": 0, "MaxSpace": 1 << 10, "Auth": verifierFor(t, alice, "ali password")})["Member"].(J)["ID"].(string)
+			hold := J{"Name": "Matter 7"}
+			if scope == "member" {
+				hold["MemberID"] = id
+			}
+			holdID := alice.ok("POST", "/core/v4/organizations/legal-holds", hold)["LegalHold"].(J)["ID"].(string)
+			alice.refused("PUT", "/core/v4/members/"+id+"/privatize", nil, 422, 2011)
+			if m := alice.ok("GET", "/core/v4/members/"+id, nil)["Member"].(J); m["Private"] != 0.0 {
+				t.Fatalf("member after a refused privatize: %v", m["Private"])
+			}
+			alice.ok("DELETE", "/core/v4/organizations/legal-holds/"+holdID, nil)
+			alice.ok("PUT", "/core/v4/members/"+id+"/privatize", nil)
+		})
+	}
+}

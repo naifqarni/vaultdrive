@@ -809,6 +809,11 @@ func (s *Server) privatizeMember(c *ctx) (J, error) {
 		if r.id == org.memberID {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot make yourself private")
 		}
+		// A legal hold keeps the keys too: the organization's copies are how
+		// it reads the member's data today (org_holds.go).
+		if err := refuseIfUserHeld(tx, r.userID.String); err != nil {
+			return err
+		}
 		if err := stripOrgAccess(tx, org.id, r.userID.String); err != nil {
 			return err
 		}
