@@ -1,0 +1,165 @@
+// vaultdrive: Calendar in the Ledger frame (FINAL.md decisions 4, 20, 24). Proton's calendar keeps
+// its layout; this puts it on the same template as Drive: the paper top bar and sidebar, the white
+// sheet with a hairline at its start, the range title at page-title weight, the week header on the
+// one ink rule, today as an ink tile, and hairline hour lines. 24-hour times and the Sunday week
+// start are the server's defaults (internal/server/account_settings.go).
+// Copied by web/scripts/ledger.mjs to packages/styles/scss/_ledger-calendar.scss and used by the
+// Calendar app's stylesheet only. Ledger tokens only (web/ledger/README.md).
+
+// The toolbar sits in the paper top bar with no box of its own.
+.header .toolbar--in-container,
+.toolbar--in-container {
+	--toolbar-background-color: transparent;
+
+	background-color: transparent;
+	border-radius: 0;
+}
+
+.toolbar-button {
+	border-radius: var(--r-control);
+}
+
+// The range ("December 2026"): the page title's weight, a step smaller to fit the bar.
+.toolbar .current-range {
+	font: 600 var(--t-title) var(--font-sans);
+	letter-spacing: -0.005em;
+}
+
+// Today: a secondary button with a visible edge, like the mockup's.
+.toolbar .button-outline-weak,
+.toolbar .button-ghost-weak[data-testid*='today'] {
+	border-color: var(--line-strong);
+	background: var(--bg);
+}
+
+// The sheet: white, a hairline at its start (no rounded floating card on the paper).
+.main.main--bordered,
+.main {
+	border-radius: 0;
+	border: 0;
+	border-inline-start: var(--hair-w) solid var(--line);
+	box-shadow: none;
+	background: var(--bg);
+}
+
+// The week header on the one ink rule.
+.calendar-grid-heading {
+	color: var(--text-weak);
+	font-weight: 500;
+}
+
+.calendar-row-heading,
+.calendar-grid-heading-container,
+.calendar-daygrid-header {
+	border-block-end-color: var(--rule);
+}
+
+.calendar-grid-heading-number {
+	color: var(--text);
+	font-weight: 600;
+	border-radius: var(--r-control);
+}
+
+@media screen {
+	.calendar-grid-heading[aria-current='date'] {
+		color: var(--text);
+
+		.calendar-grid-heading-number {
+			border-color: var(--ink);
+			background-color: var(--ink);
+			color: var(--text-on-ink);
+		}
+
+		&:hover .calendar-grid-heading-number,
+		&:focus .calendar-grid-heading-number {
+			border-color: var(--ink-hover);
+			background-color: var(--ink-hover);
+			color: var(--text-on-ink);
+		}
+	}
+}
+
+// Hour labels: the meta size, in the weak text.
+.calendar-time-grid .calendar-primary-timezone-cell,
+.calendar-time-grid-time,
+.calendar-aside-hour {
+	color: var(--text-weak);
+	font: var(--t-meta) var(--font-sans);
+	font-variant-numeric: tabular-nums;
+}
+
+// The mini calendar: today an ink tile, the selected week a paper band, the signal for focus only.
+.minicalendar {
+	.minicalendar-day {
+		border-radius: var(--r-control);
+	}
+
+	.minicalendar-day[aria-current='date'],
+	.minicalendar-day--today {
+		background-color: var(--ink);
+		color: var(--text-on-ink);
+		font-weight: 600;
+	}
+
+	.minicalendar-day[aria-pressed='true']:not([aria-current='date']) {
+		background-color: var(--sunken);
+		color: var(--text);
+	}
+}
+
+// Events: tinted blocks with a full border (decision 24), radius 4, no left-border cards. The
+// tint, border and text come from the calendar's own colour mixed into the sheet, so a colour saved
+// before the Ledger palette (or one from an import) gets the same quiet look, in dark themes too.
+// Proton's states (past, declined, unanswered, selected) keep their own rules, which win.
+.calendar-eventcell,
+.calendar-dayeventcell-inner {
+	border-width: var(--alt-border-width, 1px);
+	border-color: var(--alt-border-color, color-mix(in oklab, var(--color-alt) 55%, var(--bg)));
+	border-radius: var(--alt-border-radius, var(--r-control));
+	background-color: color-mix(in oklab, var(--color-main) 16%, var(--bg));
+	color: color-mix(in oklab, var(--color-main) 45%, var(--text));
+	--foreground: color-mix(in oklab, var(--color-main) 45%, var(--text));
+}
+
+.calendar-eventcell.isSelected,
+.calendar-dayeventcell-inner.isSelected {
+	border-color: var(--color-alt);
+	box-shadow: var(--shadow-pop);
+}
+
+.calendar-eventcell.isPast,
+.calendar-dayeventcell-inner.isPast {
+	border-color: var(--line);
+	background: var(--panel);
+	color: var(--text-weak);
+}
+
+// The weekend: Friday and Saturday (web/scripts/ledger.mjs section 9), shaded on the paper.
+.calendar-grid-gridcell[data-vd-weekday='5'],
+.calendar-grid-gridcell[data-vd-weekday='6'],
+.calendar-daygrid-column[data-vd-weekday='5'],
+.calendar-daygrid-column[data-vd-weekday='6'] {
+	background-color: var(--panel);
+}
+
+// The sidebar's calendar list: the density's row height, labels in the body size.
+.navigation-item .navigation-link {
+	min-block-size: var(--nav-h);
+}
+
+// The floating + on phones: the ink.
+.floating-button {
+	background-color: var(--ink);
+	color: var(--text-on-ink);
+	border-radius: var(--r-surface);
+}
+
+// The account button shows the avatar only, as in Drive's top bar (the name stays for screen readers).
+.header .user-dropdown-text {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}

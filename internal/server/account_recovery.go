@@ -35,6 +35,11 @@ import (
 const (
 	mnemonicDisabled = 0
 	mnemonicEnabled  = 1 // enabled but not set
+	// mnemonicOutdated: set, but a user key was added since, so the phrase's
+	// key copies lack it and the phrase cannot reset the account (the reset
+	// must name every user key). As on Proton, the apps show it as outdated
+	// and offer a new phrase; the old copies stay, to reactivate old keys.
+	mnemonicOutdated = 2
 	mnemonicSet      = 3
 
 	codeNoResetMethods = 2029
@@ -315,6 +320,19 @@ func (s *Server) getMnemonicReset(c *ctx) (J, error) {
 	return J{"MnemonicStatus": status, "MnemonicUserKeys": keys}, err
 }
 
+// markMnemonicOutdated is called in the transaction that adds a user key:
+// a phrase saved before it no longer covers every key.
+func markMnemonicOutdated(tx *sql.Tx, userID string) error {
+	_, err := tx.Exec(`UPDATE mnemonics SET status=? WHERE user_id=? AND status=?`, mnemonicOutdated, userID, mnemonicSet)
+	return err
+}
+
+// lockedReactivate reports whether a phrase in this state may be set with
+// the locked scope (setMnemonic): one not set yet or outdated.
+func lockedReactivate(status int) bool {
+	return status == mnemonicEnabled || status == mnemonicOutdated
+}
+
 // checkAllUserKeys checks that keys names every user key exactly once.
 func checkAllUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	var n int
@@ -358,6 +376,20 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 		if err := c.body(&req); err != nil {
 			return nil, err
 		}
+		// The locked scope below is for a phrase that is not set yet (sign-up)
+		// or outdated, as Proton's apps call reactivate only then. Replacing a
+		// phrase that works, or turning on one that was switched off, needs
+		// the password and second factor, as PUT core/v4/settings/mnemonic
+		// does: otherwise a stolen session could swap in its own phrase and
+		// then reset the password with it.
+		locked := false
+		if reactivate && req.SRPSession == "" {
+			status, err := s.mnemonicStatus(c.userID)
+			if err != nil {
+				return nil, err
+			}
+			locked = lockedReactivate(status)
+		}
 		if !validKeySalt(req.MnemonicSalt) {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
 		}
@@ -371,7 +403,7 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			}
 		}
 		proof := ""
-		if reactivate && req.SRPSession == "" {
+		if locked {
 			// The locked scope is enough for an account without a second
 			// factor (the sign-up flow). With one, the phrase would be a
 			// way past it: signing in with the phrase asks for no second
@@ -385,6 +417,16 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			return nil, err
 		}
 		err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+			if locked {
+				// The phrase must still be unset or outdated when it is written.
+				status := mnemonicEnabled
+				if err := tx.QueryRow(`SELECT status FROM mnemonics WHERE user_id=?`, c.userID).Scan(&status); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if !lockedReactivate(status) {
+					return errNeedPassword()
+				}
+			}
 			if err := checkAllUserKeys(tx, c.userID, req.MnemonicUserKeys); err != nil {
 				return err
 			}

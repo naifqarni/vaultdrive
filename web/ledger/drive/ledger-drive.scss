@@ -1,0 +1,587 @@
+// Ledger in Drive's own pages (web/scripts/ledger-drive.mjs). Appended to Ledger's stylesheet,
+// so every token of web/ledger/README.md is there. No hex values: tokens only.
+
+// ---- File-type icons (packages/file-icons, written anew) --------------------------------------
+.ledger-ficon {
+	flex: none;
+	overflow: visible;
+
+	.ledger-ficon-sheet {
+		stroke-width: 1.1;
+		stroke-linejoin: round;
+	}
+
+	.ledger-ficon-label {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		font-size: 8px;
+		font-weight: 500;
+		letter-spacing: 0;
+		fill: var(--bg);
+		direction: ltr;
+		unicode-bidi: isolate;
+	}
+
+	// 16px: the band without letters. File lists draw the icon at 28px, and keep them.
+	&.icon-size-4 .ledger-ficon-label,
+	&.icon-size-3 .ledger-ficon-label {
+		display: none;
+	}
+
+	&.file-browser-list-item--icon .ledger-ficon-label {
+		display: inline;
+	}
+
+	@each $fam in doc, sheet, slide, pdf, image, other {
+		&.ledger-ficon--#{$fam} {
+			.ledger-ficon-sheet {
+				fill: var(--fam-#{$fam}-soft);
+				stroke: var(--fam-#{$fam}-stroke);
+			}
+
+			.ledger-ficon-fold {
+				fill: var(--fam-#{$fam});
+			}
+
+			.ledger-ficon-band {
+				fill: var(--fam-#{$fam}-ink);
+			}
+		}
+	}
+}
+
+// ---- Empty views (Drive's DriveEmptyView, replaced) -------------------------------------------
+.ledger-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--s-4, 16px);
+	max-inline-size: 36rem;
+	padding: var(--s-12, 48px) var(--s-6, 24px);
+	text-align: center;
+}
+
+.ledger-empty-sheet {
+	display: block;
+
+	.sheet {
+		fill: var(--bg);
+		stroke: var(--text);
+		stroke-width: 2.25;
+		stroke-linejoin: round;
+	}
+
+	.fold {
+		fill: var(--signal);
+	}
+
+	.lines {
+		fill: none;
+		stroke: var(--line-strong);
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+}
+
+.ledger-empty-glyph {
+	display: grid;
+	place-items: center;
+	inline-size: 72px;
+	block-size: 72px;
+	border-radius: var(--r-round, 999px);
+	color: var(--text-weak);
+	background: var(--sunken);
+}
+
+.ledger-empty-text {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--s-2, 8px);
+}
+
+.ledger-empty-title {
+	margin: 0;
+	font: 600 var(--t-title, 18px/26px) var(--font-sans, inherit);
+	color: var(--text);
+}
+
+.ledger-empty-sub {
+	margin: 0;
+	max-inline-size: 28rem;
+	font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+	color: var(--text-weak);
+}
+
+// Primary actions in an empty view are the normal control height, not Proton's large.
+.ledger-empty .button-large {
+	min-block-size: var(--control-h, 36px);
+	padding-block: 0;
+	font-size: inherit;
+}
+
+// ---- Page titles: every Drive page like My files ---------------------------------------------
+// Proton's pages put their name in a plain bold span (Trash, Shared, Shared with me; and our own
+// Activity and Shared drives); My files and Recent already use .vd-view-title.
+// On phones (below 680px, web/files-look/files-look-phone.scss) the top bar already names the page.
+@media (min-width: 680px) {
+	.toolbar-row .toolbar-row-titleArea > span.text-strong {
+		font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
+		letter-spacing: -0.005em;
+		color: var(--text);
+	}
+
+	:root:lang(ar) .toolbar-row .toolbar-row-titleArea > span.text-strong {
+		letter-spacing: 0;
+	}
+}
+
+// The page title carries no icon (Recent had a clock before it).
+.toolbar-row .vd-view-title > svg {
+	display: none;
+}
+
+// ---- The details dialog: a verified signature is a quiet fact, a failed one keeps its colour --
+.banner-signature-alert.banner--success {
+	padding: 0;
+	border: 0 !important;
+	background: transparent !important;
+	color: var(--seal) !important;
+
+	.banner-inner,
+	.banner-main {
+		padding: 0 !important;
+	}
+
+	.banner-main::before {
+		content: '';
+		display: inline-block;
+		vertical-align: 1px;
+		margin-inline-end: var(--s-2, 8px);
+		flex: none;
+		inline-size: 8px;
+		block-size: 8px;
+		border-radius: var(--r-round, 999px);
+		background: var(--seal);
+	}
+}
+
+// ---- The sharing dialog: one sheet ------------------------------------------------------------
+// Proton draws people and the public link as two floating cards, with the encryption line on the
+// backdrop under them. Here they are one dialog: a hairline between the parts, the line inside.
+.double-modal .modal-two-dialog-container {
+	overflow: hidden;
+	border-radius: var(--r-dialog, 8px);
+	background: var(--pop);
+	box-shadow: var(--shadow-pop);
+}
+
+.double-modal .double-modal-content {
+	margin: 0 !important;
+	border-radius: 0;
+	box-shadow: none !important;
+	background: transparent;
+
+	& + .double-modal-content {
+		border-block-start: var(--hair-w, 1px) solid var(--line);
+		padding-block-start: var(--s-5, 20px);
+	}
+}
+
+.ledger-share-file {
+	display: block;
+	margin-block-start: 2px;
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+}
+
+.ledger-share-foot {
+	padding: var(--s-4, 16px) var(--s-8, 32px);
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+	background: var(--panel);
+
+	svg {
+		fill: currentColor;
+		color: var(--text-weak);
+	}
+}
+
+// The people list and the link's rows: Ledger's labels, quiet section names.
+.double-modal [data-testid='share-modal-shareWithAnyoneSection'] .text-bold {
+	font-weight: 600;
+}
+
+// ---- A shared link's page: the encryption line under the name ----------------------------------
+.ledger-link-trust {
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+
+	.ledger-v {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		color: var(--text);
+	}
+}
+
+// ---- The upload panel: paper, one shadow, an ink bar ----------------------------------------
+.transfer-manager-fixed-position {
+	border: var(--hair-w, 1px) solid var(--line);
+	border-radius: var(--r-surface, 6px);
+	box-shadow: var(--shadow-pop);
+	background: var(--pop);
+
+	> div:first-child {
+		border-radius: 0;
+		background: var(--panel);
+		border-block-end: var(--hair-w, 1px) solid var(--line);
+	}
+
+	// Progress is a fact, not a verdict: the bar is ink while it runs and when it is done; only a
+	// failure is coloured.
+	.tm-progress {
+		block-size: 4px;
+
+		&.progress-bar--running,
+		&.progress-bar--success {
+			color: var(--ink);
+
+			&::-webkit-progress-value {
+				background: var(--ink);
+			}
+
+			&::-moz-progress-bar {
+				background: var(--ink);
+			}
+		}
+	}
+
+	// Row buttons (Share, Retry) are quiet secondary buttons.
+	.button-solid-weak {
+		border: var(--hair-w, 1px) solid var(--line-strong);
+		background: var(--bg);
+	}
+}
+
+// ---- The details panel beside the file list (VdDetailsPanel.tsx) ------------------------------
+.vd-details-layout {
+	display: flex;
+	flex: 1 1 auto;
+	flex-wrap: nowrap;
+	min-inline-size: 0;
+	min-block-size: 0;
+
+	> :first-child {
+		flex: 1 1 auto;
+		min-inline-size: 0;
+	}
+}
+
+.vd-details-panel {
+	flex: 0 0 var(--detail-w, 340px);
+	inline-size: var(--detail-w, 340px);
+	overflow-y: auto;
+	border-inline-start: var(--hair-w, 1px) solid var(--line);
+	background: var(--bg);
+	font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+	color: var(--text);
+
+	@media (max-width: 1399px) {
+		flex-basis: 300px;
+		inline-size: 300px;
+	}
+
+	.vd-dp-head {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--s-3, 12px);
+		padding: var(--s-6, 24px) var(--s-6, 24px) var(--s-4, 16px);
+	}
+
+	.vd-dp-icon {
+		flex: none;
+		inline-size: 32px;
+		block-size: 32px;
+	}
+
+	.vd-dp-name {
+		flex: 1;
+		min-inline-size: 0;
+	}
+
+	.vd-dp-title {
+		font: 600 var(--t-section, 15px/22px) var(--font-sans, inherit);
+	}
+
+	.vd-dp-sub,
+	.vd-dp-hint {
+		font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+		color: var(--text-weak);
+	}
+
+	.vd-dp-hint {
+		margin: 0;
+		padding: 0 var(--s-6, 24px) var(--s-4, 16px);
+	}
+
+	.vd-dp-close {
+		flex: none;
+		margin-block-start: -4px;
+	}
+
+	.vd-dp-section {
+		padding: var(--s-4, 16px) var(--s-6, 24px) var(--s-5, 20px);
+		border-block-start: var(--hair-w, 1px) solid var(--line);
+
+		h3 {
+			margin: 0 0 var(--s-3, 12px);
+			font: 500 var(--t-label, 12px/16px) var(--font-sans, inherit);
+			letter-spacing: var(--track-label, 0.02em);
+			color: var(--text-weak);
+		}
+
+		.vd-dp-hint {
+			padding: 0;
+		}
+	}
+
+	.vd-dp-people {
+		display: flex;
+		flex-direction: column;
+		gap: var(--s-3, 12px);
+		margin: 0 0 var(--s-4, 16px);
+		padding: 0;
+		list-style: none;
+
+		li {
+			display: flex;
+			align-items: center;
+			gap: var(--s-3, 12px);
+			min-inline-size: 0;
+		}
+
+		.vd-dp-only {
+			color: var(--text-weak);
+		}
+	}
+
+	.vd-dp-avatar {
+		display: grid;
+		flex: none;
+		place-items: center;
+		inline-size: 28px;
+		block-size: 28px;
+		border-radius: var(--r-round, 999px);
+		font: 600 11px/1 var(--font-sans, inherit);
+		color: var(--av-1-t, var(--text));
+		background: var(--av-1, var(--sunken));
+
+		&.is-link {
+			color: var(--text-weak);
+			background: var(--sunken);
+		}
+	}
+
+	.vd-dp-person {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-inline-size: 0;
+
+		.email {
+			overflow-wrap: anywhere; // addresses are never cut (FINAL.md decision 12)
+			direction: ltr;
+			unicode-bidi: isolate;
+		}
+
+		small {
+			font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+			color: var(--text-weak);
+		}
+	}
+
+	.vd-dp-role {
+		flex: none;
+		color: var(--text-weak);
+	}
+
+	.vd-dp-facts {
+		display: grid;
+		gap: var(--s-2, 8px);
+		margin: 0 0 var(--s-3, 12px);
+
+		.vd-dp-row {
+			display: grid;
+			grid-template-columns: 7.5rem 1fr;
+			gap: var(--s-3, 12px);
+		}
+
+		dt {
+			color: var(--text-weak);
+		}
+
+		dd {
+			margin: 0;
+			min-inline-size: 0;
+			overflow-wrap: anywhere;
+		}
+	}
+
+	.vd-dp-more {
+		margin-inline-start: calc(-1 * var(--s-2, 8px));
+		color: var(--signal-text);
+	}
+
+	.vd-dp-proof {
+		display: flex;
+		gap: var(--s-2, 8px);
+		margin: 0 0 var(--s-3, 12px);
+
+		.dot {
+			flex: none;
+			inline-size: 8px;
+			block-size: 8px;
+			margin-block-start: 6px;
+			border-radius: var(--r-round, 999px);
+			background: var(--text-hint);
+		}
+
+		> span > strong {
+			display: block;
+			font-weight: 500;
+		}
+
+		.why strong {
+			font-weight: 500;
+		}
+
+		.why {
+			display: block;
+			font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+			color: var(--text-weak);
+		}
+
+		&.is-ok {
+			.dot {
+				background: var(--seal);
+			}
+
+			> span > strong {
+				color: var(--seal);
+			}
+		}
+
+		&.is-bad {
+			.dot {
+				background: var(--danger);
+			}
+
+			> span > strong {
+				color: var(--danger);
+			}
+		}
+	}
+}
+
+.vd-list-column {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+
+	> :first-child {
+		flex: 1 1 auto;
+		min-block-size: 0;
+	}
+}
+
+// Under the list: folders, files and their size.
+.vd-list-footer {
+	display: flex;
+	flex: none;
+	gap: var(--s-5, 20px);
+	padding: var(--s-3, 12px) var(--gutter, 32px);
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+	font-variant-numeric: tabular-nums;
+
+	@media (max-width: 679px) {
+		display: none; // the phone's bottom tabs sit there
+	}
+}
+
+// Uploads into this folder, under the list while they run.
+.vd-upload-rows {
+	flex: none;
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+	background: var(--panel);
+}
+
+.vd-upload-row {
+	display: grid;
+	/* Name and progress sit at the start of the row, so the transfer panel
+	   (bottom end corner) does not cover them. */
+	grid-template-columns: 28px minmax(0, 16rem) 8rem 3rem auto 1fr;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	min-block-size: var(--row-h, 44px);
+	padding-inline: var(--gutter, 32px) var(--s-4, 16px);
+	font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+
+	.vd-upload-icon {
+		inline-size: 24px;
+		block-size: 24px;
+	}
+
+	.vd-upload-text {
+		display: flex;
+		flex-direction: column;
+		min-inline-size: 0;
+		padding-block: var(--s-2, 8px);
+	}
+
+	.vd-upload-name {
+		font-weight: 500;
+	}
+
+	.vd-upload-what {
+		color: var(--text-weak);
+		font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	}
+
+	.vd-upload-bar {
+		inline-size: 100%;
+		block-size: 4px;
+		appearance: none;
+		border: 0;
+		border-radius: var(--r-round, 999px);
+		background: var(--line);
+		color: var(--ink);
+
+		&::-webkit-progress-bar {
+			border-radius: var(--r-round, 999px);
+			background: var(--line);
+		}
+
+		&::-webkit-progress-value {
+			border-radius: var(--r-round, 999px);
+			background: var(--ink);
+		}
+
+		&::-moz-progress-bar {
+			border-radius: var(--r-round, 999px);
+			background: var(--ink);
+		}
+	}
+
+	.vd-upload-pct {
+		text-align: end;
+		font-variant-numeric: tabular-nums;
+	}
+
+	@media (max-width: 900px) {
+		grid-template-columns: 28px minmax(6rem, 1fr) 4rem 3rem auto;
+		padding-inline: var(--s-4, 16px);
+	}
+}

@@ -53,6 +53,12 @@ COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/org-overview web/org-overview
 COPY web/org-setup web/org-setup
+COPY web/ledger web/ledger
+COPY web/admin-look web/admin-look
+COPY web/ledger-auth web/ledger-auth
+COPY web/first-use web/first-use
+COPY web/recovery-kit/template.pdf web/recovery-kit/thumbnail.svg web/recovery-kit/
+COPY web/recovery-kit/fonts web/recovery-kit/fonts
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
 ARG OFFICE_DICTIONARIES=all
 ARG BRAND_DOMAIN=

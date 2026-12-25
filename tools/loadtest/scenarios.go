@@ -59,6 +59,7 @@ func init() {
 	scenarios["share"] = scenario{name: "share", mix: []op{{"share cycle", 1, (*client).shareCycle}}}
 	scenarios["office"] = scenario{name: "office", prepare: prepareOffice, run: runOffice}
 	scenarios["active"] = activeScenario()
+	scenarios["org"] = orgScenario()
 }
 
 // activeScenario is people using the web app at a human pace. Rates are per
@@ -119,7 +120,7 @@ func (c *client) timed(name string, f func() error) error {
 // signInOut signs in with SRP on a fresh session, then signs that session
 // out, so that sessions do not pile up.
 func (c *client) signInOut() error {
-	s := &client{hc: c.hc, base: c.base}
+	s := &client{hc: c.hc, base: c.base, addr: c.addr}
 	if err := s.login(c.name, c.password); err != nil {
 		return err
 	}
@@ -145,6 +146,12 @@ func xor32(code, block []byte) string {
 // upload links for its 4 MiB blocks, the blocks (five at a time), and the
 // commit. Each block is recorded as "upload block".
 func (c *client) uploadFile(mib int) (*file, error) {
+	return c.uploadBytes(int64(max(1, mib/4)) * blockSize)
+}
+
+// uploadBytes uploads a file of size bytes in 4 MiB blocks, the last one
+// shorter, as uploadFile does.
+func (c *client) uploadBytes(size int64) (*file, error) {
 	n := c.next()
 	vp := "/drive/v2/volumes/" + c.volume
 	ckp := random(96)
@@ -158,11 +165,14 @@ func (c *client) uploadFile(mib int) (*file, error) {
 		return nil, err
 	}
 	f := &file{draft.File.ID, draft.File.RevisionID}
-	nblocks := max(1, mib/4)
+	sizes := []int{}
+	for left := max(size, 1); left > 0; left -= blockSize {
+		sizes = append(sizes, int(min(left, blockSize)))
+	}
 	list := []J{}
 	tok := xor32(code, blockData)
-	for i := range nblocks {
-		list = append(list, J{"Index": i + 1, "Size": blockSize, "EncSignature": "sig", "Verifier": J{"Token": tok}})
+	for i, sz := range sizes {
+		list = append(list, J{"Index": i + 1, "Size": sz, "EncSignature": "sig", "Verifier": J{"Token": tok}})
 	}
 	var up struct {
 		UploadLinks []struct{ BareURL, Token string }
@@ -172,7 +182,9 @@ func (c *client) uploadFile(mib int) (*file, error) {
 		return nil, err
 	}
 	if err := parallel(len(up.UploadLinks), 5, func(i int) error {
-		return c.timed("upload block", func() error { return c.putBlock(up.UploadLinks[i].BareURL, up.UploadLinks[i].Token) })
+		return c.timed("upload block", func() error {
+			return c.putBlock(up.UploadLinks[i].BareURL, up.UploadLinks[i].Token, sizes[min(i, len(sizes)-1)])
+		})
 	}); err != nil {
 		return nil, err
 	}
@@ -181,11 +193,11 @@ func (c *client) uploadFile(mib int) (*file, error) {
 	return f, err
 }
 
-func (c *client) putBlock(rawURL, token string) error {
+func (c *client) putBlock(rawURL, token string, size int) error {
 	buf := &bytes.Buffer{}
 	mw := multipart.NewWriter(buf)
 	fw, _ := mw.CreateFormFile("Block", "blob")
-	fw.Write(blockData)
+	fw.Write(blockData[:size])
 	mw.Close()
 	req, err := http.NewRequest("POST", c.storageURL(rawURL), buf)
 	if err != nil {
@@ -193,6 +205,7 @@ func (c *client) putBlock(rawURL, token string) error {
 	}
 	req.Header.Set("pm-storage-token", token)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	c.setAddr(req)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err
@@ -202,7 +215,7 @@ func (c *client) putBlock(rawURL, token string) error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("upload block: %d %s", resp.StatusCode, bytes.TrimSpace(body[:min(len(body), 200)]))
 	}
-	c.up.Add(blockSize)
+	c.up.Add(int64(size))
 	return nil
 }
 
@@ -234,6 +247,7 @@ func (c *client) downloadFile(f *file) error {
 				return err
 			}
 			req.Header.Set("pm-storage-token", bl[i].Token)
+			c.setAddr(req)
 			resp, err := c.hc.Do(req)
 			if err != nil {
 				return err

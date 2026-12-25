@@ -438,7 +438,7 @@ export const VdNextcloudMigrationPrompt = () => {
                     <>
                         <p className="mt-0">
                             {c('vd:Migration')
-                                .t`Welcome to the new drive. Everything you keep here is locked with keys that only you hold.`}
+                                .t`Welcome to the new drive. Everything you keep here is encrypted on your device before it is uploaded.`}
                         </p>
                         <ul className="unstyled my-4 flex flex-column gap-3">
                             <li className="flex flex-nowrap gap-3">
@@ -452,14 +452,14 @@ export const VdNextcloudMigrationPrompt = () => {
                                 <IcUsers className="shrink-0 mt-0.5 color-primary" />
                                 <span>
                                     {c('vd:Migration')
-                                        .t`Only you and the people you share with can open them. Not even the administrators can.`}
+                                        .t`Only you and the people you share with can open them. If your organization manages your account, its administrators can open it too, and that access is logged.`}
                                 </span>
                             </li>
                             <li className="flex flex-nowrap gap-3">
                                 <IcKey className="shrink-0 mt-0.5 color-primary" />
                                 <span>
                                     {c('vd:Migration')
-                                        .t`Your recovery phrase is the only way back in if you forget your password. You'll be asked to save it.`}
+                                        .t`If you forget your password, your recovery phrase gets you back in. You'll be asked to save it.`}
                                 </span>
                             </li>
                         </ul>
@@ -1458,7 +1458,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                     <p className="text-bold mt-0">{c('vd:Migration').t`First, save your recovery phrase`}</p>
                                     <p>
                                         {c('vd:Migration')
-                                            .t`Your files are encrypted with keys only you hold. If you forget your password, the recovery phrase is the only way to get your files back. Nobody else, not even the administrators, can.`}
+                                            .t`Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they may be lost, unless your organization manages your keys.`}
                                     </p>
                                     <div className="flex gap-2 items-center">
                                         <SettingsLink path="/recovery" className="button button-medium button-solid-norm">

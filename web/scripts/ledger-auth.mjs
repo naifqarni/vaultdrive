@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+// Ledger (web/ledger/README.md) on the signed-out pages and in personal Settings, in the Account
+// app. Runs after web/scripts/ledger.mjs, whose tokens and stylesheet it builds on.
+//
+// Signed-out pages (sign-in, two-step code, sign-up, forgot password, recovery, invitations):
+//   - one footer on every page: "FSS · End-to-end encrypted", then Help (drive.<domain>/help) and
+//     Source code (/source, the AGPL notice), instead of "FSS. Privacy by default.";
+//   - under the card, the address check: "Before you type your password, check that the address in
+//     your browser's address bar ends in <BRAND_DOMAIN>" (the domain is fixed at build time);
+//   - sign-up in the same white card as sign-in, without Proton's marketing headline;
+//   - 44px fields, square-cornered (4px) buttons, a quiet back button, usernames and addresses left
+//     to right in Arabic too, and on phones the card is the page.
+// Settings:
+//   - hairline cards, no shadows, one rhythm between sections, the ink rule under table headers;
+//   - sessions in plain words ("Where you are signed in", "Sign out", "This device"), and the
+//     session lifetime said the way this server applies it (90 days unused and 180 days at most by
+//     default, or less if the organization sets it; internal/server/session_tokens.go, core.go,
+//     org_sessions.go), not Proton's "60 days";
+//   - the recovery score's action as the ink button; the Light theme named "Light", not "FSS".
+//   - Recovery: only what works here (section 4).
+//     (The score's hints about "files, contacts, and calendars" are minimal.mjs's.)
+//
+// Presentation and wording only: no sign-in, session, recovery or key logic changes.
+//
+// Usage: node web/scripts/ledger-auth.mjs <path-to-WebClients>
+// Like the other patch scripts, a patch whose upstream code moved is skipped with a warning.
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = process.argv[2];
+if (!root) {
+    console.error('usage: ledger-auth.mjs <path-to-WebClients>');
+    process.exit(2);
+}
+const here = dirname(fileURLToPath(import.meta.url));
+const src = join(here, '../ledger-auth');
+
+let applied = 0;
+let skipped = 0;
+const has = (file) => existsSync(join(root, file));
+const read = (file) => readFileSync(join(root, file), 'utf8');
+const patch = (file, from, to, what) => {
+    if (!has(file)) {
+        console.warn(`ledger-auth: ${file}: not found, ${what} not patched`);
+        skipped++;
+        return;
+    }
+    const text = read(file);
+    if (typeof to === 'string' && text.includes(to)) {
+        return; // already applied
+    }
+    const found = from instanceof RegExp ? from.test(text) : text.includes(from);
+    if (!found) {
+        console.warn(`ledger-auth: ${file}: ${what} not patched, the code changed`);
+        skipped++;
+        return;
+    }
+    writeFileSync(join(root, file), text.replace(from, to));
+    applied++;
+};
+
+// ---------------------------------------------------------------------------------------------
+// 1. The stylesheet and the footer component.
+const account = 'applications/account/src/app';
+copyFileSync(join(src, 'ledger-auth.scss'), join(root, 'packages/styles/scss/_ledger-auth.scss'));
+// The address check names the deployment's domain, fixed at build time (BRAND_DOMAIN), so a copy
+// of the page on another host still names the real one. It must be a plain host name.
+const domain = (process.env.BRAND_DOMAIN || '').trim().toLowerCase();
+if (domain && !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain)) {
+    console.error(`ledger-auth: BRAND_DOMAIN ${JSON.stringify(domain)} is not a host name`);
+    process.exit(1);
+}
+writeFileSync(
+    join(root, account, 'public-app/layout/LedgerAuthFooter.tsx'),
+    readFileSync(join(src, 'LedgerAuthFooter.tsx'), 'utf8').replace('__VD_LEDGER_DOMAIN__', domain || '__VD_LEDGER_DOMAIN__')
+);
+// @proton/styles lists the stylesheets apps may use (ledger.mjs added its own the same way).
+patch(
+    'packages/styles/package.json',
+    '        "./scss/ledger": "./scss/_ledger.scss",\n',
+    '        "./scss/ledger": "./scss/_ledger.scss",\n        "./scss/ledger-auth": "./scss/_ledger-auth.scss",\n',
+    'styles package export'
+);
+patch(
+    `${account}/app.scss`,
+    "@use '~@proton/styles/scss/ledger';",
+    "@use '~@proton/styles/scss/ledger';\n@use '~@proton/styles/scss/ledger-auth';",
+    'stylesheet'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 2. Signed-out pages: the footer and the address check.
+const layout = `${account}/public-app/layout/Layout.tsx`;
+patch(
+    `${account}/public-app/layout/LayoutFooter.tsx`,
+    /return \(\s*<footer className=\{className\}>[\s\S]*?<\/footer>\s*\);/,
+    'return <LedgerAuthFooter className={className} />; // vaultdrive: Ledger footer',
+    'footer'
+);
+patch(
+    `${account}/public-app/layout/LayoutFooter.tsx`,
+    "import { c } from 'ttag';",
+    "import { c } from 'ttag';\n\nimport { LedgerAuthFooter } from './LedgerAuthFooter';",
+    'footer import'
+);
+patch(layout, /\n(\s*)\{children\}\n(\s*\{hasDecoration && hasAppLogos)/, '\n$1{children}\n$1{hasDecoration && <LedgerHostCheck />}\n$2', 'address check');
+patch(layout, "import LayoutFooter from './LayoutFooter';", "import LayoutFooter from './LayoutFooter';\nimport { LedgerHostCheck } from './LedgerAuthFooter';", 'address check import');
+
+// Sign-up (single-signup-v2) draws its own footer: the address check and the same footer.
+const signupLayout = `${account}/public-app/single-signup-v2/Layout.tsx`;
+patch(
+    signupLayout,
+    /\{hasDecoration && \(\s*<div className="flex items-center flex-column">\s*<Box style=\{footerWidth\}>[\s\S]*?\{footer\}[\s\S]*?\{bottomRight\}[\s\S]*?<\/Box>\s*<\/div>\s*\)\}/,
+    `{hasDecoration && (
+                    <>
+                        {/* vaultdrive: the Ledger address check and footer (web/scripts/ledger-auth.mjs) */}
+                        <LedgerHostCheck />
+                        {footer}
+                        {bottomRight}
+                        <div className="mt-auto">
+                            <LedgerAuthFooter />
+                        </div>
+                    </>
+                )}`,
+    'sign-up footer'
+);
+patch(
+    signupLayout,
+    "import LayoutHeader from './LayoutHeader';",
+    "import LayoutHeader from './LayoutHeader';\nimport { LedgerAuthFooter, LedgerHostCheck } from '../layout/LedgerAuthFooter';",
+    'sign-up footer import'
+);
+
+// Sign-up's button says what it does ("Create account"), not "Start using FSS now".
+patch(
+    `${account}/public-app/single-signup-v2/Step1.tsx`,
+    '        return getStartUsingAppNameText(appName);\n    })();',
+    "        return c('vd:Ledger').t`Create account`;\n    })();",
+    'sign-up button'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 3. Settings: sessions in plain words, and the lifetime this server applies.
+const sessions = 'packages/components/containers/sessions/SessionsSection.tsx';
+patch(
+    sessions,
+    /c\('Info'\)\s*\.t`Unless you sign out of your account or change your password, your session will remain active\. Sessions expire after 60 days of inactivity\.`/,
+    "c('vd:Ledger').t`A device stays signed in until you sign out there or change your password on another device. It is also signed out after 90 days without use, and after 180 days at most, or sooner if your organization sets shorter limits. Sign out any device you don't recognize, then change your password.`",
+    'session lifetime'
+);
+patch(sessions, /c\('Action'\)\.t`Revoke all other sessions`/g, "c('vd:Ledger').t`Sign out of all other sessions`", 'sign out others');
+patch(
+    sessions,
+    "c('Info').t`Do you want to revoke all other sessions than the current one?`",
+    "c('vd:Ledger').t`Every other browser and app signed in to your account is signed out. This one stays signed in.`",
+    'sign out others prompt'
+);
+patch(sessions, "c('Success').t`Sessions revoked`", "c('vd:Ledger').t`Signed out of all other sessions`", 'sign out others notice');
+patch(
+    sessions,
+    "cells={[c('Title').t`App`, c('Title').t`Date`, c('Title').t`Action`]}",
+    "cells={[c('vd:Ledger').t`Device`, c('vd:Ledger').t`Signed in`, '']}",
+    'sessions table header'
+);
+patch(
+    sessions,
+    "labels={[c('Title').t`App`, c('Title').t`Date`, '']}",
+    "labels={[c('vd:Ledger').t`Device`, c('vd:Ledger').t`Signed in`, '']}",
+    'sessions table labels'
+);
+const sessionAction = 'packages/components/containers/sessions/SessionAction.tsx';
+patch(
+    sessionAction,
+    "return <Badge type=\"origin\" className=\"mr-0\">{c('Badge for user sessions table').t`Current session`}</Badge>;",
+    "return <span className=\"ledger-this-device\">{c('vd:Ledger').t`This device`}</span>;",
+    'this device tag'
+);
+patch(sessionAction, "{c('Action for user session').t`Revoke`}", "{c('vd:Ledger').t`Sign out`}", 'sign out one');
+
+// The settings page title for the sessions section.
+patch(
+    'packages/settings/src/containers/account/routes.ts',
+    "text: c('Title').t`Session management`,",
+    "text: c('vd:Ledger').t`Where you are signed in`,",
+    'sessions section title'
+);
+
+// The Light theme: brand.mjs turns Proton's "Proton" label into the product name before ledger.mjs
+// can name it; it is the Light theme.
+patch(
+    'packages/theme/themes.ts',
+    /(\[ThemeTypes\.Duotone\]: \{\s*)label: ["']FSS["'],/,
+    "$1get label() {\n            return c('vd:Ledger').t`Light`;\n        },",
+    'Light theme name'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 4. The Recovery page says only what works on this server (internal/server/account_recovery.go):
+//    a forgotten password is reset with the recovery phrase only; there is no reset by email or
+//    SMS (GET core/v4/users/reset offers "mnemonic" alone, PUT settings/email/reset refuses it).
+//    Wording only: what each control does is unchanged.
+const recoveryRoutes = 'packages/settings/src/containers/account/routes.ts';
+// The intro: Proton's "only you can unlock your data" is untrue for an account an organization
+// manages, whose administrators can open it (a logged step that emails the member).
+patch(
+    recoveryRoutes,
+    '    recoveryNotification,\n}: {\n    accountRecoveryRouterFlags: AccountRecoveryRouterFlags;\n    recoveryNotification?: SettingsNotification;\n}) => {',
+    '    recoveryNotification,\n    vdPrivate,\n}: {\n    accountRecoveryRouterFlags: AccountRecoveryRouterFlags;\n    recoveryNotification?: SettingsNotification;\n    vdPrivate?: boolean;\n}) => {',
+    'recovery intro: private or managed'
+);
+patch(
+    recoveryRoutes,
+    '    const recoverySettings = getRecoverySettings({\n        recoveryNotification,\n',
+    '    const recoverySettings = getRecoverySettings({\n        recoveryNotification,\n        vdPrivate: !!user.isPrivate,\n',
+    'recovery intro: pass private'
+);
+patch(
+    recoveryRoutes,
+    /description: c\('Description'\)\s*\.t`\$\{BRAND_NAME\}'s end-to-end encryption means only you can unlock your data\. Set up recovery options now to ensure you never lose access\.`,/,
+    `description: vdPrivate
+            ? c('vd:Ledger')
+                  .t\`Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.\`
+            : c('vd:Ledger')
+                  .t\`Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. Set up your recovery phrase so you can get back in yourself if you forget your password.\`,`,
+    'recovery intro'
+);
+// "Password reset options" held only the email address, which can't reset a password here.
+patch(
+    recoveryRoutes,
+    /title: c\('Title'\)\.t`Password reset options`,\s*description: c\('Description'\)\s*\.t`This allows you to regain access to your \$\{BRAND_NAME\} account but does not recover your encrypted data\.`,/,
+    "title: c('vd:Ledger').t`Contact email`,\n            description: c('vd:Ledger').t`An address for messages about your account. It can't be used to reset your password: your recovery phrase does that.`,",
+    'contact email group'
+);
+patch(recoveryRoutes, "text: c('Title').t`Email verification`,", "text: c('vd:Ledger').t`Email address`,", 'contact email row');
+patch(
+    'packages/account-recovery/recovery/navItems/RecoveryEmail.tsx',
+    "title={c('Title').t`Email verification`}",
+    "title={c('vd:Ledger').t`Email address`}",
+    'contact email row title'
+);
+// "Data recovery requires a password reset option (email or SMS)" asks for a reset this server
+// doesn't offer: not shown.
+const resetWarning = 'packages/settings/src/containers/account/recovery/recoverySubpages/shared/PasswordResetOptionRequiredWarning.tsx';
+patch(
+    resetWarning,
+    '    if (hasAccountRecoveryMethod || loadingIsSentinelUser || isSentinelUser) {',
+    '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || loadingIsSentinelUser || isSentinelUser) {',
+    'reset option banner'
+);
+patch(
+    resetWarning,
+    '    if (hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
+    '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
+    'reset option notice'
+);
+
+console.log(`ledger-auth: ${applied} changes, ${skipped} skipped`);
