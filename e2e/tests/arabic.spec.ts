@@ -28,6 +28,7 @@ const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
+const calendarURL = process.env.E2E_CALENDAR_URL || `http://calendar.vaultdrive.localhost:${port}`;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const clientDist = process.env.CLIENT_DIST || join(here, '..', '.cache/WebClients/applications/drive/dist');
@@ -304,7 +305,7 @@ test('i. restore it', async () => {
 const easternDigits = /[\u0660-\u0669\u06F0-\u06F9]/;
 const visibleText = (p: Page) => p.evaluate(() => document.body.innerText);
 
-test('j. sizes, dates and times read in Western digits in Drive and Account', async () => {
+test('j. sizes, dates and times read in Western digits in Drive, Calendar and Account', async () => {
     // Drive: the file's row (its size and when it changed) and the whole page.
     await page.goto(folderUrl);
     const line = row(page, renamedName);
@@ -325,6 +326,18 @@ test('j. sizes, dates and times read in Western digits in Drive and Account', as
     });
     expect(intl).toMatch(/25.*13|1:05/);
     expect(intl).not.toMatch(easternDigits);
+
+    // Calendar: the week view's dates and hours (date-fns and Intl both).
+    const calendar = await context.newPage();
+    watch(calendar);
+    await calendar.goto(calendarURL + '/week');
+    await expect(calendar.getByTestId('calendar-view:new-event-button').first()).toBeAttached({ timeout: 90_000 });
+    await expect(calendar.locator('html')).toHaveAttribute('dir', 'rtl', { timeout: 30_000 });
+    const week = await visibleText(calendar);
+    expect(week, 'the week shows its days and hours in 0-9').toMatch(/[0-9]/);
+    expect(week).not.toMatch(easternDigits);
+    await calendar.screenshot({ path: join(shotsDir, 'calendar-week-arabic.png') });
+    await calendar.close();
 
     // Account: Language and time. The time format choices show 1 pm in Arabic ("1:00 م"), not "1:00pm".
     await account.goto(`${accountURL}/u/0/drive/language-time`);

@@ -20,7 +20,7 @@
 // Right-to-left layout comes from @proton/components, which sets <html dir="rtl"> for ar*
 // languages; the stylesheets use logical properties.
 //
-// Digits: Western (0-9) in every language and app (web/locales/western-digits.ts, imported first
+// Digits: Western (0-9) in every language and app (web/locales/western-digits.ts, called first
 // by @proton/shared's i18n), so Intl's Arabic-Indic default (٠١٢) no longer sits next to the
 // 0-9 of date-fns and the size helpers. The Account app's time format examples ("1:00pm",
 // "13:00") are written in the interface's language ("1:00 م" in Arabic).
@@ -122,7 +122,13 @@ sharedEdit(
     'packages/shared/lib/i18n.ts',
     'load the Western digits first',
     "import { enUSLocale } from './i18n/dateFnLocales';\n",
-    "import './i18n/vdWesternDigits';\nimport { enUSLocale } from './i18n/dateFnLocales';\n"
+    "import { vdWesternDigits } from './i18n/vdWesternDigits';\nimport { enUSLocale } from './i18n/dateFnLocales';\n"
+);
+sharedEdit(
+    'packages/shared/lib/i18n.ts',
+    'call the Western digits',
+    '\nexport let dateLocale = ',
+    '\n// vaultdrive (web/scripts/add-arabic.mjs): 0-9 in every language.\nvdWesternDigits();\n\nexport let dateLocale = '
 );
 // The time format choices show a time in the interface's language, not always "1:00pm".
 const timeSelector = 'packages/components/containers/general/TimeFormatSelector.tsx';

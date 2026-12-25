@@ -4,7 +4,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import '../western-digits.ts';
+import { vdWesternDigits } from '../western-digits.ts';
+
+vdWesternDigits();
+vdWesternDigits(); // a second call changes nothing
 
 const eastern = /[٠-٩۰-۹]/;
 const day = new Date(Date.UTC(2026, 11, 25, 13, 5));

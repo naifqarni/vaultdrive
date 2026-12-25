@@ -1,6 +1,7 @@
 // vaultdrive: Western digits (0-9) in every language, Arabic included (Ledger decision 20,
 // "ar-SA-u-nu-latn"). Copied by web/scripts/add-arabic.mjs to packages/shared/lib/i18n/ and
-// imported first by packages/shared/lib/i18n.ts, so it runs before any app formats a number.
+// called by packages/shared/lib/i18n.ts as it loads, before any app formats a number. A call, not
+// a bare import: @proton/shared is "sideEffects": false, so webpack drops imports used for effect.
 //
 // Intl's default numbering for ar and ar-SA is Arabic-Indic ("arab", ٠١٢), while date-fns's
 // ar-SA locale and Proton's own size helpers write 0-9. Without this the same page showed
@@ -24,8 +25,11 @@ const chosen = (locales: any, options: any): boolean => {
 const latn = (locales: any, options: any) =>
     chosen(locales, options) ? options : { ...(options && typeof options === 'object' ? options : {}), numberingSystem: 'latn' };
 
-const g: any = globalThis as any;
-if (typeof Intl !== 'undefined' && !g.__vdWesternDigits) {
+export const vdWesternDigits = () => {
+    const g: any = globalThis as any;
+    if (typeof Intl === 'undefined' || g.__vdWesternDigits) {
+        return;
+    }
     g.__vdWesternDigits = true;
 
     for (const name of ['NumberFormat', 'DateTimeFormat', 'RelativeTimeFormat', 'DurationFormat']) {
@@ -66,6 +70,4 @@ if (typeof Intl !== 'undefined' && !g.__vdWesternDigits) {
     wrap(Date.prototype, 'toLocaleString');
     wrap(Date.prototype, 'toLocaleDateString');
     wrap(Date.prototype, 'toLocaleTimeString');
-}
-
-export {};
+};
