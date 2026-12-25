@@ -321,6 +321,28 @@
 	}
 }
 
+// On a phone: the narrow gutter, and the banner's button under its text.
+@media (max-width: 680px) {
+	.container-section-sticky,
+	.settings-cards .max-w-custom.transition-spacings {
+		padding-inline: var(--s-4, 16px);
+	}
+
+	.vd-recovery-gap {
+		flex-wrap: wrap;
+		align-items: flex-start;
+
+		p {
+			flex: 1 1 calc(100% - 40px);
+			min-inline-size: 0;
+		}
+
+		.button {
+			margin-inline-start: 28px;
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------------------------
 // Sessions (decision 13): "This session" as a quiet signal tag, not Proton's badge.
 .vd-this-session {
