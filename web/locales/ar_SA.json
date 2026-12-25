@@ -15656,7 +15656,7 @@
 "${ skippedCount } ملف كانت موجودة هنا فتم تخطيها."
 ],
 "A window of your old drive opens: sign in there as you always do and grant access. This page then carries on by itself.": [
-"ستُفتح نافذة لمحركك القديم: سجّل الدخول فيها كالمعتاد وامنح الإذن. ثم تكمل هذه الصفحة وحدها."
+"ستُفتح نافذة لتخزينك القديم: سجّل الدخول فيها كالمعتاد وامنح الإذن. ثم تكمل هذه الصفحة وحدها."
 ],
 "App password": [
 "كلمة مرور التطبيق"
@@ -15683,13 +15683,13 @@
 "انسخ الكل"
 ],
 "Copy your files and folders from your old drive into My files, in the same folders as before. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.": [
-"انسخ ملفاتك ومجلداتك من محركك القديم إلى ملفاتي، في المجلدات نفسها كما كانت. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لن يُغيَّر أو يُحذف شيء في محركك القديم."
+"انسخ ملفاتك ومجلداتك من تخزينك القديم إلى ملفاتي، في المجلدات نفسها كما كانت. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لن يُغيَّر أو يُحذف شيء في تخزينك القديم."
 ],
 "Copy your files, folders and shares from your old drive at ${ host }. Nothing is deleted there.": [
-"انسخ ملفاتك ومجلداتك ومشاركاتك من محركك القديم على ${ host }. لن يُحذف منه شيء."
+"انسخ ملفاتك ومجلداتك ومشاركاتك من تخزينك القديم على ${ host }. لن يُحذف منه شيء."
 ],
 "Copy your files, folders and shares from your old drive. Nothing is deleted there.": [
-"انسخ ملفاتك ومجلداتك ومشاركاتك من محركك القديم. لن يُحذف منه شيء."
+"انسخ ملفاتك ومجلداتك ومشاركاتك من تخزينك القديم. لن يُحذف منه شيء."
 ],
 "Copying your files": [
 "جارٍ نسخ ملفاتك"
@@ -15698,7 +15698,7 @@
 "تُشفَّر الملفات وأسماؤها على جهازك قبل حفظها."
 ],
 "Finish moving your files from your old drive?": [
-"هل تريد إكمال نقل ملفاتك من محركك القديم؟"
+"هل تريد إكمال نقل ملفاتك من تخزينك القديم؟"
 ],
 "First, save your recovery phrase": [
 "أولًا، احفظ عبارة الاسترداد"
@@ -15710,13 +15710,13 @@
 "مشاركات المجموعات وغيرها لا تُنقل: شارك مع فريق بدلًا منها"
 ],
 "I had no old drive": [
-"لم يكن لدي محرك قديم"
+"لم يكن لدي تخزين قديم"
 ],
 "I'll do it later": [
 "سأفعل ذلك لاحقًا"
 ],
 "In your old drive, open Personal settings, Security, and create an app password under \"Devices & sessions\".": [
-"في محركك القديم، افتح الإعدادات الشخصية ثم الأمان، وأنشئ كلمة مرور تطبيق ضمن \"الأجهزة والجلسات\"."
+"في تخزينك القديم، افتح الإعدادات الشخصية ثم الأمان، وأنشئ كلمة مرور تطبيق ضمن \"الأجهزة والجلسات\"."
 ],
 "Its folder could not be made": [
 "تعذّر إنشاء المجلد الذي يحتويه"
@@ -15731,10 +15731,10 @@
 "لاحقًا"
 ],
 "Looking through your old drive": [
-"جارٍ البحث في محركك القديم"
+"جارٍ البحث في تخزينك القديم"
 ],
 "Move from old drive": [
-"النقل من المحرك القديم"
+"النقل من التخزين القديم"
 ],
 "Move my files": [
 "انقل ملفاتي"
@@ -15773,13 +15773,13 @@
 "مشاركات تُنشأ من جديد يدويًا"
 ],
 "Sharing as in your old drive": [
-"المشاركة كما في محركك القديم"
+"المشاركة كما في تخزينك القديم"
 ],
 "Sign in to your old drive": [
-"سجّل الدخول إلى محركك القديم"
+"سجّل الدخول إلى تخزينك القديم"
 ],
 "Signing in to your old drive took too long. Try again.": [
-"استغرق تسجيل الدخول إلى محركك القديم وقتًا طويلًا. حاول مرة أخرى."
+"استغرق تسجيل الدخول إلى تخزينك القديم وقتًا طويلًا. حاول مرة أخرى."
 ],
 "Start": [
 "ابدأ"
@@ -15791,7 +15791,7 @@
 "متوقف"
 ],
 "The address you open your old drive at in your browser.": [
-"العنوان الذي تفتح به محركك القديم في المتصفح."
+"العنوان الذي تفتح به تخزينك القديم في المتصفح."
 ],
 "The list of shares could not be read: ${ why }": [
 "تعذّرت قراءة قائمة المشاركات: ${ why }"
@@ -15809,13 +15809,13 @@
 "اسم المستخدم"
 ],
 "Welcome to the new drive. Files you keep here are end-to-end encrypted.": [
-"مرحبًا بك في المحرك الجديد. الملفات التي تحفظها هنا مشفّرة من طرف إلى طرف."
+"مرحبًا بك في التخزين الجديد. الملفات التي تحفظها هنا مشفّرة من طرف إلى طرف."
 ],
 "You started moving your files from your old drive and the move did not finish. Continue where it stopped: what is already here is skipped.": [
-"بدأت نقل ملفاتك من محركك القديم ولم يكتمل النقل. تابع من حيث توقف: ما هو موجود هنا سيتم تخطيه."
+"بدأت نقل ملفاتك من تخزينك القديم ولم يكتمل النقل. تابع من حيث توقف: ما هو موجود هنا سيتم تخطيه."
 ],
 "Your drive is now end-to-end encrypted": [
-"أصبح محرك ملفاتك مشفرًا من طرف إلى طرف"
+"أصبحت ملفاتك هنا مشفّرة من طرف إلى طرف"
 ],
 "Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they may be lost, unless your organization manages your keys.": [
 "ملفاتك مشفّرة على أجهزتك. إذا نسيت كلمة المرور ولم تكن لديك عبارة استرداد، فقد تضيع، ما لم تكن مؤسستك تدير مفاتيحك."
@@ -15824,7 +15824,7 @@
 "ملفاتك هنا"
 ],
 "Your old drive's address": [
-"عنوان محركك القديم"
+"عنوان تخزينك القديم"
 ],
 "If you forget your password, your recovery phrase gets you back in. You'll be asked to save it.": [
 "إذا نسيت كلمة المرور، فعبارة الاسترداد تعيدك إلى حسابك. سيُطلب منك حفظها."
@@ -15844,7 +15844,7 @@
 "أشخاص تعيد المشاركة معهم"
 ],
 "These people had no email address in your old drive, so they could not be found here. Share with them again once they have an account.": [
-"لم يكن لهؤلاء الأشخاص عنوان بريد إلكتروني في محركك القديم، فلم يُعثر عليهم هنا. شارك معهم مرة أخرى عندما يصبح لديهم حساب."
+"لم يكن لهؤلاء الأشخاص عنوان بريد إلكتروني في تخزينك القديم، فلم يُعثر عليهم هنا. شارك معهم مرة أخرى عندما يصبح لديهم حساب."
 ],
 "${ doneCount } of ${ fileCount } file copied (${ doneSize }).": [
 "نُسخ ${ doneCount } من ${ fileCount } ملف (${ doneSize }).",
@@ -15866,7 +15866,7 @@
 "استخدم عنوانًا آخر"
 ],
 "Waiting for you to sign in to your old drive and grant access. If no window opened, open the sign-in page here, then come back to this page.": [
-"بانتظار تسجيل دخولك إلى محركك القديم ومنح الإذن. إذا لم تُفتح نافذة، فافتح صفحة تسجيل الدخول من هنا، ثم عد إلى هذه الصفحة."
+"بانتظار تسجيل دخولك إلى تخزينك القديم ومنح الإذن. إذا لم تُفتح نافذة، فافتح صفحة تسجيل الدخول من هنا، ثم عد إلى هذه الصفحة."
 ],
 "Open the sign-in page": [
 "افتح صفحة تسجيل الدخول"
@@ -15878,7 +15878,7 @@
 "توقف النقل مؤقتًا"
 ],
 "Moving files from your old drive": [
-"نقل الملفات من محركك القديم"
+"نقل الملفات من تخزينك القديم"
 ],
 "Files are encrypted on this device. What was already moved is kept: continue at any time.": [
 "تُشفَّر الملفات على هذا الجهاز. ما نُقل يبقى محفوظًا: تابع متى شئت."
@@ -15914,7 +15914,7 @@
 "اكتمل النقل"
 ],
 "Your files are in My files, in the same folders as in your old drive.": [
-"ملفاتك في ملفاتي، في المجلدات نفسها كما في محركك القديم."
+"ملفاتك في ملفاتي، في المجلدات نفسها كما في تخزينك القديم."
 ],
 "Open My files": [
 "افتح ملفاتي"
@@ -15932,7 +15932,7 @@
 "مشاركات أُعيدت"
 ],
 "All files were encrypted on this device. The access to your old drive was removed.": [
-"شُفّرت كل الملفات على هذا الجهاز. وأُزيل الوصول إلى محركك القديم."
+"شُفّرت كل الملفات على هذا الجهاز. وأُزيل الوصول إلى تخزينك القديم."
 ],
 "less than a minute left": [
 "أقل من دقيقة متبقية"
