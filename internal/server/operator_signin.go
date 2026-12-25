@@ -29,6 +29,9 @@ type operator struct {
 	// session is true for a browser signed in with password and code, false
 	// for an API token. Managing operators and tokens needs a session.
 	session bool
+	// secondFactor is false for a session signed in with the password alone
+	// (Config.AdminPasswordOnly), and for the tokens made from one.
+	secondFactor bool
 }
 
 type operatorKey struct{}
@@ -94,11 +97,14 @@ func (a *adminAPI) authorize(r *http.Request) (*operator, string) {
 		}
 		op := &operator{}
 		var tokenID string
-		err := a.s.st.DB.QueryRowContext(ctx, `SELECT t.id, o.id, o.name FROM operator_tokens t JOIN operators o ON o.id=t.operator_id
-			WHERE t.hash=? AND t.expires>? AND o.status=?`, sha256Hex(t), now, operatorActive).Scan(&tokenID, &op.id, &op.name)
+		var secondFactor int
+		err := a.s.st.DB.QueryRowContext(ctx, `SELECT t.id, o.id, o.name, t.second_factor FROM operator_tokens t JOIN operators o ON o.id=t.operator_id
+			WHERE t.hash=? AND t.expires>? AND o.status=? AND (?=1 OR (t.second_factor=1 AND o.totp_secret<>''))`,
+			sha256Hex(t), now, operatorActive, boolInt(a.passwordOnly())).Scan(&tokenID, &op.id, &op.name, &secondFactor)
 		if err != nil {
 			return nil, signIn
 		}
+		op.secondFactor = secondFactor == 1
 		if _, err := a.s.st.DB.ExecContext(ctx, `UPDATE operator_tokens SET last_used=? WHERE id=? AND last_used<?`, now, tokenID, now-60); err != nil {
 			a.s.log.Warn("admin: token last use", "err", err)
 		}
@@ -109,13 +115,23 @@ func (a *adminAPI) authorize(r *http.Request) (*operator, string) {
 		return nil, signIn
 	}
 	op := &operator{session: true}
-	err = a.s.st.DB.QueryRowContext(ctx, `SELECT o.id, o.name FROM operator_sessions s JOIN operators o ON o.id=s.operator_id
-		WHERE s.id=? AND s.expires>? AND o.status=?`, sha256Hex(ck.Value), now, operatorActive).Scan(&op.id, &op.name)
+	var secondFactor int
+	// Without AdminPasswordOnly, a session counts only if it was signed in
+	// with a code by an operator who has an authenticator: one signed in
+	// with the password alone while the setting was on stops working.
+	err = a.s.st.DB.QueryRowContext(ctx, `SELECT o.id, o.name, s.second_factor FROM operator_sessions s JOIN operators o ON o.id=s.operator_id
+		WHERE s.id=? AND s.expires>? AND o.status=? AND (?=1 OR (s.second_factor=1 AND o.totp_secret<>''))`,
+		sha256Hex(ck.Value), now, operatorActive, boolInt(a.passwordOnly())).Scan(&op.id, &op.name, &secondFactor)
 	if err != nil {
 		return nil, signIn
 	}
+	op.secondFactor = secondFactor == 1
 	return op, ""
 }
+
+// passwordOnly reports whether operators may sign in without an
+// authenticator code (Config.AdminPasswordOnly, development servers only).
+func (a *adminAPI) passwordOnly() bool { return a.s.cfg.AdminPasswordOnly }
 
 func (a *adminAPI) tokenOK(t string) bool {
 	h := sha256.Sum256([]byte(t))
@@ -219,14 +235,17 @@ func (a *adminAPI) state(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 		return
 	}
-	out := J{"SignedIn": op != nil, "Operators": n > 0, "Bootstrap": n == 0 && a.legacy}
+	out := J{"SignedIn": op != nil, "Operators": n > 0, "Bootstrap": n == 0 && a.legacy, "PasswordOnly": a.passwordOnly()}
 	if op != nil {
 		out["Name"] = op.name
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// login signs a browser in with name, password and authenticator code.
+// login signs a browser in with name, password and authenticator code. With
+// AdminPasswordOnly the code may be left out; a code that is given must
+// still be right. Without it, an operator who has no authenticator (set up
+// while the setting was on) cannot sign in until reset for a new setup code.
 func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Name, Password, Code, Token string }
 	if !decodeAdmin(w, r, &req) {
@@ -262,11 +281,19 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 	}
 	passOK := checkOperatorPassword(stored, req.Password) && id != ""
 	code := strings.ReplaceAll(strings.TrimSpace(req.Code), " ", "")
+	// A password alone is enough only with AdminPasswordOnly and no code given.
+	withoutCode := passOK && status == operatorActive && a.passwordOnly() && code == ""
 	var step int64
-	if passOK && status == operatorActive && secret != "" {
+	if passOK && status == operatorActive && secret != "" && !withoutCode {
 		step = matchTOTP(secret, code, lastStep)
 	}
-	if step != 0 {
+	if withoutCode {
+		if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE operators SET last_sign_in=? WHERE id=?`, store.Now(), id); err != nil {
+			a.s.log.Error("admin: login", "err", err)
+			writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
+			return
+		}
+	} else if step != 0 {
 		// Each code works once.
 		res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE operators SET totp_last_step=?, last_sign_in=? WHERE id=? AND totp_last_step<?`,
 			step, store.Now(), id, step)
@@ -279,7 +306,7 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 			step = 0
 		}
 	}
-	if step == 0 {
+	if step == 0 && !withoutCode {
 		a.fail(r, name)
 		reason := "wrong password"
 		switch {
@@ -288,12 +315,19 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 		case !passOK:
 		case status != operatorActive:
 			reason = operatorStatusNames[status]
+		case secret == "":
+			reason = "no authenticator"
 		default:
 			reason = "wrong code"
 		}
 		a.s.log.Warn("admin: failed sign-in", "client_ip", a.clientIP(r), "name", name, "reason", reason)
 		a.logOperator(r, &operator{id: id, name: name}, "", "operator.sign_in_failed", "name="+name+",reason="+reason)
-		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong name, password or code"})
+		msg := "Wrong name, password or code"
+		if reason == "no authenticator" {
+			// Only someone who knows the password learns this.
+			msg = "This account has no authenticator app, which this server now needs. Ask another operator to reset it for a new setup code, or run vaultdrive operator reset on the server"
+		}
+		writeJSON(w, http.StatusUnauthorized, J{"Error": msg})
 		return
 	}
 	raw := make([]byte, 32)
@@ -304,8 +338,8 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(`DELETE FROM operator_sessions WHERE expires<?`, now.Unix()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO operator_sessions(id,operator_id,created,expires,client_ip) VALUES(?,?,?,?,?)`,
-			sha256Hex(value), id, now.Unix(), now.Add(adminSessionTTL).Unix(), a.clientIP(r))
+		_, err := tx.Exec(`INSERT INTO operator_sessions(id,operator_id,created,expires,client_ip,second_factor) VALUES(?,?,?,?,?,?)`,
+			sha256Hex(value), id, now.Unix(), now.Add(adminSessionTTL).Unix(), a.clientIP(r), boolInt(!withoutCode))
 		return err
 	})
 	if err != nil {
@@ -317,9 +351,13 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 		Name: adminCookie, Value: value, Path: "/", MaxAge: int(adminSessionTTL.Seconds()), HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: isHTTPS(r),
 	})
-	op := &operator{id: id, name: name, session: true}
+	op := &operator{id: id, name: name, session: true, secondFactor: !withoutCode}
 	r = r.WithContext(withOperator(r.Context(), op))
-	a.record(r, "", "operator.sign_in", "operator="+id)
+	target := "operator=" + id
+	if withoutCode {
+		target += ",second_factor=none"
+	}
+	a.record(r, "", "operator.sign_in", target)
 	writeJSON(w, http.StatusOK, J{"Name": name})
 }
 
@@ -441,11 +479,13 @@ func (a *adminAPI) enroll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 		return
 	}
-	writeJSON(w, http.StatusOK, J{"Name": name, "Secret": secret, "URI": totpURI(name, secret)})
+	writeJSON(w, http.StatusOK, J{"Name": name, "Secret": secret, "URI": totpURI(name, secret), "PasswordOnly": a.passwordOnly()})
 }
 
 // enrollConfirm finishes setting an account up: a code from the
 // authenticator app proves it holds the key, and the account is active.
+// With AdminPasswordOnly the code may be left out: the account is active
+// with no authenticator, and needs a reset once the setting is off.
 func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	var req struct{ SetupCode, Code string }
 	if !decodeAdmin(w, r, &req) {
@@ -470,8 +510,13 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, J{"Error": "Choose a password first"})
 		return
 	}
-	step := matchTOTP(pending, strings.ReplaceAll(strings.TrimSpace(req.Code), " ", ""), 0)
-	if step == 0 {
+	code := strings.ReplaceAll(strings.TrimSpace(req.Code), " ", "")
+	skip := code == "" && a.passwordOnly()
+	var step int64
+	if !skip {
+		step = matchTOTP(pending, code, 0)
+	}
+	if step == 0 && !skip {
 		a.fail(r, name)
 		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong code. Check the time on the device with the authenticator app"})
 		return
@@ -483,7 +528,11 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		first = n == 0
-		res, err := tx.Exec(`UPDATE operators SET status=?, totp_secret=totp_pending, totp_pending='', totp_last_step=?, enroll_hash='', enroll_expires=0
+		set := `totp_secret=totp_pending`
+		if skip {
+			set = `totp_secret=''`
+		}
+		res, err := tx.Exec(`UPDATE operators SET status=?, `+set+`, totp_pending='', totp_last_step=?, enroll_hash='', enroll_expires=0
 			WHERE id=? AND status=? AND totp_pending=?`, operatorActive, step, id, operatorPending, pending)
 		if err != nil {
 			return err
@@ -503,7 +552,11 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := &operator{id: id, name: name}
-	a.logOperator(r, op, "", "operator.enrolled", "operator="+id)
+	target := "operator=" + id
+	if skip {
+		target += ",second_factor=none"
+	}
+	a.logOperator(r, op, "", "operator.enrolled", target)
 	if first && a.legacy {
 		a.logOperator(r, op, "", "operator.shared_token_retired", "")
 		a.s.log.Warn("admin: the first operator account is active; the shared VAULTDRIVE_ADMIN_TOKEN no longer signs in and can be removed")
@@ -515,7 +568,7 @@ var errOperatorChanged = errors.New("operator changed")
 
 func (a *adminAPI) me(r *http.Request) (any, error) {
 	op := operatorOf(r.Context())
-	return J{"ID": op.id, "Name": op.name, "Session": op.session}, nil
+	return J{"ID": op.id, "Name": op.name, "Session": op.session, "PasswordOnly": a.passwordOnly()}, nil
 }
 
 // needSession refuses an API token for managing operators and tokens: those
@@ -691,8 +744,9 @@ func (a *adminAPI) createToken(r *http.Request) (any, error) {
 	id := "tok_" + randomCode(10)
 	now := time.Now()
 	exp := now.Add(time.Duration(req.Days) * 24 * time.Hour).Unix()
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `INSERT INTO operator_tokens(id,hash,operator_id,label,created,expires) VALUES(?,?,?,?,?,?)`,
-		id, sha256Hex(token), operatorOf(r.Context()).id, label, now.Unix(), exp); err != nil {
+	op := operatorOf(r.Context())
+	if _, err := a.s.st.DB.ExecContext(r.Context(), `INSERT INTO operator_tokens(id,hash,operator_id,label,created,expires,second_factor) VALUES(?,?,?,?,?,?,?)`,
+		id, sha256Hex(token), op.id, label, now.Unix(), exp, boolInt(op.secondFactor)); err != nil {
 		return nil, err
 	}
 	a.logOperator(r, nil, "", "operator.token_create", "token="+id+",label="+label)
