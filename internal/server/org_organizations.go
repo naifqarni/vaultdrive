@@ -460,6 +460,10 @@ var orgSettingDefaults = J{
 	// once the two-factor requirement's grace period is over
 	// (org_2fa_enforce.go).
 	"TwoFactorLockout": false,
+	// Ours: members may not reset a forgotten password with a code sent by
+	// email or text message (account_reset_email.go); the recovery phrase
+	// still works.
+	"PasswordResetByCodeDisabled": false,
 }
 
 func (s *Server) orgSettings(orgID string) (J, error) {
@@ -545,7 +549,8 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 			if !ok {
 				return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid value for "+k)
 			}
-			if k == "SelfOutsideAddressesDisabled" && !b && !passwordScope {
+			// Turning a protection off asks for the password again.
+			if (k == "SelfOutsideAddressesDisabled" || k == "PasswordResetByCodeDisabled") && !b && !passwordScope {
 				return errNeedPassword()
 			}
 			stored[k] = b

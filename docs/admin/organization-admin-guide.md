@@ -389,6 +389,10 @@ Other rules members meet:
 - By default an administrator cannot add an address outside the organization's domains to
   their own account (the `SelfOutsideAddressesDisabled` setting; Owner only, and turning it
   off asks for your password).
+- Members may reset a forgotten password with a code by email or text message, once they turn
+  it on themselves (never administrators or managed members). To turn it off for everyone, set
+  `PasswordResetByCodeDisabled` (any administrator; codes already sent stop working, and turning
+  it back on asks for your password).
 - An address on a domain another organization has claimed cannot be used for your members.
 
 A **watermark** can be set for the organization's files (Owner, Security Admin). It

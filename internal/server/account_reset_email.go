@@ -173,7 +173,32 @@ func (s *Server) resetBlockedReason(q querier, userID string) (string, error) {
 	if admin > 0 {
 		return "Organization administrators can't reset their password by email or text message. Use your recovery phrase, or ask another administrator", nil
 	}
+	if off, err := resetByCodeDisabledByOrg(q, userID); err != nil || off {
+		return "Your organization doesn't allow password reset by email or text message. Use your recovery phrase", err
+	}
 	return "", nil
+}
+
+// resetByCodeDisabledByOrg says whether an organization the account belongs
+// to turned off reset by email and text message (PasswordResetByCodeDisabled).
+// It reads through q, so that it works inside resetKeys' transaction.
+func resetByCodeDisabledByOrg(q querier, userID string) (bool, error) {
+	rows, err := q.Query(`SELECT o.settings FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?`, userID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		var settings map[string]any
+		if json.Unmarshal([]byte(raw), &settings) == nil && settings["PasswordResetByCodeDisabled"] == true {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // resetOptedIn says whether the owner turned on "Allow recovery by email"

@@ -370,6 +370,32 @@ func TestPasswordResetByEmailRefusals(t *testing.T) {
 		noMail(t, mails)
 		c.refused("PUT", "/core/v4/settings/email/reset", merge(J{"Reset": 1}, c.proof("correct horse")), 422, 2011)
 	})
+	// An organization can turn reset by code off for its members: nothing is
+	// sent, a code sent before stops working, and turning it back on asks
+	// for the password again.
+	t.Run("turned off by the organization", func(t *testing.T) {
+		c, anon, mails, _ := setup(t)
+		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
+		code := resetCode(t, mails)
+		c.ok("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": true})
+		if o := c.ok("GET", "/core/v4/organizations/settings", nil); o["PasswordResetByCodeDisabled"] != true {
+			t.Fatalf("organization settings: %v", o)
+		}
+		if status, _ := anon.call("GET", "/core/v4/reset/alice/"+code, nil); status == 200 {
+			t.Fatal("a code sent before the organization turned reset off still works")
+		}
+		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
+		noMail(t, mails)
+		// The switch stays shown, to turn it off, but doesn't count as a way in.
+		if e := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)["Email"].(J); e["Reset"] != 0.0 {
+			t.Fatalf("settings: %v", e)
+		}
+		c.refused("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": false}, 403, 9101)
+		c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
+		c.ok("PUT", "/core/v4/organizations/settings", J{"PasswordResetByCodeDisabled": false})
+		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "email"})
+		resetCode(t, mails)
+	})
 	// A closed account (removed from its organization) does not open again.
 	t.Run("closed account", func(t *testing.T) {
 		_, anon, mails, st := setup(t)
