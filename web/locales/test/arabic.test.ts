@@ -144,6 +144,16 @@ test('add-arabic gives each app the messages of the vaultdrive pages it shows', 
         const messages = (app: string) => JSON.parse(readFileSync(join(root, 'applications', app, 'locales/ar_SA.json'), 'utf8')).contexts;
         for (const app of ['account', 'drive']) {
             assert.ok(messages(app).Label?.['Require an email code'], `${app} lacks a component message`);
+            // ttag refuses (and the build stops on) two messages of one context that differ only in
+            // their placeholders' names.
+            for (const [ctx, msgs] of Object.entries(messages(app))) {
+                const seen = new Map<string, string>();
+                for (const id of Object.keys(msgs as object)) {
+                    const shape = id.replace(/\$\{[^}]*\}/g, '${}');
+                    assert.ok(!seen.has(shape), `${app} ${ctx}: "${id}" and "${seen.get(shape)}" have one shape`);
+                    seen.set(shape, id);
+                }
+            }
         }
     } finally {
         rmSync(root, { recursive: true, force: true });
