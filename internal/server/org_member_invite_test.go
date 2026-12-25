@@ -163,6 +163,9 @@ func TestMemberInvitationManaged(t *testing.T) {
 	if inv := u.ok("GET", "/core/v4/members/me/unprivatize", nil); inv["PrivateIntent"] != false || inv["OrgPublicKey"] == nil || inv["InvitationData"] == nil {
 		t.Fatalf("managed invitation as the user sees it: %v", inv)
 	}
+	// The request carries the organization's copy: the user cannot drop it
+	// and join as a private member.
+	u.refused("DELETE", "/core/v4/members/me/unprivatize", nil, 422, 2011)
 	if status, _ := joinWith(t, anon, token, "bo password", nil); status != 422 {
 		t.Fatal("joined without the organization's copy of the key")
 	}

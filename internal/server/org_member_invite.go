@@ -317,9 +317,15 @@ func storeOrgKeyCopy(tx *sql.Tx, memberID string, req joinRequest) error {
 		return err
 	}
 	keys, _ := json.Marshal([]string{req.OrgPrimaryUserKey})
-	_, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
+	res, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
 		unprivReady, string(keys), req.OrgActivationToken, memberID)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization's request to manage your keys is gone. Ask your administrator")
+	}
+	return nil
 }
 
 // finishSSOJoin completes the first key setup of a member who was created

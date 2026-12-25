@@ -479,9 +479,16 @@ func (s *Server) cancelUnprivatization(c *ctx) (J, error) {
 		if !r.userID.Valid || r.private == 1 {
 			return nil
 		}
-		_, err := tx.Exec(`UPDATE org_members SET private=1 WHERE id=? AND private=0 AND NOT EXISTS
+		res, err := tx.Exec(`UPDATE org_members SET private=1 WHERE id=? AND private=0 AND NOT EXISTS
 			(SELECT 1 FROM user_keys k JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=?)`, r.id, r.userID.String)
-		return err
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		// As when a member is made private: nobody stays signed in as them.
+		return endAdminSessionsOf(tx, r.userID.String)
 	})
 }
 
@@ -627,8 +634,17 @@ func (s *Server) rejectUnprivatization(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A member the organization already manages (a managed invitation, or
+	// a sign-in through the identity provider) is not being asked: the
+	// request carries the organization's copy of their keys to an
+	// administrator, and without it nobody could ever reset their password.
+	// Proton's apps offer no way to decline one.
+	if m.private == 0 {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization manages your account keys")
+	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, m.memberID); err != nil {
+		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=? AND member_id IN
+			(SELECT id FROM org_members WHERE id=? AND private=1)`, m.memberID, m.memberID); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, m.id)
