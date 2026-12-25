@@ -51,7 +51,6 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
 | `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let organization admins set an identity provider at a private-network or local address. Providers the operator sets may always be there. |
-| `VAULTDRIVE_SOURCE_URL` | `-source-url` | `https://github.com/naifqarni/vaultdrive/tree/{version}` | Where `GET /source` sends users for the source of the running version (GNU AGPL section 13). An https URL; `{version}` becomes the release, or `main` in a development build. Set it to your own repository or archive if you run a modified build. |
 | `VAULTDRIVE_CALENDAR_FETCH_PRIVATE` | `-calendar-fetch-private` | `false` | Let calendars subscribed by URL be fetched from a private-network address. |
 | `VAULTDRIVE_CUSTOMER_DOMAIN` | | the public host without its first label | The parent of organizations' web addresses: `acme.<it>`. Set it to make addresses such as `acme.drive.example.com`. |
 | `VAULTDRIVE_TWO_FACTOR_GRACE` | `-two-factor-grace` | `336h` (14 days) | How long members an organization's two-factor requirement covers may go on without a second factor; `0` enforces it at once (someone who joins later still gets a day). An organization may set its own. |

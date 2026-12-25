@@ -1,5 +1,5 @@
 [
-  { "shard": "drive", "specs": "drive-flows activity favorites search phone-layout first-use" },
+  { "shard": "drive", "specs": "drive-flows activity favorites search phone-layout" },
   { "shard": "files", "specs": "files-deep trash-links" },
   { "shard": "photos-office", "specs": "photos office docs-home office-coedit office-isolation" },
   { "shard": "sharing", "specs": "sharing contacts-teams shared-drives" },

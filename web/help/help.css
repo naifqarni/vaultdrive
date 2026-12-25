@@ -98,8 +98,6 @@ main:focus{outline:none}
 .layout{flex:1;display:grid;grid-template-columns:var(--sidebar-w) minmax(0,1fr);align-items:start;width:100%;max-width:1280px;margin-inline:auto}
 .sidebar{position:sticky;inset-block-start:0;max-height:100vh;overflow:auto;padding:16px 12px 32px}
 main{min-width:0;padding-block:24px 48px;padding-inline:8px 24px}
-.foot{width:100%;max-width:1280px;margin-inline:auto;padding:8px 24px 24px;color:var(--text-weak);font-size:.8125rem}
-.foot p{margin:0}
 .sheet{background:var(--bg);border:var(--hair-w) solid var(--line);border-radius:var(--r-surface);padding:32px 40px 40px;min-height:60vh}
 
 /* ---------- Navigation: sections and their guides; the current place in blue. */

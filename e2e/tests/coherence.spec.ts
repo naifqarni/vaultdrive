@@ -162,7 +162,7 @@ test('the email code goes to the address on the form', async ({ page }) => {
         await confirm.fill(password);
     }
     const before = inbox.length;
-    await page.getByRole('button', { name: /^(Start using|Create account$)/ }).click();
+    await page.getByRole('button', { name: /^Start using/ }).click();
     const verify = page.getByRole('dialog', { name: 'Human verification' });
     await expect(verify).toBeVisible({ timeout: 60_000 });
     const box = verify.getByRole('textbox', { name: 'Email address' });

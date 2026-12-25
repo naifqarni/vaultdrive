@@ -8,10 +8,9 @@
 //   - The list: Name, Sharing, Modified, Size on hairlines, the extension dimmed, a gold star on
 //     starred items, and Share, Download and the item menu shown only on hover.
 //
-// The Ledger design (web/ledger/README.md): ink on warm paper, the signal blue only for focus,
-// selection and the current place, hairlines, radii 4/6/8 and one pop shadow. Every colour comes
-// from the active Ledger theme (web/scripts/ledger.mjs) through the --vd-* tokens below, so the
-// four themes all follow the theme picker.
+// One accent colour, flat surfaces, hairline dividers, no gradients or shadows on the page (FSS
+// brand rules). Every colour comes from the active theme through the --vd-* tokens below, so
+// light, dark and the brand's blue all follow the theme picker.
 //
 // Wide screens only (above 680px) for the layout; the list details apply on phones too. Phone
 // rules live in files-look-phone.scss (web/scripts/phone-layout.mjs).
@@ -24,34 +23,28 @@
 // Tokens, shared by the desktop look, the phone layout and the app switcher. Captured at the root,
 // where Proton's variables have their standard (not "prominent") values.
 :root {
-	--vd-ink: var(--ink, #1b1916);
-	--vd-ink-hover: var(--ink-hover, #44423f);
-	--vd-on-ink: var(--text-on-ink, #fff);
-	--vd-accent: var(--signal, var(--primary));
-	--vd-accent-text: var(--signal-text, var(--primary));
-	--vd-accent-soft: var(--signal-soft, var(--background-weak));
-	--vd-accent-line: var(--signal-line, var(--border-norm));
-	--vd-accent-strong: var(--ink-hover, #44423f);
-	--vd-bg: var(--bg, var(--background-norm));
-	--vd-panel: var(--panel, var(--background-weak));
-	--vd-raised: var(--raised, var(--background-norm));
-	--vd-hover: color-mix(in srgb, var(--vd-text) 5%, transparent);
-	--vd-field: var(--bg, var(--background-norm));
-	--vd-line: var(--line, var(--border-weak));
-	--vd-line-strong: var(--line-strong, var(--border-norm));
-	--vd-rule: var(--rule, var(--text-norm));
-	--vd-text: var(--text, var(--text-norm));
+	--vd-ink: #121417;
+	--vd-accent: var(--primary);
+	--vd-accent-text: color-mix(in srgb, var(--primary) 88%, var(--text-norm));
+	--vd-accent-soft: color-mix(in srgb, var(--primary) 10%, var(--background-norm));
+	--vd-accent-strong: color-mix(in srgb, var(--primary) 82%, #000);
+	--vd-bg: var(--background-norm);
+	--vd-panel: color-mix(in srgb, var(--text-norm) 2.5%, var(--background-norm));
+	--vd-hover: color-mix(in srgb, var(--text-norm) 4.5%, var(--background-norm));
+	--vd-field: color-mix(in srgb, var(--text-norm) 5.5%, var(--background-norm));
+	--vd-line: var(--border-weak);
+	--vd-text: var(--text-norm);
 	--vd-weak: var(--text-weak);
 	--vd-hint: var(--text-hint);
-	--vd-folder: var(--folder, #918b83);
-	--vd-folder-tab: var(--folder-tab, #7a736a);
-	--vd-star: var(--text-weak);
-	--vd-pop: var(--pop, var(--background-norm));
-	--vd-pop-shadow: var(--shadow-pop, 0 8px 24px -4px rgb(20 20 19 / 0.16));
-	--vd-topbar-height: var(--topbar-h, 56px);
+	--vd-folder: color-mix(in srgb, var(--primary) 64%, var(--background-norm));
+	--vd-folder-tab: color-mix(in srgb, var(--primary) 78%, var(--background-norm));
+	--vd-star: #e9a23b;
+	--vd-pop: var(--background-norm);
+	--vd-pop-shadow: 0 8px 28px rgb(18 20 23 / 0.1), 0 1px 3px rgb(18 20 23 / 0.06);
+	--vd-topbar-height: 64px;
 }
 
-$vd-radius-item: 4px;
+$vd-radius-item: 10px;
 
 // Proton draws the sidebar and the header in the theme's "prominent" palette (dark in the
 // default theme). The FSS look has one surface, so both take the standard one: each variable is
@@ -103,10 +96,10 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	.content:has(> div > .sidebar) {
 		@include vd-standard-palette;
 
-		background: var(--vd-panel);
+		background: var(--vd-bg);
 
 		> div > .sidebar {
-			background: var(--vd-panel);
+			background: var(--vd-bg);
 			color: var(--vd-text);
 			border: 0;
 			@include vd-end(border, 1px solid var(--vd-line));
@@ -119,7 +112,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			block-size: var(--vd-topbar-height);
 			padding-inline: 20px 16px;
 			margin: 0 0 16px;
-			border-block-end: var(--hair-w, 1px) solid var(--vd-line);
+			border-block-end: 1px solid var(--vd-line);
 
 			// Proton's own apps menu: the app switcher in the top bar replaces it.
 			> :not(.vd-logo) {
@@ -137,9 +130,9 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			margin: 0;
 			padding-inline: 20px 16px;
 			border-radius: 0;
-			background: var(--vd-panel);
+			background: var(--vd-bg);
 			border: 0;
-			border-block-end: var(--hair-w, 1px) solid var(--vd-line);
+			border-block-end: 1px solid var(--vd-line);
 			box-shadow: none;
 			gap: 8px;
 
@@ -153,11 +146,11 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			.vd-topbar-icon {
 				display: grid;
 				place-items: center;
-				inline-size: 36px;
-				block-size: 36px;
-				min-inline-size: 36px;
+				inline-size: 40px;
+				block-size: 40px;
+				min-inline-size: 40px;
 				padding: 0;
-				border-radius: var(--r-control, 4px);
+				border-radius: 50%;
 				color: var(--vd-weak);
 				background: none;
 
@@ -179,7 +172,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 				}
 			}
 
-			// The account menu: just the initials, in a round avatar.
+			// The account menu: just the initial, in a round accent badge.
 			.user-dropdown-button {
 				padding: 0;
 				border: 0;
@@ -194,19 +187,18 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			.user-initials {
 				display: grid;
 				place-items: center;
-				inline-size: 32px;
-				block-size: 32px;
+				inline-size: 34px;
+				block-size: 34px;
 				border-radius: 50%;
 				border: 0;
-				background: var(--av-1, var(--vd-panel));
-				color: var(--av-1-t, var(--vd-text));
+				background: var(--vd-accent);
+				color: #fff;
 				font-weight: 600;
-				font-size: 12px;
-				letter-spacing: 0.02em;
+				font-size: 0.875rem;
 			}
 		}
 
-		// Search: a boxed field on the paper, 36px, radius 4.
+		// Search: a wide pill, not a boxed field.
 		.vd-topbar-search {
 			min-inline-size: 0;
 
@@ -218,27 +210,27 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 
 			.searchbox .input,
 			.searchbox [data-testid='input-root'] {
-				min-block-size: var(--control-h, 36px);
-				border: var(--ctl-w, 1px) solid var(--vd-line-strong);
-				border-radius: var(--r-control, 4px);
+				min-block-size: 42px;
+				border: 1px solid transparent;
+				border-radius: 21px;
 				background: var(--vd-field);
 				color: var(--vd-text);
 				box-shadow: none;
 				transition: background-color 0.12s ease, border-color 0.12s ease;
 
 				&:hover {
-					border-color: var(--line-control, var(--vd-line-strong));
+					background: var(--vd-hover);
 				}
 
 				&:focus-within {
 					background: var(--vd-bg);
 					border-color: var(--vd-accent);
-					box-shadow: 0 0 0 1px var(--vd-accent);
+					box-shadow: 0 0 0 3px var(--vd-accent-soft);
 				}
 			}
 
 			.searchbox input {
-				font-size: 14px;
+				font-size: 0.90625rem;
 			}
 
 			.searchbox input::placeholder {
@@ -246,10 +238,9 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			}
 		}
 
-		// The page: the white sheet on the paper.
 		.main-area {
-			background: var(--vd-bg);
-			padding-inline: var(--gutter, 32px);
+			background: transparent;
+			padding-inline: 32px;
 		}
 
 		.main-area-border {
@@ -265,8 +256,9 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		}
 	}
 
-	// The logo: the FSS lockup (LedgerLockup, styled in web/ledger/ledger.scss).
+	// The logo: the FSS mark, the product name strong and the app's name quieter.
 	.vd-logo {
+		gap: 10px;
 		color: var(--vd-text);
 		text-decoration: none;
 
@@ -275,33 +267,56 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		}
 	}
 
+	// A hairline round the ink tile, so it holds on a dark page too.
+	.vd-logo-tile {
+		stroke: color-mix(in srgb, var(--vd-text) 16%, transparent);
+	}
+
+	.vd-logo-name {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+		font-size: 1.0625rem;
+		line-height: 1;
+	}
+
+	.vd-logo-product {
+		font-weight: 800;
+		letter-spacing: 0.01em;
+	}
+
+	.vd-logo-app {
+		font-weight: 500;
+		color: var(--vd-weak);
+		letter-spacing: -0.01em;
+	}
+
 	// ---- Sidebar ----------------------------------------------------------------------------
 	.sidebar {
 		position: relative;
 
-		// "New": the ink button, sized to its label, at the top (ink acts).
+		// "New": a solid accent button, sized to its label, at the top.
 		.button-large.button-solid-norm {
 			display: inline-flex;
 			align-items: center;
 			justify-content: center;
 			inline-size: auto !important;
-			min-inline-size: 96px;
-			block-size: 40px;
+			min-inline-size: 104px;
+			block-size: 44px;
 			padding-inline: 14px 18px;
-			margin-block-end: 12px;
+			margin-block-end: 10px;
 			@include vd-start(margin, 4px);
-			border-radius: var(--r-control, 4px);
+			border-radius: 12px;
 			border: 0;
-			background: var(--vd-ink);
-			color: var(--vd-on-ink);
-			font-weight: 500;
-			font-size: 15px;
+			background: var(--vd-accent);
+			color: #fff;
+			font-weight: 600;
+			font-size: 0.90625rem;
 			box-shadow: none;
 
 			&:hover,
 			&[aria-expanded='true'] {
-				background: var(--vd-ink-hover);
-				color: var(--vd-on-ink);
+				background: var(--vd-accent-strong);
 			}
 
 			svg {
@@ -318,11 +333,11 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 
 		.navigation-link {
 			position: relative;
-			min-block-size: var(--nav-h, 36px);
+			min-block-size: 38px;
 			padding-inline: 12px;
 			border-radius: $vd-radius-item;
-			color: var(--vd-text);
-			font-weight: 400;
+			color: var(--vd-weak);
+			font-weight: 500;
 			transition: background-color 0.12s ease;
 
 			&:hover {
@@ -331,7 +346,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			}
 
 			svg {
-				color: var(--vd-weak);
+				color: var(--vd-hint);
 			}
 
 			&:focus-visible {
@@ -340,30 +355,14 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			}
 		}
 
-		// The current place: the raised sheet with a hairline, and a signal-blue marker at its start.
 		.navigation-link.active,
 		.navigation-link[aria-current='page'] {
-			background: var(--vd-raised);
-			box-shadow: inset 0 0 0 var(--hair-w, 1px) var(--vd-line);
-			color: var(--vd-text);
+			background: var(--vd-accent-soft);
+			color: var(--vd-accent-text);
 			font-weight: 600;
 
 			svg {
-				color: var(--vd-text);
-			}
-
-			&::before {
-				content: '';
-				position: absolute;
-				inset-block: 8px;
-				left: 0;
-				inline-size: 2px;
-				background: var(--vd-accent);
-
-				[dir='rtl'] & {
-					left: auto;
-					right: 0;
-				}
+				color: var(--vd-accent-text);
 			}
 		}
 
@@ -396,7 +395,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			}
 
 			.meter-bar-thumb--success {
-				background-color: var(--vd-ink);
+				background-color: var(--vd-accent);
 			}
 		}
 
@@ -445,7 +444,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		}
 
 		.toolbar-button {
-			border-radius: var(--r-control, 4px);
+			border-radius: 50%;
 			color: var(--vd-weak);
 
 			&:hover {
@@ -454,13 +453,13 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			}
 		}
 
-		// The page title: 24/32 (Arabic 24/36), weight 600.
 		.vd-view-title {
 			display: flex;
 			align-items: center;
 			gap: 10px;
-			font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
-			letter-spacing: -0.005em;
+			font-size: 1.375rem;
+			font-weight: 600;
+			letter-spacing: -0.015em;
 
 			svg {
 				color: var(--vd-hint);
@@ -470,8 +469,9 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		.collapsing-breadcrumbs {
 			display: flex;
 			align-items: center;
-			font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
-			letter-spacing: -0.005em;
+			font-size: 1.375rem;
+			font-weight: 600;
+			letter-spacing: -0.015em;
 
 			.collapsing-breadcrumb:not(:last-child) {
 				color: var(--vd-weak);
@@ -496,14 +496,11 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 // ---------------------------------------------------------------------------------------------
 // The file list (all sizes).
 .drive-explorer {
-	// Column heads: the label size, sentence case, on the one ink rule.
 	.simple-table thead th {
-		block-size: 36px;
-		color: var(--vd-weak);
+		block-size: 40px;
+		color: var(--vd-hint);
 		font-weight: 500;
-		font-size: 12px;
-		line-height: 16px;
-		letter-spacing: var(--track-label, 0.02em);
+		font-size: 0.78125rem;
 		border-block-end: 0;
 	}
 
@@ -519,7 +516,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	}
 
 	.simple-table thead tr {
-		border-block-end: 1px solid var(--vd-rule);
+		border-block-end: 1px solid var(--vd-line);
 	}
 
 	.simple-table tbody tr {
@@ -531,10 +528,8 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			background: var(--vd-hover);
 		}
 
-		// Selected: the signal's soft fill.
 		&.bg-strong {
 			background: var(--vd-accent-soft);
-			box-shadow: inset 0 -1px 0 var(--vd-accent-line);
 		}
 	}
 
@@ -560,9 +555,10 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		block-size: 15px;
 	}
 
-	// Checkboxes only when the row is hovered or something is selected (Proton's own rule).
+	// Checkboxes only when the row is hovered or something is selected (Proton's own rule), and
+	// rounder.
 	.checkbox-fakecheck {
-		border-radius: 3px;
+		border-radius: 5px;
 		border-width: 1.5px;
 	}
 
@@ -583,7 +579,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			color: var(--vd-weak);
 
 			svg {
-				color: var(--vd-weak);
+				color: var(--vd-accent-text);
 			}
 		}
 	}
@@ -603,7 +599,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	.vd-row-action,
 	[data-testid='column-options'] button {
 		color: var(--vd-weak);
-		border-radius: var(--r-control, 4px);
+		border-radius: 50%;
 
 		&:hover {
 			color: var(--vd-text);
@@ -629,16 +625,15 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		margin: 0;
 		margin-block: -2px;
 		@include vd-end(margin, 14px);
-		border-radius: 0;
+		border-radius: 6px;
 	}
 
 	.file-browser-list-item--thumbnail {
 		object-fit: cover;
-		border-radius: var(--r-control, 4px);
 	}
 }
 
-// Folders in Ledger's warm grey, in the list, the grid and the dialogs.
+// Folders in the accent's lighter tint, in the list, the grid and the dialogs.
 .file-browser-grid-item svg path[fill='#F5A623'],
 .file-browser-list-item--icon path[fill='#F5A623'] {
 	fill: var(--vd-folder);
@@ -665,16 +660,15 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	}
 
 	thead th {
-		block-size: 36px;
-		color: var(--vd-weak);
+		block-size: 40px;
+		color: var(--vd-hint);
 		font-weight: 500;
-		font-size: 12px;
-		letter-spacing: var(--track-label, 0.02em);
-		border-block-end: 1px solid var(--vd-rule);
+		font-size: 0.78125rem;
+		border-block-end: 1px solid var(--vd-line);
 	}
 
 	tbody tr {
-		block-size: var(--row-h, 44px);
+		block-size: 54px;
 		cursor: pointer;
 		box-shadow: inset 0 -1px 0 var(--vd-line);
 		transition: background-color 0.12s ease;
@@ -738,7 +732,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	place-items: center;
 	inline-size: 32px;
 	block-size: 32px;
-	border-radius: var(--r-control, 4px);
+	border-radius: 50%;
 	color: var(--vd-star);
 	background: none;
 	border: 0;
@@ -766,13 +760,14 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	block-size: 88px;
 	margin-block-end: 12px;
 	border-radius: 50%;
-	color: var(--vd-weak);
-	background: var(--sunken, var(--vd-panel));
+	color: var(--vd-accent-text);
+	background: var(--vd-accent-soft);
 }
 
 .vd-empty-state-title {
 	margin: 0;
-	font: 600 var(--t-title, 18px/26px) var(--font-sans, inherit);
+	font-size: 1.25rem;
+	font-weight: 600;
 }
 
 .vd-empty-state-text {
@@ -809,7 +804,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 
 	.dropdown-item-button {
 		min-block-size: 40px;
-		border-radius: var(--r-control, 4px);
+		border-radius: 8px;
 
 		svg {
 			color: var(--vd-weak);

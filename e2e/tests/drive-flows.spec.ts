@@ -112,7 +112,7 @@ test('sign up', async ({ browser }) => {
         if (await confirm.waitFor({ timeout: 3_000 }).then(() => true, () => false)) {
             await confirm.fill(newPassword);
         }
-        await guest.getByRole('button', { name: /^(Start using Proton Drive now|Create account)$/ }).click();
+        await guest.getByRole('button', { name: 'Start using Proton Drive now' }).click();
 
         // Recovery phrase: acknowledge and continue.
         await expect(guest.getByText('Save your recovery phrase to continue')).toBeVisible({ timeout: 60_000 });

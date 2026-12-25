@@ -1,49 +1,3 @@
-vaultdrive (FSS)
-Copyright (C) 2026 naifqarni and the vaultdrive contributors
-
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU Affero General Public License as published by the Free
-Software Foundation, either version 3 of the License, or (at your option) any
-later version. It is distributed WITHOUT ANY WARRANTY; without even the implied
-warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.
-
-Source code: a running server offers the source of its version at /source
-(https://<drive host>/source), which redirects to the address its operator set
-with -source-url / VAULTDRIVE_SOURCE_URL. Unmodified builds point to
-https://github.com/naifqarni/vaultdrive at the matching release. If you run a
-modified version for others over a network, section 13 of the licence asks you
-to offer them your modified source: set VAULTDRIVE_SOURCE_URL to it.
-
-Parts that keep their own licence
----------------------------------
-
-These are not relicensed. Each keeps the licence and notices it came with; all
-are compatible with distributing the whole under the GNU AGPL version 3.
-
-- Proton's web apps (Drive, Account, Calendar and the shared packages), built
-  by the vaultdrive-web image from github.com/ProtonMail/WebClients at the
-  commit in e2e/webclients.lock and changed by the scripts in web/scripts/,
-  web/build.sh and the other web/ directories. GNU General Public License
-  version 3 or later, Copyright (c) Proton AG. The modified source is the
-  upstream commit plus those scripts, all in this repository. GPLv3 section 13
-  allows combining it with AGPLv3 code; the web apps stay under the GPLv3.
-- The office editor under web/office (ONLYOFFICE sdkjs, web-apps and x2t, as
-  modified by Euro-Office and CryptPad): GNU AGPL version 3 with ONLYOFFICE's
-  additional terms, Copyright (c) Ascensio System SIA and contributors. The
-  ONLYOFFICE name and logo are trademarks of Ascensio System SIA and are not
-  licensed. Details and sources: web/office/LICENSE.md.
-- OpenPGP.js (@protontech/openpgp, github.com/ProtonMail/openpgpjs, tag
-  @proton/v6.3.1), rebuilt with web/openpgp/cnsa.patch: GNU Lesser General
-  Public License version 3 or later, Copyright (c) OpenPGP.js contributors and
-  Proton AG. The patch and the build script are in web/openpgp/.
-- third_party/go-crypto, a fork of github.com/ProtonMail/go-crypto: BSD
-  3-Clause License, Copyright (c) 2009 The Go Authors (third_party/go-crypto/LICENSE).
-- sdk/watermark: MIT License (sdk/watermark/package.json).
-- IBM Plex fonts used by the help pages: SIL Open Font License 1.1
-  (web/help/fonts/LICENSE-IBM-Plex-OFL.txt).
-- Go modules the server links (listed by `go version -m vaultdrive`): MIT, BSD,
-  ISC and Apache 2.0 licences, each in its module.
-
 This project depends on the following MIT-licensed libraries by Proton AG and
 contributors: github.com/ProtonMail/go-srp, github.com/ProtonMail/gopenpgp.
 
@@ -58,6 +12,3 @@ Copyright (c) 2025-2026 Proton AG).
 Holiday dates come from github.com/rickar/cal/v2 (BSD 3-Clause License,
 Copyright (c) 2014 Rick Arnold) and github.com/hablullah/go-hijri (MIT
 License, Copyright (c) 2019 Radhi Fadlillah).
-
-Proton, Proton Drive and ONLYOFFICE are trademarks of their owners. This
-project is not affiliated with or endorsed by Proton AG or Ascensio System SIA.

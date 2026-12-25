@@ -20,7 +20,6 @@ import clsx from '@proton/utils/clsx';
 
 import { useActiveShare } from '../legacy/hooks/drive/useActiveShare';
 import { ActionMenuButton } from '../sections/sidebar/ActionMenu/ActionMenuButton';
-import { VdHostChip } from './VdHostChip';
 
 type Section = 'files' | 'recent' | 'shared' | 'photos' | 'starred' | 'trash' | 'devices' | 'search' | 'other';
 
@@ -76,8 +75,7 @@ const sectionTitle = (section: Section) => {
     }
 };
 
-/** The phone top bar, in the header's action area: title, app switcher, account; search below,
- * then the server's host and the upload state (VdHostChip). */
+/** The phone top bar, in the header's action area: title, app switcher, account; search below. */
 export const VdPhoneHeader = ({ search, switcher }: { search?: ReactNode; switcher?: ReactNode }) => {
     const { pathname } = useLocation();
     return (
@@ -88,9 +86,6 @@ export const VdPhoneHeader = ({ search, switcher }: { search?: ReactNode; switch
                 <UserDropdown app={APPS.PROTONDRIVE} />
             </div>
             {search ? <div className="vd-phone-search">{search}</div> : null}
-            <div className="vd-phone-host">
-                <VdHostChip className="vd-host-chip--plain" />
-            </div>
         </div>
     );
 };

@@ -1,8 +1,7 @@
 // vaultdrive: Drive's phone layout (v7 design). Everything here is below Proton's small breakpoint
 // (680px, viewportWidth['<=small']); the components are VdPhoneNav.tsx, placed by
-// web/scripts/phone-layout.mjs. Colours are the Files look's --vd-* tokens (the Ledger theme,
-// web/ledger/README.md), with Proton's theme variables as fallbacks, so the four themes and
-// right-to-left follow the app.
+// web/scripts/phone-layout.mjs. Colours are the Files look's --vd-* tokens, with Proton's theme
+// variables as fallbacks, so light, dark and right-to-left follow the app.
 
 $vd-phone-tabs-height: 64px;
 
@@ -10,8 +9,6 @@ $vd-phone-tabs-height: 64px;
 .vd-phone-tabs,
 .vd-phone-fab {
     --vd-p-accent: var(--vd-accent, #2f64d6);
-    --vd-p-ink: var(--vd-ink, #1b1916);
-    --vd-p-on-ink: var(--vd-on-ink, #fff);
     --vd-p-accent-soft: var(--vd-accent-soft, var(--interaction-default-hover));
     --vd-p-accent-text: var(--vd-accent-text, var(--interaction-norm));
     --vd-p-line: var(--vd-line, var(--border-weak));
@@ -30,7 +27,7 @@ $vd-phone-tabs-height: 64px;
         padding-block: 4px 8px;
         padding-inline: 4px 8px;
         border-block-end: 0;
-        background: var(--vd-bg, var(--background-norm));
+        background: var(--background-norm);
         box-shadow: none;
 
         > .flex-1:has(> .vd-phone-header) {
@@ -53,7 +50,8 @@ $vd-phone-tabs-height: 64px;
         min-inline-size: 0;
         margin: 0;
         margin-inline-start: 4px;
-        font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
+        font-size: 17px;
+        font-weight: 600;
         line-height: 56px;
         color: var(--text-norm);
     }
@@ -68,7 +66,7 @@ $vd-phone-tabs-height: 64px;
     .vd-phone-switcher .vd-switcher-button {
         inline-size: 40px;
         block-size: 40px;
-        border-radius: var(--r-control, 4px);
+        border-radius: 20px;
     }
 
     // The account button is the avatar alone, like the mobile apps.
@@ -96,9 +94,8 @@ $vd-phone-tabs-height: 64px;
             padding: 0;
             border: 0;
             border-radius: 50%;
-            background: var(--av-1, var(--background-weak));
-            color: var(--av-1-t, var(--text-norm));
-            font-size: 12px;
+            background: var(--vd-p-accent);
+            color: #fff;
             font-weight: 600;
         }
     }
@@ -116,47 +113,18 @@ $vd-phone-tabs-height: 64px;
         order: 10;
         padding: 2px 8px 0;
 
-        // Proton's search field, boxed (Ledger: radius 4, a control border).
+        // Proton's search field, as a rounded pill.
         .searchfield-container,
         .input,
         input {
-            border-radius: var(--r-control, 4px);
+            border-radius: 22px;
         }
 
         .searchfield-container,
         .input {
             min-block-size: 44px;
-            border-color: var(--vd-line-strong, var(--border-norm));
+            border-color: transparent;
             background: var(--vd-p-field);
-        }
-    }
-
-    // The server's host and the upload state, a quiet line under the search (Ledger decision 6).
-    .vd-phone-host {
-        flex: 1 0 100%;
-        order: 11;
-        padding: 8px 12px 0;
-        min-inline-size: 0;
-
-        .vd-host-chip--plain {
-            border: 0;
-            background: none;
-            block-size: 20px;
-
-            > span {
-                padding-inline: 0 8px;
-            }
-
-            > span + span {
-                border: 0;
-                padding-inline: 0;
-            }
-
-            > span + span::before {
-                content: '·';
-                color: var(--text-hint);
-                margin-inline-end: 4px;
-            }
         }
     }
 
@@ -376,7 +344,7 @@ $vd-phone-tabs-height: 64px;
         place-items: center;
         inline-size: 56px;
         block-size: 30px;
-        border-radius: var(--r-control, 4px);
+        border-radius: 15px;
     }
 
     .vd-phone-tab-label {
@@ -403,16 +371,18 @@ $vd-phone-tabs-height: 64px;
             padding: 0 !important;
             margin: 0;
             border: 0;
-            border-radius: var(--r-surface, 6px);
-            background: var(--vd-p-ink);
-            color: var(--vd-p-on-ink);
-            box-shadow: var(--vd-pop-shadow, 0 8px 24px -4px rgb(20 20 19 / 0.16));
+            border-radius: 16px;
+            background: var(--vd-p-accent);
+            color: #fff;
+            box-shadow:
+                0 4px 14px rgb(18 20 23 / 0.18),
+                0 1px 3px rgb(18 20 23 / 0.12);
 
             &:hover,
             &:focus-visible,
             &[aria-expanded='true'] {
-                background: var(--vd-ink-hover, #44423f);
-                color: var(--vd-p-on-ink);
+                background: var(--vd-accent-strong, #2553b8);
+                color: #fff;
             }
 
             &[disabled] {
@@ -479,7 +449,7 @@ $vd-phone-tabs-height: 64px;
             block-size: auto !important;
             max-block-size: 80vh !important;
             padding-block: 8px calc(8px + env(safe-area-inset-bottom, 0px));
-            border-radius: var(--r-dialog, 8px) var(--r-dialog, 8px) 0 0;
+            border-radius: 16px 16px 0 0;
             background: var(--background-norm);
             animation: vd-phone-sheet-in 0.18s ease-out;
         }
@@ -636,7 +606,7 @@ $vd-phone-tabs-height: 64px;
             block-size: auto !important;
             max-block-size: calc(100vh - 64px) !important;
             border: 1px solid var(--vd-p-line, var(--border-weak));
-            border-radius: var(--r-dialog, 8px);
+            border-radius: 16px;
             background: var(--vd-pop, var(--background-norm));
             box-shadow: var(--vd-pop-shadow, 0 8px 28px rgb(18 20 23 / 0.1));
         }

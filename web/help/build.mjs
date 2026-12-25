@@ -42,8 +42,6 @@ export const LANGS = {
         titleSuffix: 'FSS Help',
         skip: 'Skip to content',
         backToDrive: 'Back to Drive',
-        source: 'Source code',
-        sourceNote: 'FSS is free software under the GNU AGPL version 3.',
         sectionsNav: 'Help sections',
         home: 'Help home',
         breadcrumb: 'Breadcrumb',
@@ -69,8 +67,6 @@ export const LANGS = {
         titleSuffix: 'مساعدة FSS',
         skip: 'انتقل إلى المحتوى',
         backToDrive: 'العودة إلى Drive',
-        source: 'الشيفرة المصدرية',
-        sourceNote: 'FSS برنامج حر مرخّص بموجب رخصة GNU AGPL الإصدار 3.',
         sectionsNav: 'أقسام المساعدة',
         home: 'صفحة المساعدة الرئيسية',
         breadcrumb: 'مسار التنقل',
@@ -620,7 +616,6 @@ ${main}
 </div>
 </main>
 </div>
-<footer class="foot"><p>${esc(L.sourceNote)} <a href="/source">${esc(L.source)}</a></p></footer>
 </body>
 </html>
 `;

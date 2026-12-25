@@ -39,8 +39,7 @@ a branch, to run the full suite before merging) run everything.
 
 | Job | On a pull request |
 |---|---|
-| `make test` (with vet and gofmt), `make coverage` | Go code changed (see the next line). A web-only change (`web/`, `sdk/`, `e2e/packages/`) skips them: its quick check is the Node tests, a few seconds |
-| Docker image | Go code, `web/Caddyfile` or the Dockerfile changed |
+| `make test` (with vet and gofmt), `make coverage`, Docker image | Always |
 | Lint, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
 | Monitoring config | `deploy/monitoring` |
 | Node tests | `web/`, `sdk/`, `e2e/packages/` |
