@@ -16840,8 +16840,8 @@
 "Your organization manages this account": [
 "مؤسستك تدير هذا الحساب"
 ],
-"Its administrators can open your account if they need to, for example to restore your access. Each time they do, you get an email.": [
-"يستطيع مسؤولو المؤسسة فتح حسابك عند الحاجة، مثلًا لاستعادة وصولك. وفي كل مرة يفعلون ذلك تصلك رسالة بريد إلكتروني."
+"Its administrators can open your account if they need to, for example to restore your access. Each time is recorded in the audit log, and you are emailed at any outside address on your account.": [
+"يستطيع مسؤولو المؤسسة فتح حسابك عند الحاجة، مثلًا لاستعادة وصولك. وتُسجَّل كل مرة في سجل التدقيق، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
 ],
 "Only your account holds your keys": [
 "مفاتيحك في حسابك وحده"
@@ -16861,8 +16861,8 @@
 "Choose a file to upload": [
 "اختر ملفًا لرفعه"
 ],
-"Encrypting on this device, then uploading:": [
-"يجري التشفير على هذا الجهاز ثم الرفع:"
+"Encrypting on this device, then uploading to My files:": [
+"يجري التشفير على هذا الجهاز ثم الرفع إلى ملفاتي:"
 ],
 "The transfer panel shows each step. Every upload works this way.": [
 "تعرض لوحة النقل كل خطوة. وكل رفع يجري بالطريقة نفسها."
@@ -16870,8 +16870,8 @@
 "Or skip this and upload later: every upload works the same way.": [
 "أو تخطَّ هذه الخطوة وارفع لاحقًا: كل رفع يجري بالطريقة نفسها."
 ],
-"To work, the server does see a few details: file sizes, dates, the folder layout and who you share with. Never what is inside your files or what they are called.": [
-"ليعمل الخادم، يرى بعض التفاصيل: أحجام الملفات وتواريخها وترتيب المجلدات ومن تشارك معهم. ولا يرى أبدًا محتوى ملفاتك ولا أسماءها."
+"To work, the server does see a few details: file sizes and types, dates, the folder layout and who you share with. Never what is inside your files or what they are called.": [
+"ليعمل الخادم، يرى بعض التفاصيل: أحجام الملفات وأنواعها وتواريخها وترتيب المجلدات ومن تشارك معهم. ولا يرى أبدًا محتوى ملفاتك ولا أسماءها."
 ],
 "Your keys": [
 "مفاتيحك"
@@ -16927,8 +16927,8 @@
 "What they cannot": [
 "ما لا يستطيعونه"
 ],
-"Open the files of members who keep their own keys. For accounts the organization manages, opening one is a deliberate step, and the member gets an email each time.": [
-"فتح ملفات الأعضاء الذين يحتفظون بمفاتيحهم بأنفسهم. أما الحسابات التي تديرها المؤسسة فيتطلب فتح أحدها خطوة مقصودة، ويصل العضوَ بريد إلكتروني في كل مرة."
+"Open the files of members who keep their own keys. For accounts the organization manages, opening one is a deliberate step, recorded in the audit log each time.": [
+"فتح ملفات الأعضاء الذين يحتفظون بمفاتيحهم بأنفسهم. أما الحسابات التي تديرها المؤسسة فيتطلب فتح أحدها خطوة مقصودة تُسجَّل في سجل التدقيق كل مرة."
 ],
 "See what is left to set up": [
 "عرض ما تبقّى من الإعداد"
@@ -17017,8 +17017,8 @@
 "You can take this tour again from your account menu.": [
 "يمكنك إعادة هذه الجولة من قائمة حسابك."
 ],
-"Step ${ at + 1 } of ${ steps.length }": [
-"الخطوة ${ at + 1 } من ${ steps.length }"
+"Step ${ stepNumber } of ${ stepCount }": [
+"الخطوة ${ stepNumber } من ${ stepCount }"
 ],
 "Skip the tour": [
 "تخطّي الجولة"
@@ -17037,6 +17037,9 @@
 ],
 "Take the tour again": [
 "إعادة الجولة"
+],
+"Because your organization manages this account, its administrators can too.": [
+"ولأن مؤسستك تدير هذا الحساب، يستطيع مسؤولوها ذلك أيضًا."
 ]
 }
 },

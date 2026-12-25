@@ -113,7 +113,7 @@ export const VdFirstUse = () => {
     const [organization] = useOrganization();
     const { welcomeFlags, setDone } = useWelcomeFlags();
     const navigate = useNavigate();
-    const { activeFolder } = useActiveShare();
+    const { defaultShareRoot } = useActiveShare();
 
     const person = personOf(user);
     const steps = useMemo(() => stepsFor(person), [person.admin, person.managed]);
@@ -143,6 +143,10 @@ export const VdFirstUse = () => {
         };
         if (wantsReplay(window.location.search)) {
             replay();
+            // Once open, the address loses ?tour, so a reload does not open it again.
+            const url = new URL(window.location.href);
+            url.searchParams.delete('tour');
+            window.history.replaceState(window.history.state, '', url.toString());
         }
         window.addEventListener(REPLAY_EVENT, replay);
         return () => window.removeEventListener(REPLAY_EVENT, replay);
@@ -156,9 +160,9 @@ export const VdFirstUse = () => {
         }
     }, [open, step]);
 
-    // A real first upload, into the folder Drive has open (My files at first), through Drive's
-    // own upload queue: the transfer panel shows it being encrypted and sent.
-    const parent = generateNodeUid(activeFolder.volumeId, activeFolder.linkId);
+    // A real first upload, always into the top of My files (never a folder a link happened to
+    // open), through Drive's own upload queue: the transfer panel shows it encrypted and sent.
+    const parent = generateNodeUid(defaultShareRoot.volumeId, defaultShareRoot.linkId);
     const upload = useUploadInput({
         onUpload: (files) => {
             setUploaded(files[0].name);
@@ -181,7 +185,7 @@ export const VdFirstUse = () => {
     }
 
     const recoveryLink = (
-        <ButtonLike as={SettingsLink} path="/recovery" shape="outline" size="small" className="vd-fu-inline-action">
+        <ButtonLike as={SettingsLink} path="/recovery" target="_blank" shape="outline" size="small" className="vd-fu-inline-action">
             {c('vd:FirstUse').t`Save a recovery phrase`}
         </ButtonLike>
     );
@@ -203,7 +207,7 @@ export const VdFirstUse = () => {
                     {person.managed ? (
                         <Point title={c('vd:FirstUse').t`Your organization manages this account`}>
                             {c('vd:FirstUse')
-                                .t`Its administrators can open your account if they need to, for example to restore your access. Each time they do, you get an email.`}
+                                .t`Its administrators can open your account if they need to, for example to restore your access. Each time is recorded in the audit log, and you are emailed at any outside address on your account.`}
                         </Point>
                     ) : (
                         <Point title={c('vd:FirstUse').t`Only your account holds your keys`}>
@@ -235,7 +239,7 @@ export const VdFirstUse = () => {
                         <p className="vd-fu-try-status" role="status">
                             {uploaded ? (
                                 <>
-                                    {c('vd:FirstUse').t`Encrypting on this device, then uploading:`}{' '}
+                                    {c('vd:FirstUse').t`Encrypting on this device, then uploading to My files:`}{' '}
                                     <bdi className="vd-fu-file">{uploaded}</bdi>
                                     <span className="vd-fu-try-hint">
                                         {c('vd:FirstUse').t`The transfer panel shows each step. Every upload works this way.`}
@@ -248,7 +252,7 @@ export const VdFirstUse = () => {
                     </div>
                     <p className="vd-fu-note">
                         {c('vd:FirstUse')
-                            .t`To work, the server does see a few details: file sizes, dates, the folder layout and who you share with. Never what is inside your files or what they are called.`}
+                            .t`To work, the server does see a few details: file sizes and types, dates, the folder layout and who you share with. Never what is inside your files or what they are called.`}
                     </p>
                 </>
             ),
@@ -312,7 +316,7 @@ export const VdFirstUse = () => {
                         </Point>
                         <Point title={c('vd:FirstUse').t`What they cannot`}>
                             {c('vd:FirstUse')
-                                .t`Open the files of members who keep their own keys. For accounts the organization manages, opening one is a deliberate step, and the member gets an email each time.`}
+                                .t`Open the files of members who keep their own keys. For accounts the organization manages, opening one is a deliberate step, recorded in the audit log each time.`}
                         </Point>
                     </ul>
                     <ul className="vd-fu-links">
@@ -324,7 +328,7 @@ export const VdFirstUse = () => {
                             ['/single-sign-on', c('vd:FirstUse').t`Connect single sign-on`],
                         ].map(([path, label]) => (
                             <li key={path}>
-                                <SettingsLink path={path} className="vd-fu-link">
+                                <SettingsLink path={path} target="_blank" className="vd-fu-link">
                                     <span>{label}</span>
                                     <IcArrowRight className="shrink-0 rtl:mirror" />
                                 </SettingsLink>
@@ -343,6 +347,9 @@ export const VdFirstUse = () => {
                     <Point title={c('vd:FirstUse').t`Share with people by name`}>
                         {c('vd:FirstUse')
                             .t`Each person gets their own access, and the file stays encrypted for everyone else. Share shows exactly who can open it.`}
+                        {person.managed
+                            ? ` ${c('vd:FirstUse').t`Because your organization manages this account, its administrators can too.`}`
+                            : null}
                     </Point>
                     <Point title={c('vd:FirstUse').t`Links carry their own key`}>
                         {c('vd:FirstUse')
@@ -380,6 +387,7 @@ export const VdFirstUse = () => {
                                     <ButtonLike
                                         as={SettingsLink}
                                         path="/account-password#two-fa"
+                                        target="_blank"
                                         shape="outline"
                                         size="small"
                                         className="vd-fu-inline-action"
@@ -423,6 +431,9 @@ export const VdFirstUse = () => {
 
     const { eyebrow, title, content } = body[step];
     const last = at === steps.length - 1;
+    // ttag looks messages up by their template, so the counter's values are plain names.
+    const stepNumber = at + 1;
+    const stepCount = steps.length;
 
     return (
         <ModalTwo
@@ -438,7 +449,7 @@ export const VdFirstUse = () => {
                 <div className="vd-fu-head">
                     <span className="vd-fu-eyebrow">{eyebrow}</span>
                     <span className="vd-fu-count">
-                        {c('vd:FirstUse').t`Step ${at + 1} of ${steps.length}`}
+                        {c('vd:FirstUse').t`Step ${stepNumber} of ${stepCount}`}
                     </span>
                 </div>
                 <div className="vd-fu-progress" aria-hidden="true">
