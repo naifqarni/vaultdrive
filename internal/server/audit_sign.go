@@ -471,6 +471,18 @@ func (w *AuditWitness) headAt(tenant string) (h auditHead, ok bool) {
 	return h, ok
 }
 
+// AcceptRollbackItem is the TENANT:SEQ:HASH item of
+// VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK that accepts tenant's chain going back
+// from the newest head this server saw signed, as the server logs it when it
+// refuses the chain and `vaultdrive audit verify` prints it after a restore.
+func (w *AuditWitness) AcceptRollbackItem(tenant string) (string, bool) {
+	seq, hash, ok := w.Head(tenant)
+	if !ok || len(hash) < auditAcceptHashLen {
+		return "", false
+	}
+	return fmt.Sprintf("%s:%d:%s", tenant, seq, hash[:auditAcceptHashLen]), true
+}
+
 // Head is the newest head this server signed for tenant.
 func (w *AuditWitness) Head(tenant string) (seq int64, hash string, ok bool) {
 	if w == nil {

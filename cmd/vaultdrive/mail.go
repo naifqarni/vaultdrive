@@ -28,6 +28,7 @@ func smtpFromEnv() (*mail.SMTP, error) {
 		Username: envString("VAULTDRIVE_SMTP_USERNAME", ""),
 		Password: envString("VAULTDRIVE_SMTP_PASSWORD", ""),
 		From:     envString("VAULTDRIVE_SMTP_FROM", ""),
+		ReplyTo:  envString("VAULTDRIVE_SMTP_REPLY_TO", ""),
 		Security: mail.Security(strings.ToLower(envString("VAULTDRIVE_SMTP_SECURITY", string(mail.DefaultSecurity(port))))),
 	}
 	if m.From == "" {

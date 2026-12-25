@@ -79,11 +79,11 @@ export const EmailRestriction = ({ url, disabled }: { url: string; disabled?: bo
             setEnabled(res.Emails.length > 0);
             createNotification({
                 text: res.Emails.length
-                    ? c('Notification').t`Only the listed email addresses can open the link`
-                    : c('Notification').t`Anyone with the link can open it`,
+                    ? c('vd:LinkEmailCodes').t`Only the listed email addresses can open the link`
+                    : c('vd:LinkEmailCodes').t`Anyone with the link can open it`,
             });
         } catch (e: any) {
-            setError(e?.data?.Error || c('Error').t`Could not save the email addresses`);
+            setError(e?.data?.Error || c('vd:LinkEmailCodes').t`Could not save the email addresses`);
         } finally {
             setLoading(false);
         }
@@ -109,16 +109,16 @@ export const EmailRestriction = ({ url, disabled }: { url: string; disabled?: bo
                 <div className="flex flex-nowrap items-center gap-3">
                     <div
                         className="flex items-center ratio-square p-2 rounded"
-                        style={{ background: enabled ? 'var(--signal-success-minor-2)' : 'var(--interaction-weak-minor-2)' }}
+                        style={{ background: enabled ? 'var(--sunken, var(--interaction-weak-minor-2))' : 'var(--interaction-weak-minor-2)' }}
                     >
-                        <IcEnvelope className={enabled ? 'color-success' : undefined} />
+                        <IcEnvelope className={enabled ? 'color-norm' : 'color-weak'} />
                     </div>
                     <div className="flex flex-column">
-                        <span>{c('Label').t`Require an email code`}</span>
+                        <span>{c('vd:LinkEmailCodes').t`Require an email code`}</span>
                         <span className="text-sm color-weak">
                             {available
-                                ? c('Info').t`Only people you list can open the link`
-                                : c('Info').t`Needs a mail server on this drive`}
+                                ? c('vd:LinkEmailCodes').t`Only people you list can open the link`
+                                : c('vd:LinkEmailCodes').t`Needs a mail server on this drive`}
                         </span>
                     </div>
                 </div>
@@ -139,14 +139,14 @@ export const EmailRestriction = ({ url, disabled }: { url: string; disabled?: bo
                         minRows={2}
                         rows={6}
                         autoGrow
-                        placeholder={c('Placeholder').t`name@example.com, one per line`}
+                        placeholder={c('vd:LinkEmailCodes').t`name@example.com, one per line`}
                         disabled={loading || disabled}
                         error={!!error}
                     />
                     {error && <div className="text-sm color-danger mt-1">{error}</div>}
                     <div className="flex items-center justify-space-between gap-2 mt-2">
                         <span className="text-sm color-hint">
-                            {c('Info').t`Visitors enter their email and a code we send them. Files stay end-to-end encrypted.`}
+                            {c('vd:LinkEmailCodes').t`Visitors enter their email and a code we send them. Files stay end-to-end encrypted.`}
                         </span>
                         <Button
                             size="small"
@@ -156,7 +156,7 @@ export const EmailRestriction = ({ url, disabled }: { url: string; disabled?: bo
                             disabled={!changed || emails.length === 0}
                             onClick={() => save(emails)}
                         >
-                            {c('Action').t`Save`}
+                            {c('vd:LinkEmailCodes').t`Save`}
                         </Button>
                     </div>
                 </div>

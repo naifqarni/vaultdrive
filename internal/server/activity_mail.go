@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/mail"
 )
 
 // Activity emails, Nextcloud's "Send activity emails": each user picks the
@@ -137,13 +139,13 @@ func (s *Server) sendActivityEmail(ctx context.Context, userID string, mailed in
 	if n, err := res.RowsAffected(); err != nil || n == 0 || len(entries) == 0 {
 		return false, err
 	}
-	subject, body, err := s.activityEmail(userID, entries, more)
+	subject, body, opts, err := s.activityEmail(userID, entries, more)
 	if err != nil {
 		return false, err
 	}
 	// Through the outbox, so a digest the mail provider refuses is tried
 	// again instead of being lost with the entries it claimed.
-	id, err := s.enqueueMail(ctx, mailActivity, addr, subject, body)
+	id, err := s.enqueueMailWith(ctx, mailActivity, addr, subject, body, opts)
 	if err != nil {
 		return false, fmt.Errorf("queue: %w", err)
 	}
@@ -203,38 +205,37 @@ func activitySentence(r *activityRow, reader string) string {
 	return "changed " + item
 }
 
-func (s *Server) activityEmail(reader string, entries []activityRow, more bool) (subject, body string, err error) {
-	brand := s.brand()
+func (s *Server) activityEmail(reader string, entries []activityRow, more bool) (subject, body string, o mail.Options, err error) {
+	lang := s.userMailLang(s.st.SystemQ("activity emails"), reader)
 	actors := map[string]J{}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Here is what happened in your %s drive:\n\n", brand)
+	lines := make([]activityLine, 0, len(entries))
 	for i := range entries {
 		r := &entries[i]
-		who := "Someone with a public link"
+		who := ""
 		if r.Actor != "" {
 			a, err := s.activityActor(actors, r.Actor)
 			if err != nil {
-				return "", "", err
+				return "", "", o, err
 			}
 			who = activityName(a)
+			if who == "" {
+				who = "A deleted account"
+				if lang == langArabic {
+					who = "حساب محذوف"
+				}
+			}
 		}
-		at := time.Unix(r.Created, 0).UTC().Format("Jan 2, 15:04 UTC")
-		fmt.Fprintf(&b, "- %s %s (%s)\n", who, activitySentence(r, reader), at)
+		lines = append(lines, activityLine{who: who, what: activityPhrase(lang, r, reader), at: time.Unix(r.Created, 0)})
 	}
-	if more {
-		b.WriteString("- and more\n")
-	}
-	b.WriteString("\nFile and folder names are end-to-end encrypted, so they are not in this email. See them in the app:\n\n")
+	link := ""
 	if base := s.userSiteURL(context.Background(), reader); base != "" {
-		fmt.Fprintf(&b, "%s/activity\n\n", appURLFrom(base, "drive"))
+		link = appURLFrom(base, "drive") + "/activity"
+		// Mail apps show an "unsubscribe" button for it (RFC 2369); the
+		// Activity page is where these emails are turned off.
+		o.ListUnsubscribe = link
 	}
-	fmt.Fprintf(&b, "You receive this because you turned on activity emails. Change or turn them off on the Activity page, under Settings.\n")
-	n := len(entries)
-	subject = fmt.Sprintf("%d new activities in your %s drive", n, brand)
-	if n == 1 {
-		subject = fmt.Sprintf("New activity in your %s drive", brand)
-	}
-	return subject, b.String(), nil
+	subject, body = activityMail(lang, s.brand(), lines, more, link)
+	return subject, body, o, nil
 }
 
 func activityName(a J) string {
@@ -248,7 +249,7 @@ func activityName(a J) string {
 	case name != "":
 		return name
 	}
-	return "A deleted account"
+	return ""
 }
 
 // appURLFrom is the address of a sibling web app of base: its host with the
