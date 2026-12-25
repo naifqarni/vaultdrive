@@ -107,14 +107,39 @@
 	}
 }
 
-// Events: tinted blocks with a full border (decision 24), radius 4, no left-border cards.
-.calendar-eventcell {
-	border-radius: var(--r-control);
+// Events: tinted blocks with a full border (decision 24), radius 4, no left-border cards. The
+// tint, border and text come from the calendar's own colour mixed into the sheet, so a colour saved
+// before the Ledger palette (or one from an import) gets the same quiet look, in dark themes too.
+// Proton's states (past, declined, unanswered, selected) keep their own rules, which win.
+.calendar-eventcell,
+.calendar-dayeventcell-inner {
+	border-width: var(--alt-border-width, 1px);
+	border-color: var(--alt-border-color, color-mix(in oklab, var(--color-alt) 55%, var(--bg)));
+	border-radius: var(--alt-border-radius, var(--r-control));
+	background-color: color-mix(in oklab, var(--color-main) 16%, var(--bg));
+	color: color-mix(in oklab, var(--color-main) 45%, var(--text));
+	--foreground: color-mix(in oklab, var(--color-main) 45%, var(--text));
 }
 
-.calendar-eventcell-inner,
-.calendar-dayeventcell-inner {
-	border-radius: var(--r-control);
+.calendar-eventcell.isSelected,
+.calendar-dayeventcell-inner.isSelected {
+	border-color: var(--color-alt);
+	box-shadow: var(--shadow-pop);
+}
+
+.calendar-eventcell.isPast,
+.calendar-dayeventcell-inner.isPast {
+	border-color: var(--line);
+	background: var(--panel);
+	color: var(--text-weak);
+}
+
+// The weekend: Friday and Saturday (web/scripts/ledger.mjs section 9), shaded on the paper.
+.calendar-grid-gridcell[data-vd-weekday='5'],
+.calendar-grid-gridcell[data-vd-weekday='6'],
+.calendar-daygrid-column[data-vd-weekday='5'],
+.calendar-daygrid-column[data-vd-weekday='6'] {
+	background-color: var(--panel);
 }
 
 // The sidebar's calendar list: the density's row height, labels in the body size.
@@ -127,4 +152,14 @@
 	background-color: var(--ink);
 	color: var(--text-on-ink);
 	border-radius: var(--r-surface);
+}
+
+// The account button shows the avatar only, as in Drive's top bar (the name stays for screen readers).
+.header .user-dropdown-text {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }
