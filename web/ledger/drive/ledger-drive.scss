@@ -187,11 +187,9 @@
 	}
 }
 
-.ledger-share-head {
-	gap: 2px;
-}
-
 .ledger-share-file {
+	display: block;
+	margin-block-start: 2px;
 	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
 	color: var(--text-weak);
 }
@@ -212,4 +210,303 @@
 // The people list and the link's rows: Ledger's labels, quiet section names.
 .double-modal [data-testid='share-modal-shareWithAnyoneSection'] .text-bold {
 	font-weight: 600;
+}
+
+// ---- A shared link's page: the encryption line under the name ----------------------------------
+.ledger-link-trust {
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+
+	.ledger-v {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		color: var(--text);
+	}
+}
+
+// ---- The upload panel: paper, one shadow, an ink bar ----------------------------------------
+.transfer-manager-fixed-position {
+	border: var(--hair-w, 1px) solid var(--line);
+	border-radius: var(--r-surface, 6px);
+	box-shadow: var(--shadow-pop);
+	background: var(--pop);
+
+	> div:first-child {
+		border-radius: 0;
+		background: var(--panel);
+		border-block-end: var(--hair-w, 1px) solid var(--line);
+	}
+
+	// Progress is a fact, not a verdict: the bar is ink while it runs and when it is done; only a
+	// failure is coloured.
+	.tm-progress {
+		block-size: 4px;
+
+		&.progress-bar--running,
+		&.progress-bar--success {
+			color: var(--ink);
+
+			&::-webkit-progress-value {
+				background: var(--ink);
+			}
+
+			&::-moz-progress-bar {
+				background: var(--ink);
+			}
+		}
+	}
+
+	// Row buttons (Share, Retry) are quiet secondary buttons.
+	.button-solid-weak {
+		border: var(--hair-w, 1px) solid var(--line-strong);
+		background: var(--bg);
+	}
+}
+
+// ---- The details panel beside the file list (VdDetailsPanel.tsx) ------------------------------
+.vd-details-layout {
+	display: flex;
+	flex: 1 1 auto;
+	flex-wrap: nowrap;
+	min-inline-size: 0;
+	min-block-size: 0;
+
+	> :first-child {
+		flex: 1 1 auto;
+		min-inline-size: 0;
+	}
+}
+
+.vd-details-panel {
+	flex: 0 0 var(--detail-w, 340px);
+	inline-size: var(--detail-w, 340px);
+	overflow-y: auto;
+	border-inline-start: var(--hair-w, 1px) solid var(--line);
+	background: var(--bg);
+	font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+	color: var(--text);
+
+	@media (max-width: 1399px) {
+		flex-basis: 300px;
+		inline-size: 300px;
+	}
+
+	.vd-dp-head {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--s-3, 12px);
+		padding: var(--s-6, 24px) var(--s-6, 24px) var(--s-4, 16px);
+	}
+
+	.vd-dp-icon {
+		flex: none;
+		inline-size: 32px;
+		block-size: 32px;
+	}
+
+	.vd-dp-name {
+		flex: 1;
+		min-inline-size: 0;
+	}
+
+	.vd-dp-title {
+		font: 600 var(--t-section, 15px/22px) var(--font-sans, inherit);
+	}
+
+	.vd-dp-sub,
+	.vd-dp-hint {
+		font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+		color: var(--text-weak);
+	}
+
+	.vd-dp-hint {
+		margin: 0;
+		padding: 0 var(--s-6, 24px) var(--s-4, 16px);
+	}
+
+	.vd-dp-close {
+		flex: none;
+		margin-block-start: -4px;
+	}
+
+	.vd-dp-section {
+		padding: var(--s-4, 16px) var(--s-6, 24px) var(--s-5, 20px);
+		border-block-start: var(--hair-w, 1px) solid var(--line);
+
+		h3 {
+			margin: 0 0 var(--s-3, 12px);
+			font: 500 var(--t-label, 12px/16px) var(--font-sans, inherit);
+			letter-spacing: var(--track-label, 0.02em);
+			color: var(--text-weak);
+		}
+
+		.vd-dp-hint {
+			padding: 0;
+		}
+	}
+
+	.vd-dp-people {
+		display: flex;
+		flex-direction: column;
+		gap: var(--s-3, 12px);
+		margin: 0 0 var(--s-4, 16px);
+		padding: 0;
+		list-style: none;
+
+		li {
+			display: flex;
+			align-items: center;
+			gap: var(--s-3, 12px);
+			min-inline-size: 0;
+		}
+
+		.vd-dp-only {
+			color: var(--text-weak);
+		}
+	}
+
+	.vd-dp-avatar {
+		display: grid;
+		flex: none;
+		place-items: center;
+		inline-size: 28px;
+		block-size: 28px;
+		border-radius: var(--r-round, 999px);
+		font: 600 11px/1 var(--font-sans, inherit);
+		color: var(--av-1-t, var(--text));
+		background: var(--av-1, var(--sunken));
+
+		&.is-link {
+			color: var(--text-weak);
+			background: var(--sunken);
+		}
+	}
+
+	.vd-dp-person {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-inline-size: 0;
+
+		.email {
+			overflow-wrap: anywhere; // addresses are never cut (FINAL.md decision 12)
+			direction: ltr;
+			unicode-bidi: isolate;
+		}
+
+		small {
+			font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+			color: var(--text-weak);
+		}
+	}
+
+	.vd-dp-role {
+		flex: none;
+		color: var(--text-weak);
+	}
+
+	.vd-dp-facts {
+		display: grid;
+		gap: var(--s-2, 8px);
+		margin: 0 0 var(--s-3, 12px);
+
+		.vd-dp-row {
+			display: grid;
+			grid-template-columns: 7.5rem 1fr;
+			gap: var(--s-3, 12px);
+		}
+
+		dt {
+			color: var(--text-weak);
+		}
+
+		dd {
+			margin: 0;
+			min-inline-size: 0;
+			overflow-wrap: anywhere;
+		}
+	}
+
+	.vd-dp-more {
+		margin-inline-start: calc(-1 * var(--s-2, 8px));
+		color: var(--signal-text);
+	}
+
+	.vd-dp-proof {
+		display: flex;
+		gap: var(--s-2, 8px);
+		margin: 0 0 var(--s-3, 12px);
+
+		.dot {
+			flex: none;
+			inline-size: 8px;
+			block-size: 8px;
+			margin-block-start: 6px;
+			border-radius: var(--r-round, 999px);
+			background: var(--text-hint);
+		}
+
+		> span > strong {
+			display: block;
+			font-weight: 500;
+		}
+
+		.why strong {
+			font-weight: 500;
+		}
+
+		.why {
+			display: block;
+			font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+			color: var(--text-weak);
+		}
+
+		&.is-ok {
+			.dot {
+				background: var(--seal);
+			}
+
+			> span > strong {
+				color: var(--seal);
+			}
+		}
+
+		&.is-bad {
+			.dot {
+				background: var(--danger);
+			}
+
+			> span > strong {
+				color: var(--danger);
+			}
+		}
+	}
+}
+
+.vd-list-column {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+
+	> :first-child {
+		flex: 1 1 auto;
+		min-block-size: 0;
+	}
+}
+
+// Under the list: folders, files and their size.
+.vd-list-footer {
+	display: flex;
+	flex: none;
+	gap: var(--s-5, 20px);
+	padding: var(--s-3, 12px) var(--gutter, 32px);
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+	font-variant-numeric: tabular-nums;
+
+	@media (max-width: 679px) {
+		display: none; // the phone's bottom tabs sit there
+	}
 }

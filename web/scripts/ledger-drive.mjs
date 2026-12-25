@@ -191,16 +191,15 @@ patch(
 //    it means for a link (Proton's links carry their key after the #, which never reaches the
 //    server).
 const sharingView = 'packages/drive/modals/sharingModal/internal/SharingModalView.tsx';
+// The file's name sits inside the title (which names the dialog for screen readers), on its own line.
 patch(
     sharingView,
-    `<span className="modal-two-header-title h4 text-bold text-ellipsis">{c('Title')
-                            .t\`Share "\${fileName}"\`}</span>`,
-    `<span className="ledger-share-head flex flex-column flex-nowrap min-w-0">
-                            <span className="modal-two-header-title h4 text-bold text-ellipsis">{c('vd:LedgerDrive').t\`Share\`}</span>
-                            <span className="ledger-share-file text-ellipsis" title={fileName}>
-                                <bdi>{fileName}</bdi>
-                            </span>
-                        </span>`,
+    /(<span(?: id=\{id\})? className="modal-two-header-title h4 text-bold text-ellipsis">)\{c\('Title'\)\s*\.t`Share "\$\{fileName\}"`\}<\/span>/,
+    `$1{c('vd:LedgerDrive').t\`Share\`}
+                                    <span className="ledger-share-file text-ellipsis" title={fileName}>
+                                        <bdi>{fileName}</bdi>
+                                    </span>
+                                </span>`,
     'sharing dialog title'
 );
 patch(
@@ -215,6 +214,93 @@ patch(
                         .t\`Encrypted on your device. Unless you add a password, the link carries its key, so share it like a password.\`}</span>`,
     'sharing dialog encryption line'
 );
+
+// The shared link's page: what "End-to-end encrypted" means there, and the host to check.
+{
+    const header = `${drive}/sections/publicPage/PublicHeader.tsx`;
+    if (has(header)) {
+        copyFileSync(join(src, 'LedgerLinkTrust.tsx'), join(root, `${drive}/sections/publicPage/LedgerLinkTrust.tsx`));
+    }
+    patch(
+        header,
+        /\{c\('Info'\)\.t`End-to-end encrypted`\}/g,
+        '<LedgerLinkTrust />',
+        'shared link encryption line'
+    );
+    patch(header, /^(import [^\n]*\n)/m, "import { LedgerLinkTrust } from './LedgerLinkTrust';\n$1", 'shared link encryption line import');
+}
+
+// The upload panel: an upload in progress says what is happening on this device (FINAL.md
+// decision 7). True of every upload here: blocks are encrypted in the browser as they are sent.
+patch(
+    `${drive}/sections/transferManager/connectedComponents/TransferItem.tsx`,
+    "entry.type === 'download' ? c('Info').t`Downloading` : c('Info').t`Uploading`",
+    "entry.type === 'download' ? c('Info').t`Downloading` : c('vd:LedgerDrive').t`Encrypting on this device as it uploads`",
+    'upload status'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 5. The details panel beside the file list (VdDetailsPanel.tsx): "Details" on one item opens it on
+//    wide screens (Proton's dialog stays for narrow ones, several items, and "All details").
+{
+    const folderView = `${drive}/sections/folders/FolderView/FolderView.tsx`;
+    const actions = `${drive}/sections/folders/useFolderActions.tsx`;
+    if (has(folderView) && has(actions)) {
+        copyFileSync(join(src, 'VdDetailsPanel.tsx'), join(root, `${drive}/vaultdrive/VdDetailsPanel.tsx`));
+    }
+    patch(
+        actions,
+        `            const item = selectedItems[0];
+            void showDetailsModal({ nodeUid: item.uid });`,
+        `            const item = selectedItems[0];
+            if (vdDetailsPanelFits()) {
+                openVdDetailsPanel();
+            } else {
+                void showDetailsModal({ nodeUid: item.uid });
+            }`,
+        'details opens the panel'
+    );
+    patch(
+        actions,
+        "import type { FolderViewItem } from './useFolder.store';\n",
+        "import type { FolderViewItem } from './useFolder.store';\nimport { openVdDetailsPanel, vdDetailsPanelFits } from '../../vaultdrive/VdDetailsPanel';\n",
+        'details panel import'
+    );
+    patch(
+        folderView,
+        `    return (
+        <>
+            {permissions.canEdit ? (`,
+        `    return (
+        <div className="vd-details-layout">
+          <div className="vd-list-column">
+            {permissions.canEdit ? (`,
+        'details panel beside the list'
+    );
+    patch(
+        folderView,
+        `            ) : (
+                folderBrowser
+            )}
+        </>
+    );`,
+        `            ) : (
+                folderBrowser
+            )}
+            <VdListFooter />
+          </div>
+            <VdDetailsPanel />
+        </div>
+    );`,
+        'details panel beside the list (end)'
+    );
+    patch(
+        folderView,
+        "import { FolderBrowser } from './FolderBrowser';\n",
+        "import { FolderBrowser } from './FolderBrowser';\nimport { VdDetailsPanel, VdListFooter } from '../../../vaultdrive/VdDetailsPanel';\n",
+        'details panel import in the folder view'
+    );
+}
 
 // ---------------------------------------------------------------------------------------------
 // 4. The stylesheet: after Ledger's, in the same file every app uses (ledger.mjs copies it).

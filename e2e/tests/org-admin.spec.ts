@@ -498,7 +498,7 @@ test('e. admin makes the member an admin; they manage users themselves', async (
 test('f. admin revokes the member sessions; their apps are signed out', async () => {
     await openUsers(page);
     await userAction(page, carol.email, /^Revoke sessions/);
-    await expect(page.getByText('Sessions revoked').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/^(Sessions revoked|Signed out of all other sessions)$/).first()).toBeVisible({ timeout: 30_000 });
     expect(await isSignedOut(carolDrive, `${driveURL}/`)).toBe(true);
     expect(await isSignedOut(carolAccount, `${accountURL}/u/0/drive/account-password`)).toBe(true);
     // The admin's own session is untouched.
@@ -546,8 +546,8 @@ test('g. the member changes their password and signs in with the new one', async
 
 test('h. the member lists their sessions and revokes another one', async () => {
     await carolAccount.goto(`${accountURL}/u/0/drive/security`);
-    const revoke = carolAccount.getByRole('button', { name: 'Revoke', exact: true });
-    await expect(carolAccount.getByText('Current session').first()).toBeVisible({ timeout: 30_000 });
+    const revoke = carolAccount.getByRole('row').getByRole('button', { name: /^(Revoke|Sign out)$/ });
+    await expect(carolAccount.getByText(/^(Current session|This device)$/).first()).toBeVisible({ timeout: 30_000 });
     // This session and the Drive one.
     await expect(revoke.first()).toBeVisible();
     const before = await revoke.count();
@@ -559,11 +559,11 @@ test('h. the member lists their sessions and revokes another one', async () => {
     // its Drive fork too; a standalone Drive build has only its own session to revoke.
     const sso = (await revocable(/Account for /).count()) > 0;
     // The list is newest first, so the first one is carolDrive's.
-    await revocable(sso ? /Account for / : /Drive for /).first().getByRole('button', { name: 'Revoke', exact: true }).click();
+    await revocable(sso ? /Account for / : /Drive for /).first().getByRole('button', { name: /^(Revoke|Sign out)$/ }).click();
     await expect(carolAccount.getByText('Session revoked').first()).toBeVisible({ timeout: 30_000 });
     // The page drops only the row it revoked; read the list again to see the fork gone too.
     await carolAccount.reload();
-    await expect(carolAccount.getByText('Current session').first()).toBeVisible({ timeout: 30_000 });
+    await expect(carolAccount.getByText(/^(Current session|This device)$/).first()).toBeVisible({ timeout: 30_000 });
     await expect(revocable(/Drive for /)).toHaveCount(0);
     await expect(revoke).toHaveCount(before - (sso ? 2 : 1));
     expect(await isSignedOut(carolDrive, `${driveURL}/`)).toBe(true);
@@ -668,10 +668,10 @@ test('l. the member signs out everywhere', async () => {
     const drive = await newPage();
     await signInDrive(drive, carol.email, carol.newPassword);
     await carolAccount.goto(`${accountURL}/u/0/drive/security`);
-    await carolAccount.getByRole('button', { name: 'Revoke all other sessions' }).first().click();
-    await carolAccount.getByRole('dialog').getByRole('button', { name: 'Revoke all other sessions' }).click();
-    await expect(carolAccount.getByText('Sessions revoked').first()).toBeVisible({ timeout: 30_000 });
-    await expect(carolAccount.getByRole('button', { name: 'Revoke', exact: true })).toHaveCount(0);
+    await carolAccount.getByRole('button', { name: /^(Revoke|Sign out of) all other sessions$/ }).first().click();
+    await carolAccount.getByRole('dialog').getByRole('button', { name: /^(Revoke|Sign out of) all other sessions$/ }).click();
+    await expect(carolAccount.getByText(/^(Sessions revoked|Signed out of all other sessions)$/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(carolAccount.getByRole('row').getByRole('button', { name: /^(Revoke|Sign out)$/ })).toHaveCount(0);
     expect(await isSignedOut(drive, `${driveURL}/`)).toBe(true);
     // Sign out of the last one from the account menu.
     await carolAccount.goto(`${accountURL}/u/0/drive/security`);
