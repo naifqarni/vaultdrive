@@ -22,6 +22,9 @@ func (s *Server) sourceRoutes() {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, target, http.StatusFound)
+		if s.OnSuccess != nil {
+			s.OnSuccess("GET /source")
+		}
 	})
 }
 

@@ -37,8 +37,10 @@ func defaultSettings() J {
 		"Password": J{"Mode": 1, "ExpirationTime": nil},
 		"2FA":      J{"Enabled": 0, "Allowed": 0, "ExpirationTime": nil, "RegisteredKeys": []any{}},
 		"News":     0, "Locale": "en_US", "LogAuth": 0, "InvoiceText": "", "Density": 0,
-		"Theme": nil, "ThemeType": 0, "WeekStart": 0, "DateFormat": 0, "TimeFormat": 0,
-		"Welcome": 0, "WelcomeFlag": 0, "EarlyAccess": 0,
+		"Theme": nil, "ThemeType": 0, "WeekStart": 0, "DateFormat": 0,
+		// 24-hour clock by default (FSS design, decision 20); people can still pick 12-hour.
+		"TimeFormat": 1,
+		"Welcome":    0, "WelcomeFlag": 0, "EarlyAccess": 0,
 		"Flags": J{"Welcomed": 0, "SupportPgpV6Keys": 0, "EdmOptOut": 0},
 		// The Apple clients decode Referral, TOTP and PasswordMode as required
 		// fields (PMEventsManager UserSettings); a null or missing one fails
