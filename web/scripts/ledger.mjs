@@ -447,8 +447,9 @@ patch(
     'app logo import'
 );
 
-// The sign-in and sign-up pages: the bare FSS lockup and, under it, the host the page is on, so
-// people can check it before they type a password.
+// The sign-in and sign-up pages: the bare FSS lockup. Not the page's own host: a copied phishing
+// page would show its own host just as truthfully. The address check under the card names the
+// deployment's real domain instead (web/ledger-auth, LedgerAuthFooter).
 const layout = 'applications/account/src/app/public-app/layout/Layout.tsx';
 patch(
     layout,
@@ -458,7 +459,6 @@ patch(
     `    const protonLogo = (
         <span className={clsx('ledger-signin-brand', onBack && 'ml-4 md:ml-0')}>
             <LedgerLockup />
-            <span className="ledger-host ledger-v">{window.location.host}</span>
         </span>
     );`,
     'sign-in lockup'

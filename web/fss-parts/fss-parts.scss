@@ -254,3 +254,9 @@
 		border-radius: var(--r-dialog, 8px);
 	}
 }
+
+// "Source code" is a legal notice (AGPL): always there, but quiet.
+.fss-menu-link-quiet {
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+}

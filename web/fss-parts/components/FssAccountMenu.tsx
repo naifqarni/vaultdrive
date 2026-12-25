@@ -1,9 +1,10 @@
 // vaultdrive: FSS parts of the account menu (web/fss-parts/README.md), in every app.
 //   - FssOrgIdentity: who you are inside the organization ("Al Noor Holding · Administrator"),
 //     where Proton showed the plan name and "Upgrade".
-//   - FssAccountMenuLinks: "Guided start" (only when the first-run guide registered its opener,
-//     window.__fssOpenGuidedStart) and "Help", the help site on the Drive host (/help/, or /help/ar/
-//     in Arabic). The server has no IT contact field for an organization, so there is no
+//   - FssAccountMenuLinks: "Take the tour" outside Drive (Drive's own menu has "Take the tour
+//     again" from web/scripts/first-use.mjs; this opens Drive with ?tour, which starts it), "Help",
+//     the help site on the Drive host (/help/, or /help/ar/ in Arabic), and "Source code" (/source,
+//     where the server sends the source of the running release: the AGPL notice). The server has no IT contact field for an organization, so there is no
 //     "Contact IT" entry (README: "Contact IT").
 // Copied by web/scripts/fss-parts.mjs to packages/components/components/fss.
 import { c } from 'ttag';
@@ -12,13 +13,6 @@ import { useUser } from '@proton/account/user/hooks';
 import { getAppHref } from '@proton/shared/lib/apps/helper';
 import { APPS } from '@proton/shared/lib/constants';
 import clsx from '@proton/utils/clsx';
-
-declare global {
-    interface Window {
-        /** Set by the first-run guide when it can be opened again (web/first-run). */
-        __fssOpenGuidedStart?: () => void;
-    }
-}
 
 const isArabic = () => typeof document !== 'undefined' && /^ar\b/i.test(document.documentElement.lang || '');
 
@@ -52,23 +46,28 @@ export const FssOrgIdentity = ({ organizationName, className }: { organizationNa
     );
 };
 
-export const FssAccountMenuLinks = ({ onClose }: { onClose?: () => void }) => {
-    const openGuidedStart = typeof window !== 'undefined' ? window.__fssOpenGuidedStart : undefined;
+const driveHref = (path: string) => {
+    try {
+        return getAppHref(path, APPS.PROTONDRIVE);
+    } catch {
+        return path;
+    }
+};
+
+export const FssAccountMenuLinks = ({ onClose, app }: { onClose?: () => void; app?: string }) => {
+    const inDrive = app === APPS.PROTONDRIVE;
     return (
         <nav className="fss-menu-links" aria-label={c('vd:Parts').t`Help`}>
-            {typeof openGuidedStart === 'function' ? (
-                <button
-                    type="button"
+            {inDrive ? null : (
+                <a
                     className="fss-menu-link"
-                    data-testid="userdropdown:button:guided-start"
-                    onClick={() => {
-                        onClose?.();
-                        openGuidedStart();
-                    }}
+                    href={driveHref('/?tour')}
+                    data-testid="userdropdown:link:tour"
+                    onClick={() => onClose?.()}
                 >
-                    {c('vd:Parts').t`Guided start`}
-                </button>
-            ) : null}
+                    {c('vd:Parts').t`Take the tour`}
+                </a>
+            )}
             <a
                 className="fss-menu-link"
                 href={fssHelpHref()}
@@ -78,6 +77,16 @@ export const FssAccountMenuLinks = ({ onClose }: { onClose?: () => void }) => {
                 onClick={() => onClose?.()}
             >
                 {c('vd:Parts').t`Help`}
+            </a>
+            <a
+                className="fss-menu-link fss-menu-link-quiet"
+                href="/source"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="userdropdown:link:source"
+                onClick={() => onClose?.()}
+            >
+                {c('vd:Parts').t`Source code`}
             </a>
         </nav>
     );

@@ -19075,8 +19075,11 @@
 "Help": [
 "المساعدة"
 ],
-"Guided start": [
+"Take the tour": [
 "جولة تعريفية"
+],
+"Source code": [
+"الشيفرة المصدرية"
 ],
 "raise the quota in Organization › Users": [
 "ارفع الحصة من المؤسسة › المستخدمون"

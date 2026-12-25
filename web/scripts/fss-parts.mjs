@@ -3,15 +3,13 @@
 // and consumer wording that minimal.mjs hides, in Drive, Account (settings, sign-in, sign-up) and
 // Calendar, in the Ledger look (web/ledger):
 //
-//   1. Account menu: the organization and your role instead of the plan name; "Help" (the help
-//      site on the Drive host) and "Guided start" (when the first-run guide is there).
+//   1. Account menu: the organization and your role instead of the plan name; "Take the tour", "Help"
+//      (the help site on the Drive host) and "Source code" (/source, the AGPL notice).
 //   2. Storage full: administrators raise the quota under Organization > Users, members ask their
 //      administrator (top banner, transfer manager). Organization > Users: "N of M seats in use",
 //      and who to ask for more, instead of "Get more licenses"; the same in the "Couldn't create
 //      accounts" dialog.
-//   3. Sign-in and sign-up: FSS wording ("Sign in with your organization account", "Stay signed in",
-//      no "New to Proton?", no "Proton. Privacy by default."), no plan selector on sign-up, the FSS
-//      lockup, and "Stay signed in" unticked until someone ticks it.
+//   3. (Sign-in and sign-up are web/scripts/ledger-auth.mjs.)
 //   4. Drive's abuse report becomes "Report to administrator", in words that say who gets it and
 //      what it holds; Settings > Privacy > Data collection becomes a statement of what is true.
 //   5. Computers and "Get the apps": an FSS card, without Proton's download links or the request
@@ -20,7 +18,7 @@
 //      Calendar", ...) unless brand.mjs already set a brand, and the organization pages are renamed
 //      ("Organization profile", "Password rules").
 //
-// Copy only, plus the one sign-in default above and the report dialog's two fields that the server
+// Copy only, plus the report dialog's two fields that the server
 // does not keep: no change to encryption, keys, sign-in flows or API calls.
 //
 // Usage: node web/scripts/fss-parts.mjs <path-to-WebClients>
@@ -174,8 +172,8 @@ for (const [app, name, description] of [
     patch(
         file,
         '                <UserDropdownFooter />\n',
-        '                <UserDropdownFooter />\n                <FssAccountMenuLinks onClose={closeUserDropdown} />\n',
-        'Help and Guided start'
+        '                <UserDropdownFooter />\n                <FssAccountMenuLinks onClose={closeUserDropdown} app={APP_NAME} />\n',
+        'Help, Source code and the tour'
     );
 }
 
@@ -216,93 +214,7 @@ patch(
     'seat limit: contact your provider'
 );
 
-// ---------------------------------------------------------------------------------------------
-// 3. Sign-in and sign-up.
-const signIn = 'applications/account/src/app/public-app/sign-in';
-patch(
-    `${signIn}/steps/credentials/SignInFormHeader.tsx`,
-    'const subTitle = useTestflightSubTitle() ?? (continueTo || c(\'Info\').t`Enter your ${BRAND_NAME} Account details.`);',
-    "const subTitle = useTestflightSubTitle() ?? (void continueTo, void BRAND_NAME, c('vd:Parts').t`Use your organization account.`);",
-    'sign-in subtitle'
-);
-patch(
-    `${signIn}/steps/credentials/fields/SignUpPrompt.tsx`,
-    'c(\'Go to sign up\').jt`New to ${BRAND_NAME}? ${signUp}`',
-    "(void BRAND_NAME, c('vd:Parts').jt`Have an invitation? ${signUp}`)",
-    'sign-up prompt'
-);
-patch(
-    `${signIn}/steps/credentials/fields/StaySignedInCheckbox.tsx`,
-    "{c('Label').t`Keep me signed in`}",
-    "{c('vd:Parts').t`Stay signed in`}",
-    'stay signed in label'
-);
-patch(
-    `${signIn}/steps/credentials/fields/StaySignedInCheckbox.tsx`,
-    "{c('Info').jt`Recommended on trusted devices. ${learnMoreLink}`}",
-    "{(void learnMoreLink, c('vd:Parts').t`Only on a device that is yours. Leave it off on a shared computer.`)}",
-    'stay signed in hint'
-);
-// SECURITY-RELEVANT DEFAULT (web/fss-parts/README.md): "Stay signed in" starts unticked where the
-// box is shown (Ledger decision 14). Proton starts it ticked. Where the page hides the box (an app
-// that asks for it hidden, or a short-lived sign-in) the value stays Proton's.
-patch(
-    `${signIn}/steps/credentials/screens/AutoScreen.tsx`,
-    'const staySignedIn = useStaySignedIn(initialPersistentValue);',
-    'const staySignedIn = useStaySignedIn(showRememberCheckbox ? false : initialPersistentValue);',
-    'stay signed in unticked'
-);
-// "Proton. Privacy by default." under the sign-in, sign-up and other public pages.
-for (const file of [
-    'applications/account/src/app/public-app/layout/LayoutFooter.tsx',
-    'applications/account/src/app/public-app/components/PublicFooter.tsx',
-    'applications/account/src/app/public-app/single-signup-v2/Layout.tsx',
-]) {
-    patch(
-        file,
-        /c\('Footer'\)\.t`\$\{BRAND_NAME\}\. Privacy by default\.`/,
-        "(void BRAND_NAME, c('vd:Parts').t`FSS · Files are encrypted on your device before they are uploaded.`)",
-        'footer line'
-    );
-}
-// Sign-up: no plan selector (the free plan's card, "CHF 0", the Swiss feature strip), the same
-// patch brand.mjs makes for a branded build.
-patch(
-    'applications/account/src/app/public-app/single-signup-v2/Step1.tsx',
-    'let hasPlanSelector =\n        !model.planParameters?.defined &&',
-    'let hasPlanSelector =\n        false &&\n        !model.planParameters?.defined &&',
-    'sign-up plan selector',
-    { done: 'let hasPlanSelector =\n        false &&' }
-);
-patch(
-    'applications/account/src/app/public-app/single-signup-v2/Step1.tsx',
-    /c\('drive_signup_2023: Title'\)\s*\.t`Create a free \$\{DRIVE_APP_NAME\} account to securely access the file`/,
-    "(void DRIVE_APP_NAME, c('vd:Parts').t`Create your FSS account to open the shared file`)",
-    'sign-up title for a shared file'
-);
-{
-    const file = 'applications/account/src/app/public-app/single-signup-v2/drive/configuration.tsx';
-    patch(
-        file,
-        "const title = c('drive_signup_2024: Info').t`Secure cloud storage that gives you control of your data`;",
-        "const title = c('vd:Parts').t`Join your organization on FSS`;",
-        'sign-up headline'
-    );
-    // The FSS lockup and the host under it, like the sign-in page (ledger.mjs).
-    patch(
-        file,
-        'const logo = <DriveLogo />;',
-        `const logo = (
-        <span className="ledger-signin-brand">
-            <LedgerLockup />
-            <span className="ledger-host ledger-v">{window.location.host}</span>
-        </span>
-    );
-    void DriveLogo;`,
-        'sign-up lockup'
-    );
-    addImport(file, "import { LedgerLockup } from '@proton/components/components/ledger/LedgerLockup';");
-}
+// 3. Sign-in and sign-up: web/scripts/ledger-auth.mjs (the signed-out pages in Ledger).
 
 // ---------------------------------------------------------------------------------------------
 // 4. Report to administrator; data collection.
