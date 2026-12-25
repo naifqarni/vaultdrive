@@ -410,6 +410,7 @@ GET /scim/v2/Schemas
 GET /scim/v2/ServiceProviderConfig
 GET /scim/v2/Users
 GET /scim/v2/Users/{id}
+GET /source
 GET /tests/ping
 GET /users
 GET /users/available
