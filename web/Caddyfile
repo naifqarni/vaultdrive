@@ -48,6 +48,7 @@
 
 (api) {
 	reverse_proxy {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
+		header_up X-Forwarded-For {client_ip}
 		# Block uploads and downloads stream; do not buffer them.
 		flush_interval -1
 	}
@@ -252,6 +253,7 @@
 		not header Cookie *vd-password=1*
 	}
 	forward_auth @orgsignin {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
+		header_up X-Forwarded-For {client_ip}
 		uri /api/auth/sso/org?direct=1
 	}
 }

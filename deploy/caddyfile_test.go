@@ -383,3 +383,52 @@ func TestAppHeadersSiblingsOnlyOfAppHosts(t *testing.T) {
 		}
 	}
 }
+
+// Every upstream to vaultdrive hands it exactly one client address, the one Caddy resolved
+// through its own trusted_proxies (header_up X-Forwarded-For {client_ip}). vaultdrive believes
+// X-Forwarded-For only from the Caddy container (VAULTDRIVE_TRUSTED_PROXIES=caddy / web) and
+// takes the last address in it; behind a front proxy Caddy would otherwise append the front
+// proxy's address, and every client would share its rate limits and sign-in lockout.
+func TestCaddyPassesOneClientAddressToVaultdrive(t *testing.T) {
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile", "../web/Caddyfile"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		upstreams := 0
+		for i, line := range lines {
+			f := strings.Fields(line)
+			if len(f) == 0 || (f[0] != "reverse_proxy" && f[0] != "forward_auth") || !strings.Contains(line, "vaultdrive:8080") {
+				continue
+			}
+			upstreams++
+			if f[len(f)-1] != "{" {
+				t.Errorf("%s:%d: %q has no block with header_up X-Forwarded-For {client_ip}", file, i+1, strings.TrimSpace(line))
+				continue
+			}
+			found := false
+			for depth, j := 1, i+1; j < len(lines) && depth > 0; j++ {
+				s := strings.TrimSpace(lines[j])
+				if depth == 1 && strings.Join(strings.Fields(s), " ") == "header_up X-Forwarded-For {client_ip}" {
+					found = true
+				}
+				// Placeholders ({client_ip}) open and close on the same line.
+				depth += strings.Count(s, "{") - strings.Count(s, "}")
+			}
+			if !found {
+				t.Errorf("%s:%d: %q does not set header_up X-Forwarded-For {client_ip}", file, i+1, strings.TrimSpace(line))
+			}
+		}
+		if upstreams == 0 {
+			t.Errorf("%s: no upstream to vaultdrive found", file)
+		}
+	}
+	proxy, err := os.ReadFile("proxy/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(proxy), "\t\ttrusted_proxies_strict\n") {
+		t.Error("proxy/Caddyfile: trusted_proxies without trusted_proxies_strict lets a client choose its address with its own X-Forwarded-For")
+	}
+}

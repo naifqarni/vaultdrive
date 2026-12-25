@@ -69,6 +69,7 @@
 	route {
 		handle @api {
 			reverse_proxy vaultdrive:8080 {
+				header_up X-Forwarded-For {client_ip}
 				# Block uploads and downloads stream; do not buffer them.
 				flush_interval -1
 			}
@@ -135,5 +136,7 @@ https:// {
 # with its first label replaced (docs.example.com -> docs-rts.example.com).
 # Set VAULTDRIVE_DOCS_RTS_HOST to that name and point its DNS here.
 {$VAULTDRIVE_DOCS_RTS_HOST:docs-rts.localhost} {
-	reverse_proxy vaultdrive:8080
+	reverse_proxy vaultdrive:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }

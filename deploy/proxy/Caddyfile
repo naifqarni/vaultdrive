@@ -22,9 +22,18 @@
 	auto_https off
 	admin off
 	servers {
-		# The front proxy's X-Forwarded-Proto and X-Forwarded-For pass through
-		# to vaultdrive, which builds https URLs and per-client limits from them.
+		# The front proxy's X-Forwarded-Proto passes through to vaultdrive, which
+		# builds https URLs from it. Caddy resolves the client's address from the
+		# front proxy's X-Forwarded-For (right to left, the first address that is
+		# not a private proxy: trusted_proxies_strict) and every upstream to
+		# vaultdrive gets that one address alone (header_up X-Forwarded-For
+		# {client_ip}). vaultdrive believes X-Forwarded-For from this container
+		# only (VAULTDRIVE_TRUSTED_PROXIES=web), so without the header_up it would
+		# take the front proxy's address, which Caddy appends, for every client:
+		# one rate-limit bucket and one sign-in lockout for everyone.
+		# deploy/caddyfile_test.go checks every upstream carries it.
 		trusted_proxies static private_ranges
+		trusted_proxies_strict
 	}
 }
 
@@ -45,6 +54,7 @@
 		not header Cookie *vd-password=1*
 	}
 	forward_auth @orgsignin vaultdrive:8080 {
+		header_up X-Forwarded-For {client_ip}
 		uri /api/auth/sso/org?direct=1
 	}
 }
@@ -180,6 +190,7 @@
 		}
 		handle @apihost {
 			reverse_proxy vaultdrive:8080 {
+				header_up X-Forwarded-For {client_ip}
 				flush_interval -1
 			}
 		}
@@ -188,6 +199,7 @@
 			route {
 				import org_signin
 				reverse_proxy @appapi vaultdrive:8080 {
+					header_up X-Forwarded-For {client_ip}
 					flush_interval -1
 				}
 				root * /srv/web/account
@@ -209,6 +221,7 @@
 		handle @calendar {
 			route {
 				reverse_proxy @appapi vaultdrive:8080 {
+					header_up X-Forwarded-For {client_ip}
 					flush_interval -1
 				}
 				root * /srv/web/calendar
@@ -237,8 +250,12 @@
 					path /api/core/v4/users/check
 				}
 				@otherapi path /api /api/* /internal-api /internal-api/*
-				reverse_proxy @sendcode vaultdrive:8080
-				reverse_proxy @checkcode vaultdrive:8080
+				reverse_proxy @sendcode vaultdrive:8080 {
+					header_up X-Forwarded-For {client_ip}
+				}
+				reverse_proxy @checkcode vaultdrive:8080 {
+					header_up X-Forwarded-For {client_ip}
+				}
 				respond @otherapi 404
 				root * /srv/web/verify
 				# Hashed assets are only files: no page fallback under /assets/, so the
@@ -267,6 +284,7 @@
 		handle @office {
 			route {
 				reverse_proxy /api/drive/v2/office/ws vaultdrive:8080 {
+					header_up X-Forwarded-For {client_ip}
 					flush_interval -1
 				}
 				root * /srv/web/drive
@@ -284,6 +302,7 @@
 		# (native apps, SDK, CLI), then the Drive web app.
 		handle @api {
 			reverse_proxy vaultdrive:8080 {
+				header_up X-Forwarded-For {client_ip}
 				flush_interval -1
 			}
 		}

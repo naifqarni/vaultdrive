@@ -121,8 +121,13 @@ server block. What any front proxy must do:
   `client_body_buffer_size 2m` and `http2_body_preread_size 1m` (performance.md, "Uploads").
 
 The stack's Caddy trusts forwarded headers from private networks only, so only a front
-proxy on a private network can name the client. vaultdrive believes `X-Forwarded-For` from
-the stack's Caddy container alone (below).
+proxy on a private network can name the client. Caddy reads the client's address from the
+front proxy's `X-Forwarded-For`, right to left, taking the first address that is not a
+private network (`trusted_proxies_strict`), and sends vaultdrive that one address alone
+(`header_up X-Forwarded-For {client_ip}` on every upstream). vaultdrive believes
+`X-Forwarded-For` from the stack's Caddy container alone (below). The front proxy should set
+`X-Forwarded-For` to the address it was connected from (nginx: `$remote_addr`, as the
+example does) or append to it; either way a client cannot choose its address.
 
 ## Client addresses
 
@@ -150,8 +155,13 @@ To change it in a compose stack, set `VAULTDRIVE_TRUSTED_PROXIES` in the shell o
 next to the compose file: the compose file's setting wins over `vaultdrive.env`.
 
 **Upgrading from a version before this change.** The default used to be loopback *and* all
-private networks. Deployments with the shipped compose files need nothing: they name their
-Caddy. Any other deployment whose proxy reaches vaultdrive from a private address (a proxy
+private networks. Deployments with the shipped compose files name their Caddy, but must also
+take the new Caddyfile of the same release (`deploy/Caddyfile`, `deploy/proxy/Caddyfile`, or
+the `vaultdrive-web` image), which sends vaultdrive the client's address alone. With an older
+Caddyfile behind a front proxy, Caddy passes `client, front-proxy` and vaultdrive, trusting
+only Caddy, takes the front proxy's address for every client. A Caddyfile of your own must add
+`header_up X-Forwarded-For {client_ip}` to each `reverse_proxy` and `forward_auth` to
+vaultdrive. Any other deployment whose proxy reaches vaultdrive from a private address (a proxy
 container on your own network, a Kubernetes ingress, a load balancer) must now list it, for
 example `VAULTDRIVE_TRUSTED_PROXIES=10.0.4.12` or `=private` for the old behaviour. Until then
 every request seems to come from the proxy: all clients share one rate-limit allowance, and
