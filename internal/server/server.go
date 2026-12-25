@@ -786,7 +786,7 @@ func (s *Server) Routes() []string { return s.routes }
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		s.log.Warn("unimplemented endpoint", "method", r.Method, "path", r.URL.Path)
+		s.log.Warn("unimplemented endpoint", "method", r.Method, "path", redactPath(r.URL.Path))
 		writeJSON(w, http.StatusNotFound, J{"Code": codeNotExists, "Error": "Unknown endpoint"})
 	})
 	s.healthRoutes()
@@ -832,6 +832,7 @@ func (s *Server) registerRoutes() {
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
 	s.signedKeyListRoutes()
+	s.refusedWebRoutes()
 	s.ktRoutes()
 	s.ktClientRoutes()
 	s.orgDomainRoutes()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """List every API route a Drive web session can call, by following imports.
 
-Usage: sweep_web_client.py <WebClients checkout> [--trace]
+Usage: sweep_web_client.py <WebClients checkout> [--app drive|calendar|account] [--trace]
 
 Starts from the Drive web app's webpack entry points (the main app, the public
 link app, the standalone sign-in page added to development builds, and the
@@ -34,16 +34,34 @@ from collections import defaultdict
 
 ROOT = os.path.abspath(sys.argv[1])
 TRACE = "--trace" in sys.argv
+APP = sys.argv[sys.argv.index("--app") + 1] if "--app" in sys.argv else "drive"
 EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]
 
 # Webpack entries for `proton-pack build --app-mode=standalone` of applications/drive
 # (packages/pack/webpack/entries.ts and applications/drive/webpack.config.ts).
-ENTRIES = [
-    "applications/drive/src/app/index.tsx",
-    "applications/drive/src/app/urls.tsx",
-    "packages/components/containers/app/StandaloneApp.tsx",
-    "packages/shared/lib/supported/supported.ts",
-]
+# The Calendar and Account entries are those of their own webpack.config.ts
+# (Calendar's bookings page is left out: booking pages are not offered here).
+APP_ENTRIES = {
+    "drive": [
+        "applications/drive/src/app/index.tsx",
+        "applications/drive/src/app/urls.tsx",
+        "packages/components/containers/app/StandaloneApp.tsx",
+        "packages/shared/lib/supported/supported.ts",
+    ],
+    "calendar": [
+        "applications/calendar/src/app/index.tsx",
+        "packages/components/containers/app/StandaloneApp.tsx",
+        "packages/shared/lib/supported/supported.ts",
+    ],
+    "account": [
+        "applications/account/src/app/private-app/index.tsx",
+        "applications/account/src/app/public-app/index.tsx",
+        "applications/account/src/app/lite-app/index.tsx",
+        "applications/account/src/app/hostStorage.ts",
+        "packages/shared/lib/supported/supported.ts",
+    ],
+}
+ENTRIES = APP_ENTRIES[APP]
 
 # ---------------------------------------------------------------- packages
 

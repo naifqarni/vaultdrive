@@ -416,6 +416,9 @@ func (s *Server) signedKeyListRoutes() {
 	s.handle("POST /core/v4/keys/signedkeylists", true, s.postSignedKeyList)
 	s.handle("PUT /core/v4/keys/signedkeylists/signature", true, s.putSignedKeyListSignature)
 	s.handle("GET /core/v4/keys/signedkeylist", true, s.getSignedKeyList)
+	// Key transparency's self-audit asks for an old revision without the
+	// core/v4 prefix (getSignedKeyListRoute in @proton/shared/lib/api/keys).
+	s.handle("GET /keys/signedkeylist", true, s.getSignedKeyList)
 }
 
 // sklAddress resolves the Identifier (an email) of the list routes to an

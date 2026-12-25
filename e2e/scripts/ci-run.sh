@@ -285,4 +285,7 @@ for item in "$@"; do
         status=1
     fi
 done
+# What the clients asked for and didn't get, across every spec of this run.
+# It writes $out/api-report.md and, in GitHub Actions, prints annotations (kept here).
+node "$e2e/reporter/api-report.mjs" "$out" | grep '^::' || true
 exit $status

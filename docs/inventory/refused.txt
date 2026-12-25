@@ -47,3 +47,24 @@ PUT /core/v4/keys/user/{userKeyId}
 # Wiping an organization's audit log: entries leave only when they pass the
 # organization's retention time (org_events.go).
 DELETE /logs/organization/auth
+# Web routes for features not offered (refused_web.go): emergency access and data
+# recovery contacts (handing an account's keys to another person), sign-in protection,
+# the safety review's code-based recovery email check (Recovery > Email verifies by
+# link), and Zoom links in calendar events. The web build hides what leads to them.
+POST /account/v1/access
+GET /account/v1/access/{a}/{b}
+GET /account/v1/access/incoming/{id}
+GET /account/v1/access/outgoing/{id}
+GET /account/v1/access/{id}/keys
+GET /account/v1/access/{id}/token
+PUT /account/v1/access/{id}
+PUT /account/v1/access/{a}/{b}
+PUT /account/v1/access/{id}/delete
+PUT /account/v1/access/{id}/reset
+PUT /account/v1/access/{id}/recover
+PUT /account/v1/access/{id}/trigger
+PUT /account/v1/access/{id}/token
+POST /account/v1/access/{id}/auth
+PUT /core/v4/settings/loginidentifierpolicy
+POST /core/v4/verify/email
+POST /calendar/v1/videoconferences
