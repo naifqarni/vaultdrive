@@ -634,7 +634,7 @@ const shots: { name: string; take: (page: Page, lang: Lang) => Promise<void> }[]
             await settle(page);
             const box = (await menu.boundingBox())!;
             // The top bar across the window, down to the bottom of the open switcher.
-            await save(page, 'staff-app-switcher', lang, { clip: { x: 0, y: 0, width: 1440, height: Math.min(900, Math.ceil(box.y + box.height + 24)) } });
+            await save(page, 'staff-app-switcher', lang, { style: hideTimes, clip: { x: 0, y: 0, width: 1440, height: Math.min(900, Math.ceil(box.y + box.height + 24)) } });
             await page.keyboard.press('Escape');
         },
     },
