@@ -378,7 +378,7 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			// factor, so the second factor must have been given too: with
 			// the password, or to sign this session in a few minutes ago
 			// (the web client reactivates the phrase right after sign-in).
-			if !s.hasPasswordScope(c) || !(s.hasTwoFactorScope(c) || s.signInSecondFactorRecent(c)) {
+			if !s.hasPasswordScope(c) || !s.hasTwoFactorScope(c) && !s.signInSecondFactorRecent(c) {
 				return nil, errNeedPassword()
 			}
 		} else if proof, err = s.requirePassword(c, req.srpProof); err != nil {
