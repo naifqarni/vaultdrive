@@ -82,3 +82,13 @@ func TestPrivatizeRefusedUnderHold(t *testing.T) {
 		})
 	}
 }
+
+// An administrator cannot give themselves a new two-factor grace period:
+// they could put off their organization's requirement for ever.
+func TestOwnTwoFactorGraceRefused(t *testing.T) {
+	alice, _ := newAlice(t)
+	alice.ok("GET", "/core/v4/organizations", nil)
+	alice.refused("PUT", "/core/v4/members/me/2fa-grace", nil, 422, 2011)
+	me := alice.ok("GET", "/core/v4/members/me", nil)["Member"].(J)["ID"].(string)
+	alice.refused("PUT", "/core/v4/members/"+me+"/2fa-grace", nil, 422, 2011)
+}
