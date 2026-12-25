@@ -360,6 +360,8 @@ for (const app of ['drive', 'account', 'calendar', 'verify', 'docs', 'docs-edito
     }
 }
 copyFileSync(join(ledger, 'ledger.scss'), join(root, 'packages/styles/scss/_ledger.scss'));
+// Calendar's own part (ledger-calendar.scss), used by the Calendar app only.
+copyFileSync(join(ledger, 'ledger-calendar.scss'), join(root, 'packages/styles/scss/_ledger-calendar.scss'));
 mkdirSync(join(root, 'packages/components/components/ledger'), { recursive: true });
 for (const name of readdirSync(join(ledger, 'components'))) {
     copyFileSync(join(ledger, 'components', name), join(root, 'packages/components/components/ledger', name));
@@ -378,6 +380,7 @@ patch(
     const anchor = '        "./scss/proton-drive": "./scss/_proton-drive.scss",\n';
     const entries = [
         ['./scss/ledger', './scss/_ledger.scss'],
+        ['./scss/ledger-calendar', './scss/_ledger-calendar.scss'],
         ...readdirSync(join(ledger, 'fonts')).map((name) => [`./assets/fonts/${name}`, `./assets/fonts/${name}`]),
     ];
     patch(
@@ -411,7 +414,8 @@ for (const [app, first] of [
         continue;
     }
     const at = uses.length ? uses[uses.length - 1].index + uses[uses.length - 1][0].length : 0;
-    write(file, `${text.slice(0, at)}\n@use '~@proton/styles/scss/ledger';${text.slice(at)}`);
+    const extra = app === 'calendar' ? "\n@use '~@proton/styles/scss/ledger-calendar';" : '';
+    write(file, `${text.slice(0, at)}\n@use '~@proton/styles/scss/ledger';${extra}${text.slice(at)}`);
     applied++;
 }
 
@@ -551,6 +555,141 @@ patch(
     '                {description && <SettingsParagraph className="mb-6">{description}</SettingsParagraph>}\n',
     '                {description && <SettingsParagraph className="mb-6">{description}</SettingsParagraph>}\n                {!noTitle && <div className="ledger-rule" aria-hidden="true" />}\n',
     'settings page rule'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 7. Calendar: 24-hour times when the person's setting says so (decision 20). The server's default
+// is 24-hour (internal/server/account_settings.go); Calendar's grid and event times format with the
+// locale's own pattern, which in English is still 12-hour, so the setting is applied here.
+patch(
+    'applications/calendar/src/app/helpers/date.ts',
+    `        }
+    }
+
+    return timeString;
+};`,
+    `        }
+    }
+
+    // vaultdrive: the 24-hour setting wins over the locale's pattern (web/scripts/ledger.mjs).
+    if (userSettings.TimeFormat === SETTINGS_TIME_FORMAT.H24) {
+        return format(utcDate, 'HH:mm', { locale: dateLocale });
+    }
+
+    return timeString;
+};`,
+    'Calendar 24-hour times'
+);
+// The grid's time formatter is memoised on the date locale and the view only, so it keeps the user
+// settings of the first render, before they are loaded; it follows them here.
+patch(
+    'applications/calendar/src/app/containers/calendar/InteractiveCalendarView.tsx',
+    `            return formatShortTime(utcDate, userSettings);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- autofix-eslint-223356
+        [dateLocale, view]`,
+    `            return formatShortTime(utcDate, userSettings);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- autofix-eslint-223356
+        [dateLocale, view, userSettings.TimeFormat]`,
+    'Calendar time format follows the settings'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 8. Colours for calendars and contact groups (decision 24): Ledger's six restrained hues at equal
+// lightness and chroma, each in a mid and a deep tone, replace Proton's twenty bright ones in the
+// colour picker and for new calendars and groups. Colours already saved keep their value; the
+// calendar stylesheet (ledger-calendar.scss) tints every event from its colour either way.
+const ledgerColours = [
+    ['slate', '#5385B0', 'slate'],
+    ['teal', '#35908D', 'teal'],
+    ['olive', '#7C874B', 'olive'],
+    ['sand', '#9C7A42', 'sand'],
+    ['clay', '#AC6E59', 'clay'],
+    ['rose', '#AB6A79', 'rose'],
+    ['deepslate', '#244B6B', 'deep slate'],
+    ['deepteal', '#005351', 'deep teal'],
+    ['deepolive', '#444D1D', 'deep olive'],
+    ['deepsand', '#5C4215', 'deep sand'],
+    ['deepclay', '#673A2A', 'deep clay'],
+    ['deeprose', '#673743', 'deep rose'],
+];
+{
+    const file = 'packages/shared/lib/colors.ts';
+    if (has(file)) {
+        const text = read(file);
+        const next = text.replace(
+            /export const ACCENT_COLORS_MAP = \{[\s\S]*?\n\};/,
+            `// vaultdrive: the Ledger calendar palette (web/scripts/ledger.mjs, section 8).
+export const ACCENT_COLORS_MAP = {
+${ledgerColours.map(([key, hex, name]) => `    ${key}: { color: '${hex}', getName: () => c('color').t\`${name}\` },`).join('\n')}
+    // Names other Proton code refers to.
+    purple: { color: '${ledgerColours[0][1]}', getName: () => c('color').t\`slate\` },
+    reef: { color: '${ledgerColours[1][1]}', getName: () => c('color').t\`teal\` },
+    carrot: { color: '${ledgerColours[4][1]}', getName: () => c('color').t\`clay\` },
+};`
+        );
+        if (next === text && !text.includes('the Ledger calendar palette')) {
+            console.warn(`ledger: ${file}: accent colours not replaced, the code changed`);
+            skipped++;
+        } else if (next !== text) {
+            // The aliases repeat colours; the picker lists each colour once.
+            write(
+                file,
+                next.replace(
+                    'export const ACCENT_COLORS = Object.values(ACCENT_COLORS_MAP).map(({ color }) => color);',
+                    'export const ACCENT_COLORS = [...new Set(Object.values(ACCENT_COLORS_MAP).map(({ color }) => color))];'
+                )
+            );
+            applied++;
+        }
+    }
+}
+const picker = 'packages/components/components/input/ColorPicker.tsx';
+if (has(picker) && read(picker).includes('ACCENT_COLORS_MAP')) {
+    const text = read(picker);
+    if (/Object\.(values|entries|keys)\(ACCENT_COLORS_MAP\)/.test(text) && !text.includes('vdLedgerColours')) {
+        write(
+            picker,
+            text.replace(
+                /Object\.(values|entries|keys)\(ACCENT_COLORS_MAP\)/g,
+                (m, how) => `Object.${how}(vdLedgerColours(ACCENT_COLORS_MAP))`
+            ) +
+                `
+// vaultdrive: the picker leaves out the aliases kept for other code (web/scripts/ledger.mjs).
+function vdLedgerColours<T extends object>(map: T): T {
+    const { purple, reef, carrot, ...rest } = map as any;
+    void purple;
+    void reef;
+    void carrot;
+    return rest as T;
+}
+`
+        );
+        applied++;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 9. The weekend (decision 24): Friday and Saturday columns are shaded in the week and month
+// grids. Each column says its weekday (0 = Sunday); ledger-calendar.scss shades 5 and 6.
+patch(
+    'applications/calendar/src/app/components/calendar/TimeGrid.tsx',
+    `                                        data-testid="calendar-week-day-view:weekday-column"
+                                        className="flex-1 relative calendar-grid-gridcell h-full"`,
+    `                                        data-testid="calendar-week-day-view:weekday-column"
+                                        data-vd-weekday={day.getUTCDay()}
+                                        className="flex-1 relative calendar-grid-gridcell h-full"`,
+    'weekday on the week grid columns'
+);
+patch(
+    'applications/calendar/src/app/components/calendar/DayGrid.tsx',
+    `                                                    data-testid="calendar-month-view:day-cell"
+                                                    className="flex-1 calendar-daygrid-column"`,
+    `                                                    data-testid="calendar-month-view:day-cell"
+                                                    data-vd-weekday={day.getUTCDay()}
+                                                    className="flex-1 calendar-daygrid-column"`,
+    'weekday on the month grid columns'
 );
 
 console.log(`ledger: ${applied} changes, ${skipped} skipped`);

@@ -17,6 +17,7 @@
 //     default, or less if the organization sets it; internal/server/session_tokens.go, core.go,
 //     org_sessions.go), not Proton's "60 days";
 //   - the recovery score's action as the ink button; the Light theme named "Light", not "FSS".
+//     (The score's hints about "files, contacts, and calendars" are minimal.mjs's.)
 //
 // Presentation and wording only: no sign-in, session, recovery or key logic changes.
 //
@@ -191,15 +192,6 @@ patch(
     /(\[ThemeTypes\.Duotone\]: \{\s*)label: ["']FSS["'],/,
     "$1get label() {\n            return c('vd:Ledger').t`Light`;\n        },",
     'Light theme name'
-);
-
-// The recovery score's hints spoke of "your emails, files, and passwords": this server holds files,
-// calendars and contacts (Arabic in web/locales/ar_SA.json, context vd:Ledger).
-patch(
-    'packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreState.ts',
-    /c\('Recovery score'\)(\s*\.t`[^`]*?)your emails, files, and passwords\.`/g,
-    "c('vd:Ledger')$1your files, calendars and contacts.`",
-    'recovery score wording'
 );
 
 console.log(`ledger-auth: ${applied} changes, ${skipped} skipped`);

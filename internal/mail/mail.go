@@ -90,6 +90,16 @@ func DefaultSecurity(port int) Security {
 	return StartTLS
 }
 
+// FromAddress is the configured sender's address, or nil when it does not
+// parse.
+func (m *SMTP) FromAddress() *mail.Address {
+	a, err := mail.ParseAddress(m.From)
+	if err != nil {
+		return nil
+	}
+	return a
+}
+
 // Send delivers one plain-text message.
 func (m *SMTP) Send(ctx context.Context, to, subject, body string) error {
 	if err := m.Check(); err != nil {
