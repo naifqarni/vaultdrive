@@ -189,7 +189,8 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 		return mail.Envelope{}, nil, sendInvalid("No sender")
 	}
 	var addrID, fromEmail string
-	err := c.db().QueryRow(`SELECT id, email FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail)
+	var unvouched bool
+	err := c.db().QueryRow(`SELECT id, email, unvouched<>0 FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail, &unvouched)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && m.AddressID != "" && m.AddressID != addrID) {
 		return mail.Envelope{}, nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You can only send from your own address")
 	}
@@ -201,7 +202,11 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 	}
 	from := &netmail.Address{Name: m.Sender.Name, Address: fromEmail}
 	var replyTo *netmail.Address
-	if sys := s.systemFrom(); sys != nil && !strings.EqualFold(mailDomain(fromEmail), mailDomain(sys.Address)) {
+	// Only an address the user is known to hold is vouched for this way: an
+	// address an administrator attached without proof, or one kept after
+	// leaving an organization, keeps its own From, as before.
+	proven := !unvouched && !strings.HasPrefix(fromEmail, "guest:") && !strings.HasPrefix(fromEmail, "left:")
+	if sys := s.systemFrom(); sys != nil && proven && !strings.EqualFold(mailDomain(fromEmail), mailDomain(sys.Address)) {
 		// The relay can sign and send for its own domain, not for the
 		// user's: a From on the user's domain fails DMARC at the
 		// recipient. Send as "Alice via <brand>" from the server's own
@@ -209,7 +214,9 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 		// invitation's ORGANIZER stays the user, so iMIP answers reach them.
 		name := m.Sender.Name
 		if name == "" {
-			name = fromEmail
+			// A display name holding an address looks like phishing to
+			// mail clients; use the address's local part.
+			name, _, _ = strings.Cut(fromEmail, "@")
 		}
 		replyTo = from
 		from = &netmail.Address{Name: name + " via " + s.brand(), Address: sys.Address}

@@ -393,9 +393,14 @@ func (f relayMailer) FromAddress() *mail.Address { return &mail.Address{Address:
 // Alice, so it passes DMARC at the recipient. On the relay's own domain it
 // keeps the user's address.
 func TestMailSendDirectFromRelayDomain(t *testing.T) {
-	for _, tc := range []struct{ relay, from, replyTo string }{
-		{"drive@relay.test", `"Alice via FSS" <drive@relay.test>`, `"Alice" <alice@example.test>`},
-		{"drive@example.test", `"Alice" <alice@example.test>`, ""},
+	for _, tc := range []struct {
+		relay, from, replyTo string
+		unvouched            bool
+	}{
+		{"drive@relay.test", `"Alice via FSS" <drive@relay.test>`, `"Alice" <alice@example.test>`, false},
+		{"drive@example.test", `"Alice" <alice@example.test>`, "", false},
+		// An address nobody proved is not vouched for by the relay.
+		{"drive@relay.test", `"Alice" <alice@example.test>`, "", true},
 	} {
 		mails := relayMailer{make(rawMailer, 16), tc.relay}
 		alice, st, _ := newServerWith(t, server.Config{Mailer: mails, Domain: "example.test"})
@@ -404,6 +409,11 @@ func TestMailSendDirectFromRelayDomain(t *testing.T) {
 		}
 		if status, res := alice.login("alice", "password alice"); status != 200 {
 			t.Fatalf("login: %v", res)
+		}
+		if tc.unvouched {
+			if _, err := st.DB.Exec(`UPDATE addresses SET unvouched=1 WHERE email='alice@example.test'`); err != nil {
+				t.Fatal(err)
+			}
 		}
 		signer, dave := mailKeyRing(t, "alice@example.test"), mailKeyRing(t, "dave@pgp.test")
 		ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Proton AG//WebCalendar//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:abc@proton.me\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
