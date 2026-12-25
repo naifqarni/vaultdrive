@@ -9,6 +9,7 @@ import { Button } from '@proton/atoms/Button/Button';
 import { Tooltip } from '@proton/atoms/Tooltip/Tooltip';
 import { IcArrowDownLine } from '@proton/icons/icons/IcArrowDownLine';
 import { IcLink } from '@proton/icons/icons/IcLink';
+import { IcUser } from '@proton/icons/icons/IcUser';
 import { IcUsers } from '@proton/icons/icons/IcUsers';
 
 import { useDownloadActions } from '../sections/folders/useDownloadActions';
@@ -26,14 +27,14 @@ export const VdSharingLabel = ({ isShared, isSharedPublicly }: { isShared?: bool
         return (
             <span className="vd-sharing is-link" data-testid="vd-sharing">
                 <IcLink className="shrink-0" />
-                <span className="text-ellipsis">{c('vd:Drive').t`Anyone with the link`}</span>
+                <span className="text-ellipsis">{c('vd:Files').t`Link`}</span>
             </span>
         );
     }
     return (
-        // Private: nothing to read in the column (Calm Teal); screen readers still hear it.
         <span className="vd-sharing" data-testid="vd-sharing">
-            <span className="sr-only">{c('vd:Files').t`Only you`}</span>
+            <IcUser className="shrink-0" />
+            <span className="text-ellipsis">{c('vd:Files').t`Only you`}</span>
         </span>
     );
 };
