@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -272,11 +273,14 @@ func publicLinksAllowed(q querier, tenant string) (bool, error) {
 }
 
 // linkHolderOff is the SQL condition, on the users row aliased a, under
-// which the public links (Drive and Calendar) of what that account holds
-// stop opening: the account is suspended, or closed by the organization
-// that removed it (name 'deleted-'||id, deleteMember).
+// which the public links (Drive and Calendar) that account holds or made
+// stop opening: the account is suspended (by the operator, SCIM or the
+// realm sync), disabled in its organization (memberStateDisabled, until it
+// is enabled again), or closed by the organization that removed it (name
+// 'deleted-'||id, deleteMember).
 func linkHolderOff(a string) string {
-	return `(` + a + `.suspended<>0 OR ` + a + `.name='deleted-'||` + a + `.id)`
+	return `(` + a + `.suspended<>0 OR ` + a + `.name='deleted-'||` + a + `.id
+		OR EXISTS (SELECT 1 FROM org_members om WHERE om.user_id=` + a + `.id AND om.state=` + strconv.Itoa(memberStateDisabled) + `))`
 }
 
 // linkPolicyTenant is the SQL expression for the tenant whose public link

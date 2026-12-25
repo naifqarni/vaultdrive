@@ -2,6 +2,8 @@ package server_test
 
 import (
 	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // An organization can delete a member whose account it made after they
@@ -118,4 +120,52 @@ func TestClosedAccountLinksRefused(t *testing.T) {
 	if code, _ := feed(t, alice.base, calURL, cacheKey, ""); code != 404 {
 		t.Fatalf("a closed account's calendar link: %d", code)
 	}
+}
+
+// ORG-8: a member an administrator disables has their public links closed
+// while they are disabled: the links on their own drive and calendars, and
+// those they made on a colleague's folder or a shared drive. Links others
+// made are not touched. Enabled again, every link opens again.
+func TestDisabledMemberPublicLinksClosed(t *testing.T) {
+	alice, carol, _, _, _ := newAcme(t, server.Config{})
+	v, folder, shared, _ := shareFolderWith(t, alice, carol, "carol@example.test", 22)
+	vol := alice.ok("POST", "/drive/organization/volumes", orgVolumeBody(alice, "Projects", 2000))["Volume"].(J)
+	driveShare := vol["Share"].(J)["ShareID"].(string)
+	joinDrive(alice, "alice@example.test", driveShare, carol, "carol@example.test", 22)
+	my := carol.ok("GET", "/drive/v2/shares/my-files", nil)
+	mine, mineRoot := my["Volume"].(J)["VolumeID"].(string), my["Link"].(J)["Link"].(J)["LinkID"].(string)
+	own := carol.newShare(mine, carol.folder(mine, mineRoot, "mine"))
+	token := func(shareID, creator string, by *client) string {
+		t.Helper()
+		status, res := publicLinkAs(by, shareID, creator)
+		if status != 200 {
+			t.Fatalf("public link on %s: %d %v", shareID, status, res)
+		}
+		return res["ShareURL"].(J)["Token"].(string)
+	}
+	carols := []string{token(shared, "carol@example.test", carol), token(driveShare, "carol@example.test", carol),
+		token(own, "carol@example.test", carol)}
+	alices := token(alice.newShare(v, alice.folder(v, folder, "alice's")), "alice@example.test", alice)
+	cal := carol.newKeyedCalendar("Team")
+	body, cacheKey, _ := cal.linkPayload(t, false)
+	calURL := carol.ok("POST", "/calendar/v1/"+cal.ID+"/urls", body)["CalendarUrl"].(J)["CalendarUrlID"].(string)
+
+	anon := alice.as("", "")
+	open := func(want bool) {
+		t.Helper()
+		for i, tok := range carols {
+			if status, _ := anon.call("GET", "/drive/urls/"+tok+"/info", nil); (status == 200) != want {
+				t.Fatalf("carol's link %d: %d, want open=%v", i, status, want)
+			}
+		}
+		if code, _ := feed(t, alice.base, calURL, cacheKey, ""); (code == 200) != want {
+			t.Fatalf("carol's calendar link: %d, want open=%v", code, want)
+		}
+		anon.ok("GET", "/drive/urls/"+alices+"/info", nil)
+	}
+	open(true)
+	alice.ok("PUT", "/core/v4/members/m-carol/disable", nil)
+	open(false)
+	alice.ok("PUT", "/core/v4/members/m-carol/enable", nil)
+	open(true)
 }
