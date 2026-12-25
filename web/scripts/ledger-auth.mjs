@@ -222,7 +222,7 @@ patch(
             ? c('vd:Ledger')
                   .t\`Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.\`
             : c('vd:Ledger')
-                  .t\`Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. Set up your recovery phrase so you can get back in yourself if you forget your password.\`,`,
+                  .t\`Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. If you forget your password, your administrator may be able to reset it.\`,`,
     'recovery intro'
 );
 // "Password reset options" held only the email address, which can't reset a password here.
