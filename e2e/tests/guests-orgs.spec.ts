@@ -38,7 +38,7 @@ import { type Browser, type BrowserContext, type Page, type TestInfo, expect, te
 import { mkdirSync } from 'node:fs';
 import { type Server as NetServer, createServer } from 'node:net';
 
-import { handleOnboarding, openFolder, row, selectItem } from './helpers';
+import { handleOnboarding, openFolder, row, selectItem, skipRecoveryMethod } from './helpers';
 
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
@@ -530,7 +530,7 @@ test('d. the policy: linked organizations only, public links off', async ({ brow
     });
     v = await open();
     await expect(v.getByTestId('name-cell').filter({ hasText: bobFile })).toHaveCount(0);
-    await expect(v.getByText(/couldn't find that one/).first()).toBeVisible({ timeout: 60_000 });
+    await expect(v.getByTestId('vd-public-error').getByRole('heading', { name: 'This link is no longer available' })).toBeVisible({ timeout: 60_000 });
     await v.screenshot({ path: `${shots}/visitor-d-links-off.png` });
     await v.close();
     // Nor can bob make a new one.
@@ -571,14 +571,14 @@ test('e. a guest gets exactly what was shared, and nothing else', async ({ brows
     gina = await newPerson(browser, 'gina', guestEmail);
     const g = gina.page;
     await g.goto(`${accountURL}${signupPath}`);
-    await expect(g.getByRole('button', { name: 'Start using Proton Drive now' })).toBeVisible({ timeout: 60_000 });
+    await expect(g.getByRole('button', { name: /^(Start using FSS Drive now|Create account)$/ })).toBeVisible({ timeout: 60_000 });
     await g.locator('#password').fill(guestPassword);
     const confirm = g.locator('#password-confirm');
     if (await confirm.isVisible().catch(() => false)) {
         await confirm.fill(guestPassword);
     }
     const codeMails = inbox.length;
-    await g.getByRole('button', { name: 'Start using Proton Drive now' }).click();
+    await g.getByRole('button', { name: /^(Start using FSS Drive now|Create account)$/ }).click();
     // The address is proven with a code sent to it.
     const verify = g.getByRole('dialog', { name: 'Human verification' });
     await expect(verify).toBeVisible({ timeout: 60_000 });
@@ -595,6 +595,7 @@ test('e. a guest gets exactly what was shared, and nothing else', async ({ brows
     await expect(displayName).toBeVisible({ timeout: 60_000 });
     await displayName.fill('Gina Guest');
     await g.getByRole('button', { name: 'Continue' }).click();
+    await skipRecoveryMethod(g);
     // The Account app hands over to Drive's sign-in page.
     await g.waitForURL(/\/login/, { timeout: 60_000 });
     const created = gina.failures.splice(0).filter((f) => !/payments\/v5\/web-configuration 422$|users\/external 422$/.test(f));

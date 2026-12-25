@@ -119,6 +119,8 @@ jobs:
             e2e/.cache/WebClients/applications/drive/dist
             e2e/.cache/WebClients/applications/drive/dist-sso
             e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/calendar/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
       - name: Free disk space
@@ -163,6 +165,8 @@ jobs:
             e2e/.cache/WebClients/applications/drive/dist
             e2e/.cache/WebClients/applications/drive/dist-sso
             e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/calendar/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
 
@@ -243,6 +247,8 @@ jobs:
             e2e/.cache/WebClients/applications/drive/dist
             e2e/.cache/WebClients/applications/drive/dist-sso
             e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/calendar/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
       - name: Restore the Docs build
@@ -354,6 +360,8 @@ jobs:
             e2e/.cache/WebClients/applications/drive/dist
             e2e/.cache/WebClients/applications/drive/dist-sso
             e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/calendar/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
       - name: Restore Playwright's system packages

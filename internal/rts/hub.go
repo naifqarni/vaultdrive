@@ -35,6 +35,10 @@ const (
 	maxUpdateSize                               = 2_000_000 // RTSConfig.MAX_DU_SIZE
 	defaultCommitInterval                       = 30 * time.Second
 	defaultCommitThreshold                      = 100
+	// The most update bytes one database write takes from a room's queue
+	// (more queued wait for the next write); the first sender's updates
+	// always go, however large.
+	maxBatchBytes = 8 << 20
 	// How often a connection's rights are read again, so that someone whose
 	// access was taken away, or who signed out, stops receiving updates, and
 	// how old that reading may be when the connection sends updates.
@@ -71,10 +75,12 @@ type Backend interface {
 	PendingUpdates(d Doc) ([][]byte, error)
 	// AddUpdates stores updates durably. The senders are acknowledged after it returns.
 	AddUpdates(d Doc, updates [][]byte) error
-	// Commit folds the pending updates into a new commit and returns its ID.
-	// It returns "" when there is nothing to commit or the document is
-	// locked for squashing.
-	Commit(d Doc) (string, error)
+	// Commit folds the pending updates into a new commit and returns its ID
+	// and how many updates it folded. It returns "" when there is nothing to
+	// commit or the document is locked for squashing. The relay calls it
+	// while AddUpdates may be storing more updates of the same document:
+	// those it does not fold stay pending.
+	Commit(d Doc) (id string, folded int, err error)
 }
 
 // Hub holds the rooms: one per document with someone connected.
@@ -135,11 +141,31 @@ func (h *Hub) connHolder(c *Claims) (string, int) {
 type room struct {
 	hub   *Hub
 	doc   Doc
-	mu    sync.Mutex // serialises joins, updates and commits
+	mu    sync.Mutex // serialises joins, the storing and relaying of updates, and the last editor's commit
 	conns map[*conn]bool
 	// pending counts updates not yet committed; timer commits them.
 	pending int
 	timer   *time.Timer
+
+	// Updates waiting to be stored, in the order they arrived, and whether
+	// a writer is storing them (see updates).
+	qmu     sync.Mutex
+	queue   []*batch
+	writing bool
+
+	// commitMu runs one commit at a time; committing is set while one
+	// that the update path started is running (rm.mu guards it).
+	commitMu   sync.Mutex
+	committing bool
+}
+
+// A batch is the updates of one client message, waiting to be stored.
+type batch struct {
+	from    *conn
+	updates [][]byte
+	uuids   []string
+	size    int
+	done    chan error
 }
 
 type conn struct {
@@ -494,7 +520,7 @@ func (h *Hub) leave(rm *room, c *conn) {
 		rm.timer = nil
 	}
 	if rm.pending > 0 {
-		if _, err := h.backend.Commit(rm.doc); err != nil {
+		if _, _, err := h.backend.Commit(rm.doc); err != nil {
 			h.log.Error("rts commit", "err", err)
 		}
 	}
@@ -526,8 +552,17 @@ func (h *Hub) release(holder string) {
 	}
 }
 
+// updates stores a client's updates, then relays them to the room and
+// acknowledges them. Updates that arrive while the room's previous ones are
+// being written wait and are stored together in the next write (group
+// commit): a room takes one database transaction per round, not one per
+// message, so a slow write delays the updates behind it by one round instead
+// of piling them up. Every update is durable before it is acknowledged or
+// relayed, and a room's updates are stored, relayed and acknowledged in the
+// order they arrived. It returns once the updates are stored, so one
+// connection's messages are handled one after the other.
 func (rm *room) updates(from *conn, updates [][]byte) error {
-	uuids := make([]string, len(updates))
+	b := &batch{from: from, updates: updates, uuids: make([]string, len(updates)), done: make(chan error, 1)}
 	for i, u := range updates {
 		if len(u) > maxUpdateSize {
 			return errTooBig
@@ -536,27 +571,76 @@ func (rm *room) updates(from *conn, updates [][]byte) error {
 		if err != nil {
 			return err
 		}
-		uuids[i] = id
+		b.uuids[i] = id
+		b.size += len(u)
 	}
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	if err := rm.hub.backend.AddUpdates(rm.doc, updates); err != nil {
-		return err
+	rm.qmu.Lock()
+	rm.queue = append(rm.queue, b)
+	lead := !rm.writing
+	rm.writing = true
+	rm.qmu.Unlock()
+	if lead {
+		rm.write(b)
 	}
-	relay := MarshalServerUpdates(updates)
-	for o := range rm.conns {
-		if o != from {
-			o.enqueue(relay)
+	return <-b.done
+}
+
+// write stores the queued updates, a round at a time, until the queue is
+// empty. A sender that found no write running writes itself, in its own
+// goroutine, until its own updates are stored; then a new goroutine takes
+// over what queued meanwhile, so that the sender can read its next message.
+func (rm *room) write(own *batch) {
+	for {
+		rm.qmu.Lock()
+		if own != nil && len(own.done) > 0 && len(rm.queue) > 0 {
+			rm.qmu.Unlock()
+			go rm.write(nil)
+			return
+		}
+		n, size := 0, 0
+		for n < len(rm.queue) && (n == 0 || size+rm.queue[n].size <= maxBatchBytes) {
+			size += rm.queue[n].size
+			n++
+		}
+		if n == 0 {
+			rm.writing = false
+			rm.qmu.Unlock()
+			return
+		}
+		round := rm.queue[:n:n]
+		rm.queue = rm.queue[n:]
+		rm.qmu.Unlock()
+
+		var all [][]byte
+		for _, b := range round {
+			all = append(all, b.updates...)
+		}
+		// Under the room's lock, so that a connection joining reads either
+		// the stored updates or gets them relayed, never neither nor both.
+		rm.mu.Lock()
+		err := rm.hub.backend.AddUpdates(rm.doc, all)
+		if err == nil {
+			for _, b := range round {
+				relay := MarshalServerUpdates(b.updates)
+				for o := range rm.conns {
+					if o != b.from {
+						o.enqueue(relay)
+					}
+				}
+				b.from.enqueue(MarshalServerAcks(b.uuids...))
+			}
+			rm.pending += len(all)
+			if rm.pending >= rm.hub.CommitThreshold {
+				rm.startCommitLocked()
+			} else if rm.timer == nil {
+				rm.timer = time.AfterFunc(rm.hub.CommitInterval, rm.commit)
+			}
+		}
+		rm.mu.Unlock()
+		for _, b := range round {
+			b.done <- err
 		}
 	}
-	from.enqueue(MarshalServerAcks(uuids...))
-	rm.pending += len(updates)
-	if rm.pending >= rm.hub.CommitThreshold {
-		rm.commitLocked()
-	} else if rm.timer == nil {
-		rm.timer = time.AfterFunc(rm.hub.CommitInterval, rm.commit)
-	}
-	return nil
 }
 
 func (rm *room) events(from *conn, events []*Event) {
@@ -585,33 +669,55 @@ func (rm *room) events(from *conn, events []*Event) {
 	}
 }
 
-func (rm *room) commit() {
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	rm.commitLocked()
+// startCommitLocked starts a commit of the pending updates in the
+// background, unless one the update path started is still running: a commit
+// reads and rewrites the whole document, and the room keeps storing and
+// relaying updates meanwhile. The caller holds rm.mu.
+func (rm *room) startCommitLocked() {
+	if rm.committing {
+		return
+	}
+	rm.committing = true
+	go func() {
+		rm.commit()
+		rm.mu.Lock()
+		rm.committing = false
+		rm.mu.Unlock()
+	}()
 }
 
-func (rm *room) commitLocked() {
+// commit folds the pending updates into a new commit and announces it. It
+// does not hold rm.mu while the commit is written, so updates go on being
+// stored meanwhile; a connection that joins while it is written reads the
+// commit ID twice and is told its commit is stale if it changed (admit).
+func (rm *room) commit() {
+	rm.commitMu.Lock()
+	defer rm.commitMu.Unlock()
+	rm.mu.Lock()
 	if rm.timer != nil {
 		rm.timer.Stop()
 		rm.timer = nil
 	}
-	if rm.pending == 0 {
+	pending := rm.pending
+	rm.mu.Unlock()
+	if pending == 0 {
 		return
 	}
-	id, err := rm.hub.backend.Commit(rm.doc)
+	id, folded, err := rm.hub.backend.Commit(rm.doc)
 	if err != nil {
 		rm.hub.log.Error("rts commit", "err", err)
 	}
-	if id == "" {
-		// Locked for squashing, or failed: try again later.
-		if len(rm.conns) > 0 {
-			rm.timer = time.AfterFunc(rm.hub.CommitInterval, rm.commit)
-		}
-		return
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if id != "" {
+		rm.pending = max(rm.pending-folded, 0)
+		rm.announce(id)
 	}
-	rm.pending = 0
-	rm.announce(id)
+	if (id == "" || rm.pending > 0) && rm.timer == nil && len(rm.conns) > 0 {
+		// Locked for squashing, failed, or updates came in meanwhile: try
+		// again later.
+		rm.timer = time.AfterFunc(rm.hub.CommitInterval, rm.commit)
+	}
 }
 
 func (rm *room) announce(commitID string) {
@@ -631,11 +737,11 @@ func (h *Hub) CommitNow(doc Doc) {
 	if rm != nil {
 		rm.mu.Lock()
 		rm.pending = max(rm.pending, 1)
-		rm.commitLocked()
 		rm.mu.Unlock()
+		rm.commit()
 		return
 	}
-	if _, err := h.backend.Commit(doc); err != nil {
+	if _, _, err := h.backend.Commit(doc); err != nil {
 		h.log.Error("rts commit", "err", err)
 	}
 }

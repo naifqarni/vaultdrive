@@ -134,16 +134,16 @@ export const VdEditorBar = ({
             </span>
             {icon && <span className="vd-editor-icon">{icon}</span>}
             <span className="vd-editor-file">
-                <span className="vd-editor-name fn" title={name}>
-                    <bdi dir="auto" className="base">
-                        {base}
-                    </bdi>
+                {/* Isolated, in the base's direction (the extension's own dir does not count for
+                    dir="auto"): "Report.docx" on an Arabic page, not ".docxReport". */}
+                <bdi dir="auto" className="vd-editor-name fn" title={name}>
+                    <span className="base">{base}</span>
                     {ext && (
                         <bdi dir="ltr" className="ext">
                             {ext}
                         </bdi>
                     )}
-                </span>
+                </bdi>
                 {status && <span className="vd-editor-status">{status}</span>}
             </span>
             <span className="vd-editor-tools">

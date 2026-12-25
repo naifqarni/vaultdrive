@@ -23,7 +23,8 @@
  *   - the primary actions (New, upload, share, app switcher, account menu, sign out, new event)
  *     are on screen and not covered (elementFromPoint at their centre);
  *   - in Arabic, interface text still in English is listed (results/locales-themes.md), and the
- *     dates shown are recorded with the digits they use.
+ *     dates shown are recorded; any Arabic-Indic digit on a page is a problem (sizes, dates and
+ *     times are 0-9 in every app), and the time format choices read "1:00 م", not "1:00pm".
  *
  * Screenshots of every page in every cell go to results/locales-themes/ (a contact sheet too).
  *
@@ -36,7 +37,7 @@ import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { handleOnboarding, handleOrgSetup, row } from './helpers';
+import { handleOnboarding, handleOrgSetup, row, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -99,8 +100,9 @@ const cells: Cell[] = (
         { lang: 'ar', theme: 'light', phone: 'iPhone 15' },
     ] as Cell[]
 ).filter((c) => !onlyCells.length || onlyCells.includes(cellName(c)));
-// Proton's themes for each mode: the default light one and Carbon for dark.
-const themeLabel: Record<Theme, string> = { light: 'Snow', dark: 'Carbon' };
+// The theme picker's names for each mode (web/scripts/ledger.mjs renames Proton's themes:
+// Duotone is "Light", Carbon is "Dark", in the vd:Ledger context).
+const themeLabel: Record<Theme, string> = { light: 'Light', dark: 'Dark' };
 
 // ---- findings ----
 
@@ -244,6 +246,13 @@ const check = async (cell: Cell, s: Session, app: string, where: string, opts: {
         }
     }
     if (cell.lang === 'ar') {
+        // One digit set everywhere: sizes, dates and times in 0-9 (web/locales/western-digits.ts),
+        // never Arabic-Indic (٠-٩) or Persian (۰-۹) digits beside them.
+        const text = await (opts.root ?? page.locator('body')).innerText().catch(() => '');
+        const eastern = text.match(/[^\s]*[\u0660-\u0669\u06F0-\u06F9][^\s]*/g);
+        if (eastern) {
+            note(cell, s, where, `Arabic-Indic digits shown (Western 0-9 expected): ${[...new Set(eastern)].slice(0, 5).join(' ')}`);
+        }
         const found = await englishOn(opts.root ?? page);
         if (found.length) {
             const set = english.get(app) ?? new Set();
@@ -362,7 +371,7 @@ const setLanguage = async (s: Session, lang: Lang) => {
 const setTheme = async (s: Session, theme: Theme, lang: Lang) => {
     const { page } = s;
     await page.goto(`${accountURL}/u/0/drive/appearance`);
-    const label = themeLabel[theme];
+    const label = msg(lang, 'vd:Ledger', themeLabel[theme]);
     const name = lang === 'en' ? `Use ${label} theme` : msg(lang, 'Action', 'Use ${ label } theme').replace('${ label }', label);
     // A theme of its own, not the device's (sync with system is the default for a new account).
     const sync = page.locator('#themeSyncToggle');
@@ -507,7 +516,10 @@ const walkDrive = async (cell: Cell, s: Session) => {
         });
     } else {
         pdfFallback.add(s.device);
-        await tappable(cell, s, 'PDF preview', 'Download (no PDF viewer here)', pdfPreview.getByRole('button', { name: msg(cell.lang, 'Action', 'Download'), exact: true }));
+        const download = pdfPreview.getByRole('button', { name: msg(cell.lang, 'Action', 'Download'), exact: true });
+        // It shows once the file is decrypted, which can take a while on a slow runner.
+        await download.first().waitFor({ timeout: 30_000 }).catch(() => {});
+        await tappable(cell, s, 'PDF preview', 'Download (no PDF viewer here)', download);
     }
     await check(cell, s, 'Drive', 'PDF preview', { root: pdfPreview });
     await closePreview(page);
@@ -526,7 +538,8 @@ const walkDrive = async (cell: Cell, s: Session) => {
         await item.getByRole('button').last().tap();
         share = page.getByTestId('context-menu-share-link').or(page.getByTestId('context-menu-share'));
     } else {
-        await item.click();
+        // A plain click opens the row; its checkbox selects it (helpers.ts, selectOnly).
+        await selectOnly(item);
     }
     if (await tappable(cell, s, 'Drive folder', 'Share', share)) {
         await share.filter({ visible: true }).first().click();
@@ -563,6 +576,18 @@ const walkAccount = async (cell: Cell, s: Session) => {
     await page.goto(`${accountURL}/u/0/drive/language-time`);
     await page.locator('#languageSelect').waitFor({ timeout: 60_000 });
     await check(cell, s, 'Account', 'Account language and time');
+    if (s.device === 'desktop') {
+        // The time format choices name 1 pm in the interface's language: "1:00 م" in Arabic.
+        await page.locator('#time-format-select').click();
+        const list = page.getByTestId('select-list').getByRole('button');
+        await list.first().waitFor({ timeout: 10_000 }).catch(() => {});
+        const choices = (await list.allInnerTexts().catch(() => [])).map((t) => t.trim());
+        await page.keyboard.press('Escape');
+        const want = cell.lang === 'ar' ? /1:00\s?\u0645/ : /1:00\s?pm/i;
+        if (!choices.some((t) => want.test(t)) || (cell.lang === 'ar' && choices.some((t) => /[ap]m\b/i.test(t)))) {
+            note(cell, s, 'Account language and time', `time format choices: ${choices.join(' | ') || '(none)'}`);
+        }
+    }
     await recordDates(cell, 'Account', page.locator('#dateFormatSelect, #timeFormatSelect, #weekStartSelect, [id^="date"], [id^="time"]'));
     await reachable(cell, s, 'Account language and time', 'app switcher', page.getByTestId('vd-app-switcher'));
     await reachable(cell, s, 'Account language and time', 'account menu', page.getByTestId('heading:userdropdown'));
@@ -637,7 +662,12 @@ const walkDocs = async (cell: Cell, s: Session) => {
     await page.goto(`${driveURL}/docs`);
     await expect(page.getByTestId('vd-docs-app')).toBeVisible({ timeout: 60_000 });
     await check(cell, s, 'Docs', 'Docs home');
-    await tappable(cell, s, 'Docs home', 'New document', page.getByTestId('vd-docs-new-document'));
+    // On a phone the quick-create buttons give way to New (web/office/drive/VdDocsApp.scss).
+    if (s.device === 'desktop') {
+        await tappable(cell, s, 'Docs home', 'New document', page.getByTestId('vd-docs-new-document'));
+    } else {
+        await tappable(cell, s, 'Docs home', 'New', page.getByTestId('vd-docs-new'));
+    }
     await reachable(cell, s, 'Docs home', 'app switcher', page.getByTestId('vd-app-switcher'));
 };
 

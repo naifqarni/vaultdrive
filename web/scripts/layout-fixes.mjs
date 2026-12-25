@@ -22,10 +22,11 @@ const patch = (file, from, to, what) => {
     } catch {
         return; // not in this checkout (the Docs pin has no Account app, and so on)
     }
+    if (text.includes(to)) {
+        return; // already applied
+    }
     if (!text.includes(from)) {
-        if (!text.includes(to)) {
-            console.warn(`layout-fixes: ${file}: ${what} not patched, the code changed`);
-        }
+        console.warn(`layout-fixes: ${file}: ${what} not patched, the code changed`);
         return;
     }
     writeFileSync(join(root, file), text.replace(from, to));
@@ -140,6 +141,20 @@ patch(
         LightTheme: themeType || PROTON_DEFAULT_THEME,`,
     'follow the device theme by default'
 );
+// The public link page set Proton's light Snow theme over that on every visit; it now keeps the
+// visitor's saved choice or the device's (the effect stays, it only deletes the stored password).
+patch(
+    'applications/drive/src/app/sections/publicPage/PublicPage.tsx',
+    `        deleteStoredUrlPassword();
+        setTheme(ThemeTypes.Snow);
+    }, [setTheme]);`,
+    `        deleteStoredUrlPassword();
+        // vaultdrive (web/scripts/layout-fixes.mjs): no fixed theme; the visitor's or the device's.
+        void setTheme;
+        void ThemeTypes;
+    }, [setTheme]);`,
+    'public link page follows the device theme'
+);
 
 // On a phone the sidebar (the navigation drawer) hid its logo row, and with it the app switcher:
 // in Calendar and the Account app a phone had no way to another app. The row shows at every
@@ -155,6 +170,157 @@ patch(
     `className={clsx('hidden md:block w-custom h-custom grow-0 shrink-0', collapsed && 'my-2')}`,
     `className={clsx('block w-custom h-custom grow-0 shrink-0', collapsed && 'my-2')}`,
     'app switcher in the phone drawer (button)'
+);
+
+// PDF preview on a browser that cannot show a PDF in the page. Proton embeds the decrypted PDF in
+// an <object>, which needs the browser's own PDF viewer. Android Chrome has none, so Drive never
+// fetched the file for preview and stayed on "Loading preview"; an iPhone (and any Chromium whose
+// viewer is off, as some company policies do) got the plugin's error. Now such a browser gets a
+// "Preview not available on this device" screen with Download, and Open when the file is already
+// in the page (iPhone: the system viewer in a new tab), as Google Drive and Dropbox do in their
+// mobile web apps. The decrypted bytes stay in the browser, as before (a blob: URL).
+const preview = 'packages/file-preview';
+patch(
+    `${preview}/UnsupportedPreview.tsx`,
+    `    tooLarge?: boolean;
+}`,
+    `    tooLarge?: boolean;
+    /** vaultdrive: this browser cannot show the file inline (a PDF on a phone). */
+    device?: boolean;
+    onOpen?: () => void;
+}`,
+    'PDF fallback props'
+);
+patch(
+    `${preview}/UnsupportedPreview.tsx`,
+    `    tooLarge = false,
+}: Props) => {`,
+    `    tooLarge = false,
+    device = false,
+    onOpen,
+}: Props) => {`,
+    'PDF fallback props (arguments)'
+);
+patch(
+    `${preview}/UnsupportedPreview.tsx`,
+    `    } else if (tooLarge) {`,
+    `    } else if (device) {
+        message = c('Info').t\`Preview not available on this device\`;
+        subtext = onOpen
+            ? c('Info').t\`Open or download the PDF to read it.\`
+            : c('Info').t\`Download the PDF to read it in another app.\`;
+    } else if (tooLarge) {`,
+    'PDF fallback message'
+);
+patch(
+    `${preview}/UnsupportedPreview.tsx`,
+    `>{c('Action').t\`Download\`}</Button>
+            )}`,
+    `>{c('Action').t\`Download\`}</Button>
+            )}
+            {onOpen && (
+                <Button
+                    shape="outline"
+                    size={!viewportWidth['<=small'] ? 'large' : undefined}
+                    className="text-bold mt-8 ml-2"
+                    onClick={onOpen}
+                >{c('Action').t\`Open\`}</Button>
+            )}`,
+    'PDF fallback Open button'
+);
+patch(
+    `${preview}/PDFPreview.tsx`,
+    `import { c } from 'ttag';
+
+interface PDFPreviewProps {
+    filename?: string;
+    contents: Uint8Array<ArrayBuffer>[];
+}
+
+const PDFPreview = ({ filename = 'preview.pdf', contents }: PDFPreviewProps) => {`,
+    `import { c } from 'ttag';
+
+import { hasPDFSupport, isMobile, openNewTab } from '@proton/shared/lib/helpers/browser';
+
+import UnsupportedPreview from './UnsupportedPreview';
+import type { DownloadHandler } from './useDownloading';
+
+interface PDFPreviewProps {
+    filename?: string;
+    contents: Uint8Array<ArrayBuffer>[];
+    onDownload?: DownloadHandler;
+    downloadFeedback?: boolean;
+}
+
+/** vaultdrive: whether this browser shows a PDF inside the page. Phones show only the first page, or nothing. */
+export const canShowPdfInline = () =>
+    // eslint-disable-next-line compat/compat
+    !isMobile() && !!hasPDFSupport() && navigator.pdfViewerEnabled !== false;
+
+const PDFPreview = ({ filename = 'preview.pdf', contents, onDownload, downloadFeedback }: PDFPreviewProps) => {`,
+    'PDF preview fallback'
+);
+patch(
+    `${preview}/PDFPreview.tsx`,
+    `    return (
+        <>
+            {url && (
+                <object`,
+    `    if (!canShowPdfInline()) {
+        return (
+            <div className="file-preview-container">
+                <UnsupportedPreview
+                    device
+                    onDownload={onDownload}
+                    downloadFeedback={downloadFeedback}
+                    onOpen={url ? () => openNewTab(url) : undefined}
+                />
+            </div>
+        );
+    }
+
+    return (
+        <>
+            {url && (
+                <object`,
+    'PDF preview fallback (render)'
+);
+patch(
+    `${preview}/FilePreview.tsx`,
+    `            return <PDFPreview contents={contents} filename={fileName} />;`,
+    `            return (
+                <PDFPreview
+                    contents={contents}
+                    filename={fileName}
+                    onDownload={onDownload}
+                    downloadFeedback={downloadFeedback}
+                />
+            );`,
+    'PDF preview download'
+);
+patch(
+    `${preview}/FilePreview.tsx`,
+    `        // A thumbnail skips the early loader, but only images can render it --> keep loading until contents arrive
+        if (isLoading) {`,
+    `        // vaultdrive: a PDF the browser cannot show is never fetched for preview (isPreviewAvailable),
+        // so the loader below would spin forever (Android Chrome).
+        if (mimeType && isPDF(mimeType) && !contents && !hasPDFSupport()) {
+            return (
+                <div className="file-preview-container">
+                    <UnsupportedPreview device onDownload={onDownload} downloadFeedback={downloadFeedback} />
+                </div>
+            );
+        }
+
+        // A thumbnail skips the early loader, but only images can render it --> keep loading until contents arrive
+        if (isLoading) {`,
+    'PDF fallback instead of an endless loader'
+);
+patch(
+    `${preview}/FilePreview.tsx`,
+    `import { isMinimumSafariVersion, isMobile, isSafari, isWebglSupported } from '@proton/shared/lib/helpers/browser';`,
+    `import { hasPDFSupport, isMinimumSafariVersion, isMobile, isSafari, isWebglSupported } from '@proton/shared/lib/helpers/browser';`,
+    'PDF fallback import'
 );
 
 console.log(`layout-fixes: ${applied} patches applied`);

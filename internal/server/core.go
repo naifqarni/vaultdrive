@@ -547,7 +547,7 @@ func (s *Server) userJSON(q querier, userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(`SELECT id, private_key, is_primary FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, userID)
+	rows, err := q.Query(`SELECT id, private_key, is_primary, active FROM user_keys WHERE user_id=? ORDER BY active DESC, is_primary DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -555,11 +555,13 @@ func (s *Server) userJSON(q querier, userID string) (J, error) {
 	keys := []J{}
 	for rows.Next() {
 		var id, pk string
-		var primary int
-		if err := rows.Scan(&id, &pk, &primary); err != nil {
+		var primary, active int
+		if err := rows.Scan(&id, &pk, &primary, &active); err != nil {
 			return nil, err
 		}
-		keys = append(keys, J{"ID": id, "Version": 3, "Primary": primary, "Active": 1, "PrivateKey": pk, "RecoverySecret": nil, "RecoverySecretSignature": nil})
+		// Inactive: replaced by a password reset, still locked with the
+		// old password (account_reset_email.go).
+		keys = append(keys, J{"ID": id, "Version": 3, "Primary": primary, "Active": active, "PrivateKey": pk, "RecoverySecret": nil, "RecoverySecretSignature": nil})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -699,18 +701,24 @@ func (s *Server) getSalts(c *ctx) (J, error) {
 	if err := c.db().QueryRow(`SELECT key_salt FROM users WHERE id=?`, c.userID).Scan(&keySalt); err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT id FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, c.userID)
+	rows, err := c.db().Query(`SELECT id, old_key_salt FROM user_keys WHERE user_id=? ORDER BY active DESC, is_primary DESC`, c.userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	salts := []J{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, old string
+		if err := rows.Scan(&id, &old); err != nil {
 			return nil, err
 		}
-		salts = append(salts, J{"ID": id, "KeySalt": keySalt})
+		// A key a password reset replaced is still locked with the old
+		// password, under the old salt.
+		salt := keySalt
+		if old != "" {
+			salt = old
+		}
+		salts = append(salts, J{"ID": id, "KeySalt": salt})
 	}
 	return J{"KeySalts": salts}, rows.Err()
 }

@@ -5,6 +5,8 @@
 // right-to-left follow the app.
 
 $vd-phone-tabs-height: 64px;
+// The minimised transfers bar: status, count and progress (8px padding above and below).
+$vd-phone-tm-bar: 88px;
 
 .vd-phone-header,
 .vd-phone-tabs,
@@ -131,7 +133,8 @@ $vd-phone-tabs-height: 64px;
         }
     }
 
-    // The server's host and the upload state, a quiet line under the search (Ledger decision 6).
+    // The upload state, a quiet line under the search (Ledger decision 6). Like every top bar
+    // (ledger.scss, the host chip), it does not name the host.
     .vd-phone-host {
         flex: 1 0 100%;
         order: 11;
@@ -152,10 +155,8 @@ $vd-phone-tabs-height: 64px;
                 padding-inline: 0;
             }
 
-            > span + span::before {
-                content: '·';
-                color: var(--text-hint);
-                margin-inline-end: 4px;
+            .vd-host-chip-host {
+                display: none;
             }
         }
     }
@@ -268,7 +269,10 @@ $vd-phone-tabs-height: 64px;
         }
 
         > td[data-testid='column-share'],
-        > td[data-cell-id='share'] {
+        > td[data-cell-id='share'],
+        > td[data-cell-id='expiration'] {
+            // Shared (My Links) keeps its Expires column on phones; it has no place in the
+            // two-line row and showed as a cut-off "N" (Never) before the icon.
             display: none;
         }
     }
@@ -317,6 +321,12 @@ $vd-phone-tabs-height: 64px;
         > :not(.vd-phone-tabs, .vd-phone-fab) {
             flex: 1 1 auto;
             min-block-size: 0;
+        }
+
+        // A page's title row (Activity, Shared, Shared with me, Shared drives) keeps its height:
+        // shrunk, its title ran under the chips or list below; grown, it left a gap above it.
+        > .toolbar-row {
+            flex: none;
         }
     }
 
@@ -436,6 +446,30 @@ $vd-phone-tabs-height: 64px;
     .vd-phone-main .file-browser,
     .vd-phone-main .flex-1.overflow-auto {
         padding-block-end: 88px;
+    }
+
+    // The transfers card (Proton's TransferManager) starts minimised on phones
+    // (phone-layout.mjs): a compact bar above the tabs, not over them. While it shows, the list
+    // and the + button leave room for the bar, so every row can still be scrolled clear and
+    // tapped. Its chevron opens the full list, which the user closes again.
+    body:has(.vd-phone-tabs) .transfer-manager-fixed-position {
+        inset-block-end: calc(#{$vd-phone-tabs-height} + env(safe-area-inset-bottom, 0px));
+        max-block-size: calc(100vh - #{$vd-phone-tabs-height} - 3rem);
+
+        [data-testid='drive-transfers-manager:header'] {
+            padding-block: 8px;
+        }
+    }
+
+    body:has(.vd-phone-tabs):has(#transfer-manager) {
+        .vd-phone-main .file-browser,
+        .vd-phone-main .flex-1.overflow-auto {
+            padding-block-end: #{88px + $vd-phone-tm-bar};
+        }
+
+        .vd-phone-fab {
+            inset-block-end: calc(#{$vd-phone-tabs-height + $vd-phone-tm-bar} + env(safe-area-inset-bottom, 0px) + 16px);
+        }
     }
 
     // ---------- the New menu as a bottom sheet (Material's pattern for a + button) ----------

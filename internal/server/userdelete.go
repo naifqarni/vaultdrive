@@ -187,9 +187,13 @@ func PruneUsers(st *store.Store, prefix string, olderThan time.Duration) ([]stri
 	return deleted, nil
 }
 
+// ownedIDs is a kind of id (a set of userColumns) and the query that lists
+// the ids of that kind something owns, given its id in every "?".
+type ownedIDs struct{ set, query string }
+
 // userOwned names, for each kind of id an account owns, the query that lists
 // them. Every table column listed in userColumns is then cleared of those ids.
-var userOwned = []struct{ set, query string }{
+var userOwned = []ownedIDs{
 	{"volume", `SELECT id FROM volumes WHERE user_id=?`},
 	{"share", `SELECT id FROM shares WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?)`},
 	{"shareurl", `SELECT id FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?))`},
@@ -225,8 +229,8 @@ var userColumns = map[string]string{
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
 	"activity_settings.user_id": "user", "favorites.user_id": "user", "auth_devices.user_id": "user", "sso_logins.user_id": "user",
 	"nextcloud_migrations.user_id": "user", "chat_recovery.user_id": "user", "sso_subjects.user_id": "user",
-	"calendar_holiday_offers.user_id": "user",
-	"calendars.owner_user_id":         "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
+	"calendar_holiday_offers.user_id": "user", "password_reset_codes.user_id": "user",
+	"calendars.owner_user_id": "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
 	"calendar_members.address_id": "address", "calendar_invitations.invitee_user_id": "user",
 	"calendar_invitations.invitee_address_id": "address", "calendar_invitations.inviter_address_id": "address",
 	"calendar_held_invites.invitee_user_id": "user", "calendar_held_invites.sender_user_id": "user",
@@ -315,31 +319,48 @@ func deleteUserTx(tx *sql.Tx, userID string) error {
 		return fmt.Errorf("calendars: %w", err)
 	}
 	sets := map[string][]any{"user": {userID}}
-	for _, o := range userOwned {
+	if err := collectOwnedIDs(tx, userOwned, userID, sets); err != nil {
+		return err
+	}
+	return deleteOwnedRows(tx, sets, nil)
+}
+
+// collectOwnedIDs adds to sets the ids each query of owned lists for id.
+func collectOwnedIDs(tx *sql.Tx, owned []ownedIDs, id string, sets map[string][]any) error {
+	for _, o := range owned {
 		args := make([]any, strings.Count(o.query, "?"))
 		for i := range args {
-			args[i] = userID
+			args[i] = id
 		}
 		rows, err := tx.Query(o.query, args...)
 		if err != nil {
 			return fmt.Errorf("%s ids: %w", o.set, err)
 		}
 		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
+			var v string
+			if err := rows.Scan(&v); err != nil {
 				rows.Close()
 				return err
 			}
-			sets[o.set] = append(sets[o.set], id)
+			sets[o.set] = append(sets[o.set], v)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// deleteOwnedRows deletes, from every column of userColumns, the rows that
+// hold an id of its set in sets, in deleteRank order. Columns that skip
+// reports are left alone.
+func deleteOwnedRows(tx *sql.Tx, sets map[string][]any, skip func(tableColumn string) bool) error {
 	cols := make([]string, 0, len(userColumns))
 	for tc := range userColumns {
-		cols = append(cols, tc)
+		if skip == nil || !skip(tc) {
+			cols = append(cols, tc)
+		}
 	}
 	sort.Slice(cols, func(i, j int) bool {
 		ti, _, _ := strings.Cut(cols[i], ".")

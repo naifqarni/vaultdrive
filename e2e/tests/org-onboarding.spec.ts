@@ -263,7 +263,8 @@ test('d. the administrator makes a shared drive and shares it with the user', as
 
     // Share the drive itself, with Proton's own dialog.
     await adminPage.getByTestId('shared-drive-share').click();
-    const dialog = adminPage.getByRole('dialog').filter({ hasText: `Share "${drive}"` });
+    // Its title is "Share" with the item's name on a line of its own (web/scripts/ledger-drive.mjs).
+    const dialog = adminPage.getByRole('dialog', { name: new RegExp(`^Share\\s*${drive.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) });
     await expect(dialog).toBeVisible({ timeout: 30_000 });
     await dialog.locator('input').first().fill(member.email);
     await adminPage.keyboard.press('Enter');

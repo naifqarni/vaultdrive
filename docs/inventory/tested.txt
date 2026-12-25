@@ -248,6 +248,7 @@ GET /core/v4/organizations/sso
 GET /core/v4/organizations/storage-tiers
 GET /core/v4/pushes/active
 GET /core/v4/referrals/info
+GET /core/v4/reset/{username}/{token}
 GET /core/v4/saml/configs
 GET /core/v4/saml/sp/info
 GET /core/v4/settings
@@ -465,6 +466,7 @@ POST /core/v4/keys
 POST /core/v4/keys/address
 POST /core/v4/keys/address/{keyID}/delete
 POST /core/v4/keys/migrate
+POST /core/v4/keys/reset
 POST /core/v4/keys/setup
 POST /core/v4/keys/signedkeylists
 POST /core/v4/keys/user
@@ -494,6 +496,7 @@ POST /core/v4/organizations/storage-tiers
 POST /core/v4/reports/bug
 POST /core/v4/reports/sentry/api/{projectID}/envelope
 POST /core/v4/reports/tls
+POST /core/v4/reset
 POST /core/v4/reset/username
 POST /core/v4/settings/2fa/register
 POST /core/v4/settings/2fa/totp
@@ -508,6 +511,7 @@ POST /core/v4/users/invitations/{id}/accept
 POST /core/v4/users/invitations/{id}/reject
 POST /core/v4/validate/email
 POST /core/v4/validate/phone
+POST /core/v4/verify/phone
 POST /core/v4/verify/send
 POST /core/v4/verify/validate
 POST /data/v1/metrics
@@ -667,6 +671,7 @@ PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
 PUT /core/v4/keys/signedkeylists/signature
 PUT /core/v4/keys/tokens
+PUT /core/v4/keys/user/{userKeyId}
 PUT /core/v4/keys/{keyID}/flags
 PUT /core/v4/keys/{keyID}/primary
 PUT /core/v4/labels/{id}
@@ -720,6 +725,8 @@ PUT /core/v4/settings/mnemonic
 PUT /core/v4/settings/mnemonic/reactivate
 PUT /core/v4/settings/password
 PUT /core/v4/settings/password/upgrade
+PUT /core/v4/settings/phone
+PUT /core/v4/settings/phone/reset
 PUT /core/v4/settings/sessionaccountrecovery
 PUT /core/v4/settings/telemetry
 PUT /core/v4/settings/theme
@@ -775,6 +782,7 @@ PUT /drive/v2/volumes/{volumeID}/trash/restore_multiple
 PUT /drive/volumes/{volumeID}/delete_locked
 PUT /drive/volumes/{volumeID}/links/move-multiple
 PUT /drive/volumes/{volumeID}/links/transfer-multiple
+PUT /drive/volumes/{volumeID}/restore
 PUT /keys/private
 PUT /kt/v1/verifiedepoch/{addressID}
 PUT /permissions/v1/members/{id}/roles

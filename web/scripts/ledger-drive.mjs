@@ -342,7 +342,7 @@ patch(
     patch(
         publicSharing,
         /<span className=\{clsx\(!url \? 'color-hint' : undefined, 'text-ellipsis'\)\}>\{c\('Label'\)\s*\.t`Anyone on the Internet with the link`\}<\/span>/,
-        `<span className={clsx(!url ? 'color-hint' : undefined, 'flex flex-column')}>
+        `<span className={clsx(!url ? 'color-weak' : undefined, 'flex flex-column')}>
                                 <span className="flex items-center gap-2">
                                     {c('vd:Drive').t\`Anyone with the link\`}
                                     {url && <span className="vd-tag vd-tag--public">{c('vd:Drive').t\`Public\`}</span>}

@@ -22,7 +22,18 @@ import { useActiveShare } from '../legacy/hooks/drive/useActiveShare';
 import { ActionMenuButton } from '../sections/sidebar/ActionMenu/ActionMenuButton';
 import { VdHostChip } from './VdHostChip';
 
-type Section = 'files' | 'recent' | 'shared' | 'photos' | 'starred' | 'trash' | 'devices' | 'search' | 'other';
+type Section =
+    | 'files'
+    | 'recent'
+    | 'shared'
+    | 'photos'
+    | 'starred'
+    | 'trash'
+    | 'devices'
+    | 'search'
+    | 'activity'
+    | 'shared-drives'
+    | 'other';
 
 /** The section a path belongs to. Paths may carry Proton's /u/<n> session prefix. */
 export const vdPhoneSection = (pathname: string): Section => {
@@ -48,6 +59,13 @@ export const vdPhoneSection = (pathname: string): Section => {
     if (/^\/search(\/|$)/.test(path)) {
         return 'search';
     }
+    // Our own pages (web/scripts/activity.mjs, shared-drives.mjs).
+    if (/^\/activity(\/|$)/.test(path)) {
+        return 'activity';
+    }
+    if (/^\/shared-drives(\/|$)/.test(path)) {
+        return 'shared-drives';
+    }
     // A folder or file: /<shareId>/folder/<linkId>, /<shareId>/file/<linkId>, /<volumeId>/<linkId>.
     if (/^\/[^/]+\/(folder|file)\/[^/]+/.test(path) || /^\/[^/]+\/[^/]+\/?$/.test(path)) {
         return 'files';
@@ -71,6 +89,10 @@ const sectionTitle = (section: Section) => {
             return c('Title').t`Computers`;
         case 'search':
             return c('Title').t`Search results`;
+        case 'activity':
+            return c('vd:Activity').t`Activity`;
+        case 'shared-drives':
+            return c('vd:SharedDrives').t`Shared drives`;
         default:
             return c('Title').t`My files`;
     }

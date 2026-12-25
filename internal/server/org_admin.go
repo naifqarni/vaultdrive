@@ -578,7 +578,7 @@ func (s *Server) acceptUnprivatization(c *ctx) (J, error) {
 			ids[id] = true
 		}
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND active=1`, c.userID).Scan(&n); err != nil {
 			return err
 		}
 		if len(ids) != n {
@@ -609,7 +609,7 @@ func (s *Server) ownUserKey(userID, armored string) error {
 }
 
 func (s *Server) userKeyByFingerprint(q querier, userID, fingerprint string) (string, error) {
-	rows, err := q.Query(`SELECT id, private_key FROM user_keys WHERE user_id=?`, userID)
+	rows, err := q.Query(`SELECT id, private_key FROM user_keys WHERE user_id=? AND active=1`, userID)
 	if err != nil {
 		return "", err
 	}
@@ -750,7 +750,7 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 		// accepting is not in the copies they gave.
 		var missing int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys k LEFT JOIN org_member_keys mk ON mk.key_id=k.id
-			WHERE k.user_id=? AND mk.key_id IS NULL`, uid).Scan(&missing); err != nil {
+			WHERE k.user_id=? AND k.active=1 AND mk.key_id IS NULL`, uid).Scan(&missing); err != nil {
 			return err
 		}
 		if missing > 0 {

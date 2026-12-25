@@ -197,8 +197,8 @@ patch(
 
 // ---------------------------------------------------------------------------------------------
 // 4. The Recovery page says only what works on this server (internal/server/account_recovery.go):
-//    a forgotten password is reset with the recovery phrase only; there is no reset by email or
-//    SMS (GET core/v4/users/reset offers "mnemonic" alone, PUT settings/email/reset refuses it).
+//    a forgotten password is reset with the recovery phrase, or by email where the server can send
+//    mail and the account is its own (internal/server/account_reset_email.go). No reset by SMS.
 //    Wording only: what each control does is unchanged.
 const recoveryRoutes = 'packages/settings/src/containers/account/routes.ts';
 // The intro: Proton's "only you can unlock your data" is untrue for an account an organization
@@ -229,7 +229,7 @@ patch(
 patch(
     recoveryRoutes,
     /title: c\('Title'\)\.t`Password reset options`,\s*description: c\('Description'\)\s*\.t`This allows you to regain access to your \$\{BRAND_NAME\} account but does not recover your encrypted data\.`,/,
-    "title: c('vd:Ledger').t`Contact email`,\n            description: c('vd:Ledger').t`An address for messages about your account. It can't be used to reset your password: your recovery phrase does that.`,",
+    "title: c('vd:Ledger').t`Recovery email`,\n            description: c('vd:Ledger').t`An address for messages about your account. Where your server allows it, it can also reset a forgotten password, but your files from before then stay locked. Your recovery phrase resets your password and keeps your files.`,",
     'contact email group'
 );
 patch(recoveryRoutes, "text: c('Title').t`Email verification`,", "text: c('vd:Ledger').t`Email address`,", 'contact email row');
@@ -253,6 +253,56 @@ patch(
     '    if (hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
     '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
     'reset option notice'
+);
+
+// Password reset by email (internal/server/account_reset_email.go). The server shows no masked
+// address (any made-up one for unknown names could be told apart), so the code page names none,
+// and doesn't claim the code was sent. The second sign-in step stays on after the reset, unlike
+// Proton's, where it is turned off.
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/email-recovery/VerifyEmailRecoveryCode.tsx',
+    '<p>{getEmailVerificationCodeText(RedactedEmail)}</p>',
+    "<p>{c('vd:Ledger').t`If this account can be reset by email, a code is on its way to its recovery email. If it doesn't arrive in a few minutes, check your spam folder.`}</p>",
+    'reset code sent text'
+);
+// The "new code" dialog names no address or number either (the server shows none).
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/components/RequestNewCodeModal.tsx',
+    `{method === 'email'
+                ? c('Info')
+                      .jt\`Before sending a new verification code, check your spam folder for \${EmailOrPhoneNumber}.\`
+                : getResendSMSVerificationCodeText(EmailOrPhoneNumber)}`,
+    `{method === 'email'
+                ? c('vd:Ledger').t\`Before asking for a new code, check the spam folder of this account's recovery email.\`
+                : c('vd:Ledger').t\`Ask for a new code if the text message hasn't reached this account's recovery phone within a few minutes.\`}`,
+    'new code dialog text'
+);
+// Password reset by text message (internal/server/account_reset_sms.go): likewise no masked
+// number. The code is only sent once the person asks for it, as upstream.
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/sms-recovery/ConfirmPhoneVerification.tsx',
+    '<p>{getResendSMSVerificationCodeText(RedactedPhoneNumber)}</p>',
+    "<p>{c('vd:Ledger').t`If this account can be reset by text message, we'll send a code to its recovery phone.`}</p>",
+    'send SMS code text'
+);
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/sms-recovery/VerifySMSRecoveryCode.tsx',
+    '<p>{getSMSVerificationCodeText(RedactedPhoneNumber)}</p>',
+    "<p>{c('vd:Ledger').t`If this account can be reset by text message, a code is on its way to its recovery phone. It can take a few minutes to arrive.`}</p>",
+    'SMS code sent text'
+);
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/reset-password/ResetPasswordWithDataLoss.tsx',
+    "{has2FA && getBoldFormattedText(c('Info').t`**This will disable 2-factor authentication.**`)}",
+    "{has2FA && c('vd:Ledger').t`You'll still need your second sign-in step to sign in afterwards.`}",
+    'reset keeps 2FA'
+);
+// Nothing unlocks the old data after a reset yet (no key reactivation on this server).
+patch(
+    'applications/account/src/app/public-app/unauthed-forgot-password/steps/reset-password/ResetPasswordWithDataLoss.tsx',
+    /\{c\('Info'\)\s*\.jt`Due to end-to-end encryption, you can reset your password, but \$\{DataLockedText\} until you use a \$\{DataRecoveryOptionsLink\}:`\}/,
+    "{c('vd:Ledger').jt`Due to end-to-end encryption, you can reset your password, but ${DataLockedText}: your files, calendars and contacts from before are kept, but can't be opened for now. If you have your recovery phrase, go back and use it instead: it keeps them.`}",
+    'reset data loss text'
 );
 
 

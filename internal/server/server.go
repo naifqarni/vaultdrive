@@ -31,6 +31,7 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
 	"github.com/naifqarni/vaultdrive/internal/rts"
+	"github.com/naifqarni/vaultdrive/internal/sms"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -209,6 +210,22 @@ type Config struct {
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
+	// EmailReset offers password reset by email, with a Mailer
+	// (account_reset_email.go). Off by default while a reset can't yet
+	// unlock the old files.
+	EmailReset bool
+	// SMS sends text messages (internal/sms): codes to verify a recovery
+	// phone, and with SMSReset password reset codes. nil sends none.
+	SMS sms.Sender
+	// SMSReset offers password reset by text message, with SMS
+	// (account_reset_sms.go). Off by default.
+	SMSReset bool
+	// SMSMaxPerHour caps the text messages the whole server sends per hour,
+	// against SMS pumping; 0 means 100.
+	SMSMaxPerHour int
+	// SMSAllowedPrefixes, when set, are the only number prefixes ("+966")
+	// text messages go to (sms.ParseCountries).
+	SMSAllowedPrefixes []string
 	// BrandName is the product name used in emails; empty means FSS.
 	BrandName string
 	// MailLanguage is the language of emails to people whose own choice is
@@ -368,6 +385,11 @@ type Server struct {
 	// emailCodes holds sign-up email verification codes by address
 	// (email_verify.go).
 	emailCodes map[string]*emailCode
+	// phoneCodes holds the codes that verify a recovery phone, by account,
+	// and smsHour the server's text messages this hour (account_reset_sms.go).
+	phoneCodes    map[string]*phoneCode
+	smsHour       smsBudget
+	smsVerifyHour smsBudget
 	// blockBuffers holds a token per block held in memory (files.go).
 	blockBuffers chan struct{}
 	// answered keeps recently accepted or rejected invitations readable for

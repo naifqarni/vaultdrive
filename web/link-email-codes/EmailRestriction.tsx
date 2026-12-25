@@ -114,7 +114,7 @@ export const EmailRestriction = ({ url, disabled }: { url: string; disabled?: bo
                         <IcEnvelope className={enabled ? 'color-norm' : 'color-weak'} />
                     </div>
                     <div className="flex flex-column">
-                        <span>{c('vd:LinkEmailCodes').t`Require an email code`}</span>
+                        <label htmlFor="link-email-restriction-toggle">{c('vd:LinkEmailCodes').t`Require an email code`}</label>
                         <span className="text-sm color-weak">
                             {available
                                 ? c('vd:LinkEmailCodes').t`Only people you list can open the link`
@@ -145,7 +145,7 @@ export const EmailRestriction = ({ url, disabled }: { url: string; disabled?: bo
                     />
                     {error && <div className="text-sm color-danger mt-1">{error}</div>}
                     <div className="flex items-center justify-space-between gap-2 mt-2">
-                        <span className="text-sm color-hint">
+                        <span className="text-sm color-weak">
                             {c('vd:LinkEmailCodes').t`Visitors enter their email and a code we send them. Files stay end-to-end encrypted.`}
                         </span>
                         <Button

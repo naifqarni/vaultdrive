@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/naifqarni/vaultdrive/internal/cryptocompat"
+	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -129,17 +131,117 @@ func (s *Server) updateAddress(c *ctx) (J, error) {
 	})
 }
 
-// reactivateUserKey: keys on this server never become inactive (there is no
-// password reset that drops them), so a known key is already active.
+// reactivateUserKey makes a user key that a password reset by email left
+// inactive (account_reset_email.go) active again. The client opened it
+// with the old password, a recovery file or a device backup, and sends it
+// locked with the current key password, with the fingerprints of the
+// address keys locked to it (inactive since the reset) and each address's
+// new signed key list. Those address keys become active again too.
+//
+// It needs the password scope: a stolen session must not be able to swap a
+// user key for one of its own making. The key must be the same key (same
+// fingerprint), so a session can only bring back keys the account had.
 func (s *Server) reactivateUserKey(c *ctx) (J, error) {
-	var n int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM user_keys WHERE id=? AND user_id=?`, c.r.PathValue("userKeyId"), c.userID).Scan(&n); err != nil {
+	var req struct {
+		PrivateKey             string
+		AddressKeyFingerprints []string
+		SignedKeyLists         map[string]*signedKeyList
+	}
+	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if n == 0 {
+	id := c.r.PathValue("userKeyId")
+	var stored string
+	var active int
+	err := c.db().QueryRow(`SELECT private_key, active FROM user_keys WHERE id=? AND user_id=?`, id, c.userID).Scan(&stored, &active)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
+	} else if err != nil {
+		return nil, err
 	}
-	return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This key is already active")
+	if active == 1 {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This key is already active")
+	}
+	if len(req.AddressKeyFingerprints) > 1000 || len(req.SignedKeyLists) > 1000 {
+		return nil, errBadInput
+	}
+	key, err := parseLockedKey(req.PrivateKey)
+	if err != nil {
+		return nil, err
+	}
+	old, err := cryptocompat.InspectKey(stored)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(key.GetFingerprint(), old.Fingerprint) {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This is not the key to reactivate")
+	}
+	for _, l := range req.SignedKeyLists {
+		if err := l.check(); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := s.requirePassword(c, srpProof{}); err != nil {
+		return nil, err
+	}
+	want := map[string]bool{}
+	for _, fp := range req.AddressKeyFingerprints {
+		want[strings.ToLower(fp)] = true
+	}
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE user_keys SET private_key=?, active=1, old_key_salt='' WHERE id=? AND user_id=? AND active=0`, req.PrivateKey, id, c.userID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This key is already active")
+		}
+		// The account's address keys that a reset turned off, with a listed
+		// fingerprint; not those the owner turned off themselves.
+		rows, err := tx.Query(`SELECT k.id, k.address_id, k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
+			JOIN inactive_address_keys i ON i.key_id=k.id WHERE a.user_id=? AND i.by_reset=1`, c.userID)
+		if err != nil {
+			return err
+		}
+		type found struct{ id, address string }
+		var back []found
+		for rows.Next() {
+			var kid, aid, pub string
+			if err := rows.Scan(&kid, &aid, &pub); err != nil {
+				rows.Close()
+				return err
+			}
+			if info, err := cryptocompat.InspectKey(pub); err == nil && want[strings.ToLower(info.Fingerprint)] {
+				back = append(back, found{kid, aid})
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		changed := map[string]bool{}
+		for _, f := range back {
+			if _, err := tx.Exec(`DELETE FROM inactive_address_keys WHERE key_id=?`, f.id); err != nil {
+				return err
+			}
+			changed[f.address] = true
+		}
+		// Every address whose keys changed publishes its new list.
+		for aid := range changed {
+			if err := s.requireSKL(tx, aid, req.SignedKeyLists[aid]); err != nil {
+				return err
+			}
+		}
+		if err := addUserEvent(tx, c.userID, userEventUser); err != nil {
+			return err
+		}
+		return appendAuditTx(tx, auditRecord{tenant: c.tenantID, user: c.userID, action: "account.key_reactivated",
+			ip: s.clientIP(c.r), requestID: obs.RequestID(c.Context())})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{}, nil
 }
 
 // ---- Labels ----

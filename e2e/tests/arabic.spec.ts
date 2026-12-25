@@ -28,6 +28,7 @@ const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
+const calendarURL = process.env.E2E_CALENDAR_URL || `http://calendar.vaultdrive.localhost:${port}`;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const clientDist = process.env.CLIENT_DIST || join(here, '..', '.cache/WebClients/applications/drive/dist');
@@ -299,7 +300,64 @@ test('i. restore it', async () => {
     await expect(row(page, renamedName)).toBeVisible({ timeout: 30_000 });
 });
 
-test('j. switch back to English', async () => {
+// Arabic-Indic (٠-٩) and Persian (۰-۹) digits. The interface writes 0-9 in every language
+// (web/locales/western-digits.ts): one digit set for sizes, dates and times in every app.
+const easternDigits = /[\u0660-\u0669\u06F0-\u06F9]/;
+const visibleText = (p: Page) => p.evaluate(() => document.body.innerText);
+
+test('j. sizes, dates and times read in Western digits in Drive, Calendar and Account', async () => {
+    // Drive: the file's row (its size and when it changed) and the whole page.
+    await page.goto(folderUrl);
+    const line = row(page, renamedName);
+    await expect(line).toBeVisible({ timeout: 30_000 });
+    const rowText = await line.innerText();
+    expect(rowText, 'the row shows its size and date in 0-9').toMatch(/[0-9]/);
+    expect(rowText).not.toMatch(easternDigits);
+    expect(await visibleText(page)).not.toMatch(easternDigits);
+    // What the page's own Intl writes: Proton's date helpers use it with the "ar-SA" locale.
+    const intl = await page.evaluate(() => {
+        const d = new Date(Date.UTC(2026, 11, 25, 13, 5));
+        return [
+            new Intl.DateTimeFormat('ar-SA', { dateStyle: 'medium', timeStyle: 'short' }).format(d),
+            new Intl.NumberFormat('ar-SA').format(1536.5),
+            d.toLocaleDateString('ar-SA'),
+            new Intl.RelativeTimeFormat('ar-SA').format(-3, 'day'),
+        ].join(' | ');
+    });
+    expect(intl).toMatch(/25.*13|1:05/);
+    expect(intl).not.toMatch(easternDigits);
+
+    // Calendar: the week view's dates and hours (date-fns and Intl both).
+    const calendar = await context.newPage();
+    watch(calendar);
+    await calendar.goto(calendarURL + '/week');
+    await expect(calendar.getByTestId('calendar-view:new-event-button').first()).toBeAttached({ timeout: 90_000 });
+    await expect(calendar.locator('html')).toHaveAttribute('dir', 'rtl', { timeout: 30_000 });
+    const week = await visibleText(calendar);
+    expect(week, 'the week shows its days and hours in 0-9').toMatch(/[0-9]/);
+    expect(week).not.toMatch(easternDigits);
+    await calendar.screenshot({ path: join(shotsDir, 'calendar-week-arabic.png') });
+    await calendar.close();
+
+    // Account: Language and time. The time format choices show 1 pm in Arabic ("1:00 م"), not "1:00pm".
+    await account.goto(`${accountURL}/u/0/drive/language-time`);
+    const select = account.locator('#time-format-select');
+    await expect(select).toBeVisible({ timeout: 30_000 });
+    await select.click();
+    // Proton's SelectTwo: a list of buttons, one per choice.
+    const options = account.getByTestId('select-list').getByRole('button');
+    await expect(options.first()).toBeVisible();
+    const choices = (await options.allInnerTexts()).map((t) => t.trim());
+    await account.keyboard.press('Escape');
+    expect(choices.join(' | ')).toContain('13:00');
+    expect(choices.some((t) => /1:00\s?\u0645/.test(t)), `time format choices: ${choices.join(' | ')}`).toBe(true);
+    expect(choices.join(' | ')).not.toMatch(/[ap]m\b/i);
+    expect(choices.join(' | ')).not.toMatch(easternDigits);
+    expect(await visibleText(account)).not.toMatch(easternDigits);
+    await account.screenshot({ path: join(shotsDir, 'account-time-format-arabic.png') });
+});
+
+test('k. switch back to English', async () => {
     await setLanguage('English');
     await expect(account.locator('html')).toHaveAttribute('dir', 'ltr', { timeout: 30_000 });
     await page.reload();

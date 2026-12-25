@@ -9,7 +9,7 @@ import { type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 
-import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem, skipRecoveryMethod } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -112,12 +112,13 @@ test('sign up', async ({ browser }) => {
         if (await confirm.waitFor({ timeout: 3_000 }).then(() => true, () => false)) {
             await confirm.fill(newPassword);
         }
-        await guest.getByRole('button', { name: /^(Start using Proton Drive now|Create account)$/ }).click();
+        await guest.getByRole('button', { name: /^(Start using FSS Drive now|Create account)$/ }).click();
 
         // No recovery phrase step: the first phrase is made after the post-quantum keys exist,
         // from the Account app (web/scripts/pqc-default.mjs). Display name: keep the suggested one.
         await expect(guest.getByText('Set a display name')).toBeVisible({ timeout: 60_000 });
         await guest.getByRole('button', { name: 'Continue', exact: true }).click();
+        await skipRecoveryMethod(guest);
 
         await handleOnboarding(guest);
         if (sso) {

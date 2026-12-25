@@ -170,13 +170,13 @@ const invite = async (page: Page, email: string) => {
     await expect(input).toBeVisible({ timeout: 30_000 });
     await input.fill(email);
     await input.press('Enter');
-    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
-    if (!(await roleButton.textContent())?.includes('edit')) {
+    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
+    if (!(await roleButton.textContent())?.toLowerCase().includes('edit')) {
         await roleButton.click();
         await page.getByRole('button', { name: /^Editor/ }).click();
     }
     await dialog.getByRole('button', { name: 'Share', exact: true }).click();
-    await expect(dialog.getByTestId('share-members').filter({ hasText: email })).toContainText('can edit', { timeout: 60_000 });
+    await expect(dialog.getByTestId('share-members').filter({ hasText: email })).toContainText(/can edit/i, { timeout: 60_000 });
 };
 
 const closeDialogs = async (page: Page) => {
@@ -208,8 +208,9 @@ const linkServes = async (browser: Browser, link: string, name: string) => {
         const page = await context.newPage();
         await page.goto(link);
         const file = page.getByText(name).first();
-        // Drive's public page for a link the server does not know (PublicPageError).
-        const gone = page.getByText("Hm, we couldn't find that one").first();
+        // Drive's public page for a link the server does not know (PublicPageError, in the Ledger
+        // look: "This link is no longer available", web/scripts/ledger-drive.mjs).
+        const gone = page.getByTestId('vd-public-error');
         await expect(file.or(gone)).toBeVisible({ timeout: 60_000 });
         return file.isVisible();
     } finally {

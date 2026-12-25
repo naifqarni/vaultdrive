@@ -27,6 +27,10 @@
 <li>An administrator signed in to a member's account: the administrator's own session, which the requirement covers, is what signs them in.</li>
 </ul>
 
+<h2 id="reset-by-code">Password reset by email or text message</h2>
+<p>Where the server offers it, a person can turn on <strong>Allow recovery by email</strong> (and by phone, where the server sends text messages), with their password (and second factor, if they have one). If they forget their password, a code sent there gets them back in. Their second factor is still asked for, every device is signed out, and their files from before stay locked until they unlock them with their old password, a recovery file or a device backup. Without a second factor, whoever reads that mailbox or phone can take over the account, so require two-factor sign-in if you allow it. Administrators and members the organization manages can never use it.</p>
+<p>In an organization it is <strong>off</strong> unless you turn it on: the <code>PasswordResetByCodeDisabled</code> organization setting is on (API only: <code>PUT /core/v4/organizations/settings</code>; Owner only). Setting it to <code>false</code> asks for your password again. Setting it back to <code>true</code> stops every code already sent. Each change is in the audit log, and so is each member turning their own option on or off. Guests of the organization follow their own account's settings, and a member who leaves the organization gets their own choice back.</p>
+
 <h2 id="reminders">Reminders and lost factors</h2>
 <p>The Users page shows who has an authenticator app or a security key. On the Overview, <strong>Send a reminder</strong> emails everyone without one. It can be sent once an hour, and needs email on the server.</p>
 <p>If a member loses their second factor, an administrator cannot remove it. The server operator can.</p>

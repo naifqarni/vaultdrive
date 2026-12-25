@@ -182,7 +182,7 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 		return nil, err
 	}
 	var volumeID string
-	err := c.db().QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, c.userID).Scan(&volumeID)
+	err := c.db().QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, c.userID).Scan(&volumeID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

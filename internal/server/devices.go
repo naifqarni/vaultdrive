@@ -42,7 +42,7 @@ type device struct {
 // devicesOf lists the caller's devices, newest first.
 func (s *Server) devicesOf(q querier, userID string) ([]device, error) {
 	rows, err := q.Query(`SELECT d.id, d.volume_id, d.share_id, d.link_id, d.type, d.sync_state, d.name, d.last_sync, d.created, d.modified
-		FROM devices d JOIN volumes v ON v.id=d.volume_id WHERE d.user_id=? AND v.state=1 ORDER BY d.created DESC, d.seq DESC`, userID)
+		FROM devices d JOIN volumes v ON v.id=d.volume_id WHERE d.user_id=? AND v.state=1 AND v.locked=0 ORDER BY d.created DESC, d.seq DESC`, userID)
 	if err != nil {
 		return nil, err
 	}

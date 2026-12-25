@@ -549,11 +549,14 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 
 func (s *Server) volumeJSON(q querier, id string) (J, error) {
 	var shareID string
-	var state int
+	var state, locked int
 	var created, modified int64
-	if err := q.QueryRow(`SELECT state, share_id, created, modified FROM volumes WHERE id=?`, id).
-		Scan(&state, &shareID, &created, &modified); err != nil {
+	if err := q.QueryRow(`SELECT state, locked, share_id, created, modified FROM volumes WHERE id=?`, id).
+		Scan(&state, &locked, &shareID, &created, &modified); err != nil {
 		return nil, err
+	}
+	if state == 1 && locked == 1 {
+		state = volumeStateLocked // locked_volumes.go
 	}
 	var linkID string
 	if err := q.QueryRow(`SELECT link_id FROM shares WHERE id=?`, shareID).Scan(&linkID); err != nil {
@@ -574,7 +577,7 @@ func (s *Server) volumeJSON(q querier, id string) (J, error) {
 // mainVolume returns the caller's active regular volume ID.
 func (s *Server) mainVolume(q querier, userID string) (string, error) {
 	var id string
-	err := q.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
+	err := q.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist")
 	}
@@ -619,7 +622,7 @@ func (s *Server) getMyFiles(c *ctx) (J, error) {
 }
 
 func (s *Server) listVolumes(c *ctx) (J, error) {
-	rows, err := c.db().Query(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' ORDER BY created`, c.userID)
+	rows, err := c.db().Query(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' ORDER BY created`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -692,7 +695,7 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 	volumeID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes)`, c.userID).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes)`, c.userID).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -721,12 +724,13 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 }
 
 func (s *Server) shareJSON(q querier, userID, shareID string) (J, error) {
-	var volumeID, linkID, creator, addressID, addressKeyID, key, pass, passSig, owner string
-	var typ, linkType int
+	var volumeID, linkID, creator, addressID, addressKeyID, key, pass, passSig, owner, volumeShareID, rootPass string
+	var typ, linkType, volumeLocked int
 	var created int64
 	err := q.QueryRow(`SELECT s.volume_id, s.type, s.link_id, s.creator, s.address_id, s.address_key_id, s.key, s.passphrase,
-		s.passphrase_sig, s.created, v.user_id, l.type FROM shares s JOIN volumes v ON v.id=s.volume_id JOIN links l ON l.id=s.link_id
-		WHERE s.id=?`, shareID).Scan(&volumeID, &typ, &linkID, &creator, &addressID, &addressKeyID, &key, &pass, &passSig, &created, &owner, &linkType)
+		s.passphrase_sig, s.created, v.user_id, v.locked, v.share_id, l.type, l.node_passphrase FROM shares s JOIN volumes v ON v.id=s.volume_id
+		JOIN links l ON l.id=s.link_id WHERE s.id=?`, shareID).Scan(&volumeID, &typ, &linkID, &creator, &addressID, &addressKeyID, &key, &pass,
+		&passSig, &created, &owner, &volumeLocked, &volumeShareID, &linkType, &rootPass)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -765,13 +769,28 @@ func (s *Server) shareJSON(q querier, userID, shareID string) (J, error) {
 			"CreationTime": m.Created, "Unlockable": nil,
 		}}
 	}
+	// A locked volume's shares are locked for their owner, who gets what
+	// opens them with an old address key (locked_volumes.go). A photo share
+	// that is not its photos volume's own came from a restored volume.
+	locked := volumeLocked == 1 && owner == userID
+	possibleKeyPackets, rootLinkRecovery := []J{}, any(nil)
+	if locked {
+		if kp := shareKeyPackets(pass); kp != "" {
+			possibleKeyPackets = []J{{"KeyPacket": kp}}
+		}
+		rootLinkRecovery = rootPass
+	}
+	vType, state := volumeType(q, volumeID), shareStateActive
+	if typ == shareTypePhotos && vType == volumeTypePhotos && shareID != volumeShareID {
+		state = shareStateRestored
+	}
 	return J{
-		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": volumeType(q, volumeID), "Creator": publicEmail(creator),
-		"Locked": false, "CreateTime": created, "ModifyTime": created, "CreationTime": created, "LinkID": linkID,
+		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": state, "VolumeType": vType, "Creator": publicEmail(creator),
+		"Locked": locked, "CreateTime": created, "ModifyTime": created, "CreationTime": created, "LinkID": linkID,
 		"PermissionsMask": perms, "LinkType": linkType, "Flags": map[bool]int{true: 1, false: 0}[typ == 1], "BlockSize": 4 << 20,
 		"VolumeSoftDeleted": false, "Key": key, "Passphrase": pass, "PassphraseSignature": passSig,
-		"AddressID": addressID, "AddressKeyID": addressKeyID, "Memberships": memberships, "PossibleKeyPackets": []J{},
-		"RootLinkRecoveryPassphrase": nil, "EditorsCanShare": editorsCanShare,
+		"AddressID": addressID, "AddressKeyID": addressKeyID, "Memberships": memberships, "PossibleKeyPackets": possibleKeyPackets,
+		"RootLinkRecoveryPassphrase": rootLinkRecovery, "EditorsCanShare": editorsCanShare,
 	}, nil
 }
 
@@ -841,7 +860,14 @@ func (s *Server) listShares(c *ctx) (J, error) {
 	// The shares of an organization's shared drives are not listed: clients
 	// take the one main share here to be "My files", and find shared drives
 	// through /drive/organization/volumes.
+	// ShowAll=1 (the web app) adds the main, device and photo shares of
+	// locked volumes, after the others, with Locked true (locked_volumes.go).
 	q, args := `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1 AND v.org_id=''`, []any{c.userID}
+	if c.r.URL.Query().Get("ShowAll") == "1" {
+		q += ` AND (v.locked=0 OR s.type IN (1,3,4))`
+	} else {
+		q += ` AND v.locked=0`
+	}
 	if t := c.r.URL.Query().Get("ShareType"); t != "" {
 		n, err := strconv.Atoi(t)
 		if err != nil {
@@ -849,7 +875,7 @@ func (s *Server) listShares(c *ctx) (J, error) {
 		}
 		q, args = q+` AND s.type=?`, append(args, n)
 	}
-	rows, err := c.db().Query(q+` ORDER BY s.created`, args...)
+	rows, err := c.db().Query(q+` ORDER BY v.locked, s.created`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1479,10 +1505,13 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 		if err := deleteSharesOf(tx, volumeID, id); err != nil {
 			return err
 		}
-		if err := deleteDocumentData(tx, volumeID, id); err != nil {
+		// The link first: on Postgres the relay holds it (FOR SHARE) while
+		// it stores a document's updates or commit, so this waits for those
+		// and the next statement, which reads anew, removes them too.
+		if _, err := tx.Exec(`DELETE FROM links WHERE volume_id=? AND id=?`, volumeID, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM links WHERE volume_id=? AND id=?`, volumeID, id); err != nil {
+		if err := deleteDocumentData(tx, volumeID, id); err != nil {
 			return err
 		}
 	}
