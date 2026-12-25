@@ -332,3 +332,54 @@ func TestAppHeadersEverywhere(t *testing.T) {
 		t.Error("(drive_frames) replaces the apps' policy instead of adding to it")
 	}
 }
+
+// Only an app or API host (drive.x, drive-api.x) has app siblings that may frame it: a host
+// whose first label is not ours (vault.duckdns.org, example.com) gets frame-ancestors 'self'
+// alone, or whoever registers drive.duckdns.org or drive.com could frame its pages, the API's
+// challenge frame among them, and run script in our origin.
+func TestAppHeadersSiblingsOnlyOfAppHosts(t *testing.T) {
+	text := snippet(t, "../web/Caddyfile", "app_headers")
+	find := func(prefix string) *regexp.Regexp {
+		for _, line := range strings.Split(text, "\n") {
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
+				return regexp.MustCompile(rest)
+			}
+		}
+		t.Fatalf("(app_headers) has no %q line", prefix)
+		return nil
+	}
+	// Organizations' API hosts (drive-api.acme.com) get them as the main domain's do.
+	web, err := os.ReadFile("../web/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(web), "\thandle {\n\t\timport api\n\t}") {
+		t.Error("web/Caddyfile: a catch-all handle serves the API without app_headers")
+	}
+	sibling := find("@appsibling header_regexp appbase Host ")
+	alone := find("@appalone not header_regexp Host ")
+	for host, base := range map[string]string{
+		"drive.example.com":      "example.com",
+		"drive-api.example.com":  "example.com",
+		"account.acme.test:8443": "acme.test",
+		"docs-rts.example.com":   "example.com",
+		"drive.localhost:8080":   "localhost",
+		"vault.duckdns.org":      "",
+		"example.com":            "",
+		"drive.com":              "",
+		"localhost":              "",
+		"evildrive.example.com":  "",
+	} {
+		m := sibling.FindStringSubmatch(host)
+		got := ""
+		if m != nil {
+			got = m[1]
+		}
+		if got != base {
+			t.Errorf("%s: app siblings under %q, want %q", host, got, base)
+		}
+		if alone.MatchString(host) == (base == "") {
+			t.Errorf("%s: 'self'-only policy %v, want %v", host, !alone.MatchString(host), base == "")
+		}
+	}
+}

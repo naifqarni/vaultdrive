@@ -19,7 +19,13 @@ func TestChallengeFrameOnlyForTheApps(t *testing.T) {
 		"drive-api.example.com":  "frame-ancestors 'self' drive.example.com account.example.com calendar.example.com",
 		"account.acme.test:8443": "frame-ancestors 'self' drive.acme.test:8443 account.acme.test:8443 calendar.acme.test:8443",
 		"localhost:8080":         "frame-ancestors 'self'",
-		"bad host;x.com":         "frame-ancestors 'self'",
+		"drive.localhost:8080":   "frame-ancestors 'self' drive.localhost:8080 account.localhost:8080 calendar.localhost:8080",
+		// A host whose first label is not an app's: its "siblings" are not
+		// ours (drive.duckdns.org is anyone's; drive.com is someone else's).
+		"vault.duckdns.org": "frame-ancestors 'self'",
+		"example.com":       "frame-ancestors 'self'",
+		"drive.com":         "frame-ancestors 'self'",
+		"bad host;x.com":    "frame-ancestors 'self'",
 	} {
 		for _, v := range []string{"v4", "v5"} {
 			req, _ := http.NewRequest("GET", c.base+"/api/challenge/"+v+"/html?Name=x", nil)
@@ -36,9 +42,39 @@ func TestChallengeFrameOnlyForTheApps(t *testing.T) {
 			if got := res.Header.Get("Content-Security-Policy"); got != want {
 				t.Errorf("%s %s: CSP %q, want %q", host, v, got, want)
 			}
+			if strings.HasPrefix(want, "frame-ancestors 'self' ") {
+				apps := strings.Fields(strings.TrimPrefix(want, "frame-ancestors 'self' "))
+				if !strings.Contains(string(body), `var apps = ["`+strings.Join(apps, `","`)+`"];`) {
+					t.Errorf("%s %s: the frame's own list of parents is not %v", host, v, apps)
+				}
+			} else if !strings.Contains(string(body), "var apps = null;") {
+				t.Errorf("%s %s: the frame accepts parents other than its own origin", host, v)
+			}
 			if !strings.Contains(string(body), "if (!ours(parentOrigin)) return;") {
 				t.Errorf("%s: the frame does not check its parent's origin", v)
 			}
+		}
+	}
+}
+
+// The configured address domain's apex hosts the API in some deployments:
+// its apps are under it. Unconfigured, an apex host gets only 'self'.
+func TestChallengeFrameConfiguredDomain(t *testing.T) {
+	c, _ := newServerCfg(t, server.Config{Domain: "example.com"})
+	for host, want := range map[string]string{
+		"example.com":       "frame-ancestors 'self' drive.example.com account.example.com calendar.example.com",
+		"vault.example.com": "frame-ancestors 'self'",
+		"other.com":         "frame-ancestors 'self'",
+	} {
+		req, _ := http.NewRequest("GET", c.base+"/api/challenge/v4/html", nil)
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got := res.Header.Get("Content-Security-Policy"); got != want {
+			t.Errorf("%s: CSP %q, want %q", host, got, want)
 		}
 	}
 }

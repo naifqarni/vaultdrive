@@ -73,7 +73,10 @@
 # on. Only what cannot break Proton's apps: HSTS for this host (a year; its subdomains are left
 # alone), no MIME sniffing, no full referrer to other sites, and frame-ancestors: only the apps
 # themselves (drive., account., calendar. under the same domain) may frame a page, so no other
-# site can lay Drive or Account under a click trap or embed the API's challenge frame. The pages
+# site can lay Drive or Account under a click trap or embed the API's challenge frame. Only a
+# host whose first label is one of ours (orgHostLabels in internal/server/org_domains.go) has
+# app siblings: vault.duckdns.org's "drive.duckdns.org", or example.com's "drive.com", may be
+# anyone's, so those hosts get 'self' alone. The pages
 # that need a stricter policy (the office editor, the verify app, the landing page) set their own,
 # which replaces this one. A script-src policy is not sent: Proton's builds have inline scripts
 # and would need nonces or hashes. The policy is added (+) so that drive_frames' frame-src adds
@@ -84,9 +87,9 @@
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}
-	@appsibling header_regexp appbase Host ^[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*\.([A-Za-z0-9.-]+)(:[0-9]+)?$
+	@appsibling header_regexp appbase Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
 	header @appsibling +Content-Security-Policy "frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}; base-uri 'self'"
-	@appalone not header_regexp Host ^[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*\.[A-Za-z0-9.-]+(:[0-9]+)?$
+	@appalone not header_regexp Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
 	header @appalone +Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'"
 }
 
