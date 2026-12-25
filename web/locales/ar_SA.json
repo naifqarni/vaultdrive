@@ -19726,8 +19726,8 @@
 "Your organization manages this account": [
 "مؤسستك تدير هذا الحساب"
 ],
-"Its administrators can restore your access, and its owner can sign in to your account. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.": [
-"يستطيع مسؤولو المؤسسة استعادة وصولك، ويستطيع مالكها تسجيل الدخول إلى حسابك. وتُسجَّل كل مرة في سجل تدقيق المؤسسة، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
+"It keeps a copy of your keys: its owner can sign in to your account, and administrators who manage users can restore your access. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.": [
+"تحتفظ المؤسسة بنسخة من مفاتيحك: يستطيع مالكها تسجيل الدخول إلى حسابك، ويستطيع المسؤولون عن إدارة المستخدمين استعادة وصولك. وتُسجَّل كل مرة في سجل تدقيق المؤسسة، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
 ],
 "Only your account holds your keys": [
 "مفاتيحك في حسابك وحده"

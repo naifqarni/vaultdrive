@@ -225,7 +225,7 @@ export const VdFirstUse = () => {
                     {person.managed ? (
                         <Point icon={<IcUsers />} title={c('vd:FirstUse').t`Your organization manages this account`}>
                             {c('vd:FirstUse')
-                                .t`Its administrators can restore your access, and its owner can sign in to your account. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.`}
+                                .t`It keeps a copy of your keys: its owner can sign in to your account, and administrators who manage users can restore your access. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.`}
                         </Point>
                     ) : (
                         <Point icon={<IcShield />} title={c('vd:FirstUse').t`Only your account holds your keys`}>
