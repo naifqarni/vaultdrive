@@ -580,5 +580,19 @@ patch(
 };`,
     'Calendar 24-hour times'
 );
+// The grid's time formatter is memoised on the date locale and the view only, so it keeps the user
+// settings of the first render, before they are loaded; it follows them here.
+patch(
+    'applications/calendar/src/app/containers/calendar/InteractiveCalendarView.tsx',
+    `            return formatShortTime(utcDate, userSettings);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- autofix-eslint-223356
+        [dateLocale, view]`,
+    `            return formatShortTime(utcDate, userSettings);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- autofix-eslint-223356
+        [dateLocale, view, userSettings.TimeFormat]`,
+    'Calendar time format follows the settings'
+);
 
 console.log(`ledger: ${applied} changes, ${skipped} skipped`);
