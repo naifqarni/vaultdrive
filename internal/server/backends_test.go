@@ -68,6 +68,7 @@ func openTestStore(t testing.TB, dir string) *store.Store {
 // VAULTDRIVE_TEST_S3 picks, or else the server's default directory, set
 // explicitly so tests can reach it through Server.Blocks.
 func testConfig(t testing.TB, cfg server.Config) server.Config {
+	cfg.Mailer = teeMailer(cfg.Mailer)
 	if cfg.Blocks != nil { // a test that brings its own
 		return cfg
 	}
