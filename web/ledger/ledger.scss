@@ -209,6 +209,18 @@ pre,
 	margin-block: var(--s-4) var(--s-8);
 }
 
+// Settings: the page on the white sheet, its cards on hairlines (no shadow), radius 6.
+.settings-cards.bg-lowered,
+.settings-cards.bg-lowered .ui-standard.main-area-rounded--left {
+	background-color: var(--bg);
+}
+
+.DashboardCard {
+	border: var(--hair-w, 1px) solid var(--line);
+	border-radius: var(--r-surface);
+	box-shadow: none;
+}
+
 // Settings: section titles at the section size, paragraphs in the weak text.
 .settings-section-title,
 .container-section-sticky-section > h2,
