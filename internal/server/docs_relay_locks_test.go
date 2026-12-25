@@ -3,9 +3,12 @@ package server_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/rts"
@@ -101,5 +104,86 @@ func TestDocsRelayLocksTheDocumentNotTheVolume(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("%d updates stored, want 1 (the one before the trash)", n)
+	}
+}
+
+// Deleting a folder while a document in it is being edited (as deleting an
+// organization's shared drive does) waits for the update being stored and
+// removes it too. The relay locks the document's folders from the top down,
+// the order deleteTree deletes them in, so the two do not deadlock (Postgres
+// would then stall both for its deadlock_timeout and abort one).
+func TestDocsRelayDeleteFolderWhileEditing(t *testing.T) {
+	if os.Getenv("VAULTDRIVE_TEST_POSTGRES") == "" {
+		t.Skip("on SQLite transactions run one at a time")
+	}
+	c, st := newServer(t)
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := c.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	v, root := c.bootstrap()
+	for i := 0; i < 10; i++ {
+		dir := c.folder(v, root, fmt.Sprint("dir", i))
+		sub := c.folder(v, dir, "sub")
+		doc := c.createDoc(v, sub, 1)
+		dp := "/docs/volumes/" + v + "/documents/" + doc
+		stop := make(chan struct{})
+		for range 3 {
+			ed := connect(t, c.base, token(t, c, dp, nil))
+			go func() { // edit as fast as the relay acknowledges
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					du, _ := newUpdate("alice@example.test")
+					if ed.ws.Write(context.Background(), websocket.MessageBinary, rts.MarshalClientUpdates([][]byte{du})) != nil {
+						return
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}()
+			go func() {
+				for {
+					if _, _, err := ed.ws.Read(context.Background()); err != nil {
+						return
+					}
+				}
+			}()
+			t.Cleanup(func() { ed.ws.CloseNow() })
+		}
+		time.Sleep(100 * time.Millisecond)
+		retries := st.TxRetries.Load()
+		// What deleteTree does, slowed down so that the relay runs in between.
+		err := st.TxContext(store.WithLocks(store.System(context.Background(), "test"), "volume:"+v), func(tx *sql.Tx) error {
+			for _, id := range []string{dir, sub, doc} {
+				if _, err := tx.Exec(`DELETE FROM links WHERE volume_id=? AND id=?`, v, id); err != nil {
+					return err
+				}
+				time.Sleep(20 * time.Millisecond)
+				if _, err := tx.Exec(`DELETE FROM doc_updates WHERE volume_id=? AND link_id=?`, v, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := st.TxRetries.Load() - retries; n > 0 {
+			t.Errorf("deleting a folder while its document was edited deadlocked (%d retries)", n)
+		}
+		time.Sleep(100 * time.Millisecond)
+		var n int
+		if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM doc_updates WHERE volume_id=? AND link_id=?`, v, doc).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%d updates of a deleted document left behind", n)
+		}
+		close(stop)
 	}
 }

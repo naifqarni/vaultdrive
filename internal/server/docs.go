@@ -268,7 +268,11 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 // and none of its folders is trashed, and on Postgres keeps the link and its
 // folders from being changed (trashed, moved or deleted) until the
 // transaction ends: FOR SHARE, which concurrent editors of documents in the
-// same folders share. On SQLite transactions run one at a time already. One
+// same folders share. The rows are locked from the top folder down, the
+// order in which deleteTree deletes them, so deleting a folder while its
+// document is being edited waits instead of deadlocking (and stalling for
+// Postgres's deadlock_timeout before a retry). On SQLite transactions run one
+// at a time already. One
 // query reads and locks the whole path; if a folder on it was moved between
 // the walk and the lock, the locked rows no longer form the path and the
 // query runs again.
@@ -281,7 +285,7 @@ func lockLiveDocument(tx *sql.Tx, dialect string, d rts.Doc) error {
 		rows, err := tx.Query(`WITH RECURSIVE up(id, d) AS (
 			SELECT id, 0 FROM links WHERE volume_id=?1 AND id=?2
 			UNION ALL SELECT p.parent_id, up.d+1 FROM links p JOIN up ON p.id=up.id WHERE p.volume_id=?1 AND p.parent_id IS NOT NULL AND p.parent_id<>'' AND up.d<1000)
-			SELECT l.id, l.parent_id, l.state FROM links l WHERE l.volume_id=?1 AND l.id IN (SELECT id FROM up)`+lock,
+			SELECT l.id, l.parent_id, l.state FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 ORDER BY up.d DESC`+lock,
 			d.VolumeID, d.LinkID)
 		if err != nil {
 			return err
