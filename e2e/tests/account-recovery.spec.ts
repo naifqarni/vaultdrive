@@ -32,6 +32,7 @@ import { type Browser, type BrowserContext, type Page, expect, test } from '@pla
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 import { ApiRecorder, authenticator, handleOnboarding, handleOrgSetup, readDownload, row } from './helpers';
 
@@ -45,10 +46,19 @@ const driveURL = process.env.E2E_DRIVE_URL || `http://drive.vaultdrive.localhost
 const here = dirname(fileURLToPath(import.meta.url));
 const shotsDir = join(here, '..', 'test-results', 'account-recovery');
 
-// The Account app's own Arabic, for step 6.
+// The Account app's own Arabic, for step 6: its ar_SA.json, or the copy in the build (CI keeps
+// only dist/), where webpack wrapped it in JSON.parse('...').
 const accountDist = process.env.ACCOUNT_DIST || join(here, '..', '.cache/WebClients/applications/account/dist');
-const arabicFile = join(accountDist, '..', 'locales', 'ar_SA.json');
-const arabic: Record<string, Record<string, string[]>> = existsSync(arabicFile) ? JSON.parse(readFileSync(arabicFile, 'utf8')).contexts : {};
+const loadArabic = (): Record<string, Record<string, string[]>> => {
+    const json = join(accountDist, '..', 'locales', 'ar_SA.json');
+    if (existsSync(json)) {
+        return JSON.parse(readFileSync(json, 'utf8')).contexts;
+    }
+    const chunk = join(accountDist, 'assets', 'static', 'locales', 'ar_SA.chunk.js');
+    const literal = existsSync(chunk) ? readFileSync(chunk, 'utf8').match(/JSON\.parse\(('(?:[^'\\]|\\.)*')\)/)?.[1] : undefined;
+    return literal ? JSON.parse(runInNewContext(literal)).contexts : {};
+};
+const arabic = loadArabic();
 const ar = (context: string, msgid: string) => arabic[context]?.[msgid]?.[0] ?? msgid;
 
 const run = Date.now().toString(36);
@@ -368,6 +378,7 @@ test('5. a member with no recovery phrase who forgot the password is told it can
 
 test('6. in Arabic, a member who types an outdated recovery phrase is refused, and after ten tries is locked out of phrase sign-in but not the password', async () => {
     test.setTimeout(300_000);
+    test.skip(!Object.keys(arabic).length, `no Arabic translation in ${accountDist}`);
     const page = await newPage();
     await forgotPassword(page, bob, 'ar');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
