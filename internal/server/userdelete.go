@@ -281,7 +281,7 @@ var userColumnsIgnored = map[string]bool{
 	"links.id":             true, // covered by links.volume_id
 	"shares.id":            true, "share_urls.id": true, "addresses.id": true, "user_keys.id": true,
 	"address_keys.id": true, "sessions.uid": true, "revisions.id": true, "doc_threads.id": true,
-	"guest_sessions.uid": true, "public_created.uid": true, "public_sessions.uid": true,
+	"guest_sessions.uid": true, "public_created.uid": true, "revisions.public_uid": true, "public_sessions.uid": true,
 	"org_address_keys.key_id": true,
 	// Emptied with their calendar by deleteUserCalendars; an attendee's
 	// copy lives in the attendee's own calendar.

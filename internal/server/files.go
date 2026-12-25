@@ -226,7 +226,8 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 }
 
 // insertDraftRevision adds a draft revision to an existing active file.
-func insertDraftRevision(tx *sql.Tx, volumeID string, l *link, currentRevisionID string, clientUID *string) (string, error) {
+// publicUID is the public-link session that starts it, if any.
+func insertDraftRevision(tx *sql.Tx, volumeID string, l *link, currentRevisionID string, clientUID *string, publicUID string) (string, error) {
 	if l.State != stateActive || !l.ActiveRevisionID.Valid {
 		return "", errf(422, codeInvalidRequirements, "The file is not active")
 	}
@@ -244,8 +245,8 @@ func insertDraftRevision(tx *sql.Tx, volumeID string, l *link, currentRevisionID
 		return "", err
 	}
 	id := store.NewID()
-	_, err = tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,client_uid,created) VALUES(?,?,?,0,?,?)`,
-		id, l.ID, volumeID, optStr(clientUID), store.Now())
+	_, err = tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,client_uid,public_uid,created) VALUES(?,?,?,0,?,?,?)`,
+		id, l.ID, volumeID, optStr(clientUID), publicUID, store.Now())
 	return id, err
 }
 
@@ -267,7 +268,7 @@ func (s *Server) createDraftRevision(c *ctx) (J, error) {
 		if err := s.intendedSizeFits(tx, volumeID, req.IntendedUploadSize); err != nil {
 			return err
 		}
-		id, err = insertDraftRevision(tx, volumeID, l, req.CurrentRevisionID, req.ClientUID)
+		id, err = insertDraftRevision(tx, volumeID, l, req.CurrentRevisionID, req.ClientUID, c.publicUID())
 		return err
 	})
 	if err != nil {
@@ -974,10 +975,22 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 		if rev.State == revActive {
 			return errf(422, codeInvalidRequirements, "The active revision cannot be deleted")
 		}
-		// A visitor of a public link may cancel an unfinished upload, not
-		// erase the owner's version history.
-		if rev.State != revDraft && c.publicURL != "" {
-			return errf(422, codeNotAllowed, "Only unfinished uploads can be deleted through a public link")
+		// A visitor of a public link may cancel an unfinished upload of
+		// their own link session, a new version they started or a file
+		// they created, not erase the owner's version history or cancel
+		// someone else's upload.
+		if c.publicURL != "" {
+			if rev.State != revDraft {
+				return errf(422, codeNotAllowed, "Only unfinished uploads can be deleted through a public link")
+			}
+			var n int
+			if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM revisions WHERE id=? AND public_uid=?)
+				+ (SELECT COUNT(*) FROM public_created WHERE link_id=? AND uid=?)`, rev.ID, c.uid, l.ID, c.uid).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return errf(422, codeNotAllowed, "Only uploads you started can be deleted through a public link")
+			}
 		}
 		if rev.State != revDraft {
 			if err := refuseIfVolumeHeld(tx, volumeID); err != nil {
@@ -1184,7 +1197,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			if l.Type != linkFile {
 				return errBadInput
 			}
-			if revisionID, err = insertDraftRevision(tx, volumeID, l, meta.CurrentRevisionID, nil); err != nil {
+			if revisionID, err = insertDraftRevision(tx, volumeID, l, meta.CurrentRevisionID, nil, c.publicUID()); err != nil {
 				return err
 			}
 		}

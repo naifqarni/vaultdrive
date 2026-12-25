@@ -138,3 +138,37 @@ func TestTrashedParentCutsShareAccess(t *testing.T) {
 	bob.ok("GET", vp+"/folders/"+inner+"/children", nil)
 	anon.ok("GET", "/drive/unauth/v2/volumes/"+v+"/folders/"+inner+"/children", nil)
 }
+
+// Nor can a visitor cancel someone else's upload of a new version: a draft
+// revision can be deleted through the link only by the link session that
+// started it.
+func TestPublicEditorDeletesOnlyOwnDraftRevisions(t *testing.T) {
+	alice, v, root := setup(t)
+	shared := alice.folder(v, root, "public")
+	ownersFile, ownersRev, _ := alice.smallFile(v, shared, "owner's")
+	visitorsFile, visitorsRev, _ := alice.smallFile(v, shared, "visitor's")
+	vp := "/drive/v2/volumes/" + v
+	ownersDraft := alice.ok("POST", vp+"/files/"+ownersFile+"/revisions", J{"CurrentRevisionID": ownersRev})["Revision"].(J)["ID"].(string)
+	shareID := alice.newShare(v, shared)
+	token, urlID := alice.publicURL(shareID, "link password", 0)
+	alice.ok("PUT", "/drive/shares/"+shareID+"/urls/"+urlID, J{"Permissions": 6})
+
+	anon := &client{t: t, base: alice.base}
+	if status, res := publicLogin(anon, token, "link password"); status != 200 {
+		t.Fatalf("open the link: %d %v", status, res)
+	}
+	other := &client{t: t, base: alice.base}
+	if status, res := publicLogin(other, token, "link password"); status != 200 {
+		t.Fatalf("open the link: %d %v", status, res)
+	}
+	up := "/drive/unauth/v2/volumes/" + v
+	if status, res := anon.call("DELETE", up+"/files/"+ownersFile+"/revisions/"+ownersDraft, nil); status == 200 {
+		t.Fatalf("a visitor deleted the owner's upload of a new version: %v", res)
+	}
+	draft := anon.ok("POST", up+"/files/"+visitorsFile+"/revisions", J{"CurrentRevisionID": visitorsRev})["Revision"].(J)["ID"].(string)
+	if status, res := other.call("DELETE", up+"/files/"+visitorsFile+"/revisions/"+draft, nil); status == 200 {
+		t.Fatalf("a visitor deleted another visitor's upload: %v", res)
+	}
+	anon.ok("DELETE", up+"/files/"+visitorsFile+"/revisions/"+draft, nil)
+	alice.ok("DELETE", vp+"/files/"+ownersFile+"/revisions/"+ownersDraft, nil)
+}
