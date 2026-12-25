@@ -191,6 +191,9 @@ fi
 # session to the Drive app on the sibling host drive.<domain>), again in development mode and
 # with the API at /api. Unlike Drive, its webpack config needs the browser-support entries, so
 # no --handle-support-and-errors. serve-client.mjs serves it for hosts named account.*.
+# No --convert-logical-css either, as in web/build.sh: the Account app has Arabic, and converted
+# CSS keeps every inset on the left while Proton's [dir=rtl] rules still apply (a switch's knob
+# then slides out of its track over the label).
 if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
     cd "$src"
     CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-account...'
@@ -201,7 +204,6 @@ if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
     TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
         --app-mode=sso \
         --api /api \
-        --convert-logical-css \
         --no-sri
     test -f dist/index.html
     echo "build-client: built $(pwd)/dist"
