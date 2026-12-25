@@ -28,7 +28,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { deleteForever, handleOnboarding, openFolder, readDownload, row } from './helpers';
+import { deleteForever, handleOnboarding, openFolder, readDownload, row, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -189,7 +189,7 @@ test('nextcloud: first sign-in asks to move', async () => {
         await prompt.click();
     } else {
         // Answered on an earlier run: the page is in the sidebar until the move is done.
-        const link = page.getByRole('link', { name: 'Move from old drive' });
+        const link = page.getByRole('link', { name: 'Move from old cloud' });
         if (await link.isVisible().catch(() => false)) {
             await link.click();
         } else {
@@ -277,7 +277,7 @@ test('nextcloud: copy, stop in the middle, continue', async () => {
     await page.screenshot({ path: 'results/nextcloud-done.png', fullPage: true });
     // Once the move is done, the sidebar entry goes.
     if (!mobile) {
-        await expect(page.getByRole('link', { name: 'Move from old drive' })).toHaveCount(0);
+        await expect(page.getByRole('link', { name: 'Move from old cloud' })).toHaveCount(0);
     }
 });
 
@@ -294,7 +294,7 @@ test('nextcloud: the tree and the contents are in Drive', async () => {
     await expect(row(page, 'big.bin')).toBeVisible();
 
     const check = async (name: string, want: Buffer) => {
-        await row(page, name).click();
+        await selectOnly(row(page, name));
         const { path } = await readDownload(page, () => page.getByTestId('toolbar-download').click());
         const got = readFileSync(path);
         expect(createHash('sha256').update(got).digest('hex'), name).toBe(createHash('sha256').update(want).digest('hex'));

@@ -265,3 +265,16 @@ An account may own 25 calendars, subscribed ones included. Calendar names
 (100) and descriptions (255) are counted in characters, at creation and when
 a member edits theirs, as the app counts them (it shortens a URL used
 as a name to 100 with an ellipsis).
+
+## Invitations to people outside the server
+
+Invitations, replies and cancellations that Proton Calendar sends to
+addresses outside this server go out through the mail relay
+(`POST /mail/v4/messages/send/direct`, `internal/server/mail_send.go`). When
+the user's address is on the relay's own domain (the domain of
+`VAULTDRIVE_SMTP_FROM`), the message is from the user's address. Otherwise
+it is from the relay's address as "Alice via FSS" (the brand name), with
+`Reply-To` set to the user: the relay can only pass SPF, DKIM and DMARC for
+its own domain, and a From on the user's domain would be rejected or put in
+spam by most receivers. The invitation's ORGANIZER stays the user, so
+calendar answers (iMIP replies) still go to them.

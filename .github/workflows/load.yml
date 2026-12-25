@@ -1,22 +1,20 @@
 name: Load test
 
 # tools/loadtest against an in-process server (docs/performance.md,
-# docs/architecture.md section 10). Pull requests get a short run at small
-# scale on SQLite, when Go code changes, that fails on any failed request or a
-# p99 far over the service levels (Postgres's SQL is checked by the CI
-# backends job); main and the nightly schedule run the full mix on SQLite and
-# on Postgres.
+# docs/architecture.md section 10). Main, the nightly schedule and manual runs
+# play the web mix on SQLite and on Postgres, failing on any failed request or
+# a p99 far over the service levels; then one organization's busiest hour (the
+# org scenario, docs/performance.md "A first customer's organization"), failing
+# when an operation's p95 misses its service level (-slo default).
 # Every run keeps its report (text, JSON, Markdown and a CPU profile) as the
 # artifact loadtest-<database>.
 
 on:
-  # Pull requests get only the quick check (CI: make test, make coverage, lint,
-  # Docker). This suite runs on main, nightly and on demand (workflow_dispatch
-  # on a branch); a failure on main opens the "main is red" issue.
-  push:
-    branches: [main]
+  # Pull requests get only the quick check (CI and Security). This suite runs on main every
+  # three hours when main has changed since its last run (the "fresh" job), and on demand
+  # (workflow_dispatch, also on a branch); a failure on main opens the "main is red" issue.
   schedule:
-    - cron: "23 3 * * *"
+    - cron: "23 */3 * * *"
   workflow_dispatch:
     inputs:
       clients:
@@ -34,8 +32,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Scheduled runs test main only when it changed since this workflow's last finished run.
+  fresh:
+    name: main changed since the last run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.f.outputs.run }}
+    steps:
+      - id: f
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            last=$(gh api "repos/$REPO/actions/workflows/load.yml/runs?branch=main&status=completed&per_page=20" \
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .conclusion != \"cancelled\")][0].head_sha // \"\"")
+            if [ "$last" = "$SHA" ]; then run=false; echo "main is unchanged since the last run ($SHA)"; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   loadtest:
     name: load test (${{ matrix.db }})
+    needs: fresh
+    if: needs.fresh.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -66,9 +92,9 @@ jobs:
           DB_KIND: ${{ matrix.db }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            clients=20 duration=20s
+            clients=20 duration=20s org_clients=100 org_duration=45s
           else
-            clients="$IN_CLIENTS" duration="$IN_DURATION"
+            clients="$IN_CLIENTS" duration="$IN_DURATION" org_clients=200 org_duration=90s
           fi
           [[ "$clients" =~ ^[0-9]+$ && "$duration" =~ ^[0-9]+[smh]$ ]] || { echo "bad clients or duration"; exit 1; }
           db=""
@@ -76,6 +102,8 @@ jobs:
           echo "clients=$clients" >> "$GITHUB_OUTPUT"
           echo "duration=$duration" >> "$GITHUB_OUTPUT"
           echo "db=$db" >> "$GITHUB_OUTPUT"
+          echo "org_clients=$org_clients" >> "$GITHUB_OUTPUT"
+          echo "org_duration=$org_duration" >> "$GITHUB_OUTPUT"
       - name: Run
         shell: bash
         env:
@@ -90,6 +118,24 @@ jobs:
           loadtest-out/loadtest -clients ${{ steps.s.outputs.clients }} -duration ${{ steps.s.outputs.duration }} \
             -db "${{ steps.s.outputs.db }}" -max-errors 0 -max-p99 1s \
             -json loadtest-out/report.json -markdown loadtest-out/report.md | tee loadtest-out/report.txt
+      - name: Run (organization, service levels)
+        shell: bash
+        run: |
+          echo "### Organization's busiest hour, ${{ matrix.db }}" >> loadtest-out/report.md
+          echo >> loadtest-out/report.md
+          # Each client acts 10 times as often as one person, so N clients stand
+          # for 10N people (docs/performance.md). On a miss the failing
+          # operations are also written as an annotation, which the checks API shows.
+          # On Postgres the database is the one the run above used, so these
+          # people get their own names (-prefix org).
+          loadtest-out/loadtest -scenario org -prefix org -clients ${{ steps.s.outputs.org_clients }} -speed 10 \
+            -duration ${{ steps.s.outputs.org_duration }} -seed-files 20 -db "${{ steps.s.outputs.db }}" \
+            -max-errors 0 -slo default -json loadtest-out/report-org.json -markdown loadtest-out/report.md \
+            2> loadtest-out/org-stderr.txt | tee loadtest-out/report-org.txt || {
+              cat loadtest-out/org-stderr.txt
+              echo "::error title=Load test service levels (${{ matrix.db }})::$( (tail -c 2000 loadtest-out/org-stderr.txt; grep '^first error' loadtest-out/report-org.txt | head -5) | tr '\n' ' ')"
+              exit 1
+            }
       - name: Summary
         if: always()
         run: cat loadtest-out/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
@@ -100,6 +146,7 @@ jobs:
           name: loadtest-${{ matrix.db }}
           path: |
             loadtest-out/report.*
+            loadtest-out/report-org.*
             loadtest-out/cpu.prof
             loadtest-out/loadtest
           retention-days: 30

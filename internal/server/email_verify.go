@@ -121,10 +121,8 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 	}
 	s.emailCodes[addr] = &emailCode{hash: s.emailCodeHash(addr, code), expires: now.Add(emailCodeTTL)}
 	s.mu.Unlock()
-	brand := s.brand()
-	s.queueMail(mailSignupCode, addr, fmt.Sprintf("Your %s verification code: %s", brand, code), fmt.Sprintf(
-		"Your verification code is:\n\n    %s\n\nEnter it to finish creating your %s account. It expires in 10 minutes.\n\nIf you did not ask for this, ignore this email.\n",
-		code, brand))
+	subject, body := signupCodeMail(s.mailLang(s.st.DB, addr, ""), s.brand(), code)
+	s.queueMail(mailSignupCode, addr, subject, body)
 	return J{}, nil
 }
 

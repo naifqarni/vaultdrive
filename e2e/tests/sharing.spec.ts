@@ -29,7 +29,7 @@ import { type Browser, type BrowserContext, type Locator, type Page, type TestIn
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-import { deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem, selectOnly } from './helpers';
 
 const owner = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -190,7 +190,7 @@ const share = async (page: Page, name: string, who: string[], role: 'Viewer' | '
         }
     }
     // The role menu next to the input (it shows "can view" or "can edit").
-    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
+    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
     if (!(await roleButton.textContent())?.includes(role === 'Viewer' ? 'view' : 'edit')) {
         await roleButton.click();
         await page.getByRole('button', { name: new RegExp(`^${role}`) }).click();
@@ -284,7 +284,7 @@ test('owner shares a folder with a colleague as viewer', async () => {
 
     const dialog = await share(page, folder, [bob.email], 'Viewer');
     await expect(dialog.getByTestId('share-members').filter({ hasText: bob.email })).toBeVisible({ timeout: 60_000 });
-    await expect(dialog.getByTestId('share-members').filter({ hasText: bob.email })).toContainText('can view');
+    await expect(dialog.getByTestId('share-members').filter({ hasText: bob.email })).toContainText(/can view/i);
     await shot(alice, '01-shared-viewer');
     await closeDialogs(page);
     await checkAnswers(test.info(), alice);
@@ -357,9 +357,9 @@ test('owner makes the colleague an editor', async () => {
     await goHome(page);
     const dialog = await openShareDialog(page, folder);
     const member = dialog.getByTestId('share-members').filter({ hasText: bob.email });
-    await member.getByRole('button', { name: /can view/ }).click();
+    await member.getByRole('button', { name: /can view/i }).click();
     await page.getByRole('button', { name: /^Editor/ }).click();
-    await expect(member).toContainText('can edit', { timeout: 30_000 });
+    await expect(member).toContainText(/can edit/i, { timeout: 30_000 });
     await shot(alice, '05-editor');
     await closeDialogs(page);
     await checkAnswers(test.info(), alice);
@@ -555,7 +555,7 @@ test('owner trashes the shared folder, then restores it', async () => {
     await expect(row(bob.page, folder)).toBeHidden({ timeout: 30_000 });
 
     await page.goto('/trash');
-    await exactRow(page, folder).click();
+    await selectOnly(exactRow(page, folder));
     await page.getByTestId('toolbar-restore').click();
     await expect(exactRow(page, folder)).toBeHidden();
 
@@ -609,7 +609,7 @@ test('owner shares a single file, then removes access', async () => {
 
     const again = await openShareDialog(page, single);
     const member = again.getByTestId('share-members').filter({ hasText: bob.email });
-    await member.getByRole('button', { name: /can (view|edit)/ }).click();
+    await member.getByRole('button', { name: /can (view|edit)/i }).click();
     await page.getByRole('button', { name: /Remove access/ }).click();
     await expect(member).toHaveCount(0, { timeout: 30_000 });
     await closeDialogs(page);
@@ -705,7 +705,7 @@ test('the newcomer gets an account and finds the share', async ({ browser }) => 
         const dialog = await openShareDialog(page, teamFolder);
         const member = dialog.getByTestId('share-members').filter({ hasText: newcomerEmail });
         try {
-            await expect(member).toContainText('can view', { timeout: 5_000 });
+            await expect(member).toContainText(/can view/i, { timeout: 5_000 });
         } finally {
             await closeDialogs(page);
         }

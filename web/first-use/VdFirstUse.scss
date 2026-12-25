@@ -1,0 +1,366 @@
+// The guided first use (VdFirstUse.tsx), in the Calm Teal look (calm-design/TEAL-SPEC.md):
+// a single-column 640px dialog with radius 20, a 4px progress bar of teal segments on top,
+// "Step 2 of 5 · …" in weak text, a device -> server strip with a green "Encrypted" pill, points
+// with icons, pill buttons. Weights 400 and 500 only. Tokens come from web/ledger (same names,
+// Teal values), so dark and high contrast follow; the fallbacks are the Teal light values.
+// Logical properties throughout, so Arabic mirrors by itself.
+
+.vd-first-use {
+	&.modal-two-dialog {
+		--size: 640px;
+		max-inline-size: 640px;
+		border-radius: var(--r-dialog, 20px);
+	}
+
+	.vd-fu-content {
+		padding-block: var(--s-8, 32px) var(--s-2, 8px);
+	}
+
+	.vd-fu-progress {
+		display: flex;
+		gap: 6px;
+		margin-block-end: var(--s-8, 32px);
+
+		span {
+			flex: 1;
+			block-size: 4px;
+			border-radius: 2px;
+			background: var(--line, #e8eded);
+			transition: background var(--d-base, 180ms) var(--ease, ease);
+		}
+
+		span[data-on='true'] {
+			background: var(--ink, #0f6b66);
+		}
+	}
+
+	.vd-fu-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--s-4, 16px);
+		margin-block-end: var(--s-2, 8px);
+	}
+
+	.vd-fu-meta {
+		font: 400 13px/18px var(--font-sans, inherit);
+		color: var(--text-weak, #5c6766);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.vd-fu-close {
+		margin-inline-end: calc(-1 * var(--s-2, 8px));
+		color: var(--text-weak, #5c6766);
+	}
+
+	.vd-fu-title {
+		font: 500 26px/34px var(--font-sans, inherit);
+		color: var(--text, #18201f);
+		margin: 0 0 var(--s-6, 24px);
+		text-wrap: balance;
+	}
+
+	.vd-fu-points {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: var(--s-5, 20px);
+	}
+
+	.vd-fu-point {
+		display: grid;
+		grid-template-columns: 20px minmax(0, 1fr);
+		gap: var(--s-3, 12px);
+		align-items: start;
+	}
+
+	.vd-fu-point-icon {
+		display: inline-grid;
+		place-items: center;
+		padding-block-start: 1px;
+		color: var(--text-hint, #869190);
+
+		svg {
+			inline-size: 18px;
+			block-size: 18px;
+		}
+	}
+
+	.vd-fu-point-body {
+		display: grid;
+		gap: 2px;
+	}
+
+	.vd-fu-point-title {
+		display: block;
+		font: 500 var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text, #18201f);
+	}
+
+	.vd-fu-point-text {
+		display: block;
+		font: 400 var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text-weak, #5c6766);
+		max-inline-size: 62ch;
+	}
+
+	.vd-fu-note {
+		margin-block: var(--s-5, 20px) 0;
+		font: 400 var(--t-meta, 13px/18px) var(--font-sans, inherit);
+		color: var(--text-weak, #5c6766);
+	}
+
+	// See it happen: device -> Encrypted pill -> server, on a tinted well.
+	.vd-fu-flow {
+		list-style: none;
+		margin: 0 0 var(--s-6, 24px);
+		padding: var(--s-5, 20px);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+		align-items: center;
+		gap: var(--s-4, 16px);
+		background: var(--tint, #f3f8f7);
+		border-radius: 14px;
+	}
+
+	.vd-fu-flow-end {
+		display: flex;
+		align-items: center;
+		gap: var(--s-3, 12px);
+		min-inline-size: 0;
+	}
+
+	.vd-fu-flow-server {
+		justify-content: flex-end;
+		text-align: end;
+	}
+
+	.vd-fu-flow-icon {
+		color: var(--text, #18201f);
+	}
+
+	.vd-fu-flow-text {
+		display: grid;
+		gap: 2px;
+		min-inline-size: 0;
+	}
+
+	.vd-fu-flow-place {
+		font: 500 var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text, #18201f);
+		overflow-wrap: anywhere;
+	}
+
+	.vd-fu-flow-what {
+		font: 400 12.5px/18px var(--font-sans, inherit);
+		color: var(--text-weak, #5c6766);
+	}
+
+	.vd-fu-flow-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 6px 12px;
+		border-radius: var(--r-round, 999px);
+		background: var(--bg, #fff);
+		color: var(--seal, #27762f);
+		font: 500 13px/18px var(--font-sans, inherit);
+		white-space: nowrap;
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+	}
+
+	.vd-fu-flow[data-active='true'] .vd-fu-flow-pill {
+		animation: vd-fu-pulse 1.4s var(--ease, ease) infinite;
+	}
+
+	.vd-fu-try {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--s-3, 12px) var(--s-4, 16px);
+	}
+
+	.vd-fu-upload {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--s-2, 8px);
+	}
+
+	.vd-fu-try-status {
+		flex: 1 1 240px;
+		margin: 0;
+		font: 400 var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text, #18201f);
+	}
+
+	.vd-fu-try-hint {
+		display: block;
+		color: var(--text-weak, #5c6766);
+		font: 400 var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	}
+
+	.vd-fu-file {
+		font-weight: 500;
+		overflow-wrap: anywhere;
+	}
+
+	.vd-fu-status {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--s-3, 12px);
+		margin-block-start: var(--s-5, 20px);
+		padding: var(--s-3, 12px) var(--s-4, 16px);
+		border-radius: 12px;
+		background: var(--hover, #f4f7f7);
+		font: 400 var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text, #18201f);
+
+		> span {
+			flex: 1 1 260px;
+		}
+
+		&[data-done='false'] {
+			background: var(--warning-soft, #fff1df);
+		}
+
+		&[data-done='true'] svg {
+			color: var(--seal, #27762f);
+		}
+	}
+
+	.vd-fu-inline-action {
+		flex-shrink: 0;
+	}
+
+	.vd-fu-links {
+		list-style: none;
+		margin: var(--s-5, 20px) 0 0;
+		padding: 0;
+		display: grid;
+		gap: 2px;
+	}
+
+	.vd-fu-link {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--s-3, 12px);
+		min-block-size: 44px;
+		padding-inline: var(--s-3, 12px);
+		border-radius: 10px;
+		color: var(--signal-text, #0d6560);
+		text-decoration: none;
+		font: 500 var(--t-body, 14px/20px) var(--font-sans, inherit);
+
+		&:hover {
+			background: var(--hover, #f4f7f7);
+			color: var(--signal-text, #0d6560);
+			text-decoration: none;
+		}
+	}
+
+	.vd-fu-facts {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 2px;
+	}
+
+	.vd-fu-fact {
+		display: flex;
+		align-items: center;
+		gap: var(--s-3, 12px);
+		min-block-size: 44px;
+		padding-block: var(--s-1, 4px);
+		font: 400 var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text, #18201f);
+	}
+
+	.vd-fu-fact-mark {
+		display: inline-grid;
+		place-items: center;
+		inline-size: 22px;
+		block-size: 22px;
+		flex-shrink: 0;
+		border-radius: var(--r-round, 999px);
+	}
+
+	.vd-fu-fact[data-done='true'] .vd-fu-fact-mark {
+		background: var(--seal-soft, #e5f7e5);
+		color: var(--seal, #27762f);
+	}
+
+	.vd-fu-fact[data-done='false'] .vd-fu-fact-mark {
+		color: var(--warning, #c77b12);
+	}
+
+	.vd-fu-fact-text {
+		flex: 1;
+	}
+
+	.vd-fu-move {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--s-3, 12px) var(--s-4, 16px);
+		margin-block-start: var(--s-5, 20px);
+		padding: var(--s-4, 16px) var(--s-5, 20px);
+		background: var(--tint, #f3f8f7);
+		border-radius: 14px;
+
+		> div {
+			flex: 1 1 260px;
+			display: grid;
+			gap: 2px;
+		}
+	}
+
+	.vd-fu-footer {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--s-3, 12px);
+		padding-block-end: var(--s-4, 16px);
+	}
+
+	// Phone-sized screens: full screen (fullscreenOnMobile); the strip stacks.
+	@media (max-width: 680px) {
+		&.modal-two-dialog {
+			border-radius: 0;
+		}
+
+		.vd-fu-flow {
+			grid-template-columns: minmax(0, 1fr);
+			justify-items: start;
+		}
+
+		.vd-fu-flow-server {
+			flex-direction: row-reverse;
+			justify-content: flex-start;
+			text-align: start;
+		}
+
+		.vd-fu-title {
+			font: 500 20px/28px var(--font-sans, inherit);
+		}
+
+		.vd-fu-footer > * {
+			flex: 1;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.vd-fu-flow[data-active='true'] .vd-fu-flow-pill {
+			animation: none;
+		}
+	}
+}
+
+@keyframes vd-fu-pulse {
+	50% {
+		box-shadow: 0 0 0 4px var(--seal-soft, #e5f7e5);
+	}
+}

@@ -112,14 +112,11 @@ test('sign up', async ({ browser }) => {
         if (await confirm.waitFor({ timeout: 3_000 }).then(() => true, () => false)) {
             await confirm.fill(newPassword);
         }
-        await guest.getByRole('button', { name: 'Start using Proton Drive now' }).click();
+        await guest.getByRole('button', { name: /^(Start using Proton Drive now|Create account)$/ }).click();
 
-        // Recovery phrase: acknowledge and continue.
-        await expect(guest.getByText('Save your recovery phrase to continue')).toBeVisible({ timeout: 60_000 });
-        await guest.locator('label:has(input[type="checkbox"])').first().click();
-        await guest.getByRole('button', { name: 'Continue', exact: true }).click();
-        // Display name: keep the suggested one.
-        await expect(guest.getByText('Set a display name')).toBeVisible();
+        // No recovery phrase step: the first phrase is made after the post-quantum keys exist,
+        // from the Account app (web/scripts/pqc-default.mjs). Display name: keep the suggested one.
+        await expect(guest.getByText('Set a display name')).toBeVisible({ timeout: 60_000 });
         await guest.getByRole('button', { name: 'Continue', exact: true }).click();
 
         await handleOnboarding(guest);

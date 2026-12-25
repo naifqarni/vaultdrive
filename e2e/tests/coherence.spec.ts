@@ -162,7 +162,7 @@ test('the email code goes to the address on the form', async ({ page }) => {
         await confirm.fill(password);
     }
     const before = inbox.length;
-    await page.getByRole('button', { name: /^Start using/ }).click();
+    await page.getByRole('button', { name: /^(Start using|Create account$)/ }).click();
     const verify = page.getByRole('dialog', { name: 'Human verification' });
     await expect(verify).toBeVisible({ timeout: 60_000 });
     const box = verify.getByRole('textbox', { name: 'Email address' });
@@ -173,9 +173,8 @@ test('the email code goes to the address on the form', async ({ page }) => {
     const code = await codeFor(email, before);
     await verify.getByRole('textbox', { name: 'Verification code' }).fill(code);
     await verify.getByRole('button', { name: 'Verify' }).click();
-    await expect(page.getByRole('checkbox', { name: /I understand that if I lose my recovery phrase/ })).toBeVisible({
-        timeout: 60_000,
-    });
+    // The next step (no recovery phrase at sign-up: web/scripts/pqc-default.mjs).
+    await expect(page.getByRole('textbox', { name: 'Display name' })).toBeVisible({ timeout: 60_000 });
 });
 
 test('phone: the language button is the globe alone', async ({ browser }) => {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/auditchain"
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -108,6 +109,7 @@ func auditVerify(args []string, out io.Writer) error {
 		}
 	}
 	failed := 0
+	var rollbacks []string
 	for _, t := range tenants {
 		var mine []auditchain.Checkpoint
 		for _, c := range extra {
@@ -121,9 +123,27 @@ func auditVerify(args []string, out io.Writer) error {
 		}
 		if !printAuditReport(out, t, rep.Intact, rep.Events, rep.Unsigned, rep.AttestedThrough, rep.Problems) {
 			failed++
+			if item, ok := witness.AcceptRollbackItem(t); ok && wentBack(rep.Problems) {
+				// Only a log that still checks out up to its stored signed
+				// head looks like a restore: an event changed below it is
+				// tampering that accepting the rollback would not clear.
+				if rep.SignedHead == nil || rep.AttestedThrough >= rep.SignedHead.Seq {
+					rollbacks = append(rollbacks, item)
+				} else {
+					fmt.Fprintf(out, "  (the log went back, but it was also changed below its signed head #%d: not offered as a rollback to accept)\n", rep.SignedHead.Seq)
+				}
+			}
 		}
 	}
 	fmt.Fprintf(out, "%d logs checked, %d failed\n", len(tenants), failed)
+	if len(rollbacks) > 0 {
+		// After a restore of an older backup onto this data directory the
+		// witness remembers newer signed heads; the server refuses those
+		// chains until the operator accepts the rollback, once.
+		fmt.Fprintf(out, "If restoring a backup (or a crash) took these logs back, and nothing else changed the database, start the server once with\n"+
+			"  VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=%s\n"+
+			"and remove the setting again afterwards (docs/backup-restore.md, \"Audit logs after a restore\").\n", strings.Join(rollbacks, ","))
+	}
 	if failed > 0 {
 		return errAuditFailed
 	}
@@ -313,3 +333,15 @@ type multiFlag []string
 
 func (m *multiFlag) String() string     { return fmt.Sprint(*m) }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+// wentBack reports whether a failed check found a log older than the head
+// this server saw signed, which a restore of an older backup causes, as
+// opposed to a log changed in place.
+func wentBack(problems []string) bool {
+	for _, p := range problems {
+		if strings.Contains(p, "rolled back") || strings.Contains(p, "this server saw") {
+			return true
+		}
+	}
+	return false
+}

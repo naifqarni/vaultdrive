@@ -254,7 +254,7 @@ If your company used another drive before (Nextcloud), each person can bring the
 files over. Nothing needs to be done for the whole company at once.
 
 - **The first time** someone opens Drive, it offers to **Move my files** from their old
-  drive. They can also start it later from **Move from old drive** in the sidebar.
+  drive. They can also start it later from **Move from old cloud** in the sidebar.
 - **They sign in to the old drive** in the window that opens, as they always do.
 - **Their browser copies everything** into **My files**, in the same folders, encrypting
   each file on the way.

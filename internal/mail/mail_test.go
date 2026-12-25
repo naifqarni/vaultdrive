@@ -91,7 +91,7 @@ func TestSend(t *testing.T) {
 func TestComposeRefusesHeaderInjection(t *testing.T) {
 	from, _ := mail.ParseAddress("a@example.test")
 	to, _ := mail.ParseAddress("b@example.test")
-	if _, err := compose(from, to, "hi\r\nBcc: x@example.test", "body", time.Now()); err == nil {
+	if _, err := compose(from, to, nil, "hi\r\nBcc: x@example.test", "body", Options{}, time.Now()); err == nil {
 		t.Fatal("line break in subject accepted")
 	}
 }
