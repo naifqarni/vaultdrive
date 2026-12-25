@@ -1,13 +1,16 @@
 # Alert rules for vaultdrive (docs/monitoring.md). Each alert says what is
 # wrong and where to look; severity critical repeats every 2 hours, warning
-# every 12.
+# every 12. The label delivery="direct" marks the alerts that must not depend
+# on vaultdrive's own mail (the server is down, or its mail is what fails):
+# with ALERT_SMTP_SMARTHOST set, Alertmanager emails them itself. The
+# runbook for each alert is the table in docs/monitoring.md.
 groups:
   - name: vaultdrive
     rules:
       - alert: VaultdriveDown
         expr: up{job="vaultdrive"} == 0
         for: 2m
-        labels: { severity: critical }
+        labels: { severity: critical, delivery: direct }
         annotations:
           summary: vaultdrive is not answering
           description: Prometheus could not scrape the vaultdrive container for 2 minutes. Check `docker compose ps` and `docker compose logs vaultdrive` in /opt/vaultdrive.
@@ -96,6 +99,14 @@ groups:
           summary: No backup for {{ $value | humanizeDuration }}
           description: The newest snapshot in the scheduled backup set (VAULTDRIVE_BACKUP_DIR) is more than a day old. The log line "scheduled backup failed" has the error; docs/backup-restore.md says how to take one by hand.
 
+      - alert: VaultdriveBackupsOff
+        expr: up{job="vaultdrive"} == 1 unless on(job, instance) vaultdrive_backup_last_success_timestamp_seconds
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: vaultdrive takes no scheduled backups
+          description: VAULTDRIVE_BACKUP_DIR is not set, so nothing here knows whether a backup exists. Turn on scheduled backups (docs/backup-restore.md); if you back up another way and check it yourself, silence this alert in Alertmanager.
+
       - alert: VaultdriveBackupFailing
         expr: increase(vaultdrive_backup_runs_total{result="error"}[6h]) >= 2
         labels: { severity: warning }
@@ -118,6 +129,39 @@ groups:
         annotations:
           summary: "Data disk {{ $value | humanizePercentage }} free"
           description: The disk holding vaultdrive's data is nearly full; uploads are about to fail.
+
+      - alert: VaultdriveDataDiskFillingUp
+        expr: |
+          predict_linear(vaultdrive_data_disk_free_bytes[6h], 4 * 86400) < 0
+          and vaultdrive_data_disk_free_bytes / vaultdrive_data_disk_size_bytes < 0.25
+          and vaultdrive_data_disk_size_bytes > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: The data disk fills up within 4 days at this rate
+          description: Free space on the data disk has fallen steadily for 6 hours and runs out in under 4 days if it goes on. Add space or move blocks to S3 (docs/storage.md) before uploads fail.
+
+      - alert: VaultdriveRestarting
+        expr: changes(vaultdrive_start_time_seconds[1h]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: vaultdrive restarted {{ $value | humanize }} times in an hour
+          description: The process keeps restarting (a crash, or the container is killed for memory). `docker compose logs vaultdrive` shows why.
+
+      - alert: VaultdriveMailFailing
+        expr: sum(increase(vaultdrive_mail_total{result="gave_up"}[1h])) > 0
+        labels: { severity: warning, delivery: direct }
+        annotations:
+          summary: "Emails given up in the last hour: {{ $value | humanize }}"
+          description: The mail provider refused these emails six times over about 9 hours, so invitations, codes or digests did not arrive. The log line "email given up" has the provider's answer; once mail works, send them again from the operator panel (Email).
+
+      - alert: VaultdriveMailStuck
+        expr: vaultdrive_mail_outbox_oldest_waiting_seconds > 15 * 60
+        for: 5m
+        labels: { severity: warning, delivery: direct }
+        annotations:
+          summary: "An email has waited {{ $value | humanizeDuration }} in the outbox"
+          description: The mail provider has refused or not answered several tries, so people are not getting invitations and verification codes. The log line "email not sent, will try again" has the provider's answer; `vaultdrive mail-test -to you@example.com` checks the settings.
 
       - alert: VaultdriveMemoryHigh
         expr: vaultdrive_go_sys_bytes > 420e6
@@ -155,6 +199,34 @@ groups:
           summary: "Load is {{ $value | humanize }} per CPU"
           description: The server has been overloaded for 15 minutes.
 
+      - alert: AlertmanagerNotificationsFailing
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[15m])) > 0
+        for: 5m
+        labels: { severity: critical, delivery: direct }
+        annotations:
+          summary: "Alertmanager cannot deliver alerts by {{ $labels.integration }}"
+          description: Notifications are failing, so other alerts may never reach you. `docker compose logs alertmanager` in deploy/monitoring says why (vaultdrive down, a wrong alert token, or the mail provider).
+
+      - alert: PrometheusConfigReloadFailed
+        expr: prometheus_config_last_reload_successful == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Prometheus could not load its configuration
+          description: Prometheus runs on its previous configuration. `docker compose logs prometheus` names the bad line.
+
+      # Always firing: the dead man's switch. With ALERT_HEARTBEAT_URL set,
+      # Alertmanager calls that URL every minute; an outside service (such as
+      # healthchecks.io or Uptime Kuma's push monitor) alerts you when the
+      # calls stop, which is how you learn that the machine, Prometheus or
+      # Alertmanager itself is down.
+      - alert: Watchdog
+        expr: vector(1)
+        labels: { severity: none }
+        annotations:
+          summary: The alerting pipeline works
+          description: This alert always fires. It is sent to the heartbeat URL, never by email.
+
       - alert: MonitoringTargetDown
         expr: up{job=~"node|alertmanager"} == 0
         for: 5m
@@ -168,15 +240,23 @@ groups:
       - alert: ProbeFailing
         expr: probe_success == 0
         for: 5m
-        labels: { severity: critical }
+        labels: { severity: critical, delivery: direct }
         annotations:
           summary: "{{ $labels.instance }} is not answering"
           description: The check of this URL from the outside has failed for 5 minutes (no answer, an error status, or a bad certificate). If it is the sign-in provider, people cannot sign in through it.
 
       - alert: ProbeCertificateExpiring
-        expr: probe_ssl_earliest_cert_expiry - time() < 7 * 86400
+        expr: probe_ssl_earliest_cert_expiry - time() < 14 * 86400
         for: 1h
         labels: { severity: warning }
         annotations:
           summary: "The certificate of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
-          description: The proxy should have renewed it by now. Check the proxy's logs.
+          description: Certificates from Let's Encrypt are renewed 30 days before they expire, so the proxy should have renewed this one. Check the proxy's logs; a certificate you install by hand must be replaced by then.
+
+      - alert: ProbeCertificateExpiresSoon
+        expr: probe_ssl_earliest_cert_expiry - time() < 3 * 86400
+        for: 10m
+        labels: { severity: critical, delivery: direct }
+        annotations:
+          summary: "The certificate of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
+          description: Once it expires, browsers refuse the site and the apps stop working. Renew or replace it now.

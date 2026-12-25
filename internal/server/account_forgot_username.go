@@ -61,21 +61,12 @@ func (s *Server) forgotUsername(c *ctx) (J, error) {
 	if len(names) == 0 || !s.mailable(c, email) {
 		return J{}, nil
 	}
-	brand := s.brand()
 	var list strings.Builder
 	for _, n := range names {
 		fmt.Fprintf(&list, "    %s\n", n)
 	}
-	subject := fmt.Sprintf("Your %s username", brand)
-	intro := "The username of your " + brand + " account is:"
-	if len(names) > 1 {
-		subject = fmt.Sprintf("Your %s usernames", brand)
-		intro = "These " + brand + " accounts use this email address:"
-	}
-	s.queueMail(mailForgotUsername, email, subject, fmt.Sprintf(
-		"Someone asked for the username that goes with this email address on %s.\n\n%s\n\n%s\n"+
-			"Sign in with it at %s.\n\nIf you did not ask for this, you can ignore this email.\n",
-		brand, intro, list.String(), c.serverBaseURL()))
+	subject, body := forgotUsernameMail(s.mailLang(s.st.DB, email, ""), s.brand(), len(names), list.String(), c.serverBaseURL())
+	s.queueMail(mailForgotUsername, email, subject, body)
 	return J{}, nil
 }
 

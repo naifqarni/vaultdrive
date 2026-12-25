@@ -137,3 +137,57 @@ func TestMailOutboxSendsOnce(t *testing.T) {
 		t.Fatalf("tries %d, sent %d", tries, sent)
 	}
 }
+
+// The outbox gauges tell the operator that mail is stuck before people
+// notice invitations and codes missing (docs/monitoring.md).
+func TestMailOutboxMetrics(t *testing.T) {
+	now := time.Unix(2_000_000_000, 0)
+	var mu sync.Mutex
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
+	m := &flakyMailer{fail: 1000}
+	_, _, srv := newServerWith(t, server.Config{Mailer: m, Now: clock})
+	ctx := context.Background()
+	for range 2 {
+		if _, err := srv.EnqueueMail(ctx, "test", "bob@elsewhere.test", "Hello", "text"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := srv.SendQueuedMail(ctx); err != nil {
+		t.Fatal(err)
+	}
+	advance(10 * time.Minute)
+	out := scrape(t, srv)
+	for series, want := range map[string]string{
+		"vaultdrive_mail_outbox_waiting":                    "2",
+		"vaultdrive_mail_outbox_oldest_waiting_seconds":     "600",
+		"vaultdrive_mail_outbox_gave_up":                    "0",
+		`vaultdrive_mail_total{kind="test",result="retry"}`: "2",
+	} {
+		if got := metricValue(out, series); got != want {
+			t.Errorf("%s = %q, want %s", series, got, want)
+		}
+	}
+	if v := metricValue(out, "vaultdrive_database_size_bytes"); v == "" || v == "0" {
+		t.Errorf("vaultdrive_database_size_bytes = %q", v)
+	}
+	// Past the last pause the messages are given up.
+	for range 6 {
+		advance(7 * time.Hour)
+		if _, err := srv.SendQueuedMail(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	advance(time.Minute) // past the totals cache
+	out = scrape(t, srv)
+	for series, want := range map[string]string{
+		"vaultdrive_mail_outbox_waiting":                      "0",
+		"vaultdrive_mail_outbox_oldest_waiting_seconds":       "0",
+		"vaultdrive_mail_outbox_gave_up":                      "2",
+		`vaultdrive_mail_total{kind="test",result="gave_up"}`: "2",
+	} {
+		if got := metricValue(out, series); got != want {
+			t.Errorf("%s = %q, want %s", series, got, want)
+		}
+	}
+}

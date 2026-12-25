@@ -1996,7 +1996,18 @@ func (s *Server) ownerEmail(q querier, volumeID string) (string, error) {
 	if err := q.QueryRow(`SELECT user_id FROM volumes WHERE id=?`, volumeID).Scan(&userID); err != nil {
 		return "", err
 	}
-	return s.primaryEmail(userID)
+	email, err := s.primaryEmail(userID)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return email, err
+	}
+	// An account its organization closed has no address left, but its
+	// files stay, shared with colleagues (org_share_succession.go): name
+	// it by the address it made the volume with.
+	var creator string
+	if err := q.QueryRow(`SELECT s.creator FROM volumes v JOIN shares s ON s.id=v.share_id WHERE v.id=?`, volumeID).Scan(&creator); err != nil {
+		return "", err
+	}
+	return publicEmail(creator), nil
 }
 
 // lockVolume locks a volume for the rest of q's transaction when q is one

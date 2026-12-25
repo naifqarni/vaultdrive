@@ -3,7 +3,6 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -31,7 +30,7 @@ const (
 
 // remindMembers answers both reminder routes. needs picks, among the
 // organization's members, the user IDs to remind.
-func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, userID string) (bool, error), subject, text string) handler {
+func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, userID string) (bool, error), text reminderMail) handler {
 	return func(c *ctx) (J, error) {
 		org, err := c.requireOrgAdminFor("account.security_policy.update")
 		if err != nil {
@@ -79,9 +78,6 @@ func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, user
 		}
 		var orgName string
 		c.db().QueryRowContext(c.Context(), `SELECT name FROM organizations WHERE id=?`, org.id).Scan(&orgName)
-		if orgName == "" {
-			orgName = "your organization"
-		}
 		sent := 0
 		for _, u := range users {
 			need, err := needs(c.db(), u)
@@ -92,7 +88,8 @@ func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, user
 			if !need || !s.mailable(c, addr) {
 				continue
 			}
-			s.queueMail(kind, addr, fmt.Sprintf(subject, s.brand()), fmt.Sprintf(text, orgName, appURLFrom(s.orgSiteURLOrServerFor(c, org.id), "account")))
+			subject, body := text(s.userMailLang(c.db(), u), s.brand(), orgName, appURLFrom(s.orgSiteURLOrServerFor(c, org.id), "account"))
+			s.queueMail(kind, addr, subject, body)
 			sent++
 		}
 		return J{"Sent": sent}, nil
@@ -113,24 +110,6 @@ func (s *Server) needsRecovery(q querier, userID string) (bool, error) {
 }
 
 func (s *Server) remindRoutes() {
-	s.handle("POST /core/v4/organizations/2fa/remind", true, s.remindMembers(mail2FAReminder, "_Reminded2FA", s.needs2FA,
-		"Set up two-factor authentication for your %s account",
-		`An administrator of %s asks you to set up two-factor authentication.
-
-With it, signing in needs a code from your phone or a security key as well as your password, so a stolen password alone does not open your account.
-
-Set it up in your account settings, under "Account and password":
-
-%s
-`))
-	s.handle("POST /core/v4/organizations/members/without-recovery/remind", true, s.remindMembers(mailRecoveryReminder, "_RemindedRecovery", s.needsRecovery,
-		"Set up a way to recover your %s account",
-		`An administrator of %s asks you to set up a way to recover your account.
-
-Your files are encrypted on your own devices before they reach the server. If you forget your password and have no recovery phrase or recovery file, they may be lost for good, unless your organization manages your keys.
-
-Set one up in your account settings, under "Recovery":
-
-%s
-`))
+	s.handle("POST /core/v4/organizations/2fa/remind", true, s.remindMembers(mail2FAReminder, "_Reminded2FA", s.needs2FA, reminder2FAMail))
+	s.handle("POST /core/v4/organizations/members/without-recovery/remind", true, s.remindMembers(mailRecoveryReminder, "_RemindedRecovery", s.needsRecovery, reminderRecoveryMail))
 }

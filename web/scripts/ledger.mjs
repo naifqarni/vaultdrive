@@ -447,8 +447,9 @@ patch(
     'app logo import'
 );
 
-// The sign-in and sign-up pages: the bare FSS lockup and, under it, the host the page is on, so
-// people can check it before they type a password.
+// The sign-in and sign-up pages: the bare FSS lockup. Not the page's own host: a copied phishing
+// page would show its own host just as truthfully. The address check under the card names the
+// deployment's real domain instead (web/ledger-auth, LedgerAuthFooter).
 const layout = 'applications/account/src/app/public-app/layout/Layout.tsx';
 patch(
     layout,
@@ -458,7 +459,6 @@ patch(
     `    const protonLogo = (
         <span className={clsx('ledger-signin-brand', onBack && 'ml-4 md:ml-0')}>
             <LedgerLockup />
-            <span className="ledger-host ledger-v">{window.location.host}</span>
         </span>
     );`,
     'sign-in lockup'
@@ -690,6 +690,94 @@ patch(
                                                     data-vd-weekday={day.getUTCDay()}
                                                     className="flex-1 calendar-daygrid-column"`,
     'weekday on the month grid columns'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 10. The Hijri date (decision 24), optional, under each day of Calendar's week and day views, with
+// its switch at the end of the sidebar (web/ledger/calendar/VdHijri.tsx).
+if (has('applications/calendar/src/app')) {
+    mkdirSync(join(root, 'applications/calendar/src/app/vaultdrive'), { recursive: true });
+    copyFileSync(join(ledger, 'calendar/VdHijri.tsx'), join(root, 'applications/calendar/src/app/vaultdrive/VdHijri.tsx'));
+}
+patch(
+    'applications/calendar/src/app/components/calendar/TimeGrid/DayButtons.tsx',
+    `                    {day.getUTCDate()}
+                </span>
+            </button>`,
+    `                    {day.getUTCDate()}
+                </span>
+                <VdHijriDay day={day} />
+            </button>`,
+    'Hijri date under the week days'
+);
+patch(
+    'applications/calendar/src/app/components/calendar/TimeGrid/DayButtons.tsx',
+    "import clsx from '@proton/utils/clsx';",
+    "import clsx from '@proton/utils/clsx';\n\nimport { VdHijriDay } from '../../../vaultdrive/VdHijri';",
+    'Hijri date import'
+);
+patch(
+    'applications/calendar/src/app/containers/calendar/CalendarSidebar.tsx',
+    `                        {displayContactsInHeader && <SidebarDrawerItems toggleHeaderDropdown={onToggleExpand} />}`,
+    `                        {displayContactsInHeader && <SidebarDrawerItems toggleHeaderDropdown={onToggleExpand} />}
+                        <VdHijriToggle />`,
+    'Hijri switch in the sidebar'
+);
+patch(
+    'applications/calendar/src/app/containers/calendar/CalendarSidebar.tsx',
+    "import { MyCalendars } from './sidebar/MyCalendars';",
+    "import { MyCalendars } from './sidebar/MyCalendars';\nimport { VdHijriToggle } from '../../vaultdrive/VdHijri';",
+    'Hijri switch import'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 11. Arabic and the event form.
+// In Arabic the days run right to left, so the day under a click or drag is counted from the right
+// edge. Without this a click on Thursday opened, or created an event on, the day mirrored across
+// the week (Sunday). Rows (the month grid's weeks) still count from the top.
+const calApp = 'applications/calendar/src/app';
+patch(
+    `${calApp}/components/calendar/mouseHelpers/mathHelpers.ts`,
+    'export const toPercent =',
+    `/** vaultdrive: the day (column) under the pointer, counted from the right in a right-to-left page. */
+export const getTargetIndexX = (pagePosition: number, elementPosition: number, elementSize: number, total: number) => {
+    const index = getTargetIndex(pagePosition, elementPosition, elementSize, total);
+    return document.documentElement.dir === 'rtl' ? total - 1 - index : index;
+};
+
+export const toPercent =`,
+    'right-to-left days for clicks'
+);
+for (const [file, from, to] of [
+    ['timeGridMouseHandler.ts', 'getRelativePosition, getTargetIndex }', 'getRelativePosition, getTargetIndexX }'],
+    ['dayGridMouseHandler.ts', '{ getTargetIndex }', '{ getTargetIndex, getTargetIndexX }'],
+]) {
+    const path = `${calApp}/components/calendar/interactions/${file}`;
+    patch(path, from, to, 'right-to-left days for clicks (import)');
+    patch(path, /getTargetIndex\((e\.pageX|e\.x),/g, 'getTargetIndexX($1,', 'right-to-left days for clicks');
+}
+// Week headings with the whole Arabic day name ("الأحد"): date-fns' short Arabic names are cut.
+patch(
+    `${calApp}/containers/calendar/InteractiveCalendarView.tsx`,
+    "        return ['ccc', 'ccccc'].map((format) => getFormattedWeekdays(format, { locale: dateLocale }));",
+    "        return [dateLocale.code?.startsWith('ar') ? 'cccc' : 'ccc', 'ccccc'].map((format) => getFormattedWeekdays(format, { locale: dateLocale }));",
+    'whole day names in Arabic'
+);
+// The event form says once what is encrypted (Proton's shared encrypted part: title, location,
+// description) and what the server reads (time, repeat rule, guests: docs/calendar.md), in the
+// wording of the security review (ui-security-claims.md).
+patch(
+    `${calApp}/components/eventModal/EventForm.tsx`,
+    '            <RowDescription canEditSharedEventData={canEditSharedEventData} model={model} setModel={setModel} />\n',
+    `            <RowDescription canEditSharedEventData={canEditSharedEventData} model={model} setModel={setModel} />
+            {!isMinimal && canEditSharedEventData ? (
+                <p className="vd-cal-event-note" data-testid="vd-calendar-event-note">
+                    {c('vd:Ledger')
+                        .t\`The title, location and description are encrypted on this device. The time, repeat and guests are not.\`}
+                </p>
+            ) : null}
+`,
+    "the event form's note on what is encrypted"
 );
 
 console.log(`ledger: ${applied} changes, ${skipped} skipped`);

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -136,9 +137,18 @@ type Config struct {
 	// no proxy in front of it, and the public proxy, or another container
 	// on its network, must not be able to choose the address it records.
 	AdminTrustedProxies []netip.Prefix
+	// AdminPasswordOnly lets operators set up and sign in to the admin panel
+	// without an authenticator code: for development servers only. Off, the
+	// default, every operator needs the code, and sessions and API tokens
+	// signed in without one stop working (operator_signin.go).
+	AdminPasswordOnly bool
 	// AnonRateLimit is how many requests without a session one client
 	// address may send per minute. Zero means 120; negative turns it off.
 	AnonRateLimit int
+	// SharedAddresses are addresses that many people share (an office's
+	// NAT, a VPN's exit): each has its people's allowances of requests
+	// without a session and of failed sign-ins, together (limit_client.go).
+	SharedAddresses []SharedAddress
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
@@ -205,6 +215,9 @@ type Config struct {
 	EmailReset bool
 	// BrandName is the product name used in emails; empty means FSS.
 	BrandName string
+	// MailLanguage is the language of emails to people whose own choice is
+	// not known (mail_lang.go): "en" (the default) or "ar".
+	MailLanguage string
 
 	// AccessLog writes one log line per request (docs/architecture.md,
 	// section 4).
@@ -761,6 +774,14 @@ func (c *ctx) serverBaseURL() string {
 // port of the public URL or of the configured domain). The Host header is
 // the client's: an allowed name with a port of the client's choosing
 // (account.example.com:1) would otherwise go into mailed links.
+//
+// Loopback hosts (localhost, *.localhost, 127.0.0.0/8, ::1) keep their
+// port: they name the reader's own computer (RFC 6761), so the port sends
+// nobody to another host, and a server run behind a local proxy on another
+// port (the browser test rig at 127.0.0.1:4173, a developer's machine)
+// needs it in the block and link URLs it hands out. The port must be a
+// plain number. A deployment reached through a public name sets
+// -public-url, which serverBaseURL uses before any Host header.
 func (s *Server) linkHost(r *http.Request) string {
 	name := hostName(r.Host)
 	if strings.Contains(name, ":") && !strings.HasPrefix(name, "[") {
@@ -770,7 +791,10 @@ func (s *Server) linkHost(r *http.Request) string {
 	if err != nil || port == "" {
 		return name
 	}
-	ok := false
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return name
+	}
+	ok := isLoopbackName(name)
 	if a, isAddr := r.Context().Value(http.LocalAddrContextKey).(net.Addr); isAddr && a != nil {
 		if _, p, err := net.SplitHostPort(a.String()); err == nil && p == port {
 			ok = true
@@ -995,4 +1019,14 @@ func requestLocks(c *ctx) []string {
 		keys = append(keys, "volume:"+v)
 	}
 	return keys
+}
+
+// isLoopbackName reports whether a link host name (as linkHost holds it,
+// IPv6 in brackets) is the reader's own computer.
+func isLoopbackName(name string) bool {
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(strings.Trim(name, "[]"))
+	return err == nil && a.Unmap().IsLoopback()
 }

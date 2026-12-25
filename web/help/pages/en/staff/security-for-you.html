@@ -19,7 +19,7 @@
 <p>There is one case where your organization can open your files: a managed account. Every account is either private or managed, and your administrator chose which when adding you. Accounts invited by email are private unless your organization's server is set up otherwise.</p>
 <ul>
 <li><em>Private</em>: your keys are yours alone. Nobody in the organization can open your files.</li>
-<li><em>Managed</em>: the organization keeps a copy of your keys, so it can recover your account. An administrator with the Owner role can open a managed account, for example to set a new password for it, and each time they do it is recorded in the audit log.</li>
+<li><em>Managed</em>: the organization keeps a copy of your keys, so it can recover your account. An administrator with the Owner role can sign in to a managed account, for example to set a new password for it. Administrators who manage users and hold the organization key can also approve a new device for a managed member, which gives that device the member's keys. Both are recorded in the audit log every time. You may also get an email about it, but only at an address outside the organization and only if your server sends mail, so don't rely on one.</li>
 </ul>
 <p>A private account does not become managed on its own: if an administrator asks for it, you have to accept the request in your account settings. If you are not sure which kind you have, ask your administrator.</p>
 

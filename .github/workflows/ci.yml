@@ -18,15 +18,16 @@ on:
 permissions:
   contents: read
 
-# A new push cancels the older run of the same branch, on main too: main runs
-# every suite, and checking each merge in full would hold runners that open
-# pull requests are waiting for, so the newest commit is the one checked.
-# Release branches, manual runs and the nightly each have their own group
-# and are never cancelled; the nightly is the backstop for a failure in a
-# main run that a later push cancelled.
+# A new push cancels the older run of a pull request. On main a run is never
+# cancelled: while one runs, GitHub keeps only the newest waiting run and drops
+# older waiting ones, so main gets a finished result for its newest commit
+# even when merges land faster than a run takes, and runners are not held by
+# more than one main run per workflow. (Cancelling main runs on every push
+# meant that, on a busy day, no main run finished at all.) Release branches,
+# manual runs and the nightly each have their own group.
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -434,6 +435,24 @@ jobs:
           docker run --rm --entrypoint /bin/amtool -v "$PWD/deploy/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
             -v /tmp/alert-token:/etc/alertmanager/alert-token:ro \
             prom/alertmanager:v0.35.1 check-config /etc/alertmanager/alertmanager.yml
+          # What start.sh makes of it with no optional part, with each, and with both.
+          for env in "" "-e ALERT_HEARTBEAT_URL=https://hc-ping.com/x" \
+            "-e ALERT_SMTP_SMARTHOST=smtp.example.com:465 -e ALERT_EMAIL_TO=ops@example.com -e ALERT_SMTP_FROM=a@example.com -e ALERT_SMTP_PASSWORD=p'w|&" \
+            "-e ALERT_HEARTBEAT_URL=https://hc-ping.com/x -e ALERT_SMTP_SMARTHOST=smtp.example.com:587 -e ALERT_EMAIL_TO=ops@example.com -e ALERT_SMTP_FROM=a@example.com"; do
+            docker run --rm --entrypoint /bin/sh $env -v "$PWD/deploy/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
+              -v "$PWD/deploy/monitoring/alertmanager/start.sh:/etc/alertmanager/start.sh:ro" \
+              -v /tmp/alert-token:/etc/alertmanager/alert-token:ro \
+              prom/alertmanager:v0.35.1 /etc/alertmanager/start.sh check
+          done
+          # A value on two lines is refused, not written into the YAML.
+          if docker run --rm --entrypoint /bin/sh -e ALERT_SMTP_SMARTHOST=smtp.example.com:465 -e ALERT_EMAIL_TO=ops@example.com \
+            -e ALERT_SMTP_FROM=a@example.com -e "ALERT_SMTP_PASSWORD=$(printf 'a\nrequire_tls: false')" \
+            -v "$PWD/deploy/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
+            -v "$PWD/deploy/monitoring/alertmanager/start.sh:/etc/alertmanager/start.sh:ro" \
+            -v /tmp/alert-token:/etc/alertmanager/alert-token:ro \
+            prom/alertmanager:v0.35.1 /etc/alertmanager/start.sh check; then
+            echo "::error::start.sh accepted a value with a newline"; exit 1
+          fi
       - name: Compose file
         working-directory: deploy/monitoring
         run: |

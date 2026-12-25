@@ -1,6 +1,8 @@
 /**
  * Drive's in-browser search, end to end: sign in, upload a file with a unique name, turn search
- * on, and find the file by part of its name and by its name with a typo.
+ * on, and find the file by part of its name and by its name with a typo; find a file two folders
+ * down by an Arabic word; and find a file uploaded, then renamed, after search was on, within
+ * seconds and with a single search (web/scripts/search-fresh.mjs).
  *
  * The client indexes decrypted names in the browser (a SharedWorker running the search engine,
  * with the index encrypted in IndexedDB) and the server only serves the usual listing calls. The
@@ -19,6 +21,13 @@ const run = Date.now().toString(36);
 const folderName = `e2e-search-${run}`;
 const word = `zephyr${run}`;
 const fileName = `${word}-quarterly-report.txt`;
+// Made before search is turned on, one folder further down, with an Arabic name.
+const subFolder = `nested-${run}`;
+const arabicWord = `ميزانية${run}`;
+const arabicName = `${arabicWord} السنوية.txt`;
+// Made after search is on, so only the incremental update can index them.
+const lateName = `lateupload${run}.txt`;
+const renamedName = `renamedfile${run}.txt`;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -46,7 +55,8 @@ test.afterAll(async () => {
             await dismissWelcome();
             const item = row(page, folderName);
             if (await item.isVisible({ timeout: 15_000 }).catch(() => false)) {
-                await item.click();
+                // A plain click opens a row now (helpers.ts, selectOnly): tick it instead.
+                await selectItem(page, folderName);
                 await page.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
                 await page.getByRole('link', { name: 'Trash', exact: true }).click();
@@ -130,7 +140,22 @@ test('search: set up', async () => {
     ]);
     await chooser.setFiles({ name: fileName, mimeType: 'text/plain', buffer: Buffer.from('search me\n') });
     await expect(row(page, fileName)).toBeVisible({ timeout: 60_000 });
+
+    await page.getByTestId('toolbar-new-folder').click();
+    await page.getByTestId('input-new-folder-name').fill(subFolder);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await openFolder(page, subFolder);
+    await upload(arabicName);
 });
+
+const upload = async (name: string) => {
+    const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        page.getByTestId('toolbar-upload-file').click(),
+    ]);
+    await chooser.setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('search me too\n') });
+    await expect(row(page, name)).toBeVisible({ timeout: 60_000 });
+};
 
 test('search: enable', async () => {
     // Focusing the field opts in and starts indexing; it becomes editable once the index is ready.
@@ -158,7 +183,42 @@ test('search: no match for an unrelated word', async () => {
     await expect(row(page, fileName)).toBeHidden();
 });
 
+test('search: finds a file two folders down, by an Arabic word', async () => {
+    await search(arabicWord);
+    await expect(row(page, arabicName)).toBeVisible({ timeout: 60_000 });
+});
+
+test('search: finds a file within seconds of its upload', async () => {
+    // web/scripts/search-fresh.mjs: the upload has the index fetch the change at once, and a
+    // search made before the index caught up runs again by itself, so one search right after the
+    // upload, in the same page, is enough.
+    await page.goto('/');
+    await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+    await dismissWelcome();
+    await openFolder(page, folderName);
+    await upload(lateName);
+    await searchField().fill(`lateupload${run}`);
+    await searchField().press('Enter');
+    await expect(page).toHaveURL(/\/search/);
+    await expect(row(page, lateName)).toBeVisible({ timeout: 15_000 });
+});
+
+test('search: finds a renamed file by its new name', async () => {
+    await page.goto('/');
+    await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+    await dismissWelcome();
+    await openFolder(page, folderName);
+    await selectItem(page, lateName);
+    await page.getByTestId('toolbar-rename').click();
+    await page.getByTestId('input-rename').fill(renamedName);
+    await page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click();
+    await expect(row(page, renamedName)).toBeVisible();
+    await search(`renamedfile${run}`);
+    await expect(row(page, renamedName)).toBeVisible({ timeout: 15_000 });
+});
+
 test('search: names never reach the server', async () => {
-    const leaked = requestBodies.filter((r) => r.includes(word) || r.includes('quartrely'));
+    const secrets = [word, 'quartrely', arabicWord, encodeURIComponent(arabicWord), `lateupload${run}`, `renamedfile${run}`];
+    const leaked = requestBodies.filter((r) => secrets.some((x) => r.includes(x)));
     expect(leaked).toEqual([]);
 });

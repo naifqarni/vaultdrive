@@ -268,19 +268,11 @@ docker compose exec vaultdrive vaultdrive audit verify
 
 The audit key and witness stay in the data volume. Organizations whose audit log had grown
 since the snapshot now fail `audit verify` with "rolled back": the server remembers the newer
-signed head and will not sign on top of the older one. The server logs the setting that
-accepts it the next time it tries to sign such a log (any change in the organization, such as
-an administrator changing a setting, makes it try):
+signed head and will not sign on top of the older one. `audit verify` prints the setting that
+accepts it. Put it in `vaultdrive.env` for one start, then take it out again:
 
 ```sh
-docker compose logs vaultdrive | grep -o 'VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=[^"]*'
-```
-
-Put the values, comma-separated, in `vaultdrive.env` for one start, then take the setting out
-again:
-
-```sh
-echo 'VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=<TENANT:SEQ:HASH,...>' >> vaultdrive.env
+echo 'VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=<the value audit verify printed>' >> vaultdrive.env
 docker compose up -d --wait vaultdrive
 docker compose exec vaultdrive vaultdrive audit verify          # 0 failed
 sed -i '/^VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=/d' vaultdrive.env
