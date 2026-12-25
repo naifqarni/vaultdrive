@@ -146,6 +146,13 @@ jobs:
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $o:443:127.0.0.1 https://$o/)" = 404
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $o:443:127.0.0.1 https://$o/assets/office/oo/document_editor_service_worker.js)" = 404
           curl -sk -o /dev/null -D - --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/ | grep -i '^content-security-policy:' | grep -q 'frame-src .*\*\.vaultdrive\.localhost'
+          # The apps' own policy (app_headers, docs/security/web-headers.md) on every app.
+          for h in drive account calendar; do
+            hdrs=$(curl -sk -o /dev/null -D - --resolve $h.vaultdrive.localhost:443:127.0.0.1 https://$h.vaultdrive.localhost/)
+            grep -i '^content-security-policy:' <<<"$hdrs" | grep -q "script-src 'self' 'wasm-unsafe-eval' 'sha256-"
+            grep -qi '^cross-origin-opener-policy: same-origin' <<<"$hdrs"
+          done
+          docker exec web test -s /etc/caddy/csp-checked
       - name: Caddy log
         if: always()
         run: docker logs web 2>&1 | tail -50 || true
