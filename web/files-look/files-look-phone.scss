@@ -131,7 +131,8 @@ $vd-phone-tabs-height: 64px;
         }
     }
 
-    // The server's host and the upload state, a quiet line under the search (Ledger decision 6).
+    // The upload state, a quiet line under the search (Ledger decision 6). Like every top bar
+    // (ledger.scss, the host chip), it does not name the host.
     .vd-phone-host {
         flex: 1 0 100%;
         order: 11;
@@ -152,10 +153,8 @@ $vd-phone-tabs-height: 64px;
                 padding-inline: 0;
             }
 
-            > span + span::before {
-                content: '·';
-                color: var(--text-hint);
-                margin-inline-end: 4px;
+            .vd-host-chip-host {
+                display: none;
             }
         }
     }
