@@ -502,7 +502,7 @@ console.log(`ledger-auth: ${applied} changes, ${skipped} skipped`);
     patch(
         step,
         "<Header title={c('Title').t`Set up a recovery method`} onBack={onBack} />",
-        "<Header title={c('vd:Ledger').t`Add a recovery email`} onBack={onBack} />",
+        "<Header title={vdReset.phone ? c('vd:Ledger').t`Set up a recovery method` : c('vd:Ledger').t`Add a recovery email`} onBack={onBack} />",
         'sign-up recovery title'
     );
     patch(
@@ -516,7 +516,9 @@ console.log(`ledger-auth: ${applied} changes, ${skipped} skipped`);
                             c('vd:Ledger')
                                 .t\`Once it's verified, you can also let it reset a forgotten password, in Settings under Recovery.\`}
                     {vdReset.phone &&
-                        ' ' + c('vd:Ledger').t\`A phone number can be verified and allowed to do the same.\`}
+                        ' ' +
+                            c('vd:Ledger')
+                                .t\`You can also add a phone number. Once it's verified, it can be allowed to reset a forgotten password the same way.\`}
                     {' ' +
                         c('vd:Ledger')
                             .t\`Your recovery phrase, which you make after sign-up, is the way back that also keeps your files.\`}`,

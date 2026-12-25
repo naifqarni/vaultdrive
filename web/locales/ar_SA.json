@@ -19269,6 +19269,9 @@
 ]
 },
 "vd:Ledger": {
+"Set up a recovery method": [
+"إعداد طريقة استرداد"
+],
 "Add a recovery email": [
 "أضف بريدًا للاسترداد"
 ],
@@ -19278,8 +19281,8 @@
 "Once it's verified, you can also let it reset a forgotten password, in Settings under Recovery.": [
 "بعد التحقق منه، يمكنك أيضًا السماح له بإعادة تعيين كلمة مرور منسية، من الإعدادات ضمن الاسترداد."
 ],
-"A phone number can be verified and allowed to do the same.": [
-"ويمكن التحقق من رقم هاتف والسماح له بالأمر نفسه."
+"You can also add a phone number. Once it's verified, it can be allowed to reset a forgotten password the same way.": [
+"يمكنك أيضًا إضافة رقم هاتف. بعد التحقق منه، يمكن السماح له بإعادة تعيين كلمة مرور منسية بالطريقة نفسها."
 ],
 "Your recovery phrase, which you make after sign-up, is the way back that also keeps your files.": [
 "عبارة الاسترداد، التي تنشئها بعد التسجيل، هي طريق العودة الذي يحفظ ملفاتك أيضًا."
