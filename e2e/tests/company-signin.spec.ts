@@ -421,8 +421,8 @@ test('e. answers that do not belong to the sign-in are refused', async () => {
         expect(await refusal(page)).toContain('expired or was already used');
 
         /** Starts a sign-in up to the provider's login page and returns that page and its state. */
-        const start = async () => {
-            const login = await typeAddress(context, page, staff.email);
+        const start = async (on = b) => {
+            const login = await typeAddress(on.context, on.page, staff.email);
             expect(login).not.toBeNull();
             await login!.locator('#password').waitFor({ timeout: 30_000 });
             return { login: login!, state: new URL(login!.url()).searchParams.get('state')! };
@@ -473,11 +473,13 @@ test('e. answers that do not belong to the sign-in are refused', async () => {
         expect(await refusal(login)).toContain('could not be verified');
         await login.close();
 
-        // 4. A code from another sign-in of the same person: its PKCE verifier and nonce are
+        // 4. A code from another sign-in of the same person (in another browser, so that the
+        // provider asks for the password in this one again): its PKCE verifier and nonce are
         // not this one's.
-        const first = await start();
+        const elsewhere = await newBrowser();
+        const first = await start(elsewhere);
         const firstCode = await catchCode(first.login);
-        await first.login.close();
+        await elsewhere.context.close();
         const second = await start();
         await second.login.goto(`${callbackURL}?state=${second.state}&code=${firstCode}`);
         expect(await refusal(second.login)).toContain('could not be verified');
