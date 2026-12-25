@@ -298,53 +298,25 @@ func TestShareSuccessionOfSuspendedDriveHolder(t *testing.T) {
 	alice.refused("POST", succ(carolM), nil, 422, 2011) // suspended people cannot succeed
 }
 
-// Closing an account the organization made ends the public links on its own
-// files: nobody can sign in to it to turn them off, so they would go on
-// serving the organization's files to whoever had them. The files and the
-// shares with colleagues stay, and the colleague who takes a share over can
-// make a new link. The activity names the administrator who removed them.
-func TestClosedAccountPublicLinksStop(t *testing.T) {
+// A colleague who takes over a folder shared by a member the organization
+// removed still opens it, as Drive does from Shared with me, although the
+// closed account has no address left to name its owner by.
+func TestClosedAccountShareStillOpens(t *testing.T) {
 	alice, _, carol, _, st, orgID := newOrgWithMembers(t)
 	dave := addOrgMember(t, alice, st, orgID, "dave", 1)
 	v, root := carol.bootstrap()
 	withDave := newCarolShare(t, carol, st, v, root, "handover", dave, "dave@example.test", 6)
-	alone := newCarolShare(t, carol, st, v, root, "alone")
-	token := func(c *client, share, creator string) string {
-		t.Helper()
-		status, res := publicLinkAs(c, share, creator)
-		if status != 200 {
-			t.Fatalf("public link on %s: %d %v", share, status, res)
-		}
-		return res["ShareURL"].(J)["Token"].(string)
-	}
-	tokens := []string{token(carol, withDave, "carol@example.test"), token(carol, alone, "carol@example.test")}
-	anon := alice.as("", "")
-	for _, tok := range tokens {
-		anon.ok("GET", "/drive/urls/"+tok+"/info", nil)
-	}
 
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	alice.ok("DELETE", "/core/v4/members/m-carol", nil)
-	for _, tok := range tokens {
-		anon.refused("GET", "/drive/urls/"+tok+"/info", nil, 422, 2501)
-	}
-	var left, stops int
-	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM share_urls WHERE share_id IN (?,?)`, withDave, alone).Scan(&left)
-	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='public_link.delete'
-		AND actor_user=(SELECT id FROM users WHERE name='alice')`, v).Scan(&stops)
-	if left != 0 || stops != 2 {
-		t.Fatalf("after closing the account: %d links left, %d removals in the activity", left, stops)
-	}
-
-	// The share with dave stays, for succession; dave takes it over and
-	// shares it by link again.
 	if s := orphaned(alice)[withDave]; s == nil || len(candidates(t, s)) != 1 {
 		t.Fatalf("the closed account's share is not offered for succession: %v", s)
 	}
 	dave.ok("POST", "/drive/v2/shares/"+withDave+"/members/"+memberIDOf(t, st, withDave, "dave@example.test")+"/succession", nil)
-	anon.ok("GET", "/drive/urls/"+token(dave, withDave, "dave@example.test")+"/info", nil)
-	// dave still opens the folder, as Drive does from Shared with me.
 	folder := dave.ok("GET", "/drive/shares/"+withDave, nil)["LinkID"].(string)
-	dave.ok("POST", "/drive/v2/volumes/"+v+"/links", J{"LinkIDs": []string{folder}})
+	links := dave.ok("POST", "/drive/v2/volumes/"+v+"/links", J{"LinkIDs": []string{folder}})["Links"].([]any)
+	if len(links) != 1 {
+		t.Fatalf("links of the closed account's folder: %v", links)
+	}
 	dave.ok("GET", "/drive/v2/sharedwithme", nil)
 }

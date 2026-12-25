@@ -70,8 +70,8 @@ longest.
   then only an administrator decides to act.
 
 Closing an account also removes the public links on its own files
-(`removeClosedAccountPublicLinks`, `org_volumes.go`): nobody can sign in to
-it to turn them off. The heir of a share can make a new one.
+(`removeClosedAccountLinks`, `org_volumes.go`): nobody can sign in to it to
+turn them off, and no link on a closed account's files opens.
 
 Succession sets the heir's permissions to 22 (manage). The heir was already
 an editor, so what they gain is managing access. The holder keeps the

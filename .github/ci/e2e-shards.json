@@ -7,7 +7,12 @@
   { "shard": "offboarding", "specs": "offboarding" },
   { "shard": "organizations", "specs": "multi-user+org-admin org-onboarding outside-sharing guests-orgs" },
   { "shard": "watermark-mail", "specs": "watermark link-email-codes" },
-  { "shard": "apps", "specs": "arabic calendar docs-flows app-switcher" },
+  { "shard": "apps", "specs": "arabic calendar docs-flows app-switcher help accessibility" },
+  { "shard": "locales-themes", "specs": "locales-themes" },
   { "shard": "account", "specs": "account-settings post-quantum calendar-collab key-transparency" },
-  { "shard": "operator", "specs": "operator-console", "keycloak": true }
+  { "shard": "operator", "specs": "operator-console company-signin", "keycloak": true },
+  { "shard": "firefox", "browser": "firefox", "specs": "drive-flows files-deep trash-links sharing calendar docs-flows arabic" },
+  { "shard": "webkit", "browser": "webkit", "specs": "drive-flows files-deep trash-links sharing calendar docs-flows arabic" },
+  { "shard": "edge", "browser": "msedge", "specs": "drive-flows files-deep calendar" },
+  { "shard": "nextcloud", "specs": "nextcloud-migration", "nextcloud": true }
 ]

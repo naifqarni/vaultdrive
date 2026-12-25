@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/backup"
@@ -184,6 +186,32 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// redactPath is a request path for the log: segments that could be an ID, a
+// token, an email address or other user data become {}, and the path is cut
+// at 200 bytes, so a route can be named without logging what it was called on.
+func redactPath(p string) string {
+	if len(p) > 200 {
+		p = p[:200]
+	}
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		plain := len(seg) <= 24
+		for _, ch := range seg {
+			if (ch < 'a' || ch > 'z') && ch != '-' && ch != '_' {
+				plain = false
+				break
+			}
+		}
+		// Version segments (v4) and lower-case words stay; the rest goes.
+		if !plain && !versionSeg.MatchString(seg) {
+			segs[i] = "{}"
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
+var versionSeg = regexp.MustCompile(`^v[0-9]{1,2}$`)
+
 // routeLabel is the metrics label of a request: its route pattern, never its
 // path, so that no file, share or user ID reaches the metrics.
 func routeLabel(r *http.Request) string {
@@ -252,9 +280,15 @@ func (s *Server) observe(w http.ResponseWriter, r *http.Request, next func(http.
 			s.m.respBytes.With(route).Add(uint64(sw.bytes))
 		}
 		if s.cfg.AccessLog {
-			s.log.Info("request", "request_id", id, "method", r.Method, "route", route,
-				"status", status, "code", ri.code, "duration_ms", float64(d.Microseconds())/1000,
-				"bytes", sw.bytes, "user_id", ri.userID, "ip", s.clientIP(r))
+			attrs := []any{"request_id", id, "method", r.Method, "route", route,
+				"status", status, "code", ri.code, "duration_ms", float64(d.Microseconds()) / 1000,
+				"bytes", sw.bytes, "user_id", ri.userID, "ip", s.clientIP(r)}
+			if route == "unmatched" {
+				// Which route a client asked for that the server lacks, with
+				// anything that looks like an ID or token taken out.
+				attrs = append(attrs, "path", redactPath(r.URL.Path))
+			}
+			s.log.Info("request", attrs...)
 		}
 	}()
 	next(sw, r)

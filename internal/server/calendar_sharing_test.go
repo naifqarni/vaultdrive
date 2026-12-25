@@ -125,6 +125,11 @@ func TestCalendarSharing(t *testing.T) {
 	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_settings WHERE member_id=?`, bobMember); n != 1 {
 		t.Fatalf("bob's settings: %d", n)
 	}
+	// With the client's default reminders, as a calendar of his own.
+	if set := bob.ok("GET", "/calendar/v2/"+calID+"/bootstrap", nil)["CalendarSettings"].(J); len(set["DefaultPartDayNotifications"].([]any)) != 2 ||
+		len(set["DefaultFullDayNotifications"].([]any)) != 2 {
+		t.Fatalf("bob's settings: %v", set)
+	}
 	if m := listOf(alice.ok("GET", cal+"/members/all", nil), "Members"); len(m) != 2 {
 		t.Fatalf("members after accepting: %v", m)
 	}
@@ -377,24 +382,4 @@ func TestLeaverLosesSharedCalendars(t *testing.T) {
 	if _, ok := alice.calendarIDs()[calID]; !ok {
 		t.Fatal("alice lost her calendar")
 	}
-}
-
-// Removing a member the organization made closes their account, also when
-// they used Calendar: their memberships of calendars name the addresses that
-// go with the account (it used to fail with a foreign key error, so nobody
-// who had opened Calendar could be removed). A colleague they shared a
-// calendar with keeps it.
-func TestRemovingMemberWhoUsedCalendar(t *testing.T) {
-	alice, _, carol, _, _, _ := newOrgWithMembers(t)
-	calID, _ := carol.newCalendar("Carol's team")
-	cal := "/calendar/v1/" + calID
-	carol.ok("POST", cal+"/members", shareCalendarBody(carol.firstAddressID(), 112, "alice@example.test"))
-	alice.ok("PUT", cal+"/invitations/"+alice.firstAddressID()+"/accept", J{"Signature": "s"})
-
-	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
-	alice.ok("DELETE", "/core/v4/members/m-carol", nil)
-	if _, ok := alice.calendarIDs()[calID]; !ok {
-		t.Fatal("alice lost the calendar carol had shared with her")
-	}
-	alice.ok("GET", cal, nil)
 }

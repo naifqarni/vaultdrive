@@ -18,6 +18,14 @@ func SetMaxPendingSRP(n int) (restore func()) {
 	return func() { maxPendingSRP = old }
 }
 
+// SetMaxBuckets lowers the cap on anonymous rate-limit buckets for the
+// servers a test makes next, and returns a function that restores it.
+func SetMaxBuckets(n int) (restore func()) {
+	old := maxBuckets
+	maxBuckets = n
+	return func() { maxBuckets = old }
+}
+
 // AuditedRoutes lists the route patterns the audit log records.
 func AuditedRoutes() []string {
 	out := make([]string, 0, len(auditActions))

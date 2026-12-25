@@ -1,0 +1,54 @@
+<!-- title: Getting started as an administrator | summary: Your first sign-in, the Overview page and a first-day checklist. | order: 10 -->
+<p>This guide is for the people who run an organization in FSS: its owner and its administrators. The person who runs the server itself is the <em>server operator</em>. A few things only the operator can do, and each page says where that is the case.</p>
+<aside class="secure">File contents and file and folder names are end-to-end encrypted. Nothing on the administrator pages, in the audit log or in the reports can read them: items appear as IDs and owners, never as file names.</aside>
+
+<h2 id="how-created">How your organization is created</h2>
+<ul>
+<li><strong>By the server operator.</strong> The first administrator gets an invitation email whose link works for 7 days, and chooses their own password. If the server has no email set up, the operator gives you a one-time password instead.</li>
+<li><strong>From an existing account.</strong> An account on the server can start an organization from the Account app's multi-user support page, unless the operator has turned organizations off. That account becomes the organization's owner.</li>
+</ul>
+<p>How many users and how much storage the organization may have is set by the operator. By default it is 100 users and a 10 TiB storage pool. Ask the operator to change them.</p>
+
+<h2 id="first-sign-in">Your first sign-in</h2>
+<p>Do these steps once, in this order.</p>
+<ol class="steps">
+<li>Open the invitation email and choose your password. If you were given a one-time password, sign in with it and change it in your account settings.</li>
+<li>Set up a recovery phrase in your account's recovery settings. Your files are encrypted with your own keys: without a recovery method, nobody can recover them if you forget your password.</li>
+<li>Add a second factor to your own account: an authenticator app or a security key. You need one before you can require two-factor sign-in of others without a grace period.</li>
+<li>Create the organization key. In the Account app, the screen <strong>Finish setting up</strong>, followed by your organization's name, asks for it with <strong>Set up the organization</strong>; you confirm your password, and the key is made in your browser in a few seconds.</li>
+</ol>
+<p>The organization key is made in your browser with your password. The server only stores it and cannot make it for you. Only an Owner can create it. Until it exists, nobody can be invited by email and new single sign-on users cannot be added. In the Account app the setup screen cannot be put off. In Drive, a notice says the same and can be put off for the rest of the browser session with <strong>Later</strong>.</p>
+<aside class="note">Recommended for government organizations: the owner and every administrator set up a recovery phrase and a second factor on day one, before anyone else joins.</aside>
+
+<h2 id="overview">The Overview page</h2>
+<p><strong>Overview</strong> is the first page of the organization settings in the Account app. Every administrator sees it, whatever their role, even before the organization key exists. It reads counts and settings only, never files.</p>
+<figure data-shot="admin-overview"><figcaption>The Overview page: users, storage, two-factor sign-in and account recovery at the top, then the setup checklist and policies.</figcaption></figure>
+<table>
+<thead><tr><th>Part</th><th>What it shows</th></tr></thead>
+<tbody>
+<tr><td><strong>Users</strong></td><td>Users of the organization's limit, with the number of invitations not accepted yet, or else the seats left. Pending invitations take a seat.</td></tr>
+<tr><td><strong>Storage</strong></td><td>Storage used of the organization's pool, and how much is assigned to users. <em>Assigned</em> adds up the quotas of accounts only; pending invitations and shared drives also take from the pool, so the pool can be full while this number looks lower.</td></tr>
+<tr><td><strong>Two-factor sign-in</strong> and <strong>Account recovery</strong></td><td>The share of active accounts (joined, enabled and not suspended) that have an authenticator app or a security key, and that have a recovery phrase or file.</td></tr>
+<tr><td><strong>Subscription</strong></td><td>The plan, seats in use with a <strong>Manage users</strong> button, and the organization's storage. To add seats or storage, contact your provider.</td></tr>
+<tr><td><strong>Setup</strong></td><td>A checklist: <strong>Organization key</strong>, <strong>Your own domain</strong>, <strong>Single sign-on</strong>, <strong>User provisioning (SCIM)</strong>, <strong>Two-factor sign-in required</strong>, <strong>Accounts with two-factor sign-in</strong>, <strong>Accounts that can be recovered</strong> and <strong>Sharing outside the organization</strong>. Each step links to the page where it is done. Steps that only the operator can start are marked <strong>Set up by the server operator</strong> and not counted.</td></tr>
+<tr><td><strong>Policies</strong></td><td>Two-factor sign-in, single sign-on (once the operator has set it up), sharing outside the organization and the watermark, each with a <strong>Change</strong> link.</td></tr>
+<tr><td><strong>At a glance</strong></td><td>Active accounts, administrators, suspended accounts, people signed in with single sign-on, guests, linked organizations and shared drives.</td></tr>
+</tbody>
+</table>
+<p><strong>Two-factor sign-in required</strong> counts as done only when two-factor sign-in is required of everyone, or when single sign-on is required. <em>Suspended</em> counts accounts the operator or your identity provider suspended, not members an administrator disabled.</p>
+<p>The two <strong>Send a reminder</strong> buttons email the accounts without a second factor, or without a recovery method, asking them to set it up. Each kind can be sent once an hour, and only if the server has email set up. Only an Owner or a Security Admin can send them.</p>
+
+<h2 id="checklist">First-day checklist</h2>
+<ol>
+<li>Recovery phrase and second factor on your own account (see <a href="admin/getting-started#first-sign-in">Your first sign-in</a>).</li>
+<li>Organization key created: the Overview's first step shows <strong>Done</strong>.</li>
+<li>Give the roles you need to a small number of administrators (see <a href="admin/roles">Administrator roles</a>).</li>
+<li>Require two-factor sign-in, or single sign-on with multi-factor sign-in at your identity provider (see <a href="admin/two-factor">Two-factor sign-in</a> and <a href="admin/single-sign-on">Single sign-on and SCIM</a>).</li>
+<li>Choose who members can share with outside the organization, and decide on public links and the watermark (see <a href="admin/sharing-policies">Sharing policies</a>).</li>
+<li>Decide on allowed networks and session rules (see <a href="admin/networks">Allowed networks</a> and <a href="admin/sessions">Sessions</a>).</li>
+<li>Add your people (see <a href="admin/members">Members</a>).</li>
+<li>Look at the audit log once, so you know where it is (see <a href="admin/audit-log">Audit log</a>).</li>
+</ol>
+
+<h2 id="api-only">Settings with no page yet</h2>
+<p>Some settings described in this guide have no page in the web app yet and can only be changed through the server's API, with the same routes the web app uses. The pages say <em>API only</em> for those. Your IT team can call them with an administrator's session, or ask your server operator for help.</p>

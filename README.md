@@ -8,7 +8,7 @@ A self-hosted, end-to-end encrypted drive server that speaks the API used by the
 
 The server only ever stores ciphertext. Names, keys, passphrases, file attributes and file blocks are encrypted by the client before upload, and the login uses SRP, so the server never sees a password either.
 
-This is an independent project. It is not affiliated with or endorsed by Proton AG, and it contains no Proton client code.
+This is an independent project. It is not affiliated with or endorsed by Proton AG. The server contains no Proton client code; the web image (`web/`) builds Proton's GPLv3 web apps from their public source at a pinned commit and changes them with the scripts in `web/scripts/`.
 
 ## Status
 
@@ -16,11 +16,11 @@ Alpha. Proton's Drive, Account and Docs web apps run against the server, built f
 
 Proton Sheets does not work, and the server switches it off (the `DocsSheetsDisabled` flag), so Drive offers no spreadsheets. Its editor is not in Proton's public source: it ships only in `@proton-docs/sheets-editor` on Proton's private registry, built on the commercial Rows n' Columns spreadsheet. See "Sheets" in [docs/inventory/docs.md](docs/inventory/docs.md).
 
-The server keeps to three products: Drive, the office editor and Calendar. Chat, moving from Nextcloud, seat licensing and the on-premises bundle were taken out in December 2026; they are in the history before that change (commit `7a53726`).
+The server keeps to three products: Drive, the office editor and Calendar. Chat, seat licensing and the on-premises bundle were taken out in December 2026; they are in the history before that change (commit `7a53726`).
 
 Instead, spreadsheets, documents and presentations (.xlsx, .docx, .pptx) open in an office editor of vaultdrive's own: ONLYOFFICE's editors running entirely in the browser, as CryptPad runs them, so the files stay end-to-end encrypted and the server never sees them. Docs in the app switcher is their home, laid out like CryptPad's: start a blank document, spreadsheet or presentation, upload one, or find and open any of them. Drive's "New" menu makes new ones too. See [web/office/README.md](web/office/README.md).
 
-Beyond Proton's API the server has parts of its own: organizations with their own limits, an operator admin panel, an audit log, an Activity feed with email digests, and monitoring. [docs/system-map.md](docs/system-map.md) says how these fit together and where the design is going: organization and business first, with single sign-on next.
+Beyond Proton's API the server has parts of its own: organizations with their own limits, an operator admin panel, an audit log, an Activity feed with email digests, moving people's files over from Nextcloud at their first sign-in (encrypted in the browser, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), and monitoring. [docs/system-map.md](docs/system-map.md) says how these fit together and where the design is going: organization and business first, with single sign-on next.
 
 ## Coverage
 
@@ -34,26 +34,26 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
 | Android | 202 | 201 (99%) | 190 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
-| Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
+| Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 299 | 299 (100%) | 291 (97%) | 8 |
+| Web | 355 | 355 (100%) | 332 (93%) | 23 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 597 | 587 (98%) | 562 (94%) | 25 |
+| **All clients (distinct routes)** | 639 | 630 (98%) | 589 (92%) | 41 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 171 | 169 (98%) | 165 (96%) | 4 |
-| Calendar | 63 | 62 (98%) | 55 (87%) | 7 |
+| Account (login, keys, sessions) | 204 | 202 (99%) | 184 (90%) | 18 |
+| Calendar | 63 | 63 (100%) | 55 (87%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
+| Organizations and multi-user | 79 | 79 (100%) | 79 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 46 (79%) | 12 |
+| Other services (payments, feature flags, telemetry, ...) | 60 | 60 (100%) | 47 (78%) | 13 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 37 (100%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -65,7 +65,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 144 | 143 (99%) | 1 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 132 | 130 (98%) | 2 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 <!-- coverage:end -->
 
@@ -76,7 +76,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
-vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), the Docs page's list of office files (`/drive/v2/office/files`, `internal/server/office_files.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), and the operator admin API. They have contract tests all the same.
+vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), the Docs page's list of office files (`/drive/v2/office/files`, `internal/server/office_files.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), and the operator admin API. They have contract tests all the same.
 
 
 ## Quality
@@ -111,7 +111,7 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades ([docs/backup-restore.md](docs/backup-restore.md) is the backup and restore runbook) (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work. For the hosted service, [docs/guides/operator-guide.md](docs/guides/operator-guide.md) walks us through onboarding, suspending and offboarding a customer, deploys, backups and monitoring, and [docs/guides/customer-admin-guide.md](docs/guides/customer-admin-guide.md) is the guide we give a customer's administrators.
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades ([docs/runbook.md](docs/runbook.md) is the tried runbook to install, back up, restore and update; [docs/backup-restore.md](docs/backup-restore.md) explains backups) (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work. For the hosted service, [docs/guides/operator-guide.md](docs/guides/operator-guide.md) walks us through onboarding, suspending and offboarding a customer, deploys, backups and monitoring, and [docs/guides/customer-admin-guide.md](docs/guides/customer-admin-guide.md) is the guide we give a customer's administrators.
 
 ## Layout
 
@@ -129,3 +129,9 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 | `tools/` | Inventory extraction and the coverage report |
 
 See [docs/system-map.md](docs/system-map.md) for how the parts fit together and where the design is going, [docs/code-map.md](docs/code-map.md) for where each part's code is, [docs/architecture.md](docs/architecture.md) for sessions, scale and the data layer, [docs/threat-model.md](docs/threat-model.md) for who the server protects people from and the known gaps (security changes add an RFC, [docs/rfcs](docs/rfcs/README.md)), and [docs/roadmap.md](docs/roadmap.md) for the plan.
+
+## License
+
+vaultdrive is free software under the [GNU Affero General Public License, version 3 or later](LICENSE). Parts that came from elsewhere keep their own licences: Proton's web apps (GPLv3), the office editor (AGPLv3 with ONLYOFFICE's additional terms), OpenPGP.js (LGPLv3) and others, listed in [NOTICE](NOTICE).
+
+A running server offers the source of its version at `/source`. If you run a modified version for other people, point `VAULTDRIVE_SOURCE_URL` at your modified source, as section 13 of the licence asks ([docs/configuration.md](docs/configuration.md)).

@@ -1,6 +1,8 @@
 # Security review
 
-Review of the server as of December 2026 (main after #18). It covers
+Review of the server as of December 2026 (main after #18); statuses are
+brought up to date with branch `sec/w2-docs` (`main` at `954bf14` plus the
+security fixes merged on that branch). It covers
 authorization on every route group, SRP and session handling, input
 validation, block transfer tokens, rate limiting, and what the server can
 learn or leak beyond what the end-to-end encryption already hides.
@@ -28,7 +30,7 @@ Regression tests for every fixed finding are in `internal/server/security_test.g
 | 4 | Unbounded in-memory SRP challenges (unauthenticated memory DoS) | Medium | Fixed in #22 |
 | 5 | Availability checks reveal accounts when sign-up is disabled | Low | Fixed with this document |
 | 6 | No rate limiting beyond per-account login counters; account lockout DoS | Medium | Fixed in #32 |
-| 7 | Sessions outlive a password change; refresh tokens never expire | Medium | Fixed in #32 (reuse detection open) |
+| 7 | Sessions outlive a password change; refresh tokens never expire | Medium | Fixed in #32; refresh-token reuse detection added since |
 | 8 | New primary address key accepted without a password proof | Medium | Fixed in #32 |
 | 9 | Metadata is not counted against quota and fields have no size limits | Medium | Fixed in #32 |
 | 10 | Storage tokens are reusable for 6 hours and not bound to a session | Low | Fixed in #65 |
@@ -38,7 +40,7 @@ Regression tests for every fixed finding are in `internal/server/security_test.g
 | 14 | Public-link path walk can return IDs above a member's share | Low | Fixed in #65 |
 | 15 | Public-link access limit checked at `/info` only | Low | Fixed in #65 |
 | 16 | Device-flow user codes can be probed by any signed-in user | Low | Fixed in #65 |
-| 17 | HTTP server has no body or idle timeouts | Info | Open |
+| 17 | HTTP server has no body or write timeouts | Info | Open (idle timeout added) |
 | 18 | Metadata the protocol itself exposes to the server | Info | By design |
 
 ## Fixed
@@ -58,12 +60,15 @@ Owners now get rights only on links that exist in their volume.
 
 ### 2. Committed blocks could be rewritten (Medium, fixed in #17)
 
-Upload tokens live 6 hours, and the retry path accepts a second upload of a
+Upload tokens lived 6 hours then (2 hours now, finding 10), and the retry path accepts a second upload of a
 block that already arrived. That also worked after the revision was
 committed, so whoever held the token could replace the bytes of an active
 file, including after losing write access. Clients would notice through the
 manifest signature, but the file would be broken. `POST /storage/blocks/{id}`
-now requires the block's revision to be a draft (422, code 2000).
+now requires the block's revision to be a draft (422, code 2000), and each
+upload attempt is stored under a key of its own and attached only while the
+revision is a draft (`blocks.storage_key`), so an attempt that lands after the
+commit cannot change the committed data either.
 
 ### 3. Login limit bypass (High, fixed in #22)
 
@@ -111,7 +116,7 @@ Now (`internal/server/limit_client.go`):
   ten addresses, and password spraying from one address stops at 30 guesses.
   A correct password clears the account counters but not the address one.
 - The client address comes from `X-Forwarded-For` only when the request
-  arrives from a trusted proxy (loopback and private networks by default,
+  arrives from a trusted proxy (loopback by default, the Caddy container in compose,
   `VAULTDRIVE_TRUSTED_PROXIES`), read from the right so a client cannot
   choose its own address. IPv6 clients are grouped by /64.
 - Every refusal is HTTP 422 with code 2028 and no `Retry-After`, which ends
@@ -131,9 +136,11 @@ at most 180 days after its sign-in (`VAULTDRIVE_SESSION_MAX_AGE`); a session
 forked from another keeps its parent's sign-in time, so forking does not
 reset the clock.
 
-Still open: reuse of an already rotated refresh token is not detected. The
-clients retry a refresh whose answer was lost, so treating reuse as theft
-would sign out people on bad networks; it needs a grace period to do safely.
+Since then, reuse of an already rotated refresh token is detected
+(`session_tokens.go`): refreshing is idempotent, the previous refresh token may
+be replayed for 2 minutes or until the new pair is first used (so a client
+whose answer was lost can retry), and presenting it after that ends the
+session.
 
 ### 8. Address keys without a password proof (Medium, fixed in #32)
 
@@ -170,7 +177,7 @@ Still open: revisions are kept without a count limit. A revision with
 content uses quota through its blocks, but a stream of empty revisions of
 one file is bounded only by the field limits.
 
-## Open
+## Fixed after the first round
 
 ### 10. Storage tokens (Low, fixed)
 
@@ -212,7 +219,8 @@ Test: `TestSignupNeedsConfiguredDomain`.
 
 `access.perms` now ignores a share whose root link is in the trash, so
 members can neither list nor read a shared folder while the owner has it
-trashed; restoring it gives access back, as on Proton. Test:
+trashed; restoring it gives access back, as on Proton. A share on a folder inside a
+trashed folder grants nothing either, until the folder is restored. Test:
 `TestTrashedShareHidesFromMembers`.
 
 ### 14. Public-link path walk (Low, fixed)
@@ -236,8 +244,9 @@ Test: `TestDeviceCodeGuessLimit`.
 
 ### 17. HTTP timeouts (Info)
 
-`cmd/vaultdrive` sets `ReadHeaderTimeout` only. A slow client can hold a
-connection open for the length of a block upload body indefinitely. A
+`cmd/vaultdrive` sets `ReadHeaderTimeout` (30 s) and `IdleTimeout` (2 min)
+only. A slow client can hold a connection open for the length of a block
+upload body indefinitely. A
 reverse proxy with body and idle timeouts covers this.
 
 ### 18. What the server learns (Info)
@@ -249,9 +258,10 @@ encrypted size of files and blocks, timestamps, the MIME type of files
 rights, photo capture times, tags and favourites, and HMACs of names and
 photo content (equal names or photos in one folder are recognisable). It
 does not learn names, contents, thumbnails, extended attributes or keys.
-None of this goes beyond Proton's own server. The server adds nothing to it
-except request logs: unknown endpoints are logged with their path, which can
-contain volume and link IDs.
+None of this goes beyond Proton's own server. vaultdrive adds its own records:
+the audit log (actor, action, target IDs, client IP), the Activity feed,
+watermark view and download reports, and request logs (unknown endpoints are
+logged with their path, which can contain volume and link IDs).
 
 ## Reviewed with no finding
 

@@ -15,6 +15,7 @@
 //   CALENDAR_DIST     built Calendar app, for calendar.*      (default .cache/WebClients/applications/calendar/dist)
 //   KT_TEST_ROOTS     PEM file of the test certificate authority's roots, which the test build of
 //                     the apps trusts for epoch certificates (web/scripts/key-transparency.mjs)
+//   HELP_DIST         built help pages, served at /help/      (default: web/help/dist, built at start)
 //
 // Proton's apps find each other by host name: Drive opens a document at docs.<its domain>,
 // Docs loads its editor from docs-editor.<domain> and opens its realtime websocket at
@@ -34,6 +35,9 @@
 // from there), and Drive's pages the frame-src policy (drive_frames), so the tests run under the
 // same policies as production. On 127.0.0.1 Drive frames the editor from its own origin.
 //
+// The help pages (web/help) are at /help/ on Drive's hosts, with the headers web/Caddyfile gives
+// them (help_headers, read from there), built from web/help/pages when the server starts.
+//
 // Sign-in and sign-up live in Proton's Account app, served for account.* hosts. Drive built in
 // SSO mode (E2E_APP_MODE=sso, DRIVE_SSO_DIST) is served for drive.* hosts: it sends the browser
 // to account.<domain> to sign in or sign up, and the Account app hands a forked session back to
@@ -44,6 +48,8 @@ import http from 'node:http';
 import https from 'node:https';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { build as buildHelp, helpHeaders, serveHelp } from '../../web/help/build.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = resolve(process.env.CLIENT_DIST || join(here, '..', '.cache/WebClients/applications/drive/dist'));
@@ -69,6 +75,15 @@ if (!existsSync(join(dist, 'index.html'))) {
     console.error(`serve-client: no build found in ${dist}. Run "npm run build:client" first.`);
     process.exit(1);
 }
+
+// The help pages, built now unless HELP_DIST names a build. A page with an error leaves the last
+// build in place (and is reported here); CI's Node job builds them with --strict.
+const helpDist = resolve(process.env.HELP_DIST || join(here, '../../web/help/dist'));
+if (!process.env.HELP_DIST) {
+    const result = buildHelp({ outDir: helpDist });
+    for (const e of result.errors) console.error(`serve-client: help: ${e}`);
+}
+const helpHeaderValues = helpHeaders(join(here, '../../web/Caddyfile'));
 
 // The headers web/Caddyfile sends: office_headers for the editor, drive_frames for Drive.
 const caddyfile = readFileSync(join(here, '../../web/Caddyfile'), 'utf8');
@@ -275,6 +290,10 @@ const server = http.createServer((req, res) => {
         return;
     }
     const root = appFor(req);
+    // The help pages on Drive's hosts (help_pages in web/Caddyfile), never the app's page.
+    if ((root === dist || root === driveSsoDist) && serveHelp(req, res, helpDist, helpHeaderValues)) {
+        return;
+    }
     if (root === 'office') {
         if (pathname === officeRelay) {
             proxy(req, res);
@@ -375,5 +394,6 @@ server.listen(port, () => {
     console.log(`serve-client: http://docs.${docsDomain}:${port} -> ${docsDist}`);
     console.log(`serve-client: http://docs-editor.${docsDomain}:${port} -> ${editorDist}`);
     console.log(`serve-client: http://office.localhost:${port}, office.* -> ${join(dist, 'assets/office')} (the office editor)`);
+    console.log(`serve-client: /help/ on Drive's hosts -> ${helpDist}`);
     console.log(`serve-client: /api, /storage, docs-rts.* and *-api.* -> ${target.origin}${stripPrefix ? ' (prefix stripped)' : ''}${serverCompat ? ', with old-server rewrites' : ''}`);
 });

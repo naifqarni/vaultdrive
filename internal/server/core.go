@@ -49,8 +49,11 @@ func (s *Server) coreRoutes() {
 	s.accountRoutes()
 	for _, v := range []string{"v4", "v5", "v6"} {
 		s.handle("GET /core/"+v+"/events/latest", true, s.coreLatestEvent)
-		s.handle("GET /core/"+v+"/events/{id}", true, s.coreEvents)
 	}
+	// v4 and v5 carry the changed objects; v6 only names them (core_events.go).
+	s.handle("GET /core/v4/events/{id}", true, s.coreEvents)
+	s.handle("GET /core/v5/events/{id}", true, s.coreEvents)
+	s.handle("GET /core/v6/events/{id}", true, s.coreEventsV6)
 }
 
 // defaultSessionMaxAge is how long refreshing can keep a session alive.
@@ -220,8 +223,15 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		// Answer unknown names with stable fake parameters, so the response
 		// does not reveal which accounts exist.
 		userID = ""
+		// Seeded with the name as the lookup reads it, so that the
+		// spellings of one name, which would all find the same account,
+		// all get the same parameters too.
+		fake := strings.ToLower(strings.TrimSpace(req.Username))
+		if local, domain, ok := strings.Cut(fake, "@"); ok && strings.EqualFold(domain, c.domain()) {
+			fake = local
+		}
 		m := hmac.New(sha256.New, s.secret)
-		m.Write([]byte("fake-login:" + strings.ToLower(req.Username)))
+		m.Write([]byte("fake-login:" + fake))
 		seed := m.Sum(nil)
 		salt = seed[:10]
 		verifier = make([]byte, 256)
@@ -593,6 +603,16 @@ func (s *Server) userJSON(q querier, userID string) (J, error) {
 }
 
 func (s *Server) getAddresses(c *ctx) (J, error) {
+	out, err := s.addressList(c)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Addresses": out, "Total": len(out)}, nil
+}
+
+// addressList is the caller's addresses with their keys, as GET
+// /core/v4/addresses and the core event loop show them.
+func (s *Server) addressList(c *ctx) ([]J, error) {
 	rows, err := c.db().Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
 		COALESCE(st.display_name,''), COALESCE(st.signature,''), ik.key_id IS NULL, COALESCE(k.flags, 3)
 		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id LEFT JOIN address_settings st ON st.address_id=a.id
@@ -660,7 +680,7 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 			a["DomainID"] = "domain-" + orgID
 		}
 	}
-	return J{"Addresses": out, "Total": len(out)}, nil
+	return out, nil
 }
 
 // addressTypeExternal is the Type of an address that is not on the server's

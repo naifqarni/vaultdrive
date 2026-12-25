@@ -74,6 +74,9 @@
 #   - Phone layout: below 680px Drive has a one-line top bar with the search under it, bottom
 #     tabs (Files, Recent, Shared, Photos) and a + button for New, like the mobile apps
 #     (web/scripts/phone-layout.mjs, web/files-look/files-look-phone.scss).
+#   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
+#     files into Drive, encrypted in the browser (web/scripts/nextcloud-migration.mjs,
+#     web/nextcloud, docs/nextcloud-migration.md).
 #   - Outside sharing: an Account app page for organization admins, with the sharing policy,
 #     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
 #   - Organization overview: the first Account app page for organization admins, with seats,
@@ -93,6 +96,9 @@
 #     (web/scripts/no-desktop-check.mjs).
 #   - A dialog opened again while it is still closing stays open, so a second "Duplicate found"
 #     question during an upload is not lost (web/scripts/modal-reopen.mjs).
+#   - Accessibility: the upload status is announced to screen readers, and the search field no
+#     longer opens a popup that takes focus when it is tabbed to (web/scripts/a11y.mjs,
+#     e2e/tests/accessibility.spec.ts).
 #   - Docs makes one document per "New document", so the editor and the address bar never point
 #     at two different documents (web/scripts/docs-create-once.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
@@ -170,6 +176,7 @@ build_drive() {
     node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
+    node "$repo/web/scripts/a11y.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/member-disable.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
@@ -182,6 +189,7 @@ build_drive() {
     node "$repo/web/scripts/org-setup.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/app-switcher.mjs" "$src"
+    node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"

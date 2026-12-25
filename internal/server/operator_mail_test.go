@@ -144,3 +144,22 @@ func TestAdminMailOutboxHidesCodes(t *testing.T) {
 	}
 	a.want(http.StatusConflict, "POST", "/api/mail/"+strconv.FormatInt(id, 10)+"/retry", nil)
 }
+
+// Subjects of mail about a user's items carry what the client revealed for
+// that email: a file's or calendar's name, an event's title. Those are
+// end-to-end encrypted everywhere else, so the operator's panel leaves them
+// out.
+func TestAdminMailHidesItemNames(t *testing.T) {
+	_, _, srv, a := newAdminServer(t, server.Config{Mailer: &flakyMailer{fail: 1000}})
+	ctx := context.Background()
+	for _, kind := range []string{"share_invitation", "share_invitation_external", "calendar_invitation", "calendar_share_invitation"} {
+		if _, err := srv.EnqueueMail(ctx, kind, "bob@elsewhere.test", `alice@example.test shared "Merger plan.pdf" with you`, "text"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range a.ok("GET", "/api/mail", nil)["Messages"].([]any) {
+		if s := m.(J)["Subject"].(string); strings.Contains(s, "Merger") {
+			t.Fatalf("the panel shows an item's name in the subject of a %v: %q", m.(J)["Kind"], s)
+		}
+	}
+}

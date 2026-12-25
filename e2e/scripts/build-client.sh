@@ -58,6 +58,8 @@ node "$here/../web/scripts/activity.mjs" "$src"
 node "$here/../web/scripts/watermark.mjs" "$src"
 # The Shared drives page (web/scripts/shared-drives.mjs).
 node "$here/../web/scripts/shared-drives.mjs" "$src"
+# Moving from Nextcloud (web/scripts/nextcloud-migration.mjs).
+node "$here/../web/scripts/nextcloud-migration.mjs" "$src"
 # The Outside sharing page for organization admins (web/scripts/outside-sharing.mjs).
 node "$here/../web/scripts/outside-sharing.mjs" "$src"
 # The organization Overview page for organization admins (web/scripts/org-overview.mjs).
@@ -86,6 +88,8 @@ node "$here/../web/scripts/member-disable.mjs" "$src"
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 # A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).
 node "$here/../web/scripts/modal-reopen.mjs" "$src"
+# Accessibility fixes: a live upload status, no popup on focus (web/scripts/a11y.mjs).
+node "$here/../web/scripts/a11y.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # One app switcher for every app, and Contacts as an app of its own (web/scripts/app-switcher.mjs).
 node "$here/../web/scripts/app-switcher.mjs" "$src"

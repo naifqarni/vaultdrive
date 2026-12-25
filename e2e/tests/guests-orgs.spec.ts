@@ -259,7 +259,7 @@ const accountPage = async (p: Person) => {
 
 const setUpOrganization = async (page: Page, name: string) => {
     await page.goto(`${accountURL}/u/0/drive/multi-user-support`);
-    const enable = page.getByRole('button', { name: 'Enable multi-user support' });
+    const enable = page.getByRole('button', { name: /^(Set up organization|Enable multi-user support)$/ });
     const users = page.getByRole('link', { name: /^Users( and addresses)?$/ });
     const setUp = page.getByRole('button', { name: /^Set up organization|^Get started/ });
     // An organization made for the admin, with a name and no key yet, asks for its setup
@@ -650,7 +650,11 @@ test('e. a guest gets exactly what was shared, and nothing else', async ({ brows
     }
     expect((await api(gina, 'GET', 'core/v4/organizations/guests')).status).toBeGreaterThanOrEqual(400);
     expect((await api(gina, 'GET', `core/v4/keys/all?Email=${dave.email}`)).body.Code).toBe(33102);
+    // Nor is she asked to move files from Nextcloud: she has no storage of her own.
+    expect((await api(gina, 'GET', 'drive/v2/migration/nextcloud')).body.Migration).toMatchObject({ Available: false, Prompt: false });
     await goHome(g).catch(() => g.goto('/'));
+    await expect(g.getByText('Move from Nextcloud')).toHaveCount(0);
+    await expect(g.getByTestId('nextcloud-prompt')).toHaveCount(0);
     await g.goto('/shared-drives');
     await g.waitForTimeout(3_000);
     await expect(g.getByText(/Acme|Globex/)).toHaveCount(0);

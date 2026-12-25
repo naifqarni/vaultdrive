@@ -114,6 +114,8 @@ var orgEventNames = map[string]struct {
 	"drive.public_link_change":  {"Public link changed", 0},
 	"drive.public_link_delete":  {"Public link deleted", 0},
 	"drive.share_succession":    {"Shared item handed to a new manager", 0},
+	"drive.public_link_stop":    {"Public link removed with a user who left", 0},
+	"calendar.public_link_stop": {"Calendar link removed with a user who left", 0},
 	"drive.delete_permanently":  {"Items deleted permanently", 0},
 	"drive.empty_trash":         {"Trash emptied", 0},
 	"drive.watermark_change":    {"Watermark of a shared item changed", 0},
@@ -154,6 +156,8 @@ var orgEventNames = map[string]struct {
 	"operator.user_unsuspend":     {"User unsuspended by the server operator", 0},
 	"operator.user_quota":         {"User storage changed by the server operator", 0},
 	"operator.user_delete":        {"User deleted by the server operator", 0},
+	"operator.user_2fa_disable":   {"Two-factor authentication removed by the server operator", 0},
+	"operator.member_2fa_grace":   {"Two-factor grace period given by the server operator", 0},
 	"operator.org_networks_off":   {"Allowed networks turned off by the server operator", 0},
 }
 

@@ -11,7 +11,7 @@ The first of these that sets a value wins:
 2. an environment variable, such as `VAULTDRIVE_LISTEN=0.0.0.0:8080`;
 3. a config file of `KEY=VALUE` lines with the environment variable names, passed with
    `-config FILE` or `VAULTDRIVE_CONFIG=FILE`. Blank lines, `# comments`, `export` and quotes
-   around values are accepted. An unknown key is an error, so a typo does not pass silently; the keys of features taken out (`VAULTDRIVE_CHAT_*`, `VAULTDRIVE_LICENSE_*`, `VAULTDRIVE_NEXTCLOUD_*`) are ignored with a warning.
+   around values are accepted. An unknown key is an error, so a typo does not pass silently; the keys of features taken out (`VAULTDRIVE_CHAT_*`, `VAULTDRIVE_LICENSE_*`) are ignored with a warning.
 
 Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration such as `90s`,
 `30m`, `24h`; *size* is a whole number of GiB.
@@ -26,10 +26,10 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_LANDING_HOSTS` | | `landing.localhost` | **installer.** Host names of the landing page for organizations (`web/landing`), such as the bare domain and `www`: comma-separated for the web image (`web/Caddyfile`), space-separated for `deploy/proxy`. Read by Caddy only. |
 | `VAULTDRIVE_CONTACT_EMAIL` | | | Address the landing page's "Request a demo" form writes to. Empty, the form says no address is set. Read by Caddy only. |
 | `VAULTDRIVE_ADMIN_HOST` | | | A host name for the admin panel in a proxy config of your own. Accepted in a config file; the server ignores it. |
-| `VAULTDRIVE_PUBLIC_URL` | `-public-url` | taken from each request | **installer.** The external address, such as `https://drive.example.com`. Block upload and download URLs, public share links and invitation emails are built from it, and custom-domain DNS checks compare with it. Set it whenever a proxy is in front. |
+| `VAULTDRIVE_PUBLIC_URL` | `-public-url` | taken from each request | **installer.** The external address, such as `https://drive.example.com`. Block upload and download URLs, public share links and invitation emails are built from it, and custom-domain DNS checks compare with it. Set it whenever a proxy is in front. Without it a request's `Host` is used only when it is loopback, `VAULTDRIVE_DOMAIN` or one of its app hosts (`drive.`, `account.`, ...), or a verified organization domain; any other host gets `VAULTDRIVE_DOMAIN`, else the address the connection came to, so a client cannot have links mailed to a host it picked. |
 | `VAULTDRIVE_LISTEN` | `-listen` | `127.0.0.1:8080` (`0.0.0.0:8080` in the image) | Address the API listens on. |
 | `VAULTDRIVE_DOMAIN` | `-domain` | the request's host name | **installer** (first run only). Domain of new accounts' addresses (`alice@DOMAIN`). Changing it later does not rename existing addresses. |
-| `VAULTDRIVE_TRUSTED_PROXIES` | `-trusted-proxies` | `default` | Comma-separated addresses or networks of reverse proxies whose `X-Forwarded-For` names the client. `default` is loopback and the private networks (covers Caddy in compose and most ingress controllers), `none` trusts no proxy. Rate limits and audit logs use the client address found this way. |
+| `VAULTDRIVE_TRUSTED_PROXIES` | `-trusted-proxies` | `default` (`caddy`, `web` in the compose files) | Comma-separated addresses, networks or host names of the reverse proxies whose `X-Forwarded-For` names the client. `default` is loopback only; `private` stands for the private networks (10/8, 172.16/12, 192.168/16, fc00::/7) and `loopback` for 127/8 and ::1; `none` trusts no proxy. A host name, such as a proxy container's, is resolved again every 30 seconds and whenever an unknown peer appears. A list replaces the default. Rate limits, organization network allow-lists and audit logs use the client address found this way, so list only your proxies: any other listed address can name its own. The admin listener does not use this list (`VAULTDRIVE_ADMIN_TRUSTED_PROXIES`). See [deploy-behind-proxy.md](deploy-behind-proxy.md#client-addresses). |
 
 ## Storage
 
@@ -51,6 +51,7 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
 | `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let organization admins set an identity provider at a private-network or local address. Providers the operator sets may always be there. |
+| `VAULTDRIVE_SOURCE_URL` | `-source-url` | `https://github.com/naifqarni/vaultdrive/tree/{version}` | Where `GET /source` sends users for the source of the running version (GNU AGPL section 13). An https URL; `{version}` becomes the release, or `main` in a development build. Set it to your own repository or archive if you run a modified build. |
 | `VAULTDRIVE_CALENDAR_FETCH_PRIVATE` | `-calendar-fetch-private` | `false` | Let calendars subscribed by URL be fetched from a private-network address. |
 | `VAULTDRIVE_CUSTOMER_DOMAIN` | | the public host without its first label | The parent of organizations' web addresses: `acme.<it>`. Set it to make addresses such as `acme.drive.example.com`. |
 | `VAULTDRIVE_TWO_FACTOR_GRACE` | `-two-factor-grace` | `336h` (14 days) | How long members an organization's two-factor requirement covers may go on without a second factor; `0` enforces it at once (someone who joins later still gets a day). An organization may set its own. |
@@ -132,11 +133,24 @@ email invitations and sign-up email codes are unavailable. Check the settings wi
 | `VAULTDRIVE_ALERT_EMAIL` | | | Who gets alert emails (sent with the SMTP settings). |
 | `VAULTDRIVE_ALERT_TOKEN` | | | **installer** (generated). Bearer token Alertmanager must send to `/alerts`. |
 | `VAULTDRIVE_ADMIN_ADDR` | `-admin-addr` | off | Serve the operator's [admin panel](admin.md) on this address. Never on the public listener. The bundle sets `0.0.0.0:8081`, published on `127.0.0.1` only. |
+| `VAULTDRIVE_ADMIN_TRUSTED_PROXIES` | `-admin-trusted-proxies` | none | Comma-separated addresses or networks (`loopback`, `private` as above; no host names) of a reverse proxy in front of the admin listener whose `X-Forwarded-For` it believes, for the operator log and its sign-in limits. By default it believes none, not even `VAULTDRIVE_TRUSTED_PROXIES`, and records the peer's address: with the bundle's published port that is the Docker network's gateway. |
 | `VAULTDRIVE_ADMIN_TOKEN` | | | **installer** (generated). The admin panel's sign-in token, at least 24 characters. `./vaultdrivectl admin-token` prints it. |
 | `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID`, `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` | | | Our own single sign-on service for hosted customers: the Keycloak where the admin panel makes one realm per organization, and a master-realm service account (client credentials, Keycloak's `admin` role) to do it with. All three are needed; unset, the panel offers no realms. Environment or config file only ([admin.md, "Our single sign-on"](admin.md#our-single-sign-on)). |
 | `VAULTDRIVE_KEYCLOAK_PUBLIC_URL` | | `VAULTDRIVE_KEYCLOAK_URL` | The https address browsers and issuers use, when the server reaches Keycloak at another one (such as `http://keycloak:8080` in the same Docker network). |
 | `VAULTDRIVE_KEYCLOAK_LOGIN_THEME` | | | Login theme given to each new realm. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. Environment or flag only. |
+
+## Moving from Nextcloud
+
+See [nextcloud-migration.md](nextcloud-migration.md).
+
+| Variable | Flag | Default | Meaning |
+|---|---|---|---|
+| `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | | Pre-fills the Nextcloud address in "Move from old drive". |
+| `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead. |
+| `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
+| `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | | | With the password below: a throwaway Nextcloud account shown on the welcome screen. Demo servers only. |
+| `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD` | | | That account's password. |
 
 ## Web image
 

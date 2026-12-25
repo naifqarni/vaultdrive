@@ -53,7 +53,9 @@ go_shards() {
 		watermark | mail_* | activity_mail | public_email | org_links_mail) add_shards watermark-mail ;;
 		files | drive | linkbatch | gc | retention | bookmarks | diskspace_* | storage_tiers | scope | limits | fieldlimits | mirror_sync) add_shards files ;;
 		admin* | operator* | sso* | oidc | org_sso | org_realm*) add_shards operator ;;
+		idp_*) add_shards operator organizations ;; # single sign-on, realms, SCIM
 		org_* | organizations | member* | invitation* | guests | scim | domain_claims | external | plan) add_shards organizations offboarding ;;
+		nextcloud) add_shards nextcloud ;;
 		realtime_access | core_events | throttle | limiter | ratelimit) add_shards concurrency ;;
 		esac ;;
 	esac
@@ -123,9 +125,16 @@ while IFS= read -r f; do
 	web/org-overview/* | web/org-setup/* | web/outside-sharing/*) add_shards organizations ;;
 	web/org-sso/*) add_shards operator organizations ;;
 	web/shared-drives/*) add_shards sharing offboarding ;;
+	web/nextcloud/*) add_shards nextcloud ;;
 	web/watermark/* | web/link-email-codes/* | sdk/watermark/*) add_shards watermark-mail ;;
 	web/audit/*) ;; # the npm audit gate, run by the Node tests and security.yml
 	web/* | sdk/* | e2e/packages/*) add_shards all ;;
+	esac
+	# Any change to what the apps run gets the key journeys in Firefox, WebKit
+	# (Safari) and Edge as well as Chromium.
+	case "$f" in
+	web/audit/*) ;;
+	web/* | sdk/* | e2e/packages/*) add_shards firefox webkit edge ;;
 	esac
 	case "$f" in
 	web/* | e2e/webclients.lock | e2e/docs-webclients.lock | e2e/scripts/*deps*.mjs) on[webdeps]=true ;;

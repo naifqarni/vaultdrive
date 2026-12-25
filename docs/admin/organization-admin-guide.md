@@ -113,8 +113,8 @@ You can also:
 single sign-on, recovery phrase or invitation link, is refused with "Your organization's
 administrator has disabled your account". A disabled administrator loses all administrator
 rights. You cannot disable yourself or the organization's owner. A pending invitation
-cannot be disabled; withdraw it instead. Public links the member made keep working while
-they are disabled. When someone leaves, disable them first: the shared drives they hold are then
+cannot be disabled; withdraw it instead. Public links the member made do not open while they
+are disabled, and work again once they are enabled. When someone leaves, disable them first: the shared drives they hold are then
 listed for a new manager (see below), and nothing of their own drive changes hands until you
 remove them.
 
@@ -579,13 +579,13 @@ What happens when a member is removed or leaves on their own:
 | Shared drives | Each drive they hold passes to the administrator who has been a member of it longest. If there is none, removing or leaving is refused until you add one. |
 | Shares and invitations | Their access to every share that stays with the organization, shared drives and colleagues' items, ends, and their pending invitations to them are withdrawn, whatever the sharing policy. |
 | Public links | Links they made on shared drives and on colleagues' items are removed; the owner can make new ones. Links on their own files are removed when you remove a member the organization created (nobody could turn them off any more), and kept by someone who keeps their account. |
-| Calendars | They leave colleagues' shared calendars, and their pending calendar invitations are withdrawn. The calendars of a member you remove stay, like their files: colleagues they shared one with keep it, and invitations they sent stay in their guests' calendars. |
+| Calendars | They leave colleagues' shared calendars, and their pending calendar invitations are withdrawn. The calendars of a member the organization created are deleted when you remove them, as when an account is deleted. |
 | Legal hold | A held member can neither be removed nor leave. |
 | The owner | Cannot leave or be removed. |
 
 When a removed member's account is closed, their own files stay on the server and their folders
 shared with colleagues stay shared: give each to a new manager (below). The public links on their
-own files stop at once; the new manager of a folder can make a new one.
+own files stop at once, and no link on them opens again.
 
 **Shares that need a new manager.** The **Shared drives** page lists, under **Needs a new
 manager**, shared drives whose holder was suspended, disabled or removed, and shares held by a

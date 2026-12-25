@@ -13,7 +13,8 @@
  *     carol, and makes a public link on a file of his own drive;
  *  b. in his second browser bob invites carol to a calendar event;
  *  c. alice disables bob in the Account app (Users, "Disable user"): both of bob's browsers
- *     are signed out at their next request, and his next sign-in is refused;
+ *     are signed out at their next request, his next sign-in is refused, and his public link
+ *     does not open while he is disabled;
  *  d. carol keeps working in the shared drive; alice hands it to carol on the Shared drives
  *     page ("Needs a new manager"), and carol now manages who has access, from the page's
  *     Share button: she adds alice;
@@ -404,7 +405,7 @@ test('b. from a second browser the leaver invites the colleague to a calendar ev
     await expect(calendarEvent(carolCalendar)).toBeVisible({ timeout: 30_000 });
 });
 
-test('c. the admin disables the leaver: both browsers are signed out and sign-in is refused', async () => {
+test('c. the admin disables the leaver: both browsers are signed out and sign-in is refused', async ({ browser }) => {
     test.setTimeout(240_000);
     const page = aliceAccount;
     await openUsers(page);
@@ -439,6 +440,8 @@ test('c. the admin disables the leaver: both browsers are signed out and sign-in
     });
     await expect(bob.page.getByTestId('toolbar-new-folder')).toHaveCount(0);
     await shot(bob.page, 'c-bob-sign-in-refused');
+    // While he is disabled, his public link does not open either.
+    expect(await linkServes(browser, ownLink, ownFile)).toBe(false);
 });
 
 test('d. the colleague keeps working; the admin hands the drive to her and she manages its access', async () => {

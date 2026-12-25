@@ -436,3 +436,38 @@ func TestOfficeRecheck(t *testing.T) {
 		t.Fatalf("a good checkpoint: %v", f)
 	}
 }
+
+// Presence goes to everyone in the room, viewers can send it, and nothing
+// bounds it but its rate: past twice the rate at once, it is dropped until
+// the allowance fills again.
+func TestOfficePresenceRate(t *testing.T) {
+	h, clk := testHub()
+	h.PresenceRate = 100
+	k := Key{"v", "l"}
+	v, w := newConn("v", false), newConn("w", true)
+	rm := h.join(k, v)
+	h.join(k, w)
+	next(t, v) // welcome
+	next(t, v) // join
+	next(t, w) // welcome
+	d := strings.Repeat("A", 80)
+	send(h, rm, v, frame{"t": "p", "d": d})
+	send(h, rm, v, frame{"t": "p", "d": d})
+	if f := next(t, w); f["t"] != "p" {
+		t.Fatalf("first presence: %v", f)
+	}
+	if f := next(t, w); f["t"] != "p" {
+		t.Fatalf("second presence: %v", f)
+	}
+	send(h, rm, v, frame{"t": "p", "d": d})
+	if f := next(t, v); f["t"] != "error" || f["code"] != ErrTooFast {
+		t.Fatalf("over the rate: %v", f)
+	}
+	empty(t, w)
+	clk.add(time.Second)
+	send(h, rm, v, frame{"t": "p", "d": d})
+	if f := next(t, w); f["t"] != "p" {
+		t.Fatalf("after a second: %v", f)
+	}
+	empty(t, v)
+}

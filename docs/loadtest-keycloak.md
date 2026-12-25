@@ -6,7 +6,7 @@ realms grows, measured with `tools/kcrealms`.
 
 ## How it was measured
 
-- Keycloak 26.0.7 (the version in docs/backup-drill.md), Postgres 16, local cache, 2 GB
+- Keycloak 26.0.7 (the version in docs/history/backup-drill-2026-12-11-ranlab.md), Postgres 16, local cache, 2 GB
   heap, on one 4-vCPU, 16 GB machine shared with the load generator.
 - Every realm is made the way Drive makes one, plus 20 people, an admin group with 2 of them,
   and a team group with 3 subgroups.
