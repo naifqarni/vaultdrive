@@ -124,7 +124,14 @@ func auditVerify(args []string, out io.Writer) error {
 		if !printAuditReport(out, t, rep.Intact, rep.Events, rep.Unsigned, rep.AttestedThrough, rep.Problems) {
 			failed++
 			if item, ok := witness.AcceptRollbackItem(t); ok && wentBack(rep.Problems) {
-				rollbacks = append(rollbacks, item)
+				// Only a log that still checks out up to its stored signed
+				// head looks like a restore: an event changed below it is
+				// tampering that accepting the rollback would not clear.
+				if rep.SignedHead == nil || rep.AttestedThrough >= rep.SignedHead.Seq {
+					rollbacks = append(rollbacks, item)
+				} else {
+					fmt.Fprintf(out, "  (the log went back, but it was also changed below its signed head #%d: not offered as a rollback to accept)\n", rep.SignedHead.Seq)
+				}
 			}
 		}
 	}

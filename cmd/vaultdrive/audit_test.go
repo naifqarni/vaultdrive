@@ -379,4 +379,22 @@ func TestAuditVerifyAfterRestorePrintsAcceptRollback(t *testing.T) {
 	if err := auditVerify([]string{"-data", data}, &out); !errors.Is(err, errAuditFailed) || strings.Contains(out.String(), "ACCEPT_ROLLBACK") {
 		t.Fatalf("edited: %v\n%s", err, out.String())
 	}
+
+	// A restore that also changed an event below the stored signed head is
+	// not offered as a rollback either: accepting would not clear it.
+	if _, err := st.DB.Exec(`UPDATE audit_chain_heads SET seq=?,hash=?,signed_seq=?,signed_hash=?,signed_time=?,key_id=?,signature=? WHERE tenant_id='org-r'`,
+		head.seq, head.hash, head.signedSeq, head.signedHash, head.signedTime, head.keyID, head.sig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`DELETE FROM audit_events WHERE tenant_id='org-r' AND seq>?`, head.seq); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE audit_events SET action='member.delete' WHERE tenant_id='org-r' AND seq=1`); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := auditVerify([]string{"-data", data}, &out); !errors.Is(err, errAuditFailed) || !strings.Contains(out.String(), "rolled back") ||
+		strings.Contains(out.String(), "ACCEPT_ROLLBACK=") || !strings.Contains(out.String(), "not offered") {
+		t.Fatalf("restored and edited: %v\n%s", err, out.String())
+	}
 }

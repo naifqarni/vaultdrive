@@ -214,7 +214,8 @@ the backup taken before the update with the old version. [runbook.md](runbook.md
   and reads every file; and `tools/drill/keycloak-scripts-test.sh` for the Keycloak scripts.
 - `cmd/vaultdrive`'s `TestAuditVerifyAfterRestorePrintsAcceptRollback` restores an older audit
   log under a witness and checks that the setting `audit verify` prints is accepted, and that a
-  log edited in place is not offered as a rollback.
+  log edited in place, or restored and also edited below its signed head, is not offered as a
+  rollback.
 
 ## What a backup does not cover
 
