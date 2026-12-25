@@ -34,7 +34,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
-import { ApiRecorder, authenticator, handleOnboarding, handleOrgSetup, readDownload, row } from './helpers';
+import { ApiRecorder, authenticator, handleOnboarding, handleOrgSetup, readDownload, row, selectOnly } from './helpers';
 
 const admin = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -299,7 +299,8 @@ test('2. the member forgot the password and lost the phone: the recovery phrase 
     // The new one signs in with no code, and the file decrypts with the keys he had.
     const drive = await newPage();
     await signInDrive(drive, bob, bobNewPassword);
-    await row(drive, fileName).click();
+    // A plain click opens the row; its checkbox selects it (helpers.ts, selectOnly).
+    await selectOnly(row(drive, fileName));
     const download = await readDownload(drive, () => drive.getByTestId('toolbar-download').click());
     expect(download.name).toBe(fileName);
     expect(readFileSync(download.path!).equals(fileBody)).toBe(true);
