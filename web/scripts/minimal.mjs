@@ -393,13 +393,11 @@ patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.
     [/(\.t`Verify recovery email`;\s*\})\s*if \(!item\.data\.hasReset\) \{\s*return c\('Recovery score item'\)\.t`Enable email recovery`;\s*\}/, '$1'],
     ["c('Recovery score item').t`Email recovery enabled`", "c('Recovery score item').t`Recovery email verified`"],
 ]);
-// Emergency access and data recovery contacts (delegated access, account/v1/access/*): handing
-// an account's keys to another person is not offered, and the server refuses those routes. Proton
-// hides everything derived from delegated access when these say no: the Recovery subpages, the
-// recovery score and safety review items, and the top banners.
-patch('packages/account/delegatedAccess/available.ts', 'emergency access and recovery contacts', [
-    ['export const getIsIncomingDelegatedAccessAvailable = (user: User) => {', 'export const getIsIncomingDelegatedAccessAvailable = (user: User) => {\n    if (true) {\n        return false;\n    }'],
-]);
+// Delegated access (account/v1/access/*): data recovery contacts are served
+// (internal/server/recovery_contacts.go), so Proton's own availability rules apply to them
+// (delegatedAccess/available.ts is left as it is). Emergency access, which lets a contact sign in
+// as the owner after a wait, is refused by the server: its Recovery subpage and section are hidden
+// (8a), and so are its safety review items.
 // The safety review's "Verify recovery email" card sends a code through POST core/v4/verify/email
 // and Proton's ownership check, which the server doesn't have. A recovery email is verified from
 // Recovery > Email instead (the link sent by POST core/v4/verify/send), so the card goes.
@@ -869,8 +867,8 @@ patch('packages/components/containers/api/humanVerification/EmailMethodForm.tsx'
 //    its path with the organization's.
 //    Parts of pages: the data-collection switches (the server keeps no telemetry, so they do
 //    nothing), the catch-all address (a Mail feature).
-//    Recovery pages: emergency access and data recovery contacts (the server answers both lists
-//    empty and has no route to add a contact, internal/server/web_bootstrap.go), and QR code sign-in
+//    Recovery pages: emergency access (the server refuses that type of delegated access,
+//    internal/server/recovery_contacts.go; data recovery contacts stay), and QR code sign-in
 //    (section 2: no app can scan the code).
 patch('packages/components/containers/layout/helper.ts', 'business-only settings pages', [
     [
@@ -880,12 +878,12 @@ patch('packages/components/containers/layout/helper.ts', 'business-only settings
     [/(const minimalHiddenSections = new Set\(\[[^\]]*\]\.concat\(\[[^\]]*\])\)/, '$1))'],
     [
         'const minimalHiddenSubsections = new Set(',
-        `const minimalHiddenSubsections = new Set(${JSON.stringify(['data-collection', 'catch-all', 'emergency-access', 'recovery-contacts', 'pgp-settings'])}.concat(`,
+        `const minimalHiddenSubsections = new Set(${JSON.stringify(['data-collection', 'catch-all', 'emergency-access', 'pgp-settings'])}.concat(`,
     ],
     [/(const minimalHiddenSubsections = new Set\(\[[^\]]*\]\.concat\(\[[^\]]*\])\)/, '$1))'],
     [
         'export const getIsSubrouteAvailable = (subroute: SubrouteConfig) => {',
-        `const minimalHiddenSubroutes = new Set(${JSON.stringify(['emergency-contacts', 'recovery-contacts', 'qr-code'])});\n\nexport const getIsSubrouteAvailable = (subroute: SubrouteConfig) => {\n    if (minimalHiddenSubroutes.has(subroute.id)) {\n        return false;\n    }`,
+        `const minimalHiddenSubroutes = new Set(${JSON.stringify(['emergency-contacts', 'qr-code'])});\n\nexport const getIsSubrouteAvailable = (subroute: SubrouteConfig) => {\n    if (minimalHiddenSubroutes.has(subroute.id)) {\n        return false;\n    }`,
     ],
 ]);
 // 8b. Mail's two kept pages live under the Mail app's settings: their sidebar said "Mail" with an
@@ -1004,10 +1002,10 @@ for (const file of [
 ]) {
     patch(file, 'email reminders (never sent)', [[/\n\s*\{ text: emailTypeText, value: EMAIL \},/, '']]);
 }
-//    Safety review and recovery: no recovery or emergency contacts and no QR sign-in (8a).
-patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'recovery contacts, emergency access and QR sign-in in the safety review', [
+//    Safety review and recovery: no emergency contacts and no QR sign-in (8a); recovery contacts
+//    stay.
+patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'emergency access and QR sign-in in the safety review', [
     ['const isEmergencyAccessAvailable = outgoingDelegatedAccess.isAvailable;', 'const isEmergencyAccessAvailable = false;'],
-    ['const isRecoveryContactsAvailable = outgoingDelegatedAccess.isAvailable;', 'const isRecoveryContactsAvailable = false;'],
     [/id: 'qrCodeSignIn',\s*isAvailable: true,/, "id: 'qrCodeSignIn',\n                isAvailable: false,"],
 ]);
 //    Admin roles: the roles tab stays (it lists a member's roles), without its upgrade text.

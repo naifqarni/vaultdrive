@@ -322,3 +322,76 @@ func TestContractAccountRecoveryPhone(t *testing.T) {
 	c.ok("PUT", "/core/v4/settings/phone", merge(J{"Phone": ""}, c.proof("correct horse")))
 	caRefused(c, "POST", "/core/v4/verify/phone", nil, 422, 2011)
 }
+
+// Recovery contacts (account/v1/access, recovery_contacts.go): each route
+// answers in the shape packages/account/delegatedAccess reads.
+func TestContractAccountRecoveryContacts(t *testing.T) {
+	mails := make(fakeMailer, 64)
+	alice, st := newAliceWith(t, server.Config{Mailer: mails, Domain: "example.test", BrandName: "Vault", EmailReset: true})
+	bob := rcUser(t, st, alice, "bob")
+	resetReady(t, alice, mails)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	payload, _ := rcPayload(t, alice, "correct horse", "bob@example.test", "bob@example.test")
+	out := alice.ok("POST", "/account/v1/access", payload)["DelegatedAccess"].(J)
+	id := out["DelegatedAccessID"].(string)
+	for _, f := range []string{"State", "Types", "TargetEmail", "SourceAddressID", "AccessibleTime", "TriggerDelay", "CreateTime", "RecoveryToken", "RecoverableTime"} {
+		if _, ok := out[f]; !ok {
+			t.Errorf("outgoing access without %s: %v", f, out)
+		}
+	}
+	rcMail(t, mails, "alice@recovery.test", "recovery contact")
+	in := bob.ok("GET", "/account/v1/access/incoming/"+id, nil)["DelegatedAccess"].(J)
+	for _, f := range []string{"State", "Types", "TargetAddressID", "SourceEmail", "AccessibleTime", "TriggerDelay", "CreateTime", "RecoveryToken"} {
+		if _, ok := in[f]; !ok {
+			t.Errorf("incoming access without %s: %v", f, in)
+		}
+	}
+	alice.ok("GET", "/account/v1/access/outgoing/"+id, nil)
+	if len(alice.ok("GET", "/account/v1/access/outgoing", nil)["DelegatedAccesses"].([]any)) != 1 ||
+		len(bob.ok("GET", "/account/v1/access/incoming", nil)["DelegatedAccesses"].([]any)) != 1 {
+		t.Fatal("lists")
+	}
+	renewed, token := rcPayload(t, alice, "correct horse", "bob@example.test", "bob@example.test")
+	alice.ok("PUT", "/account/v1/access/"+id, renewed)
+
+	rcResetAlice(t, alice, mails)
+	alice.ok("PUT", "/account/v1/access/"+id+"/recover", nil)
+	alice.ok("PUT", "/account/v1/access/"+id+"/reset", nil)
+	alice.ok("PUT", "/account/v1/access/"+id+"/recover", nil)
+	bobKR, _ := rcAddressKey(t, bob, "correct horse")
+	if decryptToken(t, bob.ok("GET", "/account/v1/access/"+id+"/token", nil)["UserKeyToken"].(string), bobKR) != token {
+		t.Fatal("token")
+	}
+	toAlice, _ := rcPublicKey(t, bob, "alice@example.test").Encrypt(crypto.NewPlainMessageFromString(token), nil)
+	arm, _ := toAlice.GetArmored()
+	bob.ok("PUT", "/account/v1/access/"+id+"/token", J{"RecoveryToken": arm})
+	keys := alice.ok("GET", "/account/v1/access/"+id+"/keys", nil)
+	for _, f := range []string{"UserKeys", "RecoveryToken", "SignatureAddressKeyID", "SignedKeyList"} {
+		if _, ok := keys[f]; !ok {
+			t.Errorf("keys without %s: %v", f, keys)
+		}
+	}
+	alice.ok("PUT", "/account/v1/access/"+id+"/delete", J{"Types": 2})
+}
+
+// A contact's own password reset leaves the tokens encrypted to their old
+// keys unreadable: those accesses are disabled until the owner renews them.
+func TestRecoveryContactResetDisables(t *testing.T) {
+	mails := make(fakeMailer, 64)
+	bob, st := newAliceWith(t, server.Config{Mailer: mails, Domain: "example.test", BrandName: "Vault", EmailReset: true})
+	owner := rcUser(t, st, bob, "carol")
+	owner.ok("PUT", "/core/v4/users/unlock", owner.proof("correct horse"))
+	// "alice" is the contact here: resetReady and rcResetAlice reset her.
+	p, _ := rcPayload(t, owner, "correct horse", "alice@example.test", "alice@example.test")
+	id := owner.ok("POST", "/account/v1/access", p)["DelegatedAccess"].(J)["DelegatedAccessID"].(string)
+	resetReady(t, bob, mails)
+	rcResetAlice(t, bob, mails)
+	if a := owner.ok("GET", "/account/v1/access/outgoing/"+id, nil)["DelegatedAccess"].(J); a["State"] != 0.0 {
+		t.Fatalf("after the contact's reset: %v", a)
+	}
+	// Renewing it with the contact's new key turns it on again.
+	p, _ = rcPayload(t, owner, "correct horse", "alice@example.test", "alice@example.test")
+	if a := owner.ok("PUT", "/account/v1/access/"+id, p)["DelegatedAccess"].(J); a["State"] != 1.0 {
+		t.Fatalf("renewed: %v", a)
+	}
+}
