@@ -321,6 +321,8 @@ type Server struct {
 	srpPruned time.Time
 	// retentionRan is when the retention run last started (retention.go).
 	retentionRan time.Time
+	// sweepRan is when the collector's last full sweep started (gc.go).
+	sweepRan time.Time
 	fails        map[string]*failCount
 	buckets      map[string]*bucket
 	// twoFAFails counts wrong second factors per session.
