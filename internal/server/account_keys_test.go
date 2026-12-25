@@ -126,7 +126,13 @@ func TestAddressKeyMaintenance(t *testing.T) {
 	c.refused("PUT", "/core/v4/keys/address/"+secondID, J{"PrivateKey": arm, "Token": "", "Signature": sig, "SignedKeyList": skl}, 422, 2000)
 	c.refused("PUT", "/core/v4/keys/address/nope", J{"PrivateKey": arm, "Token": token, "Signature": sig, "SignedKeyList": skl}, 422, 2501)
 
-	// Migration re-encrypts keys under new tokens, all or nothing.
+	// Migration re-encrypts keys under new tokens, all or nothing. Every key
+	// here has a token already, so replacing it needs the password.
+	c.refused("POST", "/core/v4/keys/migrate", J{
+		"AddressKeys":    []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": sig}},
+		"SignedKeyLists": J{addrID: skl},
+	}, 403, 9101)
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
 	arm, token, sig = tokenFor(t, userKR, second)
 	c.ok("POST", "/core/v4/keys/migrate", J{
 		"AddressKeys":    []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": sig}},

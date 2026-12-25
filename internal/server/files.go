@@ -150,7 +150,8 @@ func (s *Server) intendedSizeFits(q interface {
 	if err != nil {
 		return err
 	}
-	if used+*size > maxSpace {
+	// Compared without adding, so a huge announced size cannot overflow.
+	if *size > maxSpace-used {
 		return errf(422, codeInsufficientQuota, "Storage quota exceeded")
 	}
 	return nil
@@ -321,7 +322,10 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	}
 	seen, declared := map[int]bool{}, int64(0)
 	for _, b := range req.BlockList {
-		if seen[b.Index] || b.Size < 0 {
+		// No block is larger than maxBlockSize (readBlock), so a larger
+		// size is a lie, and summing such sizes could overflow past the
+		// quota check below.
+		if seen[b.Index] || b.Size < 0 || b.Size > maxBlockSize {
 			return nil, errBadInput
 		}
 		seen[b.Index] = true
