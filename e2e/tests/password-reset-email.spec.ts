@@ -4,7 +4,7 @@
  * says the old files stay locked, a new password, and signing in with it.
  *
  * The account's verified recovery email and its opt-in are written straight into the database
- * (E2E_RESET_SQL_DB, a SQLite data directory's drive.db, local servers only): verifying an
+ * (E2E_RESET_SQL_DB, a SQLite data directory's drive.db or a postgres:// address, local servers only): verifying an
  * address needs its mailbox, and turning the option on needs the password, which other specs
  * cover. The server must send mail to the sink on E2E_SMTP_PORT and offer the reset:
  *
@@ -18,11 +18,10 @@
  * results/password-reset-email-*.png.
  */
 import { type Page, expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ApiRecorder, signedIn, startMailSink } from './helpers';
+import { ApiRecorder, signedIn, sqlRun, startMailSink } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -52,18 +51,12 @@ test.beforeAll(async ({ browser }) => {
         }
     });
     // A verified recovery email with "Allow recovery by email" on (account_settings.go).
-    const script = `
-import json, sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-uid = db.execute("SELECT id FROM users WHERE name=?", (sys.argv[2],)).fetchone()[0]
-row = db.execute("SELECT data FROM user_settings WHERE user_id=?", (uid,)).fetchone()
-data = json.loads(row[0]) if row else {}
-data["Email"] = {"Value": sys.argv[3], "Status": 1, "Notify": 1, "Reset": 1}
-data["_emailResetOptIn"] = True
-db.execute("INSERT INTO user_settings(user_id,data) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data", (uid, json.dumps(data)))
-db.commit()
-`;
-    execFileSync('python3', ['-c', script, db, username, recoveryEmail]);
+    const uid = sqlRun(db, 'SELECT id FROM users WHERE name=?', [username]);
+    const current = sqlRun(db, 'SELECT data FROM user_settings WHERE user_id=?', [uid]);
+    const data = current ? JSON.parse(current) : {};
+    data.Email = { Value: recoveryEmail, Status: 1, Notify: 1, Reset: 1 };
+    data._emailResetOptIn = true;
+    sqlRun(db, 'INSERT INTO user_settings(user_id,data) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data', [uid, JSON.stringify(data)]);
 });
 
 test.afterAll(async () => {
