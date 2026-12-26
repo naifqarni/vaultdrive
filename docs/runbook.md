@@ -24,7 +24,7 @@ project name (from `deploy/compose.yaml`); the volumes are therefore
 | Encrypted file blocks | `blocks/` in the data volume, or S3 | yes | the same |
 | Settings and passwords (`vaultdrive.env`) | `deploy/vaultdrive.env` on the host | no | copy it with the off-site copy (2.3) and into the password manager |
 | Audit signing key (`audit-signing.key`) | the data volume | **no, on purpose** | its own encrypted copy, apart from the backups (2.4) |
-| Secrets key (`secrets.key`): seals the server's own keys, TOTP seeds and IdP client secrets in the database | the data volume | **no, on purpose** | its own encrypted copy with the audit key (2.4); **without it the backups cannot be used** |
+| Secrets key (`secrets.key`): seals the server's own keys, TOTP seeds and IdP client secrets in the database | the data volume | **no, on purpose** | its own encrypted copy with the audit key (2.4); **without it the backups cannot be checked, restored or used** |
 | Audit witness (`audit-witness.log`, `audit-adopted`) | the data volume | no | nothing to do: a fresh install starts without it |
 | Keycloak (if we host company sign-in) | Keycloak's Postgres | no | `deploy/keycloak/backup.sh` (2.5) |
 | Caddy's certificates | `vaultdrive_caddy-data` | no | not needed: Caddy gets new ones |
@@ -327,32 +327,32 @@ The acceptance is recorded in each organization's own audit log, so its administ
    chown -R 65532:65532 /srv/restore/set
    ```
 
-3. Check it and restore it into the empty volumes (with Postgres, start the empty database
-   first):
+3. Put both keys in the empty data volume, owned by the server's user. The secrets key comes
+   first because `restore` checks the backup's signature with it: **a backup cannot be checked
+   or restored without `secrets.key`**.
 
    ```sh
    cd /opt/vaultdrive/deploy
-   docker compose up -d --wait postgres                   # not with your own Postgres
-   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
-   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
-   ```
-
-   `restore` names the keys it needs: `put the audit signing key (key 2d68afea1e3df5f4) at
-   /data/audit-signing.key before starting the server` and `put the secrets key (key 5c8d44e4)
-   at /data/secrets.key ...`.
-4. Put both keys back, owned by the server's user, then start:
-
-   ```sh
    age -d -i <age secret key> -o /root/audit-signing.key audit-signing.key.age
    age -d -i <age secret key> -o /root/secrets.key secrets.key.age
    docker compose create
    tar -C /root -c --owner=65532 --group=65532 --mode=0600 audit-signing.key secrets.key | docker compose cp - vaultdrive:/data/
    shred -u /root/audit-signing.key /root/secrets.key
+   ```
+4. Check the backup and restore it into the empty database, then start:
+
+   ```sh
+   docker compose up -d --wait postgres                   # not with your own Postgres
+   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
+   #   ends with "ok, and signed with this server's secrets key"
+   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
    docker compose up -d --wait
    docker compose exec vaultdrive vaultdrive audit pubkey   # the key ID in the install record
    docker compose exec vaultdrive vaultdrive audit verify   # 0 failed
    ```
 
+   `restore` refuses a backup whose signature does not match the secrets key: one taken on
+   another server, or changed since it was written.
    A server started without the secrets key refuses to start and names the key it needs; it
    never makes a new one over sealed data. There is no way around a lost secrets key: keep
    the copies. If the audit key is lost for good, start with `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1` once; old

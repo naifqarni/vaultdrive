@@ -114,10 +114,13 @@ cp "$work/offsite/vaultdrive.env" "$work/offsite/postgres.env" .
 # The container's user (65532) reads the copy.
 chmod -R a+rX "$work/offsite/set"
 docker compose up -d --wait postgres
-docker compose run --rm --no-deps -v "$work/offsite/set:/restore:ro" vaultdrive verify-backup -from /restore -deep
-docker compose run --rm --no-deps -v "$work/offsite/set:/restore:ro" vaultdrive restore -from /restore
+# The keys go into the data volume first: restore checks the backup's
+# signature with the secrets key.
 docker compose create vaultdrive
 tar -C "$work/offsite" -c --owner=65532 --group=65532 --mode=0600 audit-signing.key secrets.key | docker compose cp - vaultdrive:/data/
+docker compose run --rm --no-deps -v "$work/offsite/set:/restore:ro" vaultdrive verify-backup -from /restore -deep | tee "$work/verify.txt"
+grep -q 'signed with this server' "$work/verify.txt"
+docker compose run --rm --no-deps -v "$work/offsite/set:/restore:ro" vaultdrive restore -from /restore
 docker compose up -d --wait
 caddy_ca
 

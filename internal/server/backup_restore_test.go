@@ -103,7 +103,7 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 	if m.BlockCount != 2 || m.Missing != 0 || m.Rows()["users"] != 1 {
 		t.Fatalf("manifest: %+v", m)
 	}
-	if rep, err := backup.Verify(ctx, snapDir, true); err != nil || rep.Blocks != 2 {
+	if rep, err := backup.Verify(ctx, snapDir, true, st.SecretsKeys()); err != nil || rep.Blocks != 2 {
 		t.Fatalf("verify: %+v, %v", rep, err)
 	}
 	if got, err := backup.Resolve(set); err != nil || got != snapDir {
@@ -133,7 +133,7 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 		cfg  server.Config
 	}{{"fresh server", sameStore, sameCfg}} {
 		t.Run(target.name, func(t *testing.T) {
-			rep, err := backup.Restore(ctx, set+"/snapshots/"+filepath.Base(snapDir), target.st, target.cfg.Blocks, backup.RestoreOptions{})
+			rep, err := backup.Restore(ctx, set+"/snapshots/"+filepath.Base(snapDir), target.st, target.cfg.Blocks, backup.RestoreOptions{Keys: st.SecretsKeys()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -141,7 +141,7 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 				t.Fatalf("restore report: %+v", rep)
 			}
 			// A second restore over the restored data is refused.
-			if _, err := backup.Restore(ctx, snapDir, target.st, target.cfg.Blocks, backup.RestoreOptions{}); err == nil {
+			if _, err := backup.Restore(ctx, snapDir, target.st, target.cfg.Blocks, backup.RestoreOptions{Keys: st.SecretsKeys()}); err == nil {
 				t.Fatal("restore over an account was allowed")
 			}
 			checkUsageCounters(t, target.st)

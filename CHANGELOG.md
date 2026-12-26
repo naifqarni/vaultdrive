@@ -171,8 +171,12 @@ manual step).
 - Backups are Postgres only, in a new format (format 2): one gzipped COPY
   file per table, a block list and a manifest with every file's SHA-256 and
   row count, all read in one repeatable-read transaction and restored with
-  COPY in one transaction. `verify-backup` checks every file without a
-  database. A backup restores into a database at its own schema version.
+  COPY in one transaction. The manifest is signed with the secrets key, and
+  `restore` refuses a backup whose signature does not match, so the key
+  must be in place before a restore. `verify-backup` checks every file
+  without a database, and the signature when it finds the key. A backup
+  restores into a database at its own schema version, with every table
+  locked.
   Backups in the old format (a SQLite `drive.db`) are not read any more;
   `backup -database-only` and the move from SQLite to Postgres are gone, as
   is the check that refused to start on Postgres with accounts left in
@@ -294,9 +298,10 @@ manual step).
 ### Upgrade notes
 
 - Take a new backup (`vaultdrive backup -dir ...`) right after upgrading:
-  this version cannot read backups taken before it. Delete old backup sets
-  (their snapshots have a `drive.db`), or the scheduled backup refuses to
-  prune them.
+  this version cannot read backups taken before it. An old snapshot (one
+  with a `drive.db`) left in a backup set is kept and logged on every run,
+  and no block of the set is deleted while it is there: move it out of the
+  set once it is no longer needed.
 
 - **Compose installs**: `deploy/compose.yaml` now starts Postgres, and the
   server waits for it. Before `docker compose up`, create

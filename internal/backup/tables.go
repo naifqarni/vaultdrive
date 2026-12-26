@@ -50,7 +50,7 @@ func (m *Manifest) check() error {
 			}
 			cols[c] = true
 		}
-		if !isSHA256(t.SHA256) || t.Rows < 0 {
+		if !isSHA256(t.SHA256) || t.Rows < 0 || t.Bytes < 0 {
 			return fmt.Errorf("table %s: bad checksum or row count", t.Name)
 		}
 	}
@@ -59,6 +59,13 @@ func (m *Manifest) check() error {
 	}
 	if !isSHA256(m.BlockList) {
 		return errors.New("bad block list checksum")
+	}
+	// The block directory is the snapshot's own, or a backup set's shared
+	// one (set.go): never anywhere else on the machine.
+	switch m.Blocks {
+	case "blocks", "../../blocks":
+	default:
+		return fmt.Errorf("block directory %q is not one vaultdrive writes", m.Blocks)
 	}
 	return nil
 }
@@ -190,7 +197,7 @@ func exportTable(ctx context.Context, tx pgx.Tx, dir string, t schemaTable) (Tab
 	if err := f.Close(); err != nil {
 		return info, err
 	}
-	info.Rows = lines.n
+	info.Rows, info.Bytes = lines.n, lines.bytes
 	info.SHA256 = hex.EncodeToString(h.Sum(nil))
 	return info, nil
 }
@@ -239,12 +246,13 @@ func exportBlockList(ctx context.Context, tx pgx.Tx, dir string) ([]block, strin
 // lineCounter counts the rows COPY writes: in the text format each row
 // ends with a newline, and newlines inside values are written as \n.
 type lineCounter struct {
-	w io.Writer
-	n int64
+	w        io.Writer
+	n, bytes int64
 }
 
 func (c *lineCounter) Write(p []byte) (int, error) {
 	c.n += int64(bytes.Count(p, []byte{'\n'}))
+	c.bytes += int64(len(p))
 	return c.w.Write(p)
 }
 
@@ -264,7 +272,9 @@ func openTable(dir string, t Table) (io.Reader, func() error, func(), error) {
 		return nil, nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
 	zr.Multistream(false)
-	lines := &lineReader{r: zr}
+	// No more than the manifest's size is read, so an edited file cannot
+	// unpack to more than the manifest admits to.
+	lines := &lineReader{r: io.LimitReader(zr, t.Bytes+1)}
 	check := func() error {
 		// Read what gzip left, so the checksum covers the whole file.
 		if _, err := io.Copy(io.Discard, io.TeeReader(f, h)); err != nil {
@@ -273,8 +283,8 @@ func openTable(dir string, t Table) (io.Reader, func() error, func(), error) {
 		if sum := hex.EncodeToString(h.Sum(nil)); sum != t.SHA256 {
 			return fmt.Errorf("%s does not match its manifest (SHA-256 %s, manifest %s): the backup is damaged", path, sum, t.SHA256)
 		}
-		if lines.n != t.Rows {
-			return fmt.Errorf("%s has %d rows and its manifest says %d: the backup is damaged", path, lines.n, t.Rows)
+		if lines.n != t.Rows || lines.bytes != t.Bytes {
+			return fmt.Errorf("%s has %d rows in %d bytes and its manifest says %d in %d: the backup is damaged", path, lines.n, lines.bytes, t.Rows, t.Bytes)
 		}
 		return nil
 	}
@@ -282,13 +292,14 @@ func openTable(dir string, t Table) (io.Reader, func() error, func(), error) {
 }
 
 type lineReader struct {
-	r io.Reader
-	n int64
+	r        io.Reader
+	n, bytes int64
 }
 
 func (c *lineReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(bytes.Count(p[:n], []byte{'\n'}))
+	c.bytes += int64(n)
 	return n, err
 }
 
@@ -320,6 +331,23 @@ func importDatabase(ctx context.Context, dir string, m *Manifest, target *store.
 		if v != m.SchemaVersion {
 			return fmt.Errorf("the target database is at schema version %d and the backup at %d: restore with the vaultdrive that made the backup", v, m.SchemaVersion)
 		}
+		have, err := schemaTables(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := sameTables(have, m.Tables); err != nil {
+			return err
+		}
+		// Nothing else reads or writes while the rows are replaced, so a
+		// server started too early cannot add rows between the check below
+		// and the copy, or see half a restore.
+		names := make([]string, len(m.Tables))
+		for i, t := range m.Tables {
+			names[i] = quote(t.Name)
+		}
+		if _, err := tx.Exec(ctx, `LOCK TABLE `+strings.Join(names, ", ")+` IN ACCESS EXCLUSIVE MODE NOWAIT`); err != nil {
+			return fmt.Errorf("lock the tables (is a server running on this database? stop it first): %w", err)
+		}
 		if !replace {
 			var users int64
 			if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&users); err != nil {
@@ -328,13 +356,6 @@ func importDatabase(ctx context.Context, dir string, m *Manifest, target *store.
 			if users > 0 {
 				return fmt.Errorf("the target database already has %d accounts; restore into an empty one, or pass -replace to overwrite it", users)
 			}
-		}
-		have, err := schemaTables(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := sameTables(have, m.Tables); err != nil {
-			return err
 		}
 		fks, err := dropForeignKeys(ctx, tx)
 		if err != nil {

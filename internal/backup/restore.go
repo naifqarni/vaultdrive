@@ -20,8 +20,11 @@ type RestoreOptions struct {
 	// its block directory (beyond those the manifest records as deleted
 	// during the backup). The files those blocks belong to cannot be read.
 	AllowMissing bool
-	Workers      int
-	Log          *slog.Logger
+	// Keys is the server's secrets key, which the backup was signed with:
+	// a backup whose signature it does not check is refused.
+	Keys    *store.SecretsKeys
+	Workers int
+	Log     *slog.Logger
 }
 
 // Report says what Restore or Verify found.
@@ -36,6 +39,10 @@ type Report struct {
 	Missing []string
 	// Corrupt lists blocks whose size or hash does not match (Verify).
 	Corrupt []string
+	// Unsigned is set when Verify had no secrets key, so it checked that
+	// the files match the manifest but not that the manifest is the
+	// server's own.
+	Unsigned bool
 }
 
 // Restore puts the snapshot in dir into target, an empty server's Postgres
@@ -58,6 +65,12 @@ func Restore(ctx context.Context, dir string, target *store.Store, dst blobstore
 	}
 	if target.Dialect != "postgres" {
 		return nil, errors.New("restore: backups restore into Postgres only")
+	}
+	if opt.Keys == nil {
+		return nil, errors.New("restore: put the secrets key in place first (DATA/secrets.key, VAULTDRIVE_SECRETS_KEY_FILE or VAULTDRIVE_SECRETS_KEY): restore checks the backup's signature with it")
+	}
+	if err := m.CheckSignature(opt.Keys); err != nil {
+		return nil, fmt.Errorf("restore: %w", err)
 	}
 	rep := &Report{Manifest: m, SchemaVersion: m.SchemaVersion, Tables: m.Rows()}
 	tv, err := target.Version()

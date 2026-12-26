@@ -33,9 +33,10 @@ backup alone cannot mint sessions or get past anyone's second factor. Backups le
 purpose, and a config file copied into a backup has its `VAULTDRIVE_SECRETS_KEY` line left
 out. Keep a copy of it apart from the backups, with the audit key
 (`docker compose cp vaultdrive:/data/secrets.key .`, then encrypt it), and put it back in the
-data directory before you start a restored server. **Without it a backup cannot be used**: a
-server that finds sealed secrets but no key refuses to start and names the key it needs
-(`restore` says so too). After `vaultdrive secrets rotate`, take a new copy; the file keeps
+data directory before you restore. **Without it a backup cannot be checked or restored**:
+the key also signs each backup's manifest, `restore` refuses a backup whose signature it cannot
+check, and a server that finds sealed secrets but no key refuses to start and names the key it
+needs. After `vaultdrive secrets rotate`, take a new copy; the file keeps
 the older keys, so backups taken before the rotation still restore with it.
 If you also back up the whole data volume (a disk or volume snapshot), `DATA/secrets.key`
 goes with it: point `VAULTDRIVE_SECRETS_KEY_FILE` at a file outside that volume, such as a
@@ -58,7 +59,7 @@ Encrypt copies you move off the machine (restic and borg do).
   blocks/                   every block any kept snapshot needs, shared between them
   snapshots/
     20261211T031500Z/
-      manifest.json         when, schema version, every table's columns, row count and SHA-256, block counts
+      manifest.json         when, schema version, every table's columns, row count, size and SHA-256, block counts, signature
       database/TABLE.copy.gz  each table's rows, in Postgres's COPY text format, gzipped
       blocks.jsonl          the blocks the rows name: ID, storage key, size, hash
       config.env            the config file, when there is one
@@ -135,17 +136,28 @@ docker compose exec vaultdrive vaultdrive verify-backup -from /backups/set      
 docker compose exec vaultdrive vaultdrive verify-backup -from /backups/set -deep    # also hash every block
 ```
 
-It checks every table's file and the block list against the SHA-256 and row counts in the
-manifest, and that every block the database names is there with the right size
-(with `-deep`, the right SHA-256 too). It exits non-zero when anything is wrong. Run it on the
-copy you keep off the machine as well, with any vaultdrive binary.
+It checks the manifest's signature with the secrets key (from the data directory,
+`VAULTDRIVE_SECRETS_KEY_FILE` or `VAULTDRIVE_SECRETS_KEY`), every table's file and the block
+list against the SHA-256, sizes and row counts in the manifest, and that every block the
+database names is there with the right size
+(with `-deep`, the right SHA-256 too). It exits non-zero when anything is wrong, and ends
+with `ok, and signed with this server's secrets key`. Run it on the copy you keep off the
+machine as well. Without the key it still checks the files against the manifest but says it
+did not check the signature: such a check finds damage, not a backup someone rewrote.
+
+The checksums alone do not prove a backup is yours: someone who can write the backup could
+rewrite files and manifest to agree. The signature does, as long as the secrets key is kept
+apart from the backups. Treat the backup storage as sensitive all the same (it holds everything
+needed to try guessing passwords), and encrypt and authenticate copies off the machine (restic
+and borg do).
 
 ## Restore
 
 `vaultdrive restore` puts a snapshot into the database and block store the server is configured
 with: Postgres, and local blocks or S3, whatever the backup came from. It creates the schema
 if the database is new, refuses to write over a database that already has accounts unless
-given `-replace`, checks every file against the manifest, copies the blocks first and the
+given `-replace`, checks the signature and every file against the manifest, locks every table
+(it refuses while a server is using the database), copies the blocks first and the
 database rows last, all in one transaction, and checks the foreign keys before it commits. The
 database must be at the backup's schema version: restore with the vaultdrive version that
 made the backup, then upgrade.
@@ -176,14 +188,16 @@ first if you might want it back.
    restic -r sftp:backup@example.net:/vaultdrive restore "latest:$VOL/set" --target /srv/restore/set
    sudo chown -R 65532:65532 /srv/restore
    ```
-3. Restore it into the fresh data volume:
+3. Put the keys back first (restore checks the backup's signature with the secrets key), then
+   restore into the fresh volumes:
    ```sh
    cd deploy
-   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
-   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
    # the audit signing key and the secrets key you kept, owned by the server's user (65532):
    docker compose create
    tar -c --owner=65532 --group=65532 --mode=0600 audit-signing.key secrets.key | docker compose cp - vaultdrive:/data/
+   docker compose up -d --wait postgres
+   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
+   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
    docker compose up -d
    ```
 4. Sign in with a client. Sessions from before the backup still work, because the server's
@@ -191,8 +205,7 @@ first if you might want it back.
    key). Files uploaded after the snapshot
    are gone, and clients that kept a newer copy may show sync errors for them.
 
-With the stack's own Postgres, start the empty database with `docker compose up -d --wait
-postgres` before the restore; with another Postgres or S3, set `VAULTDRIVE_DB` and
+With another Postgres or S3, set `VAULTDRIVE_DB` and
 `VAULTDRIVE_BLOCKS` in `vaultdrive.env` first. Restore writes into an empty Postgres database
 (it creates the schema) and an empty bucket. This is also how to move a server's blocks to S3:
 back it up, point the config at the bucket, restore, and start the server.

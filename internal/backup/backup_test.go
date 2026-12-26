@@ -58,7 +58,33 @@ func openPostgres(t *testing.T) *store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	st.SetSecretsKeys(testKeys)
 	return st
+}
+
+// testKeys is the secrets key the test stores sign their backups with.
+var testKeys = func() *store.SecretsKeys {
+	k, err := store.ParseSecretsKeys(base64.StdEncoding.EncodeToString(make([]byte, 32)), "test")
+	if err != nil {
+		panic(err)
+	}
+	return k
+}()
+
+// resign writes an edited manifest with a valid signature, as someone with
+// the secrets key could.
+func resign(t *testing.T, dir string, m *Manifest) {
+	t.Helper()
+	b, err := m.signedBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Signature, err = testKeys.Sign(signPurpose, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(filepath.Join(dir, ManifestName), m); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newDir(t *testing.T) *blobstore.Dir {
@@ -239,7 +265,7 @@ func TestRoundTripEveryTable(t *testing.T) {
 		t.Fatal("no users in the manifest")
 	}
 	dst := openPostgres(t)
-	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err != nil {
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{Keys: testKeys}); err != nil {
 		t.Fatal(err)
 	}
 	again := t.TempDir()
@@ -311,7 +337,7 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(snap, ConfigName)); !strings.Contains(string(b), "VAULTDRIVE_ADMIN_TOKEN=secret") || strings.Contains(string(b), "c2VjcmV0c2tleQ") {
 		t.Fatalf("config copy:\n%s", b)
 	}
-	rep, err := Verify(ctx, snap, true)
+	rep, err := Verify(ctx, snap, true, testKeys)
 	if err != nil || len(rep.Missing) != 1 {
 		t.Fatalf("verify: %+v %v", rep, err)
 	}
@@ -326,7 +352,7 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 
 	dst := openPostgres(t)
 	dbs := newDir(t)
-	rep, err = Restore(ctx, snap, dst, dbs, RestoreOptions{})
+	rep, err = Restore(ctx, snap, dst, dbs, RestoreOptions{Keys: testKeys})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,27 +370,27 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 	// both.
 	bdir, _ := blobstore.NewDir(m.BlocksDir(snap))
 	os.WriteFile(bdir.Path("block-a"), []byte("ciphertext A"), 0o600)
-	if _, err := Verify(ctx, snap, false); err != nil {
+	if _, err := Verify(ctx, snap, false, testKeys); err != nil {
 		t.Fatalf("same-size change failed the quick check: %v", err)
 	}
-	if rep, err := Verify(ctx, snap, true); err == nil || len(rep.Corrupt) != 1 {
+	if rep, err := Verify(ctx, snap, true, testKeys); err == nil || len(rep.Corrupt) != 1 {
 		t.Fatalf("deep verify of a changed block: %+v %v", rep, err)
 	}
 	os.Remove(bdir.Path("block-b"))
 	other := openPostgres(t)
-	if _, err := Restore(ctx, snap, other, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "allow-missing") {
+	if _, err := Restore(ctx, snap, other, newDir(t), RestoreOptions{Keys: testKeys}); err == nil || !strings.Contains(err.Error(), "allow-missing") {
 		t.Fatalf("restore without a block: %v", err)
 	}
-	if _, err := Restore(ctx, snap, other, newDir(t), RestoreOptions{AllowMissing: true}); err != nil {
+	if _, err := Restore(ctx, snap, other, newDir(t), RestoreOptions{AllowMissing: true, Keys: testKeys}); err != nil {
 		t.Fatalf("restore with -allow-missing: %v", err)
 	}
 	f, _ := os.OpenFile(tablePath(snap, "users"), os.O_WRONLY|os.O_APPEND, 0)
 	f.Write([]byte("x"))
 	f.Close()
-	if _, err := Verify(ctx, snap, false); err == nil || !strings.Contains(err.Error(), "manifest") {
+	if _, err := Verify(ctx, snap, false, testKeys); err == nil || !strings.Contains(err.Error(), "manifest") {
 		t.Fatalf("verify of a changed database: %v", err)
 	}
-	if _, err := Restore(ctx, snap, other, newDir(t), RestoreOptions{Replace: true}); err == nil || !strings.Contains(err.Error(), "damaged") {
+	if _, err := Restore(ctx, snap, other, newDir(t), RestoreOptions{Replace: true, Keys: testKeys}); err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Fatalf("restore of a changed database: %v", err)
 	}
 }
@@ -409,7 +435,7 @@ func TestBackupSetRetention(t *testing.T) {
 	if Latest(set).IsZero() {
 		t.Fatal("Latest found no snapshot")
 	}
-	if _, err := Verify(ctx, second, true); err != nil {
+	if _, err := Verify(ctx, second, true, testKeys); err != nil {
 		t.Fatal(err)
 	}
 
@@ -483,9 +509,9 @@ func TestRestoreRefusesOtherSchema(t *testing.T) {
 	// Pretend another vaultdrive took it.
 	m, _ := ReadManifest(snap)
 	m.SchemaVersion++
-	writeJSON(filepath.Join(snap, ManifestName), m)
+	resign(t, snap, m)
 	dst := openPostgres(t)
-	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "schema version") {
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{Keys: testKeys}); err == nil || !strings.Contains(err.Error(), "schema version") {
 		t.Fatalf("restore of another schema: %v", err)
 	}
 	// A column the target does not have.
@@ -495,8 +521,8 @@ func TestRestoreRefusesOtherSchema(t *testing.T) {
 			m.Tables[i].Columns = append(m.Tables[i].Columns, "extra")
 		}
 	}
-	writeJSON(filepath.Join(snap, ManifestName), m)
-	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "columns") {
+	resign(t, snap, m)
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{Keys: testKeys}); err == nil || !strings.Contains(err.Error(), "columns") {
 		t.Fatalf("restore with another column: %v", err)
 	}
 }
@@ -552,6 +578,32 @@ func TestBackupRefusesEditedNames(t *testing.T) {
 			t.Fatalf("the block list's storage key %q was accepted", key)
 		}
 	}
+	for _, blocks := range []string{"../../../etc", "/tmp/blocks", "", "snapshots/../../x"} {
+		edited := *m
+		edited.Blocks = blocks
+		writeJSON(filepath.Join(snap, ManifestName), &edited)
+		if _, err := ReadManifest(snap); err == nil {
+			t.Fatalf("the block directory %q was accepted", blocks)
+		}
+	}
+	// A table file that unpacks to more than the manifest says is not read
+	// past it.
+	edited := *m
+	edited.Tables = slices.Clone(m.Tables)
+	shrunk := false
+	for i := range edited.Tables {
+		if edited.Tables[i].Bytes > 0 && !shrunk {
+			edited.Tables[i].Bytes--
+			shrunk = true
+		}
+	}
+	if !shrunk {
+		t.Fatal("no table has rows")
+	}
+	resign(t, snap, &edited)
+	if _, err := Verify(ctx, snap, false, testKeys); err == nil || !strings.Contains(err.Error(), "bytes") {
+		t.Fatalf("verify of a table larger than its manifest: %v", err)
+	}
 	for _, name := range []string{"../users", "Users", `users"; DROP TABLE x; --`, ""} {
 		edited := *m
 		edited.Tables = slices.Clone(m.Tables)
@@ -592,5 +644,85 @@ func TestReferencedBlocksUseStorageKeys(t *testing.T) {
 	}
 	if len(need) != 2 || !need["a"] || !need["b.k1"] {
 		t.Fatalf("need %v", need)
+	}
+}
+
+// An edited manifest is refused unless it carries a signature made with the
+// server's secrets key; one made with another key is refused too.
+func TestBackupSignature(t *testing.T) {
+	ctx := context.Background()
+	st := openPostgres(t)
+	snap := t.TempDir()
+	m, err := Snapshot(ctx, st, newDir(t), snap, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(m.Signature, "vdmac:1:") {
+		t.Fatalf("signature %q", m.Signature)
+	}
+	if rep, err := Verify(ctx, snap, false, nil); err != nil || !rep.Unsigned {
+		t.Fatalf("verify without a key: %+v %v", rep, err)
+	}
+	other, _ := store.ParseSecretsKeys(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")), "other")
+	if _, err := Verify(ctx, snap, false, other); err == nil || !strings.Contains(err.Error(), "does not hold") {
+		t.Fatalf("verify with another key: %v", err)
+	}
+	dst := openPostgres(t)
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "secrets key") {
+		t.Fatalf("restore without a key: %v", err)
+	}
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{Keys: other}); err == nil {
+		t.Fatal("restore checked with another key")
+	}
+	// Rows and checksums rewritten to agree, without the key.
+	m.Created = m.Created.Add(time.Second)
+	writeJSON(filepath.Join(snap, ManifestName), m)
+	if _, err := Verify(ctx, snap, false, testKeys); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("verify of an edited manifest: %v", err)
+	}
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{Keys: testKeys}); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("restore of an edited manifest: %v", err)
+	}
+	// A store with no secrets key does not back up.
+	st.SetSecretsKeys(nil)
+	if _, err := Snapshot(ctx, st, newDir(t), t.TempDir(), Options{}); err == nil {
+		t.Fatal("backed up without a key to sign with")
+	}
+}
+
+// A snapshot in an older format stays in the set: new snapshots are still
+// taken and pruned, and no block is deleted while it is there.
+func TestBackupSetWithUnreadableSnapshot(t *testing.T) {
+	ctx := context.Background()
+	src := openPostgres(t)
+	bs := newDir(t)
+	set := t.TempDir()
+	old := filepath.Join(set, "snapshots", "20261201T030000Z")
+	os.MkdirAll(old, 0o700)
+	os.WriteFile(filepath.Join(old, ManifestName), []byte(`{"format":1}`), 0o600)
+	pool, _ := blobstore.NewDir(filepath.Join(set, "blocks"))
+	pool.Put(ctx, "old-block", strings.NewReader("x"), 1)
+	var first string
+	for i := range 2 {
+		dir, _, err := RunSet(ctx, src, bs, SetConfig{Dir: set, Keep: 1, KeepWeekly: -1})
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if i == 0 {
+			first = dir
+		}
+		time.Sleep(1100 * time.Millisecond)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal("the unreadable snapshot was deleted")
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatal("the older readable snapshot was not pruned")
+	}
+	if _, err := os.Stat(pool.Path("old-block")); err != nil {
+		t.Fatal("a block was deleted while an unreadable snapshot is in the set")
+	}
+	if Latest(set).IsZero() {
+		t.Fatal("Latest found no snapshot")
 	}
 }

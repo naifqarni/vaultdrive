@@ -79,6 +79,33 @@ type Manifest struct {
 	MissingIDs []string `json:"missing_block_ids,omitempty"`
 	// Config is ConfigName when the server's config file was copied.
 	Config string `json:"config,omitempty"`
+	// Signature is a tag over the rest of the manifest made with the
+	// server's secrets key (store.SecretsKeys.Sign), so that a backup
+	// someone edited, files and checksums alike, is refused by restore.
+	Signature string `json:"signature"`
+}
+
+// signPurpose keeps a manifest's signature from being any other tag the
+// secrets key makes.
+const signPurpose = "backup manifest"
+
+// signedBytes is what the signature covers: the manifest without it.
+func (m *Manifest) signedBytes() ([]byte, error) {
+	c := *m
+	c.Signature = ""
+	return json.Marshal(&c)
+}
+
+// CheckSignature reports whether the manifest was signed with one of keys.
+func (m *Manifest) CheckSignature(keys *store.SecretsKeys) error {
+	b, err := m.signedBytes()
+	if err != nil {
+		return err
+	}
+	if err := keys.CheckSignature(signPurpose, m.Signature, b); err != nil {
+		return fmt.Errorf("the backup's manifest: %w: it was not made by a server with this secrets key, or it was changed since", err)
+	}
+	return nil
 }
 
 // Table is one table of a snapshot.
@@ -86,6 +113,7 @@ type Table struct {
 	Name    string   `json:"name"`
 	Columns []string `json:"columns"`
 	Rows    int64    `json:"rows"`
+	Bytes   int64    `json:"bytes"`  // its rows' size, uncompressed
 	SHA256  string   `json:"sha256"` // of its file
 }
 
@@ -122,6 +150,10 @@ func (o *Options) log() *slog.Logger {
 func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir string, opt Options) (*Manifest, error) {
 	// A backup copies every organization's data.
 	ctx = store.System(ctx, "backup")
+	keys := st.SecretsKeys()
+	if keys == nil {
+		return nil, errors.New("backup: the server has no secrets key to sign the backup with (DATA/secrets.key, VAULTDRIVE_SECRETS_KEY_FILE or VAULTDRIVE_SECRETS_KEY)")
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -186,6 +218,13 @@ func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir str
 		m.Config = ConfigName
 	} else {
 		os.Remove(filepath.Join(dir, ConfigName))
+	}
+	signed, err := m.signedBytes()
+	if err != nil {
+		return nil, err
+	}
+	if m.Signature, err = keys.Sign(signPurpose, signed); err != nil {
+		return nil, err
 	}
 	if err := writeJSON(filepath.Join(dir, ManifestName), m); err != nil {
 		return nil, err

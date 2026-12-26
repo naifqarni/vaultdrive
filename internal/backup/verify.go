@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Verify checks the snapshot in dir without restoring it: every table's
@@ -16,11 +17,18 @@ import (
 // and every block the rows name is in the block directory with the right
 // size. With deep it also reads each block and compares its SHA-256 with
 // the hash the client sent. A missing block the manifest records as
-// deleted during the backup is reported but is not a failure.
-func Verify(ctx context.Context, dir string, deep bool) (*Report, error) {
+// deleted during the backup is reported but is not a failure. With keys,
+// the server's secrets key, it checks the manifest's signature too; without,
+// the report says it did not.
+func Verify(ctx context.Context, dir string, deep bool, keys *store.SecretsKeys) (*Report, error) {
 	m, err := ReadManifest(dir)
 	if err != nil {
 		return nil, err
+	}
+	if keys != nil {
+		if err := m.CheckSignature(keys); err != nil {
+			return nil, err
+		}
 	}
 	for _, t := range m.Tables {
 		if err := ctx.Err(); err != nil {
@@ -30,7 +38,7 @@ func Verify(ctx context.Context, dir string, deep bool) (*Report, error) {
 			return nil, err
 		}
 	}
-	rep := &Report{Manifest: m, SchemaVersion: m.SchemaVersion, Tables: m.Rows()}
+	rep := &Report{Manifest: m, SchemaVersion: m.SchemaVersion, Tables: m.Rows(), Unsigned: keys == nil}
 	blocks, err := readBlockList(dir, m)
 	if err != nil {
 		return nil, err

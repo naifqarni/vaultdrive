@@ -43,6 +43,14 @@ func testPostgresURL(t *testing.T) string {
 func TestBackupVerifyRestoreCommands(t *testing.T) {
 	data, out, set := t.TempDir(), filepath.Join(t.TempDir(), "backup"), filepath.Join(t.TempDir(), "set")
 	srcDB, targetDB := testPostgresURL(t), testPostgresURL(t)
+	// The server's secrets key signs the backups; the restore checks it.
+	key, err := store.NewSecretsKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, store.SecretsKeyFile), []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	st, err := openStore(data, srcDB)
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +110,13 @@ func TestBackupVerifyRestoreCommands(t *testing.T) {
 	target := t.TempDir()
 	if err := restoreCmd([]string{"-db", targetDB, "-data", target}); err == nil {
 		t.Fatal("restore without -from succeeded")
+	}
+	// Without the secrets key the backup's signature cannot be checked.
+	if err := restoreCmd([]string{"-db", targetDB, "-data", target, "-from", set}); err == nil || !strings.Contains(err.Error(), "secrets key") {
+		t.Fatalf("restore without the secrets key = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(target, store.SecretsKeyFile), []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if err := restoreCmd([]string{"-db", targetDB, "-data", target, "-from", set}); err != nil {
 		t.Fatal(err)

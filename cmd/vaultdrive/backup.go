@@ -13,6 +13,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/backup"
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // backupCmd writes a consistent copy of everything the server keeps (the
@@ -103,7 +104,7 @@ func restoreCmd(args []string) error {
 		return err
 	}
 	rep, err := backup.Restore(context.Background(), snap, st, bs, backup.RestoreOptions{
-		Replace: *replace, AllowMissing: *allowMissing, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		Replace: *replace, AllowMissing: *allowMissing, Keys: st.SecretsKeys(), Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	})
 	if err != nil {
 		return err
@@ -145,6 +146,7 @@ func restoreCmd(args []string) error {
 // verifyBackupCmd checks a backup without restoring it.
 func verifyBackupCmd(args []string) error {
 	fset := flag.NewFlagSet("verify-backup", flag.ExitOnError)
+	data := fset.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory, for its secrets key (env VAULTDRIVE_DATA; or VAULTDRIVE_SECRETS_KEY_FILE, VAULTDRIVE_SECRETS_KEY)")
 	from := fset.String("from", "", "backup directory, or backup set (its newest snapshot)")
 	deep := fset.Bool("deep", false, "read every block and check its hash, not only its size")
 	fset.Parse(args)
@@ -155,7 +157,11 @@ func verifyBackupCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	rep, err := backup.Verify(context.Background(), snap, *deep)
+	keys, _, err := store.LoadSecretsKeys(secretsKeySource(*data), false)
+	if err != nil && !errors.Is(err, store.ErrNoSecretsKey) {
+		return err
+	}
+	rep, err := backup.Verify(context.Background(), snap, *deep, keys)
 	if rep != nil {
 		m := rep.Manifest
 		fmt.Printf("%s: taken %s, schema version %d, %d accounts, %d blocks, %d missing, %d damaged\n",
@@ -168,6 +174,10 @@ func verifyBackupCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("ok")
+	if rep.Unsigned {
+		fmt.Println("ok, but its signature was not checked: there is no secrets key here (restore checks it)")
+		return nil
+	}
+	fmt.Println("ok, and signed with this server's secrets key")
 	return nil
 }
