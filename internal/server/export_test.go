@@ -8,6 +8,7 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/auditchain"
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
 	"github.com/naifqarni/vaultdrive/internal/rts"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // SetMaxPendingSRP lowers the cap on pending SRP challenges for a test and
@@ -86,3 +87,5 @@ func (s *Server) ActivityEmailBody(reader string) (string, error) {
 // AuditKeyPath is where the server keeps its audit signing key, which a
 // backup leaves out: the operator carries it to a restored server.
 func (s *Server) AuditKeyPath() string { return filepath.Join(s.cfg.DataDir, auditKeyFile) }
+
+func (s *Server) SecretsKeyPath() string { return filepath.Join(s.cfg.DataDir, store.SecretsKeyFile) }

@@ -192,7 +192,7 @@ func (c oidcClaims) emailVerified() bool {
 }
 
 // exchange trades the authorization code for an ID token and checks it.
-func (o *oidcCache) exchange(ctx context.Context, p ssoProvider, code, verifier, redirectURI, nonce string, now time.Time) (oidcClaims, error) {
+func (o *oidcCache) exchange(ctx context.Context, p ssoProvider, clientSecret, code, verifier, redirectURI, nonce string, now time.Time) (oidcClaims, error) {
 	var claims oidcClaims
 	m, err := o.discover(ctx, p.issuer)
 	if err != nil {
@@ -200,7 +200,7 @@ func (o *oidcCache) exchange(ctx context.Context, p ssoProvider, code, verifier,
 	}
 	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirectURI},
-		"client_id": {p.clientID}, "client_secret": {p.clientSecret}, "code_verifier": {verifier},
+		"client_id": {p.clientID}, "client_secret": {clientSecret}, "code_verifier": {verifier},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {

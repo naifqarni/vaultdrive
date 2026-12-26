@@ -12,7 +12,7 @@
 #   DB=postgres tools/drill/compose-drill.sh     # Postgres (deploy/compose.postgres.yaml)
 #
 # Needs Docker with the compose plugin, Go (for tools/upgradetest), curl, and
-# ports 80 and 443 free. The image is vaultdrive:local (build it first with
+# ports 80 and 443 free on 127.0.0.1. The image is vaultdrive:local (build it first with
 # `docker compose build` or `docker build -t vaultdrive:local .`). Works in a
 # copy of deploy/ under a temporary folder and a compose project of its own
 # (vaultdrive-drill), so an installed stack on the same machine is not touched.
@@ -51,7 +51,18 @@ install() {
 	rm -f compose.override.yaml .env
 	files=compose.yaml
 	[ "$db" = postgres ] && files=$files:compose.postgres.yaml
-	echo "COMPOSE_FILE=$files" > .env
+	# Caddy on 127.0.0.1 only: the drill talks to it there, and another listener on a
+	# different loopback address (GitHub's runners have an outbound proxy on
+	# 127.0.0.2:443) then doesn't stop it from starting, as 0.0.0.0:443 would.
+	cat > compose.drill.yaml <<'YAML'
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+      - "127.0.0.1:443:443/udp"
+YAML
+	echo "COMPOSE_FILE=$files:compose.drill.yaml" > .env
 }
 
 step "install ($db)"
@@ -84,10 +95,16 @@ docker compose exec -T vaultdrive vaultdrive backup -dir /backups/set
 docker compose exec -T vaultdrive vaultdrive verify-backup -from /backups/set -deep
 mkdir -m 700 "$work/offsite"
 # What the runbook copies off the machine: the backup set, vaultdrive.env and
-# (apart from them) the audit signing key.
+# (apart from them) the audit signing key and the secrets key.
 docker compose cp vaultdrive:/backups/set "$work/offsite/set"
 cp vaultdrive.env "$work/offsite/"
 docker compose cp vaultdrive:/data/audit-signing.key "$work/offsite/audit-signing.key"
+docker compose cp vaultdrive:/data/secrets.key "$work/offsite/secrets.key"
+# The backup must not hold the secrets key, in any file.
+if grep -rqF "$(grep -v '^#' "$work/offsite/secrets.key" | head -1)" "$work/offsite/set"; then
+	echo "drill: the backup set holds the secrets key" >&2
+	exit 1
+fi
 (cd "$work/offsite/set" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 key_before=$(docker compose exec -T vaultdrive vaultdrive audit pubkey)
 
@@ -105,13 +122,17 @@ chmod -R a+rX "$work/offsite/set"
 docker compose run --rm --no-deps -v "$work/offsite/set:/restore:ro" vaultdrive verify-backup -from /restore -deep
 docker compose run --rm --no-deps -v "$work/offsite/set:/restore:ro" vaultdrive restore -from /restore
 docker compose create vaultdrive
-tar -C "$work/offsite" -c --owner=65532 --group=65532 --mode=0600 audit-signing.key | docker compose cp - vaultdrive:/data/
+tar -C "$work/offsite" -c --owner=65532 --group=65532 --mode=0600 audit-signing.key secrets.key | docker compose cp - vaultdrive:/data/
 docker compose up -d --wait
 caddy_ca
 
 step "check"
 api check -state "$work/state.json"
 docker compose exec -T vaultdrive vaultdrive audit verify
+if docker compose exec -T vaultdrive vaultdrive secrets status | grep -E 'missing|in clear'; then
+	echo "drill: the restored server's secrets are not all sealed with its key" >&2
+	exit 1
+fi
 key_after=$(docker compose exec -T vaultdrive vaultdrive audit pubkey)
 if [ "$key_before" != "$key_after" ]; then
 	echo "drill: the restored server signs with another audit key: $key_after, not $key_before" >&2

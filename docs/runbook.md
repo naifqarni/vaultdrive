@@ -24,6 +24,7 @@ project name (from `deploy/compose.yaml`); the volumes are therefore
 | Encrypted file blocks | `blocks/` in the data volume, or S3 | yes | the same |
 | Settings and passwords (`vaultdrive.env`) | `deploy/vaultdrive.env` on the host | no | copy it with the off-site copy (2.3) and into the password manager |
 | Audit signing key (`audit-signing.key`) | the data volume | **no, on purpose** | its own encrypted copy, apart from the backups (2.4) |
+| Secrets key (`secrets.key`): seals the server's own keys, TOTP seeds and IdP client secrets in the database | the data volume | **no, on purpose** | its own encrypted copy with the audit key (2.4); **without it the backups cannot be used** |
 | Audit witness (`audit-witness.log`, `audit-adopted`) | the data volume | no | nothing to do: a fresh install starts without it |
 | Keycloak (if we host company sign-in) | Keycloak's Postgres | no | `deploy/keycloak/backup.sh` (2.5) |
 | Caddy's certificates | `vaultdrive_caddy-data` | no | not needed: Caddy gets new ones |
@@ -58,7 +59,7 @@ off the site and encrypted (restic encrypts with AES-256 before anything leaves 
   `{"log-driver": "json-file", "log-opts": {"max-size": "50m", "max-file": "5"}}`, then
   `systemctl restart docker`.
 - For off-site copies: [restic](https://restic.net) on the host and a repository somewhere
-  else (SFTP, S3-compatible storage), and [age](https://age-encryption.org) for the audit key.
+  else (SFTP, S3-compatible storage), and [age](https://age-encryption.org) for the audit key and the secrets key.
 
 ### 1.2 Get a verified version
 
@@ -172,13 +173,14 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 
 In the customer's install record: the version and image digest, the host names, which
 database, where the backup set and the off-site repository are, who holds which secret, and
-the audit key's public key and ID:
+the audit key's public key and ID, and the secrets key's ID:
 
 ```sh
 docker compose exec vaultdrive vaultdrive audit pubkey
+docker compose exec vaultdrive vaultdrive secrets status
 ```
 
-Then do section 2.4 (save the audit key) before any customer data goes in.
+Then do section 2.4 (save the audit key and the secrets key) before any customer data goes in.
 
 ## 2. Back up
 
@@ -223,20 +225,33 @@ A snapshot is renamed into `snapshots/` only once it is complete, so a copy take
 runs holds whole snapshots only. Blocks never change, so each run moves only new blocks.
 Run `verify-backup -deep` on a copy restored from the repository during each drill (section 5).
 
-### 2.4 The audit signing key (once, and after a key rotation)
+### 2.4 The audit signing key and the secrets key (once, and after a key rotation)
 
-Backups leave it out so that a backup alone cannot re-sign an edited audit log. Keep one copy,
-encrypted, apart from the backups, readable by two named people:
+Backups leave both out: the audit key so that a backup alone cannot re-sign an edited audit
+log, the secrets key so that a backup alone cannot mint sessions, forge block URLs or get past
+anyone's second factor (security/cryptography.md, "Server secrets at rest"). A restore needs
+both. Keep one copy of each, encrypted, apart from the backups, readable by two named people:
 
 ```sh
 docker compose cp vaultdrive:/data/audit-signing.key /root/audit-signing.key
+docker compose cp vaultdrive:/data/secrets.key /root/secrets.key
 age -r <age public key of the key holders> -o audit-signing.key.age /root/audit-signing.key
-sha256sum /root/audit-signing.key            # write the hash in the install record
-shred -u /root/audit-signing.key
+age -r <age public key of the key holders> -o secrets.key.age /root/secrets.key
+sha256sum /root/audit-signing.key /root/secrets.key   # write the hashes in the install record
+shred -u /root/audit-signing.key /root/secrets.key
 ```
 
-Store `audit-signing.key.age` somewhere other than the restic repository (the password manager,
-or offline media in a safe). The age secret key stays with its holders.
+Store the `.age` files somewhere other than the restic repository (the password manager, or
+offline media in a safe). The age secret key stays with its holders.
+
+To rotate the secrets key (a key holder left, or once a year): run
+`docker compose exec vaultdrive vaultdrive secrets rotate` and take a new copy as above. A
+running server reads the key file again when it meets the new key. Servers that share one
+Postgres database but not the key file: stop them, rotate on one, copy the new file to the
+others, start them. The file keeps the older keys after the new one, so backups taken before still restore;
+`vaultdrive secrets status` shows how many values each key sealed. With
+`VAULTDRIVE_SECRETS_KEY` instead of the file, put a new key from `vaultdrive secrets new-key`
+first in the list, then rotate.
 
 ### 2.5 Keycloak (only where we host company sign-in)
 
@@ -308,21 +323,25 @@ The acceptance is recorded in each organization's own audit log, so its administ
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
    ```
 
-   `restore` names the audit key it needs: `put the audit signing key (key 2d68afea1e3df5f4) at
-   /data/audit-signing.key before starting the server`.
-4. Put the audit key back, owned by the server's user, then start:
+   `restore` names the keys it needs: `put the audit signing key (key 2d68afea1e3df5f4) at
+   /data/audit-signing.key before starting the server` and `put the secrets key (key 5c8d44e4)
+   at /data/secrets.key ...`.
+4. Put both keys back, owned by the server's user, then start:
 
    ```sh
    age -d -i <age secret key> -o /root/audit-signing.key audit-signing.key.age
+   age -d -i <age secret key> -o /root/secrets.key secrets.key.age
    docker compose create
-   tar -C /root -c --owner=65532 --group=65532 --mode=0600 audit-signing.key | docker compose cp - vaultdrive:/data/
-   shred -u /root/audit-signing.key
+   tar -C /root -c --owner=65532 --group=65532 --mode=0600 audit-signing.key secrets.key | docker compose cp - vaultdrive:/data/
+   shred -u /root/audit-signing.key /root/secrets.key
    docker compose up -d --wait
    docker compose exec vaultdrive vaultdrive audit pubkey   # the key ID in the install record
    docker compose exec vaultdrive vaultdrive audit verify   # 0 failed
    ```
 
-   If the key is lost for good, start with `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1` once; old
+   A server started without the secrets key refuses to start and names the key it needs; it
+   never makes a new one over sealed data. There is no way around a lost secrets key: keep
+   the copies. If the audit key is lost for good, start with `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1` once; old
    signatures then verify only with the old public key in `VAULTDRIVE_AUDIT_TRUSTED_KEYS`
    ([audit-integrity.md](audit-integrity.md)).
 5. Check as in section 3.4, then point DNS at the new machine.
@@ -348,7 +367,8 @@ server's realm links work again at once (the drill compared key IDs and signed a
 ### 3.4 Check after any restore
 
 - `docker compose ps`: `(healthy)`; `docker compose logs vaultdrive` has no `ERROR`.
-- `vaultdrive audit verify`: 0 failed; `vaultdrive operator verify-log`: intact.
+- `vaultdrive audit verify`: 0 failed; `vaultdrive operator verify-log`: intact;
+  `vaultdrive secrets status`: no values "in clear" or sealed with a "missing" key.
 - Sign in with the web app as a test user and as an organization administrator; open a file
   uploaded before the snapshot; upload one.
 - Tell users that anything since the snapshot's time is gone. Sessions from before the snapshot

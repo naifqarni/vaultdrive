@@ -285,7 +285,13 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 	withoutCode := passOK && status == operatorActive && a.passwordOnly() && code == ""
 	var step int64
 	if passOK && status == operatorActive && secret != "" && !withoutCode {
-		step = matchTOTP(secret, code, lastStep)
+		plain, err := a.s.st.OpenString(store.SealOperatorTOTP, id, secret)
+		if err != nil {
+			a.s.log.Error("admin: login", "err", err)
+			writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
+			return
+		}
+		step = matchTOTP(plain, code, lastStep)
 	}
 	if withoutCode {
 		if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE operators SET last_sign_in=? WHERE id=?`, store.Now(), id); err != nil {
@@ -471,8 +477,14 @@ func (a *adminAPI) enroll(w http.ResponseWriter, r *http.Request) {
 	key := make([]byte, 20)
 	rand.Read(key)
 	secret := base32NoPad.EncodeToString(key)
+	sealed, err := a.s.st.SealString(store.SealOperatorTOTP, id, secret)
+	if err != nil {
+		a.s.log.Error("admin: enroll", "err", err)
+		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
+		return
+	}
 	if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE operators SET password_hash=?, totp_pending=? WHERE id=? AND status=?`,
-		hash, secret, id, operatorPending); err != nil {
+		hash, sealed, id, operatorPending); err != nil {
 		a.s.log.Error("admin: enroll", "err", err)
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 		return
@@ -512,7 +524,13 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	skip := code == "" && a.passwordOnly()
 	var step int64
 	if !skip {
-		step = matchTOTP(pending, code, 0)
+		plain, err := a.s.st.OpenString(store.SealOperatorTOTP, id, pending)
+		if err != nil {
+			a.s.log.Error("admin: enroll", "err", err)
+			writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
+			return
+		}
+		step = matchTOTP(plain, code, 0)
 	}
 	if step == 0 && !skip {
 		a.fail(r, name)

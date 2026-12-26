@@ -5,6 +5,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // An organization's administrators see their single sign-on and keep the
@@ -90,11 +91,15 @@ func TestOrganizationSSOSettings(t *testing.T) {
 	var providers int
 	st.SystemQ("test").QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret)
 	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM sso_providers`).Scan(&providers)
-	if secret != "idp-secret" || providers != 1 {
+	if !store.IsSealed(secret) {
+		t.Fatalf("client secret stored in clear: %q", secret)
+	}
+	if secret, _ = st.OpenString(store.SealSSOClientSecret, acme, secret); secret != "idp-secret" || providers != 1 {
 		t.Fatalf("stored secret %q, %d providers", secret, providers)
 	}
 	alice.ok("PUT", "/core/v4/organizations/sso", change)
-	if st.SystemQ("test").QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret); secret != "new-secret" {
+	st.SystemQ("test").QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret)
+	if secret, _ = st.OpenString(store.SealSSOClientSecret, acme, secret); secret != "new-secret" {
 		t.Fatalf("stored secret %q", secret)
 	}
 

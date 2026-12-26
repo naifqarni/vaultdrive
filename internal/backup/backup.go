@@ -7,14 +7,17 @@
 //     server runs on. On SQLite it is a VACUUM INTO copy; on Postgres every
 //     table is read in one repeatable-read transaction and written into a
 //     new SQLite database made by the same migrations. The server's own
-//     secrets (the keys that sign storage and session tokens) and every
-//     account's locked keys are rows in it.
+//     secrets (the keys that sign storage and session tokens, TOTP seeds,
+//     identity provider client secrets) are rows in it, sealed with the
+//     secrets key, which the backup leaves out (store/secrets.go); every
+//     account's locked keys are rows in it too.
 //   - the encrypted blocks that its rows name, in a block directory (by
 //     default blocks/ inside the snapshot; a backup set shares one block
 //     directory between its snapshots, see set.go). Blocks are written once
 //     under their ID and never changed, so a block already in the directory
 //     is not copied again.
-//   - config.env, a copy of the server's config file, when it runs with one.
+//   - config.env, a copy of the server's config file, when it runs with
+//     one, without VAULTDRIVE_SECRETS_KEY.
 //   - manifest.json, written last: what the snapshot holds and the SHA-256
 //     of drive.db. A directory without it is not a finished snapshot.
 //
@@ -36,6 +39,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -187,7 +191,7 @@ func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir str
 	}
 	m.Blocks = filepath.ToSlash(m.Blocks)
 	if opt.ConfigFile != "" {
-		if err := copyPrivate(opt.ConfigFile, filepath.Join(dir, ConfigName)); err != nil {
+		if err := copyConfig(opt.ConfigFile, filepath.Join(dir, ConfigName)); err != nil {
 			return nil, fmt.Errorf("backup: copy config file: %w", err)
 		}
 		m.Config = ConfigName
@@ -434,25 +438,27 @@ func writeJSON(path string, v any) error {
 	return os.Rename(tmp, path)
 }
 
-// copyPrivate copies a file that may hold secrets, readable by its owner
-// only.
-func copyPrivate(src, dst string) error {
-	in, err := os.Open(src)
+// leftOutSettings are config file settings a backup leaves out: the keys
+// that must not travel with the database (docs/backup-restore.md).
+var leftOutSettings = []string{"VAULTDRIVE_SECRETS_KEY"}
+
+// copyConfig copies the config file, which may hold secrets, readable by
+// its owner only, with the lines of leftOutSettings replaced by a comment.
+func copyConfig(src, dst string) error {
+	b, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	lines := strings.Split(string(b), "\n")
+	for i, line := range lines {
+		key, _, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
+		if ok && slices.Contains(leftOutSettings, key) {
+			lines[i] = "# " + key + " left out of the backup: keep it separately"
+		}
+	}
 	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
 		os.Remove(tmp)
 		return err
 	}
