@@ -97,7 +97,7 @@ var twoFactorSetupRoutes = map[string]bool{
 	"POST /auth/v4/info":          true,
 	"POST /core/v4/auth/info":     true,
 	"PUT /core/v4/users/unlock":   true,
-	"PUT /core/v4/users/password": true,
+	"PUT /core/v4/users/password": true, // the unlock, not a password change
 	// Setting up the factor.
 	"POST /core/v4/settings/2fa/totp":     true,
 	"POST /core/v4/settings/2fa/register": true,
