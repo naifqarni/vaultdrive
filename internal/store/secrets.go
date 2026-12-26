@@ -24,9 +24,10 @@ package store
 // purpose naming the table and column, and the row's ID), so a sealed value
 // copied into another row or column does not open.
 //
-// Values that do not carry the prefix are read as they are: rows written
-// before this existed are sealed by SealSecrets when the server starts, and
-// a rolled-back server's plaintext rows keep working.
+// Every non-empty value of the inventory carries the prefix: one that does
+// not is refused when read, and the server does not start while one is
+// present (CheckSecrets), so a value written in clear into the database is
+// never taken as a secret. Empty means not set.
 
 import (
 	"context"
@@ -374,12 +375,16 @@ func (s *Store) SealString(purpose, rowID, plain string) (string, error) {
 	return s.Seal(purpose, rowID, []byte(plain))
 }
 
-// Open decrypts a value Seal made for the same purpose and row. A value
-// without the prefix is returned as it is.
+// Open decrypts a value Seal made for the same purpose and row. The empty
+// value (nothing stored) opens as nothing; any other value without the
+// prefix is refused.
 func (s *Store) Open(purpose, rowID, stored string) ([]byte, error) {
+	if stored == "" {
+		return nil, nil
+	}
 	rest, ok := strings.CutPrefix(stored, sealPrefix)
 	if !ok {
-		return []byte(stored), nil
+		return nil, fmt.Errorf("secrets: a %s value is not sealed", purpose)
 	}
 	id, body, ok := strings.Cut(rest, ":")
 	if !ok {
@@ -418,8 +423,8 @@ const (
 )
 
 // sealedColumn is a column that holds a secret. Every column listed is
-// sealed when the server starts, re-sealed by RotateSecrets, and counted by
-// SecretsStatus. Columns of one purpose share their associated data, so SQL
+// written sealed, checked when the server starts, re-sealed by
+// RotateSecrets, and counted by SecretsStatus. Columns of one purpose share their associated data, so SQL
 // may copy a value between them within a row (totp's secret=pending).
 type sealedColumn struct {
 	table, id, column, purpose string
@@ -520,40 +525,42 @@ func (s *Store) HasSealedSecrets(ctx context.Context) (bool, []string, error) {
 	return len(ids) > 0, ids, nil
 }
 
-// SealSecrets seals every plain value of the inventory with the current
-// key, and fails, naming them, if values sealed with keys the keyring
-// lacks are present: a server given the wrong key, or one that made its
-// own while sharing a database, must not start. It returns how many values
-// it sealed.
-func (s *Store) SealSecrets(ctx context.Context) (int, error) {
+// CheckSecrets fails, naming them, if the inventory holds values sealed
+// with keys the keyring lacks (a server given the wrong key, or one that
+// made its own while sharing a database, must not start) or values in
+// clear (written into the database by someone other than the server).
+func (s *Store) CheckSecrets(ctx context.Context) error {
 	keys := s.secrets.Load()
 	if keys == nil {
-		return 0, errors.New("secrets: no secrets key is set")
+		return errors.New("secrets: no secrets key is set")
 	}
 	if err := s.checkSecretsKey(ctx, keys); err != nil {
-		return 0, err
+		return err
 	}
 	rows, err := s.sealedRows(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	n := 0
+	plainCols := map[string]int{}
 	for _, r := range rows {
-		if id := SealedKeyID(string(r.value)); id != "" {
-			if !keys.Has(id) {
-				return n, s.missingKey(id)
-			}
+		id := SealedKeyID(string(r.value))
+		if id == "" {
+			plainCols[r.col.table+"."+r.col.column]++
 			continue
 		}
-		ok, err := s.reseal(ctx, r)
-		if err != nil {
-			return n, err
-		}
-		if ok {
-			n++
+		if !keys.Has(id) {
+			return s.missingKey(id)
 		}
 	}
-	return n, nil
+	if len(plainCols) > 0 {
+		where := make([]string, 0, len(plainCols))
+		for c, n := range plainCols {
+			where = append(where, fmt.Sprintf("%s (%d)", c, n))
+		}
+		sort.Strings(where)
+		return fmt.Errorf("secrets: values that are not sealed are in %s; the server writes every one sealed, so these were written by someone else. Clear them (an authenticator seed cleared must be set up again by its account) and start again", strings.Join(where, ", "))
+	}
+	return nil
 }
 
 // secretsKeyCheck is a meta row sealed by the first server that seals
@@ -581,17 +588,12 @@ func (s *Store) checkSecretsKey(ctx context.Context, keys *SecretsKeys) error {
 	if err := q.QueryRowContext(ctx, `SELECT v FROM meta WHERE k=?`, secretsKeyCheck).Scan(&v); err != nil {
 		return fmt.Errorf("secrets: key check: %w", err)
 	}
-	if !IsSealed(string(v)) {
-		// Left in clear by someone with write access to the database:
-		// seal it again like any other plain value.
-		return nil
-	}
 	_, err = s.Open(SealMeta, secretsKeyCheck, string(v))
 	return err
 }
 
-// RotateSecrets re-seals every value that is plain or sealed with an older
-// key with the current key, so the older keys can later be dropped. It
+// RotateSecrets re-seals every value sealed with an older key with the
+// current key, so the older keys can later be dropped. It
 // returns how many values it re-sealed.
 func (s *Store) RotateSecrets(ctx context.Context) (int, error) {
 	keys := s.secrets.Load()
@@ -601,6 +603,11 @@ func (s *Store) RotateSecrets(ctx context.Context) (int, error) {
 	rows, err := s.sealedRows(ctx)
 	if err != nil {
 		return 0, err
+	}
+	for _, r := range rows {
+		if !IsSealed(string(r.value)) {
+			return 0, fmt.Errorf("secrets: a %s.%s value is not sealed; run the server once to see them all", r.col.table, r.col.column)
+		}
 	}
 	n := 0
 	for _, r := range rows {

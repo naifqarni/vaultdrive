@@ -57,10 +57,9 @@ func TestSealOpen(t *testing.T) {
 	if _, err := st.OpenString(SealTOTP, "user-1", string(b)); err == nil {
 		t.Fatal("a changed value opened")
 	}
-	// Plain values (rows from before sealing) read as they are, and empty
-	// stays empty.
-	if got, err := st.OpenString(SealTOTP, "user-1", "PLAIN"); err != nil || got != "PLAIN" {
-		t.Fatalf("plain: %q, %v", got, err)
+	// A value in clear is refused, and empty stays empty.
+	if got, err := st.OpenString(SealTOTP, "user-1", "PLAIN"); err == nil {
+		t.Fatalf("plain opened: %q", got)
 	}
 	if got, err := st.SealString(SealTOTP, "user-1", ""); err != nil || got != "" {
 		t.Fatalf("empty: %q, %v", got, err)
@@ -142,143 +141,104 @@ func TestLoadSecretsKeysMakesPrivateFile(t *testing.T) {
 	}
 }
 
-// TestSealSecretsInventory seals plain rows of every listed column in
-// place, refuses values sealed with a key it lacks, and rotates.
-func TestSealSecretsInventory(t *testing.T) {
+// TestCheckSecretsInventory: values written sealed open, values in clear
+// are refused when read and stop the start, values sealed with a key the
+// keyring lacks stop it too, and rotation re-seals everything.
+func TestCheckSecretsInventory(t *testing.T) {
 	for name, st := range scopeTestStores(t) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			q := st.SystemQ("test")
-			// Rows as an older server left them: in clear.
-			if _, err := st.Secret("storage-token-key"); err != nil {
+			k1 := newKey(t)
+			st.SetSecretsKeys(testKeys(t, k1))
+			meta, err := st.Secret("storage-token-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			totp, err := st.SealString(SealTOTP, "u1", "SEEDSEEDSEED")
+			if err != nil {
 				t.Fatal(err)
 			}
 			for _, s := range []string{
 				`INSERT INTO users(id, name, srp_salt, srp_verifier, key_salt, max_space, created) VALUES('u1','u1','','','',0,0)`,
-				`INSERT INTO totp(user_id, secret, pending) VALUES('u1', 'SEEDSEEDSEED', 'PENDINGPENDING')`,
-				`INSERT INTO operators(id, name, totp_secret) VALUES('o1', 'op', 'OPSEEDOPSEED')`,
+				`INSERT INTO totp(user_id, secret) VALUES('u1', '` + totp + `')`,
 				`INSERT INTO operators(id, name) VALUES('o2', 'op2')`,
-				`INSERT INTO organizations(id, name, created) VALUES('org1', 'Acme', 0)`,
-				`INSERT INTO sso_providers(org_id, domain, issuer, client_id, client_secret, created) VALUES('org1', 'acme.test', 'https://idp', 'c', 'CLIENTSECRET', 0)`,
 			} {
 				if _, err := q.Exec(s); err != nil {
 					t.Fatalf("%s: %v", s, err)
 				}
 			}
-			plainMeta, err := st.Secret("storage-token-key")
-			if err != nil {
-				t.Fatal(err)
+			if err := st.CheckSecrets(ctx); err != nil {
+				t.Fatalf("all sealed: %v", err)
 			}
-			if sealed, _, err := st.HasSealedSecrets(ctx); err != nil || sealed {
-				t.Fatalf("sealed before sealing: %v %v", sealed, err)
+			var raw []byte
+			q.QueryRow(`SELECT v FROM meta WHERE k='storage-token-key'`).Scan(&raw)
+			if !IsSealed(string(raw)) {
+				t.Fatal("a new server secret was stored in clear")
 			}
-			k1 := newKey(t)
-			st.SetSecretsKeys(testKeys(t, k1))
-			n, err := st.SealSecrets(ctx)
-			if err != nil || n != 5 {
-				t.Fatalf("sealed %d values (%v), want 5", n, err)
-			}
-			if n, err := st.SealSecrets(ctx); err != nil || n != 0 {
-				t.Fatalf("second run sealed %d (%v)", n, err)
-			}
-			var secret, pending, op, op2, client string
-			var meta []byte
-			q.QueryRow(`SELECT secret, pending FROM totp WHERE user_id='u1'`).Scan(&secret, &pending)
-			q.QueryRow(`SELECT totp_secret FROM operators WHERE id='o1'`).Scan(&op)
-			q.QueryRow(`SELECT totp_secret FROM operators WHERE id='o2'`).Scan(&op2)
-			q.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id='org1'`).Scan(&client)
-			q.QueryRow(`SELECT v FROM meta WHERE k='storage-token-key'`).Scan(&meta)
-			for _, v := range []string{secret, pending, op, client, string(meta)} {
-				if !IsSealed(v) {
-					t.Fatalf("value left in clear: %q", v)
-				}
-			}
-			if op2 != "" {
-				t.Fatalf("an empty value was sealed: %q", op2)
-			}
-			if got, err := st.OpenString(SealTOTP, "u1", secret); err != nil || got != "SEEDSEEDSEED" {
+			if got, err := st.OpenString(SealTOTP, "u1", totp); err != nil || got != "SEEDSEEDSEED" {
 				t.Fatalf("totp: %q %v", got, err)
 			}
-			if got, err := st.OpenString(SealSSOClientSecret, "org1", client); err != nil || got != "CLIENTSECRET" {
-				t.Fatalf("client secret: %q %v", got, err)
+			if got, err := st.Open(SealTOTP, "u1", ""); err != nil || got != nil {
+				t.Fatalf("empty: %q %v", got, err)
 			}
-			if got, err := st.Secret("storage-token-key"); err != nil || string(got) != string(plainMeta) {
-				t.Fatalf("server secret changed when sealed: %v", err)
-			}
-			// SQL copies within a row keep working (confirming TOTP).
-			if _, err := q.Exec(`UPDATE totp SET secret=pending, pending=NULL WHERE user_id='u1'`); err != nil {
+
+			// Written in clear by someone else: refused when read, and
+			// the start fails naming where.
+			if _, err := q.Exec(`INSERT INTO operators(id, name, totp_secret) VALUES('o1', 'op', 'OPSEEDOPSEED')`); err != nil {
 				t.Fatal(err)
 			}
-			q.QueryRow(`SELECT secret FROM totp WHERE user_id='u1'`).Scan(&secret)
-			if got, err := st.OpenString(SealTOTP, "u1", secret); err != nil || got != "PENDINGPENDING" {
-				t.Fatalf("copied totp: %q %v", got, err)
+			if _, err := st.OpenString(SealOperatorTOTP, "o1", "OPSEEDOPSEED"); err == nil {
+				t.Fatal("a value in clear was opened")
 			}
-			// A new secret is sealed when made.
-			fresh, err := st.Secret("new-key")
-			if err != nil {
+			if err := st.CheckSecrets(ctx); err == nil || !strings.Contains(err.Error(), "operators.totp_secret (1)") {
+				t.Fatalf("clear value: %v", err)
+			}
+			if _, err := q.Exec(`DELETE FROM operators WHERE id='o1'`); err != nil {
 				t.Fatal(err)
-			}
-			q.QueryRow(`SELECT v FROM meta WHERE k='new-key'`).Scan(&meta)
-			if !IsSealed(string(meta)) {
-				t.Fatal("a new server secret was stored in clear")
 			}
 
 			// Another key: refused, naming the key the database needs.
 			st.SetSecretsKeys(testKeys(t, newKey(t)))
-			if _, err := st.SealSecrets(ctx); err == nil || !strings.Contains(err.Error(), testKeys(t, k1).CurrentID()) {
+			if err := st.CheckSecrets(ctx); err == nil || !strings.Contains(err.Error(), testKeys(t, k1).CurrentID()) {
 				t.Fatalf("wrong key: %v", err)
 			}
 
 			// Rotation: a new key first, the old one after it.
 			k2 := newKey(t)
 			st.SetSecretsKeys(testKeys(t, k2+","+k1))
-			n, err = st.RotateSecrets(ctx)
-			// The five, the new server secret and the key check row.
-			if err != nil || n != 6 {
-				t.Fatalf("rotated %d (%v), want 6", n, err)
+			n, err := st.RotateSecrets(ctx)
+			// The TOTP secret, the server secret and the key check row.
+			if err != nil || n != 3 {
+				t.Fatalf("rotated %d (%v), want 3", n, err)
 			}
 			counts, err := st.SecretsStatus(ctx)
-			if err != nil || len(counts) != 1 || counts[testKeys(t, k2).CurrentID()] != 6 {
+			if err != nil || len(counts) != 1 || counts[testKeys(t, k2).CurrentID()] != 3 {
 				t.Fatalf("status after rotation: %v %v", counts, err)
 			}
 			st.SetSecretsKeys(testKeys(t, k2))
-			if got, err := st.Secret("new-key"); err != nil || string(got) != string(fresh) {
+			if got, err := st.Secret("storage-token-key"); err != nil || string(got) != string(meta) {
 				t.Fatalf("after rotation without the old key: %v", err)
 			}
 		})
 	}
 }
 
-// TestSealSecretsOneKeyWins: two servers with different keys starting on
-// one database still in clear do not each seal part of it. The first to
-// seal leaves a key check row; the other refuses before it writes a value.
-func TestSealSecretsOneKeyWins(t *testing.T) {
+// TestCheckSecretsOneKeyWins: two servers with different keys starting on
+// one new database do not both start. The first leaves a key check row;
+// the other refuses.
+func TestCheckSecretsOneKeyWins(t *testing.T) {
 	for name, st := range scopeTestStores(t) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			q := st.SystemQ("test")
-			if _, err := q.Exec(`INSERT INTO operators(id, name, totp_secret) VALUES('o1', 'op', 'OPSEEDOPSEED')`); err != nil {
-				t.Fatal(err)
-			}
 			a, b := testKeys(t, newKey(t)), testKeys(t, newKey(t))
-			// A has made its key check but not sealed the row yet (it
-			// is still starting): B arrives with its own key.
 			st.SetSecretsKeys(a)
-			if err := st.checkSecretsKey(ctx, a); err != nil {
+			if err := st.CheckSecrets(ctx); err != nil {
 				t.Fatal(err)
 			}
 			st.SetSecretsKeys(b)
-			if _, err := st.SealSecrets(ctx); err == nil || !strings.Contains(err.Error(), a.CurrentID()) {
-				t.Fatalf("a second key sealed the database: %v", err)
-			}
-			var op string
-			q.QueryRow(`SELECT totp_secret FROM operators WHERE id='o1'`).Scan(&op)
-			if IsSealed(op) {
-				t.Fatalf("the refused key sealed a value: %q", op)
-			}
-			st.SetSecretsKeys(a)
-			if n, err := st.SealSecrets(ctx); err != nil || n != 1 {
-				t.Fatalf("the first key: %d %v", n, err)
+			if err := st.CheckSecrets(ctx); err == nil || !strings.Contains(err.Error(), a.CurrentID()) {
+				t.Fatalf("a second key started on the database: %v", err)
 			}
 		})
 	}

@@ -102,6 +102,7 @@ func TestPostgresReopen(t *testing.T) {
 			st.Close()
 		}
 	}()
+	keys := testKeys(t, newKey(t))
 	for i := 0; i < 2; i++ {
 		st, err := OpenPostgres(scoped)
 		if err != nil {
@@ -117,6 +118,7 @@ func TestPostgresReopen(t *testing.T) {
 		if p, err := st.Pending(); err != nil || len(p) != 0 {
 			t.Fatalf("pending after open: %v %v", p, err)
 		}
+		st.SetSecretsKeys(keys)
 		a, err := st.Secret("x")
 		if err != nil {
 			t.Fatal(err)
