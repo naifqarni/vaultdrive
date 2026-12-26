@@ -51,14 +51,17 @@ can claim any address, and so pass the allow-list.
 The server refuses to turn the list on when it leaves out the address the
 administrator is saving it from (`YourIP`). If the organization still loses
 access (a new office address, a VPN change), the server operator turns the
-list off from the admin panel API:
+list off: on the organization's page of the admin panel, **Allowed networks**,
+**Turn off allowed networks**. It asks for the operator's password and a new
+authenticator code, and cannot be done with an API token
+(`DELETE /api/organizations/<org-id>/networks` with `{"Password", "Code"}` from
+a signed-in panel session). The list itself is kept, so an administrator can
+fix it and turn it back on; until then the organization's people can sign in
+from any network. The organization's administrators are emailed, and it is
+audited as `operator.org_networks_off`. `GET` on the same path shows the list.
 
-```sh
-curl -H "Authorization: Bearer $ADMIN_TOKEN" -H "X-Vaultdrive-Admin: 1" \
-  -X DELETE http://127.0.0.1:8081/api/organizations/<org-id>/networks
-```
-
-That is audited as `operator.org_networks_off`. `GET` on the same path shows
-the list.
+Before turning it off, check that the request really comes from the
+organization (a call back to an administrator you know): an attacker outside
+the allowed networks gains most from asking for it.
 
 A change takes effect within ten seconds on every server node.

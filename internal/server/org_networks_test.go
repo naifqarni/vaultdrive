@@ -125,7 +125,7 @@ func TestOperatorTurnsOffNetworkList(t *testing.T) {
 	c.ok("GET", "/core/v4/organizations", nil)
 	var orgID string
 	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&orgID)
-	a.want(404, "DELETE", "/api/organizations/"+orgID+"/networks", nil)
+	a.want(404, "DELETE", "/api/organizations/"+orgID+"/networks", a.confirm(st, nil))
 
 	office := from(c, "198.51.100.20")
 	office.ok("PUT", "/core/v4/organizations/networks", J{"Enabled": 1, "Networks": []J{{"CIDR": "198.51.100.20"}}})
@@ -133,8 +133,17 @@ func TestOperatorTurnsOffNetworkList(t *testing.T) {
 	if got := a.ok("GET", "/api/organizations/"+orgID+"/networks", nil); got["Enabled"].(float64) != 1 || len(got["Networks"].([]any)) != 1 {
 		t.Fatalf("operator view: %v", got)
 	}
-	a.ok("DELETE", "/api/organizations/"+orgID+"/networks", nil)
+	// It takes the operator's password and a fresh code.
+	a.want(400, "DELETE", "/api/organizations/"+orgID+"/networks", nil)
+	a.want(403, "DELETE", "/api/organizations/"+orgID+"/networks", J{"Password": "wrong password!", "Code": "000000"})
+	c.refused("GET", "/core/v4/users", nil, 403, 2011)
+	a.ok("DELETE", "/api/organizations/"+orgID+"/networks", a.confirm(st, nil))
 	c.ok("GET", "/core/v4/users", nil)
+	// The list is kept, off, for the administrator to fix.
+	if got := a.ok("GET", "/api/organizations/"+orgID+"/networks", nil); got["Enabled"].(float64) != 0 || len(got["Networks"].([]any)) != 1 {
+		t.Fatalf("operator view after: %v", got)
+	}
+	a.want(404, "DELETE", "/api/organizations/"+orgID+"/networks", a.confirm(st, nil))
 	var n int
 	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='operator.org_networks_off'`, orgID).Scan(&n)
 	if n != 1 {

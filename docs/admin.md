@@ -60,6 +60,30 @@ in as a user.
   Type the login name to confirm. An account that shares an organization with other users
   is refused: an organization admin removes it first (or suspend it instead).
 - **Quota** sets the account's storage limit. The apps pick it up at their next event poll.
+- **Reset two-factor** is for someone who lost their phone or security key. It removes their
+  authenticator app, its recovery codes and every security key, and signs them out
+  everywhere; their password, keys and files are not touched. Where their organization
+  requires two-factor sign-in of them, their next sign-in can only set up a new factor (at
+  once, with no grace period, and never locked out); elsewhere they sign in with their
+  password and add one when they like. They are emailed at their first address and their
+  verified recovery email. Accounts that sign in through an identity provider are refused:
+  reset them there. People posing as a locked-out user are a classic attack, so check who
+  is asking through a channel you already trust (a call back on a known number, their
+  manager), and write how in **Reason**, which goes in the operator log (the organization's
+  audit log records the reset without it). The panel says whether an email reached them; if
+  not, tell them yourself. The "set up a new factor now" rule lasts the organization's grace
+  period from the reset (at least a day); after that the organization's usual rules apply. An
+  organization's administrators can reset their own members; this button is for the
+  people they cannot reset, such as an organization's owner.
+
+**Confirming it is you.** Reset two-factor, turning off an organization's allowed networks,
+adding, disabling, enabling or resetting another operator, and making an API token ask for your password and a new code from
+your authenticator app (each code works once), even though you are signed in: a panel left
+open, or a stolen session cookie, is then not enough to take a protection off someone. A
+wrong password or code counts towards the sign-in limits and is in the operator log as
+`operator.confirm_failed`; after five in one session the session ends. API tokens cannot do these. (Changing an organization's identity
+provider or its realm's administrator does not ask for it yet.) With `VAULTDRIVE_ADMIN_PASSWORD_ONLY`
+(development servers only) the password alone is enough.
 
 **Calendars go with the account.** Deleting an account here, and an organization
 administrator deleting a member whose account the organization made (`DELETE
@@ -682,7 +706,9 @@ On the same tab:
 - **Disable** signs the operator out at once, stops their API tokens and refuses their
   sign-in; **Enable** lets them back in.
 - **Reset password and app** is for someone who lost either: their password, authenticator
-  app, sessions and tokens stop working, and you get a new setup code for them.
+  app, sessions and tokens stop working, and you get a new setup code for them. It asks for
+  your own password and code first (see [Confirming it is you](#suspending-deleting-quotas)),
+  because whoever gets the setup code gets the account.
 - Nobody disables or resets their own account here, and the last active operator cannot be
   reset, so the panel always has someone who can sign in.
 - **Your API tokens**: scripts send `Authorization: Bearer vdop_...` and act as you, in your
@@ -777,6 +803,7 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 | `PUT /api/users/{id}/quota` | `{"MaxSpace": bytes}` |
 | `POST /api/users/{id}/suspend`, `.../unsuspend` | |
 | `DELETE /api/users/{id}?confirm=<login name>` | |
+| `POST /api/users/{id}/2fa/reset` | `{"Password", "Code", "Reason"}`: removes the account's second factors (see [Suspending, deleting, quotas](#suspending-deleting-quotas)); answers `MustSetUp` (its organization requires a factor, so its next session can only set one up) and `Emailed`. Session only. The user list shows `Authenticator`, `SecurityKeys` and `SSO`. |
 | `GET /api/organizations?q=&offset=` | 50 organizations per page. |
 | `PUT /api/organizations/{id}/limits` | `{"MaxSpace": bytes, "MaxMembers": n}`; 0 means the server's default. |
 | `POST /api/organizations/{id}/suspend`, `.../unsuspend` | Suspends, or unsuspends, every account of the organization. |
@@ -787,6 +814,8 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 | `GET /api/organizations/{id}/sso` | The organization's identity provider, without its secret, and the redirect URI to register. |
 | `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled", "Required", "MatchBy", "RealmDomains"}`; an empty secret keeps the stored one, and `Required` left out keeps the stored policy. `MatchBy` is `domain` (the default) or `realm`, which takes `RealmDomains` instead of `Domain` and signs in only on the organization's own web address. |
 | `DELETE /api/organizations/{id}/sso` | Removes the provider. |
+| `GET /api/organizations/{id}/networks` | The organization's allowed networks: `Enabled`, `IncludeGuests`, `Networks`. |
+| `DELETE /api/organizations/{id}/networks` | `{"Password", "Code"}`: turns the list off, keeping it, and emails the organization's administrators. Session only. |
 | `GET /api/mail?state=&q=&offset=` | The mail outbox, 50 messages per page, newest first, with `Counts` per state and `MailConfigured`. `state` is `waiting`, `sent` or `failed`; `q` is part of a recipient. |
 | `POST /api/mail/{id}/retry` | Sends a failed or waiting message now, with a fresh set of tries; answers `{Sent, LastError}`. |
 | `DELETE /api/mail/{id}` | Discards a message. |
@@ -799,9 +828,10 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
 | `GET /api/me` | The operator signed in, and whether by session or token. |
 | `GET /api/operators` | Every operator: name, status (`pending`, `active`, `disabled`), creator, last sign-in. |
-| `POST /api/operators` | `{"Name"}`: a pending operator; answers its `SetupCode`. Session only. |
-| `POST /api/operators/{id}/reset`, `.../disable`, `.../enable` | See [Operators](#operators). Session only. |
-| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | Your API tokens; `{"Label", "Days"}` makes one and answers `Token` once. Making one needs a session. |
+| `POST /api/operators` | `{"Name", "Password", "Code"}`: a pending operator; answers its `SetupCode`. Session only. |
+| `POST /api/operators/{id}/reset` | `{"Password", "Code"}`: see [Operators](#operators). Session only. |
+| `POST /api/operators/{id}/disable`, `.../enable` | `{"Password", "Code"}`: see [Operators](#operators). Session only. |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | Your API tokens; `{"Label", "Days", "Password", "Code"}` makes one and answers `Token` once. Making one needs a session. |
 | `GET /api/operator-log?q=&offset=` | 50 entries per page, newest first. `q` is an operator's name, the start of an action, or text in its details. |
 | `GET /api/operator-log/verify` | `{"Intact", "Entries", "HeadSeq", "HeadHash", "BrokenAt", "Problem"}` |
 

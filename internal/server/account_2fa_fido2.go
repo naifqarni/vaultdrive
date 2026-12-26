@@ -378,9 +378,11 @@ func (s *Server) fido2Register(c *ctx) (J, error) {
 		if exists > 0 {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "This security key is already registered")
 		}
-		_, err := tx.Exec(`INSERT INTO fido2_keys(id,user_id,public_key,name,format,sign_count,created) VALUES(?,?,?,?,?,?,?)`,
-			id, c.userID, ad.coseKey, req.Name, format, ad.signCount, store.Now())
-		return err
+		if _, err := tx.Exec(`INSERT INTO fido2_keys(id,user_id,public_key,name,format,sign_count,created) VALUES(?,?,?,?,?,?,?)`,
+			id, c.userID, ad.coseKey, req.Name, format, ad.signCount, store.Now()); err != nil {
+			return err
+		}
+		return clearTwoFactorReset(tx, c.userID)
 	})
 	if err != nil {
 		return nil, err
