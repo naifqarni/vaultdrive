@@ -338,7 +338,12 @@ func (s *Server) removeGuest(c *ctx) (J, error) {
 		return nil, err
 	}
 	id := c.r.PathValue("guestID")
-	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	// The guest may be in shares of other organizations too, which the
+	// administrator's scope does not reach (and row-level security hides):
+	// the delete runs with a system scope, once the guest is shown to be
+	// this organization's.
+	sys := store.System(c.Context(), "organization admin: remove a guest")
+	err = s.st.TxContext(sys, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE id=? AND guest_of=? AND guest_of<>''`, id, m.id).Scan(&n); err != nil {
 			return err
