@@ -248,4 +248,3 @@ func TestCoreEventsV6Layout(t *testing.T) {
 		t.Fatalf("v6 full page: More %v Refresh %v", r["More"], r["Refresh"])
 	}
 }
-
