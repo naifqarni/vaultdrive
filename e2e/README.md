@@ -52,7 +52,8 @@ browser sees a single origin: no CORS, and cookies work over plain http.
   authority. `web/scripts/build-steps.test.mjs` fails if a patch is added to one build only.
 - Network access to `www.gstatic.com` for a current CT log list (key transparency,
   `web/scripts/key-transparency.mjs`). Without it the build fails once the pinned list is over
-  30 days old; `KT_ALLOW_OLD_CT_LIST=1` lets it through. `E2E_KT_TEST=1` makes the test build
+  30 days old; `KT_ALLOW_OLD_CT_LIST=1` lets it through (the clients also take the server's
+  newer list at run time, `GET /api/kt/ct-log-list`, docs/key-transparency.md). `E2E_KT_TEST=1` makes the test build
   for `ci-run.sh key-transparency` (as CI does), which also lets an old list through; never
   deploy that build.
 - The server under test, running, with one existing account.

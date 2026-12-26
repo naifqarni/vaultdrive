@@ -167,6 +167,12 @@ const AR = {
   "On": "مفعّل",
   "Off": "متوقف",
   "Customer web addresses": "عناوين العملاء",
+  "Key transparency": "شفافية المفاتيح",
+  "No CT log list": "لا توجد قائمة سجلات CT",
+  "The web apps stop checking keys 70 days after their build. See docs/key-transparency.md.": "تتوقف تطبيقات الويب عن التحقق من المفاتيح بعد 70 يومًا من بنائها. راجع docs/key-transparency.md.",
+  "CT log list of {date}": "قائمة سجلات CT بتاريخ {date}",
+  "Last fetch failed": "فشل آخر جلب",
+  "Stops on {date}": "يتوقف في {date}",
   "under {domain}": "تحت {domain}",
   "not set up": "غير مُعدّ",
   "Recent activity": "آخر النشاطات",
@@ -757,10 +763,22 @@ async function overviewPage(page) {
         o.Mail && o.Mail.waiting ? t("{n} waiting", { n: o.Mail.waiting }) : null),
       tile(t("Our sign-in"), o.SingleSignOnService ? t("On") : t("Off")),
       tile(t("Customer web addresses"), o.CustomerDomain ? "*." + o.CustomerDomain : t("not set up"),
-        t("Sign-up is {mode}", { mode: modes[o.SignupMode] || o.SignupMode }))),
+        t("Sign-up is {mode}", { mode: modes[o.SignupMode] || o.SignupMode })),
+      ktTile(tile, o.KeyTransparency)),
     el("section", { class: "card" },
       el("div", { class: "head" }, el("h2", {}, t("Recent activity")), el("a", { href: "#/audit" }, t("See all"))),
       el("div", { class: "body flush" }, auditTable(audit.Events.slice(0, 8)))));
+}
+
+// The web clients' key transparency stops, silently, 70 days after the CT log list they use
+// was made (docs/key-transparency.md, "The CT log list"): say so well before.
+function ktTile(tile, kt) {
+  if (!kt) return null;
+  if (!kt.ListTime) {
+    return tile(t("Key transparency"), chip(t("No CT log list"), "bad"), t("The web apps stop checking keys 70 days after their build. See docs/key-transparency.md."));
+  }
+  const note = t("CT log list of {date}", { date: date(kt.ListTime) }) + (kt.LastFetchError ? " · " + t("Last fetch failed") : "");
+  return tile(t("Key transparency"), kt.Stale ? chip(t("Stops on {date}", { date: date(kt.Cutoff) }), "bad") : t("On"), note);
 }
 
 // ---- Organizations list -------------------------------------------------

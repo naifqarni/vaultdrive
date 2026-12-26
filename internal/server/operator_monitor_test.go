@@ -199,8 +199,9 @@ func TestAlertWebhook(t *testing.T) {
 // the alert rules and the dashboard use exists, so renaming a metric cannot
 // silently turn an alert off.
 func TestMonitoringConfigNamesRealMetrics(t *testing.T) {
-	// BackupDir turns on the backup gauge the alerts watch.
-	_, _, srv := newServerWith(t, server.Config{BackupDir: t.TempDir()})
+	// BackupDir turns on the backup gauge the alerts watch, and key
+	// transparency in the clients the CT log list's.
+	_, _, srv := newServerWith(t, server.Config{BackupDir: t.TempDir(), KTDomain: ktTestDomain, KTACME: newTestACME(t).config(), KTCTLogListURL: "off"})
 	out := scrape(t, srv)
 	exists := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {

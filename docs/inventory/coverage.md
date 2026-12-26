@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 137 | 137 (100%) | 0 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 138 | 138 (100%) | 0 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 
 ## All routes
@@ -807,6 +807,7 @@ Routes the server implements that no client inventory lists.
 | `GET /drive/v2/volumes/{volumeID}/links/{linkID}/watermark` | yes | – |
 | `GET /importer/v1/sync` | yes | – |
 | `GET /internal/tls/ask` | yes | – |
+| `GET /kt/ct-log-list` | yes | – |
 | `GET /mail/v4/events/latest` | yes | – |
 | `GET /mail/v4/events/{id}` | yes | – |
 | `POST /mail/v4/messages/send/direct` | yes | – |

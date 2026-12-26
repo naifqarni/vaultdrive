@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rsa"
 	"database/sql"
 	"path/filepath"
 
@@ -89,3 +90,26 @@ func (s *Server) ActivityEmailBody(reader string) (string, error) {
 func (s *Server) AuditKeyPath() string { return filepath.Join(s.cfg.DataDir, auditKeyFile) }
 
 func (s *Server) SecretsKeyPath() string { return filepath.Join(s.cfg.DataDir, store.SecretsKeyFile) }
+
+// SetCTLogListKey replaces Google's CT log list key for a test and returns a
+// function that restores it.
+func SetCTLogListKey(k *rsa.PublicKey) (restore func()) {
+	old := googleCTLogListKey
+	googleCTLogListKey = k
+	return func() { googleCTLogListKey = old }
+}
+
+// FetchKTCTLogList runs one fetch of the CT log list, as RunKTCTLogList
+// does, and reloads the stored one.
+func (s *Server) FetchKTCTLogList(ctx context.Context) error {
+	if _, err := s.fetchKTCTList(ctx); err != nil {
+		return err
+	}
+	return s.loadKTCTList(ctx)
+}
+
+// ReloadKTCTLogList reloads the stored CT log list.
+func (s *Server) ReloadKTCTLogList(ctx context.Context) error { return s.loadKTCTList(ctx) }
+
+// KTCTStatus is what the operator panel shows of the CT log list.
+func (s *Server) KTCTStatus() map[string]any { return s.ktCTStatus() }

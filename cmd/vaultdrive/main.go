@@ -53,6 +53,8 @@ const usage = `Usage:
   vaultdrive audit pubkey [-config FILE] [-data DIR] [-audit-signing-key FILE]
   vaultdrive operator add|reset|disable|enable [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive operator list|verify-log [-config FILE] [-data DIR] [-db URL]
+  vaultdrive kt ct-log-list status [-config FILE] [-data DIR] [-db URL]
+  vaultdrive kt ct-log-list import [-config FILE] [-data DIR] [-db URL] -list log_list.json -sig log_list.sig
   vaultdrive secrets status|rotate [-config FILE] [-data DIR] [-db URL]
   vaultdrive secrets new-key
   vaultdrive blocks sync [-config FILE] [-data DIR] [-db URL] [-blocks URL] -blocks-mirror URL
@@ -119,6 +121,12 @@ keys and what each sealed, "secrets rotate" seals everything with a new key,
 "secrets new-key" prints one. See
 docs/backup-restore.md.
 
+"kt ct-log-list import" stores Google's Certificate Transparency log list,
+copied by hand from https://www.gstatic.com/ct/log_list/v3/ (log_list.json
+and log_list.sig), on a server that cannot fetch it: the web clients turn
+key transparency off 70 days after the list they use was made. The
+signature is checked against Google's key. See docs/key-transparency.md.
+
 "audit verify" checks the tamper-evident audit log: every organization's
 hash chain, its signatures and the checkpoints given with -checkpoint, and
 exits 1 if anything was changed. See docs/audit-integrity.md.
@@ -149,6 +157,8 @@ func main() {
 		err = auditPubkey(os.Args[3:], os.Stdout)
 	case os.Args[1] == "secrets":
 		err = secretsCmd(os.Args[2:], os.Stdout)
+	case os.Args[1] == "kt" && len(os.Args) > 2 && os.Args[2] == "ct-log-list":
+		err = ktCTLogListCmd(os.Args[3:], os.Stdout)
 	case os.Args[1] == "operator":
 		err = operatorCmd(os.Args[2:], os.Stdout)
 	case os.Args[1] == "blocks" && len(os.Args) > 2 && os.Args[2] == "sync":
@@ -206,6 +216,7 @@ func serve(args []string) error {
 	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
 	ktDomain := fs.String("kt-domain", envString("VAULTDRIVE_KT_DOMAIN", ""), "domain under which each key transparency epoch gets a public certificate over ACME HTTP-01; its names (a wildcard DNS record) must reach this server on port 80 (env VAULTDRIVE_KT_DOMAIN; default: epochs get no certificate; docs/key-transparency.md)")
 	ktClients := fs.String("kt-clients", envString("VAULTDRIVE_KT_CLIENTS", ""), "what the web clients do with key transparency: off, log (verify keys, log failures) or warn (also warn the user) (env VAULTDRIVE_KT_CLIENTS; default: log with -kt-domain, off without)")
+	ktCTListURL := fs.String("kt-ct-log-list-url", envString("VAULTDRIVE_KT_CT_LOG_LIST_URL", ""), "directory with Google's CT log list (log_list.json, log_list.sig) that the server serves to the web clients so their key transparency does not switch off 70 days after the build; a mirror, or off to import it by hand with \"vaultdrive kt ct-log-list import\" (env VAULTDRIVE_KT_CT_LOG_LIST_URL; default "+server.DefaultKTCTLogListURL+")")
 	ktIssuer := fs.String("kt-acme-issuer", envString("VAULTDRIVE_KT_ACME_ISSUER", "letsencrypt"), "certificate authority of the epoch certificates: letsencrypt or zerossl (env VAULTDRIVE_KT_ACME_ISSUER)")
 	ktDirectory := fs.String("kt-acme-directory", envString("VAULTDRIVE_KT_ACME_DIRECTORY", ""), "ACME directory URL of the epoch certificates (env VAULTDRIVE_KT_ACME_DIRECTORY; default: the issuer's)")
 	ktEmail := fs.String("kt-acme-email", envString("VAULTDRIVE_KT_ACME_EMAIL", ""), "contact address of the ACME account (env VAULTDRIVE_KT_ACME_EMAIL)")
@@ -367,6 +378,7 @@ func serve(args []string) error {
 		AccessLog:               *accessLog,
 		KTDomain:                *ktDomain,
 		KTClients:               *ktClients,
+		KTCTLogListURL:          *ktCTListURL,
 		KTACME: server.KTACMEConfig{
 			Issuer: *ktIssuer, Directory: *ktDirectory, Email: *ktEmail,
 			EABKeyID: *ktEABKeyID, EABHMAC: envString("VAULTDRIVE_KT_ACME_EAB_HMAC", ""),
@@ -411,6 +423,8 @@ func serve(args []string) error {
 	go srv.RunRealmSync(ctx, time.Minute)
 	// Key transparency epochs (internal/server/kt_epochs.go).
 	go srv.RunKTEpochs(ctx, *ktEpochInterval)
+	// The CT log list the web clients check epoch certificates against (internal/server/kt_ctlist.go).
+	go srv.RunKTCTLogList(ctx)
 	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
 	go srv.RunDomainChecks(ctx, time.Minute)
 	errc := make(chan error, 3)

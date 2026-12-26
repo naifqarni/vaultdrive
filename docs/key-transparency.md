@@ -265,11 +265,12 @@ logs, its name, the self-audit of the user's own addresses) is Proton's.
   either, with its toggles or a skewed clock. Users are warned when the server
   turns warnings on, or always with `KT_BUILD_MODE=warn` (default `log`). The
   settings are read once, when the app loads, and frozen.
-- The CT log list is Google's current one when the build can fetch it
-  (checked against Google's signing key), else the one the pinned client came
-  with. The clients turn key transparency off 70 days after the list was made,
-  so rebuild at least that often: the build prints the list's date, and fails
-  when the list is over 30 days old (`KT_ALLOW_OLD_CT_LIST=1` lets it).
+- The CT log list compiled in is Google's current one when the build can
+  fetch it (checked against Google's signing key), else the one the pinned
+  client came with. The build prints the list's date, and fails when the list
+  is over 30 days old (`KT_ALLOW_OLD_CT_LIST=1` lets it). At run time the
+  clients also take the server's newer list, so a deployed build does not
+  stop verifying 70 days after it was built; see "The CT log list" below.
 - The server turns key transparency on in the clients with the Unleash
   toggles they read: `KeyTransparencyLogOnly` (they verify and record what
   fails; `VAULTDRIVE_KT_CLIENTS=log`, the default with a KT domain) and, for
@@ -285,6 +286,133 @@ root and skips the SCT check (Pebble adds none), both only on a loopback host,
 and logs key transparency errors to the console. It checks that an honest server passes the
 self-audit and that an epoch the browser rewrites, as a lying server would
 serve it, is caught.
+
+## The CT log list (`internal/server/kt_ctlist.go`, `internal/kt/ctloglist.go`)
+
+**Needs security review**: this changes a verification trust input of the
+clients.
+
+### Why it matters, and what happened before
+
+The epoch certificates are ordinary Let's Encrypt or ZeroSSL certificates.
+What makes an epoch hard to rewrite is that the certificate had to be
+logged in public Certificate Transparency logs before it was issued, and
+the clients check that: each epoch certificate must carry an SCT (`SCT_THRESHOLD`, one operator)
+that verifies against a log key in the clients' CT log list (`verifySCT` in `verifyCertificates.ts`). So the list is
+needed for this server's key transparency too: without it the epoch chain
+is only as good as the server's word plus a CA's.
+
+Upstream, the list is compiled into the web build (`ctLogs` in
+`packages/key-transparency/lib/constants/certificates.ts`), and
+`isKTActive` (`lib/shared/ktStatus.ts`) returns false once
+`serverTime() - ctLogs.log_list_timestamp > KT_DATA_VALIDITY_PERIOD`, which
+is `70 * DAY`. `getKTActivationValue` then answers `DISABLED`, and every
+verifier (`createKTVerifier`, `getPublicKeysEmailHelper`,
+`verifyOutboundPublicKeys`, the self-audit listener) returns at once. Nothing
+is shown anywhere: no warning to users, nothing in Settings, no error, and in
+`warn` mode the "Verify keys with Key Transparency" setting (it follows only
+the `KeyTransparencyShowUI` flag) stays on while nothing is verified. The
+server goes on making epochs, so nothing tells the operator either. A list
+also ages in a second way: it knows only the logs that existed when it was
+made, and Let's Encrypt moves to new logs (2028 shards) over time.
+
+The client pinned in `e2e/webclients.lock` (`90196cf3`) has list version
+96.3 of `2026-11-07T13:35:38Z`, so a build that could not reach
+www.gstatic.com (and was let through with `KT_ALLOW_OLD_CT_LIST=1`) stops
+verifying at **2027-01-16 13:35:38 UTC**. A build that fetched Google's list
+stops 70 days after that list's timestamp, about 70 days after the build.
+
+### What the server does now
+
+Like Chrome, whose CT checks also stop when its copy of the list is over 70
+days old and whose component updater keeps that copy fresh, the server
+updates the clients' list without a rebuild:
+
+1. It keeps Google's current list: every 12 hours it fetches
+   `log_list.json` and `log_list.sig` from `VAULTDRIVE_KT_CT_LOG_LIST_URL`
+   (default `https://www.gstatic.com/ct/log_list/v3/`; a mirror's directory
+   works, even on plain HTTP), and an hour after a failure. Only while the
+   web clients verify keys (`VAULTDRIVE_KT_CLIENTS` not `off`).
+2. It verifies Google's signature (RSASSA-PKCS1-v1_5 with SHA-256, Google's
+   RSA-4096 key, the same one the web build checks) and the list's shape,
+   and stores it (`kt_ct_log_list`) only when it is newer than the stored
+   one. The stored row is verified again whenever it is read.
+3. It serves the list as Google signed it, with the signature, to anyone:
+   `GET /api/kt/ct-log-list` answers `LogList` and `Signature` (base64 of the
+   exact bytes), `LogListTimestamp` and `Version`, or 404 (code 2501) without
+   one.
+4. The patched clients (`web/scripts/key-transparency.mjs`) fetch it once
+   per page, verify Google's signature with Web Crypto against the key
+   compiled into them, check the shape, and use it, for both the 70-day check
+   and the SCT check, only when it is newer than the compiled list. Anything
+   else (no list, a failed request, a bad signature) leaves the compiled
+   list. When the list they end up with is too old they say so in the
+   console (`[KeyTransparency] off: ...`) rather than nothing.
+
+So the server cannot make up a list (it cannot sign as Google), cannot roll
+a client back behind its compiled list, and can at most withhold a newer
+list, which leaves things as they were before this change. A server that
+also serves the web client can strip key transparency from it anyway (see
+the limits above); with `KT_BUILD_DOMAIN` the list's age is measured on the
+device's clock, as before.
+
+### What the operator sees
+
+- The metric `vaultdrive_kt_ct_log_list_timestamp_seconds` and the alerts
+  `VaultdriveKTCTLogListAging` (30 days old: 40 days before the cutoff),
+  `VaultdriveKTCTLogListExpiring` (56 days: 14 days before, critical) and
+  `VaultdriveKTCTLogListMissing` ([monitoring.md](monitoring.md)).
+- A "Key transparency" tile on the operator panel's overview: the list's
+  date, a red "Stops on ..." once it is over 30 days old, "No CT log list",
+  and whether the last fetch failed.
+- A warning in the log, once a day, while the list is missing or stale.
+- `vaultdrive kt ct-log-list status` prints the list and its cutoff.
+
+Google publishes new lists often, so a server that can fetch never comes
+near the alerts.
+
+### A server that cannot reach Google (offline refresh)
+
+Set `VAULTDRIVE_KT_CT_LOG_LIST_URL=off` (or point it at an internal mirror)
+and, at least once a month:
+
+1. On a machine with internet access:
+
+   ```sh
+   curl -fO https://www.gstatic.com/ct/log_list/v3/log_list.json
+   curl -fO https://www.gstatic.com/ct/log_list/v3/log_list.sig
+   ```
+
+2. Carry both files to the server (USB stick, data diode, the usual
+   transfer process). Their integrity does not depend on the transfer: the
+   import checks Google's signature.
+3. On the server, with the same settings as `serve` (`-config`, `-data`,
+   `-db`):
+
+   ```sh
+   vaultdrive kt ct-log-list import -list log_list.json -sig log_list.sig
+   vaultdrive kt ct-log-list status
+   ```
+
+   An older list than the stored one, or a file that fails the signature,
+   is refused. Running servers pick the new list up within 5 minutes.
+
+A web build made offline needs `KT_ALLOW_OLD_CT_LIST=1`; with the server
+keeping its list, that is safe.
+
+### Options weighed
+
+- **Refresh only in the release pipeline** (as before): every release
+  carries a fresh list, but an installed release still stops 70 days after
+  it was built, silently, and customers do not upgrade on that schedule.
+- **The server pins its own epoch certificates** instead of the public CT
+  logs: it removes the dependency, but the clients would then trust the
+  server about its own epochs, which is what key transparency exists to
+  avoid; the public logs are the independent witness.
+- **The server fetches and serves Google's signed list** (chosen), with an
+  import command for servers without internet: the check keeps its meaning
+  (Google's signature, checked in the browser), the client patch is small,
+  and an aging list fails loudly for the operator weeks before it matters.
 
 ## Next phases
 

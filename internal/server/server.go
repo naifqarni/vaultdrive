@@ -75,6 +75,11 @@ type Config struct {
 	// "warn" (they also warn the user); empty is "warn" with a KT domain
 	// and "off" without (kt_clients.go).
 	KTClients string
+	// KTCTLogListURL is where the server gets Google's CT log list
+	// (log_list.json and log_list.sig) to serve to the web clients:
+	// empty for Google's, a mirror's directory, or "off" to import it by
+	// hand only (kt_ctlist.go).
+	KTCTLogListURL string
 	// OIDCAllowPrivate lets an organization's administrator set an identity
 	// provider on a private network or this machine. Without it, only a
 	// provider the operator set may be at such an address (idp_oidc_client.go).
@@ -342,6 +347,8 @@ type Server struct {
 	ktCerts *ktCerts
 	// ktClients is the web clients' key transparency mode (kt_clients.go).
 	ktClients string
+	// ktCT is the CT log list served to the web clients (kt_ctlist.go).
+	ktCT ktCTListState
 	// oidc caches identity providers' metadata (idp_oidc_client.go).
 	oidc oidcCache
 	// orgHosts holds the verified custom domains (org_domains.go).
@@ -501,6 +508,14 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	if s.ktClients, err = ktClientMode(cfg.KTClients, s.ktCerts != nil); err != nil {
 		return nil, err
+	}
+	if s.ktCT.url, err = ktCTListURL(cfg.KTCTLogListURL); err != nil {
+		return nil, err
+	}
+	if s.ktCTListOn() {
+		if err := s.loadKTCTList(context.Background()); err != nil {
+			s.log.Error("key transparency: CT log list", "err", err)
+		}
 	}
 	n := cfg.MaxBlockBuffers
 	if n <= 0 {
@@ -1042,6 +1057,7 @@ func (s *Server) registerRoutes() {
 	s.recoveryContactRoutes() // data recovery contacts, see recovery_contacts.go
 	s.ktRoutes()
 	s.ktClientRoutes()
+	s.ktCTListRoutes()
 	s.orgDomainRoutes()
 	s.calendarRoutes() // Proton Calendar, see calendar.go
 }

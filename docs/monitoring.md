@@ -72,6 +72,8 @@ anyway).
 | `vaultdrive_mail_outbox_gave_up` | | emails given up in the last 7 days, which the operator panel can send again |
 | `vaultdrive_gc_runs_total` | result | cleanup runs of abandoned uploads: ok, error |
 | `vaultdrive_backup_runs_total` | result | scheduled backup runs ([backup-restore.md](backup-restore.md)): ok, error |
+| `vaultdrive_kt_ct_log_list_timestamp_seconds` | | while the web clients verify keys (`VAULTDRIVE_KT_CLIENTS` not `off`): Unix time Google made the CT log list the server serves them, 0 when it has none; the clients turn key transparency off 70 days after it ([key-transparency.md](key-transparency.md#the-ct-log-list)) |
+| `vaultdrive_kt_ct_log_list_fetches_total` | result | fetches of Google's CT log list: ok, error |
 | `vaultdrive_backup_last_success_timestamp_seconds` | | Unix time of the newest snapshot in the backup set, 0 when there is none; only with `-backup-dir` |
 | `vaultdrive_gc_last_success_timestamp_seconds` | | last successful cleanup |
 | `vaultdrive_retention_deleted_total` | table | rows the retention run deleted ([retention.md](retention.md)) |
@@ -239,6 +241,9 @@ server and in `deploy/monitoring` for the monitoring stack.
 | VaultdriveBackupsOff | warning | the server runs without scheduled backups (`VAULTDRIVE_BACKUP_DIR` unset) for an hour | Turn them on ([backup-restore.md](backup-restore.md)); if you back up another way and check it yourself, silence this alert. |
 | VaultdriveBackupStale | warning | no new snapshot in the backup set for more than 26 hours | The log line "scheduled backup failed"; take one by hand ([backup-restore.md](backup-restore.md)) and check the backup disk. |
 | VaultdriveBackupFailing | warning | the scheduled backup failed twice in 6 hours | As above. |
+| VaultdriveKTCTLogListMissing | warning | the server has had no CT log list for 2 hours while the web clients verify keys | The log line "CT log list not fetched" (can the server reach `VAULTDRIVE_KT_CT_LOG_LIST_URL`?); on a server that cannot reach Google, import one ([key-transparency.md](key-transparency.md#the-ct-log-list)). Without one the clients use their built-in list, which stops them 70 days after the build. |
+| VaultdriveKTCTLogListAging | warning | the CT log list is over 30 days old: 40 days before the web clients switch key transparency off | As above. Google publishes a new list often, so a fetching server should never see this. |
+| VaultdriveKTCTLogListExpiring | critical | the CT log list is over 56 days old: 14 days before the cutoff | Fetch or import a current list now; at 70 days the clients stop verifying keys, silently. |
 | HostMemoryLow, HostDiskLow, HostHighLoad | warning | the machine runs short of memory, disk or CPU | `docker stats`; the Server row of the dashboard. |
 | MonitoringTargetDown | warning | the node exporter or Alertmanager stops answering | `docker compose ps` in `deploy/monitoring`. |
 | AlertmanagerNotificationsFailing | critical, direct | Alertmanager failed to deliver alerts for 5 minutes | `docker compose logs alertmanager`: vaultdrive down (webhook), a wrong `alert-token`, or the mail provider. |

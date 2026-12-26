@@ -43,6 +43,7 @@ type metrics struct {
 	retained       *obs.CounterVec // table
 	mail           *obs.CounterVec // kind, result
 	backupRuns     *obs.CounterVec // result
+	ktCTFetches    *obs.CounterVec // result
 }
 
 func newMetrics(s *Server) *metrics {
@@ -103,6 +104,19 @@ func newMetrics(s *Server) *metrics {
 					return 0
 				}
 				return float64(t.Unix())
+			})
+	}
+	m.ktCTFetches = reg.NewCounterVec("vaultdrive_kt_ct_log_list_fetches_total",
+		"Fetches of Google's CT log list for the web clients' key transparency, by result (ok, error).", "result")
+	if s.ktCTListOn() {
+		reg.NewGaugeFunc("vaultdrive_kt_ct_log_list_timestamp_seconds",
+			"Unix time Google made the CT log list the server serves to the web clients, 0 when it has none. The clients turn key transparency off 70 days after it.", func() float64 {
+				s.ktCT.mu.Lock()
+				defer s.ktCT.mu.Unlock()
+				if s.ktCT.cur == nil {
+					return 0
+				}
+				return float64(s.ktCT.cur.info.Timestamp.Unix())
 			})
 	}
 	s.registerMonitorMetrics(reg)

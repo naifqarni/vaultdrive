@@ -114,6 +114,29 @@ groups:
           summary: Scheduled backups keep failing
           description: The scheduled backup failed {{ $value | humanize }} times in 6 hours. The log line "scheduled backup failed" has the error.
 
+      - alert: VaultdriveKTCTLogListMissing
+        expr: vaultdrive_kt_ct_log_list_timestamp_seconds == 0
+        for: 2h
+        labels: { severity: warning }
+        annotations:
+          summary: vaultdrive has no CT log list for the web clients' key transparency
+          description: The web clients fall back to the CT log list built into them and turn key transparency off, without telling anyone, 70 days after it was made. The server fetches Google's list every 12 hours (VAULTDRIVE_KT_CT_LOG_LIST_URL); the log line "CT log list not fetched" has the error. A server that cannot reach Google needs "vaultdrive kt ct-log-list import" (docs/key-transparency.md, "The CT log list").
+
+      - alert: VaultdriveKTCTLogListAging
+        expr: (vaultdrive_kt_ct_log_list_timestamp_seconds != 0) + 70 * 86400 - time() < 40 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: Key transparency in the web clients switches itself off in {{ $value | humanizeDuration }}
+          description: The CT log list the server serves is over 30 days old, and the web clients stop verifying keys 70 days after it was made, without telling anyone. The server fetches Google's list every 12 hours (VAULTDRIVE_KT_CT_LOG_LIST_URL); the log line "CT log list not fetched" has the error. A server that cannot reach Google needs "vaultdrive kt ct-log-list import" (docs/key-transparency.md, "The CT log list").
+
+      - alert: VaultdriveKTCTLogListExpiring
+        expr: (vaultdrive_kt_ct_log_list_timestamp_seconds != 0) + 70 * 86400 - time() < 14 * 86400
+        labels: { severity: critical }
+        annotations:
+          summary: Key transparency in the web clients switches itself off in {{ $value | humanizeDuration }}
+          description: The CT log list the server serves is over 56 days old. At 70 days the web clients stop verifying keys. Fetch or import a current list now (docs/key-transparency.md, "The CT log list").
+
       - alert: VaultdriveDataDiskLow
         expr: vaultdrive_data_disk_free_bytes / vaultdrive_data_disk_size_bytes < 0.10 and vaultdrive_data_disk_size_bytes > 0
         for: 15m
