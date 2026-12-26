@@ -9,7 +9,12 @@ import (
 // lost it.
 func TestAdminResetsMemberTwoFactor(t *testing.T) {
 	mails := make(fakeMailer, 64)
-	alice, bob, st, _, acme, _ := acmeLockedOut(t, mails)
+	alice, bob, st, _, acme, aliceSecret := acmeLockedOut(t, mails)
+	// fresh is alice's password proof with a new code from her app.
+	fresh := func() J {
+		st.DB.Exec(`UPDATE totp SET last_step=0 WHERE user_id=(SELECT id FROM users WHERE name='alice')`)
+		return merge(alice.proof("correct horse"), J{"TwoFactorCode": totpAt(t, aliceSecret, totpStep())})
+	}
 	member := func(name string) string {
 		var id string
 		st.DB.QueryRow(`SELECT m.id FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, name).Scan(&id)
@@ -28,7 +33,11 @@ func TestAdminResetsMemberTwoFactor(t *testing.T) {
 		t.Fatalf("member: %v", m)
 	}
 
-	res := alice.ok("PUT", path, nil)
+	// An unlock from minutes ago is not enough: each reset takes a fresh
+	// proof, inline or an unlock just before (the client's prompt).
+	st.DB.Exec(`UPDATE session_info SET scope_until=scope_until-300 WHERE uid=?`, alice.uid)
+	alice.refused("PUT", path, nil, 403, 9101)
+	res := alice.ok("PUT", path, fresh())
 	if res["MustSetUp"] != 1.0 || res["Emailed"] != 1.0 || res["Member"].(J)["2faStatus"] != 0.0 {
 		t.Fatalf("reset: %v", res)
 	}
@@ -49,12 +58,16 @@ func TestAdminResetsMemberTwoFactor(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("audited %d times", n)
 	}
-	alice.refused("PUT", path, nil, 422, 2011) // nothing left to reset
+	alice.refused("PUT", path, fresh(), 422, 2011) // nothing left to reset
+	// The client's way: unlock with the password and a code, then retry.
+	st.DB.Exec(`UPDATE totp SET last_step=0 WHERE user_id=(SELECT id FROM users WHERE name='alice')`)
+	alice.ok("PUT", "/core/v4/users/password", merge(alice.proof("correct horse"), J{"TwoFactorCode": totpAt(t, aliceSecret, totpStep())}))
+	alice.refused("PUT", path, nil, 422, 2011) // passes the proof, nothing to reset
 
 	// Not an owner: only the server's operator can.
 	enableTOTP(t, bob2, totpStep())
 	st.DB.Exec(`UPDATE org_members SET owner=1 WHERE id=?`, bobMember)
-	alice.refused("PUT", path, nil, 422, 2011)
+	alice.refused("PUT", path, fresh(), 422, 2011)
 	st.DB.Exec(`UPDATE org_members SET owner=0 WHERE id=?`, bobMember)
 
 	// Not by an administrator without a second factor of their own (here

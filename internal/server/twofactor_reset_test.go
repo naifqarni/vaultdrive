@@ -32,7 +32,7 @@ func (f fakeMailer) mailTo(t *testing.T, addr, subject string) sentMail {
 // acmeLockedOut is Acme with alice (owner, with an authenticator app) and
 // bob (member, with one too), two-factor required of everyone with
 // lock-out, and the grace period over.
-func acmeLockedOut(t *testing.T, mails fakeMailer) (alice, bob *client, st *store.Store, a *adminClient, acme, bobSecret string) {
+func acmeLockedOut(t *testing.T, mails fakeMailer) (alice, bob *client, st *store.Store, a *adminClient, acme, aliceSecret string) {
 	t.Helper()
 	alice, st, _, a = newAdminServer(t, server.Config{SignupQuota: 1 << 20, Mailer: mails, Domain: "vault.test", PublicURL: "https://drive.vault.test"})
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@acme.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
@@ -43,8 +43,8 @@ func acmeLockedOut(t *testing.T, mails fakeMailer) (alice, bob *client, st *stor
 	bob = signedIn(t, alice, st, "bob", "bob@acme.test")
 	inviteIntoOrg(t, alice, bob, "bob@acme.test")
 	step := totpStep()
-	enableTOTP(t, alice, step)
-	bobSecret, _ = enableTOTP(t, bob, step)
+	aliceSecret, _ = enableTOTP(t, alice, step)
+	enableTOTP(t, bob, step)
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})
 	alice.ok("PUT", "/core/v4/organizations/settings", J{"TwoFactorLockout": true})

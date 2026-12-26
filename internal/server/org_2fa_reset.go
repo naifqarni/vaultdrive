@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // An organization's administrator resets the second factor of a member who
@@ -16,8 +19,9 @@ import (
 // administrator only if they hold the Owner role (manages). Not:
 //   - themselves: they have their recovery codes and recovery phrase, and
 //     an administrator who can reset their own factor has none;
-//   - an Owner: only the server's operator can, so that one administrator
-//     cannot take the factor off the person who can remove them;
+//   - the organization's owner: only the server's operator can, so that an
+//     administrator cannot take the factor off the person who can remove
+//     them;
 //   - a member who signs in through the organization's identity provider,
 //     whose multi-factor sign-in is there;
 //   - anyone, while the administrator has no second factor of their own:
@@ -41,9 +45,17 @@ func (s *Server) resetMemberTwoFactor(c *ctx) (J, error) {
 	if enabled == 0 {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up two-factor authentication on your own account first")
 	}
+	// A fresh proof: inline, or an unlock (password and second factor)
+	// from the last two minutes, which is how the web client answers the
+	// password prompt before it retries. The usual ten-minute unlock is not
+	// enough: this takes a second factor off someone, so a stolen session
+	// in its unlocked minutes must not do it.
 	var proof srpProof
 	if err := c.bodyOpt(&proof); err != nil {
 		return nil, err
+	}
+	if proof.SRPSession == "" && !s.freshPasswordScope(c) {
+		return nil, errNeedPassword()
 	}
 	if err := c.requirePasswordScope(proof); err != nil {
 		return nil, err
@@ -51,7 +63,14 @@ func (s *Server) resetMemberTwoFactor(c *ctx) (J, error) {
 	now := s.now()
 	var userID string
 	res, err := s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
-		// Again in the transaction: the member may have changed meanwhile.
+		// Again in the transaction, read afresh: the member may have been
+		// made an administrator or the owner meanwhile.
+		if err := tx.QueryRow(`SELECT role, owner FROM org_members WHERE id=? AND org_id=?`, r.id, org.id).Scan(&r.role, &r.owner); err != nil {
+			return err
+		}
+		if err := c.manages(tx, org, r.id, r.role); err != nil {
+			return err
+		}
 		if err := checkMemberTwoFactorReset(tx, org, r); err != nil {
 			return err
 		}
@@ -88,7 +107,7 @@ func checkMemberTwoFactorReset(q querier, org orgMembership, r memberRow) error 
 	case r.id == org.memberID:
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Use a recovery code or your recovery phrase, or ask the server's operator")
 	case r.owner:
-		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only the server's operator can reset an owner's two-factor authentication")
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only the server's operator can reset the organization owner's two-factor authentication")
 	}
 	var sso bool
 	if err := q.QueryRow(`SELECT sso FROM users WHERE id=?`, r.userID.String).Scan(&sso); err != nil {
@@ -98,4 +117,16 @@ func checkMemberTwoFactorReset(q querier, org orgMembership, r memberRow) error 
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This user signs in through your identity provider. Reset their second factor there")
 	}
 	return nil
+}
+
+// freshUnlock is how recent an unlock counts as a fresh proof.
+const freshUnlock = 2 * time.Minute
+
+// freshPasswordScope reports whether the session was unlocked within
+// freshUnlock.
+func (s *Server) freshPasswordScope(c *ctx) bool {
+	var until int64
+	c.db().QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until)
+	granted := until - int64(passwordScopeTTL/time.Second)
+	return granted >= store.Now()-int64(freshUnlock/time.Second)
 }

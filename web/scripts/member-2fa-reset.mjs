@@ -33,7 +33,12 @@ import { useConfirmActionModal } from '@proton/components/components/confirmActi
         canDelete,`,
         `    // vaultdrive: the server refuses the rest (web/scripts/member-2fa-reset.mjs)
     const canResetTwoFactor = Boolean(
-        !isSelf && !isMemberSSO && hasUpdatePermission && !member.Subscriber && (member as any)['2faStatus']
+        !isSelf &&
+            !isMemberSSO &&
+            hasUpdatePermission &&
+            !member.Subscriber &&
+            (member.Role !== MEMBER_ROLE.ORGANIZATION_ADMIN || isOwner) &&
+            (member as any)['2faStatus']
     );
 
     return {
