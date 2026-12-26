@@ -6,7 +6,7 @@
 <h2 id="grace">The grace period</h2>
 <p>Members without a second factor get time to set one up.</p>
 <ul>
-<li>By default it is the server's grace period, 14 days unless the operator changed it. You can set your own, from 0 to 90 days (API only: <code>GracePeriodDays</code> in <code>PUT /core/v4/organizations/require2fa</code>).</li>
+<li>By default it is the server's grace period, 14 days unless the operator changed it. You can set your own, from 0 to 90 days, on the <strong>Security</strong> page under <strong>Two-factor grace period</strong>, once two-factor is required (API: <code>GracePeriodDays</code> in <code>PUT /core/v4/organizations/require2fa</code>, or -1 for the server's).</li>
 <li>Each member's deadline counts from when the requirement started or when they joined, whichever is later. Someone who joins after it started always gets at least 1 day.</li>
 <li>Turning the requirement on, or widening it from administrators to everyone, starts the grace period again. Narrowing it, or saving it again, does not. Changing the number of days applies at once, so fewer days can end a running grace period.</li>
 <li>You cannot require something that would apply to you at once while you have no second factor yourself: "Set up two-factor authentication on your own account first, or give members a grace period".</li>
@@ -17,7 +17,7 @@
 
 <h2 id="lockout">Lock-out instead</h2>
 <p>With <strong>lock-out</strong> on (off by default), a member past the grace period cannot sign in with their password at all, and sessions they already had can only sign out: "Your organization requires two-factor authentication, and the time to set it up has passed. Ask an administrator of your organization to let you set it up".</p>
-<p>API only: the <code>TwoFactorLockout</code> organization setting, <code>PUT /core/v4/organizations/settings</code>. Only an Owner can change it, and only once their own account has a second factor.</p>
+<p>Turn it on with <strong>Lock out after the grace period</strong>, under <strong>Two-factor grace period</strong> on the <strong>Security</strong> page (API: the <code>TwoFactorLockout</code> organization setting, <code>PUT /core/v4/organizations/settings</code>). Only an Owner can change it, and only once their own account has a second factor.</p>
 <p>To let one member back in, give them a new grace period: the organization's grace period again from now, and at least 1 day (API only: <code>PUT /core/v4/members/{id}/2fa-grace</code>; Owner or User Admin). It works with or without lock-out.</p>
 
 <h2 id="not-covered">What the requirement does not cover</h2>
@@ -29,7 +29,7 @@
 
 <h2 id="reset-by-code">Password reset by email or text message</h2>
 <p>Where the server offers it, a person can turn on <strong>Allow recovery by email</strong> (and by phone, where the server sends text messages), with their password (and second factor, if they have one). If they forget their password, a code sent there gets them back in. Their second factor is still asked for, every device is signed out, and their files from before stay locked until they unlock them with their old password, a recovery file or a device backup. Without a second factor, whoever reads that mailbox or phone can take over the account, so require two-factor sign-in if you allow it. Administrators and members the organization manages can never use it.</p>
-<p>In an organization it is <strong>off</strong> unless you turn it on: the <code>PasswordResetByCodeDisabled</code> organization setting is on (API only: <code>PUT /core/v4/organizations/settings</code>; Owner only). Setting it to <code>false</code> asks for your password again. Setting it back to <code>true</code> stops every code already sent. Each change is in the audit log, and so is each member turning their own option on or off. Guests of the organization follow their own account's settings, and a member who leaves the organization gets their own choice back.</p>
+<p>In an organization it is <strong>off</strong> unless you turn it on: turn on <strong>Allow reset by email or text code</strong> on the <strong>Security</strong> page, under <strong>Password reset by code</strong> (Owner only; API: the <code>PasswordResetByCodeDisabled</code> organization setting in <code>PUT /core/v4/organizations/settings</code>). Turning it on asks for your password again. Turning it off stops every code already sent. The switch is greyed out when the server sends no email or text messages. Each change is in the audit log, and so is each member turning their own option on or off. Guests of the organization follow their own account's settings, and a member who leaves the organization gets their own choice back.</p>
 
 <h2 id="reminders">Reminders and lost factors</h2>
 <p>The Users page shows who has an authenticator app or a security key. On the Overview, <strong>Send a reminder</strong> emails everyone without one. It can be sent once an hour, and needs email on the server.</p>

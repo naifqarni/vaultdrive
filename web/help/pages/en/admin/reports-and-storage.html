@@ -5,7 +5,7 @@
 <p>Set a member's quota in <strong>Edit user</strong> (Owners and User Admins). A change that does not fit in the pool is refused: "Not enough storage left in the organization". A member who reaches their quota cannot upload until they are under it; nothing is deleted.</p>
 
 <h2 id="tiers">Storage tiers</h2>
-<p>A tier is a named size, such as "Standard" at 50 GiB, that sets the storage of everyone on it. Your identity provider decides who is on which tier; FSS decides what each tier means. API only: <code>GET /core/v4/organizations/storage-tiers</code> lists them (Owners and User Admins); <code>POST</code>, and <code>PUT</code> or <code>DELETE /core/v4/organizations/storage-tiers/{name}</code>, make, change and remove them (Owners only).</p>
+<p>A tier is a named size, such as "Standard" at 50 GiB, that sets the storage of everyone on it. Your identity provider decides who is on which tier; FSS decides what each tier means. They are on the <strong>Users</strong> page, under <strong>Storage tiers</strong>: <strong>Add tier</strong> with a name and size in GB, edit a size, pick the <strong>Default tier</strong>, or remove one. Through the API, <code>GET /core/v4/organizations/storage-tiers</code> lists them (Owners and User Admins); <code>POST</code>, and <code>PUT</code> or <code>DELETE /core/v4/organizations/storage-tiers/{name}</code>, make, change and remove them (Owners only).</p>
 <ul>
 <li>Up to 50 tiers. Names are 1 to 64 letters, digits, spaces, <code>-</code>, <code>_</code> or <code>.</code>, and match whatever the case. A tier cannot be larger than the organization's storage.</li>
 <li>Which tier applies: first the <code>storageTier</code> attribute of the member's SCIM entry, then the storage groups of the operator's sign-in service (the largest, if they are in several), then the <strong>default tier</strong>, which applies to single sign-on members only. The owner is never put on a tier.</li>
@@ -16,7 +16,7 @@
 </ul>
 
 <h2 id="reports">Members and sharing reports</h2>
-<p>API only, as JSON, with CSV downloads at <code>/export</code> under each route.</p>
+<p>On the <strong>Records and reports</strong> page, under <strong>Reports</strong>: <strong>Download members report</strong> and <strong>Download sharing report</strong> give CSV files. Each button shows only to the roles in the table. Through the API they are JSON, with the CSV at <code>/export</code> under each route.</p>
 <table>
 <thead><tr><th>Report</th><th>Route</th><th>Who</th><th>What it lists</th></tr></thead>
 <tbody>

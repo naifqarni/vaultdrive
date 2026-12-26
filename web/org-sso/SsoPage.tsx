@@ -75,6 +75,87 @@ interface ScimStatus {
     Users: number;
 }
 
+// Who lets a single sign-on member's new browser open their files
+// (GET/PUT /core/v4/organizations/device-approval, internal/server/org_device_approval.go).
+// With administrator approval off, only the member's own signed-in browsers or their backup
+// password can, so whoever controls the identity provider cannot approve their own browser.
+const DeviceApprovalSection = () => {
+    const api = useApi();
+    const { createNotification } = useNotifications();
+    const [on, setOn] = useState<boolean>();
+    const [busy, withBusy] = useLoading();
+    const [confirmModal, showConfirm] = useConfirmActionModal();
+
+    useEffect(() => {
+        void api<{ AdminApproval: number }>({ url: 'core/v4/organizations/device-approval', method: 'get' }).then(
+            (r) => setOn(r.AdminApproval === 1),
+            () => undefined
+        );
+    }, []);
+
+    if (on === undefined) {
+        return null;
+    }
+    const save = (next: boolean) =>
+        withBusy(
+            api<{ AdminApproval: number }>({
+                url: 'core/v4/organizations/device-approval',
+                method: 'put',
+                data: { AdminApproval: next ? 1 : 0 },
+            }).then((r) => {
+                setOn(r.AdminApproval === 1);
+                createNotification({
+                    text: next
+                        ? c('vd:OrgSSO').t`Administrators can approve members' new devices`
+                        : c('vd:OrgSSO').t`Only members themselves can approve their new devices`,
+                });
+            })
+        ).catch(() => undefined);
+
+    return (
+        <>
+            {confirmModal}
+            <h3 className="text-bold text-lg mt-8 mb-2">{c('vd:OrgSSO').t`New devices`}</h3>
+            <SettingsParagraph>
+                {c('vd:OrgSSO')
+                    .t`A member who signs in on a new browser needs it approved before it can open their files: by one of their own signed-in browsers, their backup password, or an administrator who holds the organization key. Turn off administrator approval so that whoever controls your identity provider cannot let their own browser into a member's files. Members who lose every device and their backup password then cannot get their files back.`}
+            </SettingsParagraph>
+            <Row label={c('vd:OrgSSO').t`Administrators can approve`}>
+                <div className="flex items-center gap-2">
+                    <Toggle
+                        id="vd-device-approval"
+                        checked={on}
+                        loading={busy}
+                        onChange={(e) => {
+                            const next = e.target.checked;
+                            if (next) {
+                                void save(true);
+                                return;
+                            }
+                            showConfirm({
+                                title: c('vd:OrgSSO').t`Turn off administrator approval?`,
+                                canUndo: true,
+                                message: c('vd:OrgSSO')
+                                    .t`Devices waiting for an administrator go back to waiting for the member. A member who has no other signed-in browser and forgot their backup password will not be able to open their files.`,
+                                submitText: c('vd:OrgSSO').t`Turn off`,
+                                actionType: 'danger',
+                                onSubmit: () => save(false),
+                            });
+                        }}
+                    />
+                    <label htmlFor="vd-device-approval">
+                        <OnOff on={on} testId="vd-device-approval-status" />
+                    </label>
+                </div>
+                <div className="color-weak text-sm mt-1">
+                    {c('vd:OrgSSO')
+                        .t`Only an Owner chosen here (not one made by a group in your identity provider) can change this. Turning it back on needs the organization key.`}
+                </div>
+            </Row>
+        </>
+    );
+};
+
 // User provisioning (SCIM): the identity provider tells the server who the organization's
 // users are. The token is made here, in the browser, and shown once; the server keeps a hash.
 const ScimSection = () => {
@@ -382,6 +463,7 @@ const SsoPage = (_: { app: APP_NAMES }) => {
                     </Button>
                 </Row>
             </form>
+            <DeviceApprovalSection />
             <ScimSection />
         </SettingsSectionWide>
     );

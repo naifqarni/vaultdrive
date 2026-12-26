@@ -3,6 +3,7 @@
 // changes them through vaultdrive's own routes (internal/server/org_links.go, guests.go):
 //   GET/PUT /core/v4/organizations/sharing-policy (a stricter policy that removes access people
 //     outside have now is refused with the counts, and confirmed by sending the total back)
+//   PublicLinks in the same route: public links on or off for the whole organization
 //   GET/POST /core/v4/organizations/links, POST .../links/accept, DELETE .../links/{id}
 //   GET /core/v4/organizations/guests, DELETE .../guests/{id}
 // web/scripts/outside-sharing.mjs adds the page to the Account app.
@@ -17,6 +18,7 @@ import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
 import { Badge } from '@proton/components/components/badge/Badge';
 import { useConfirmActionModal } from '@proton/components/components/confirmActionModal/ConfirmActionModal';
 import Radio from '@proton/components/components/input/Radio';
+import Toggle from '@proton/components/components/toggle/Toggle';
 import ModalTwo from '@proton/components/components/modalTwo/Modal';
 import ModalTwoContent from '@proton/components/components/modalTwo/ModalContent';
 import ModalTwoFooter from '@proton/components/components/modalTwo/ModalFooter';
@@ -54,6 +56,8 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
     const api = useApi();
     const { createNotification } = useNotifications();
     const [policy, setPolicy] = useState<number>();
+    const [publicLinks, setPublicLinks] = useState<boolean>();
+    const [linksBusy, withLinksBusy] = useLoading();
     const [links, setLinks] = useState<Link[]>([]);
     const [guests, setGuests] = useState<Guest[]>([]);
     const [newCode, setNewCode] = useState('');
@@ -65,11 +69,12 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
 
     const load = async () => {
         const [p, l, g] = await Promise.all([
-            api<{ ExternalSharing: number }>({ url: 'core/v4/organizations/sharing-policy', method: 'get' }),
+            api<{ ExternalSharing: number; PublicLinks: number }>({ url: 'core/v4/organizations/sharing-policy', method: 'get' }),
             api<{ Links: Link[] }>({ url: 'core/v4/organizations/links', method: 'get' }),
             api<{ Guests: Guest[] }>({ url: 'core/v4/organizations/guests', method: 'get' }),
         ]);
         setPolicy(p.ExternalSharing);
+        setPublicLinks(p.PublicLinks !== 0);
         setLinks(l.Links);
         setGuests(g.Guests);
     };
@@ -124,6 +129,22 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                 },
             ),
         );
+
+    const savePublicLinks = (on: boolean) =>
+        withLinksBusy(
+            api<{ PublicLinks: number }>({
+                url: 'core/v4/organizations/sharing-policy',
+                method: 'put',
+                data: { PublicLinks: on ? 1 : 0 },
+            }).then((res) => {
+                setPublicLinks(res.PublicLinks !== 0);
+                createNotification({
+                    text: on
+                        ? c('vd:OutsideSharing').t`Public links are allowed again`
+                        : c('vd:OutsideSharing').t`Public links are turned off for the organization`,
+                });
+            })
+        ).catch(() => undefined);
 
     const requestLink = () =>
         withBusy(
@@ -235,6 +256,42 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                     </ModalTwoFooter>
                 </ModalTwo>
             )}
+
+            <SettingsSectionWide>
+                <h2 className="text-bold text-xl mb-2">{c('vd:OutsideSharing').t`Public links`}</h2>
+                <SettingsParagraph>
+                    {c('vd:OutsideSharing')
+                        .t`A public link opens a file or folder for anyone who has it, with no account. Turned off, members cannot create new links in Drive or Calendar, and the links they made stop opening until you turn them on again. Nothing is deleted.`}
+                </SettingsParagraph>
+                <div className="flex items-center gap-2 mb-8">
+                    <Toggle
+                        id="vd-public-links"
+                        checked={!!publicLinks}
+                        loading={linksBusy}
+                        onChange={(e) => {
+                            const on = e.target.checked;
+                            if (on) {
+                                void savePublicLinks(true);
+                                return;
+                            }
+                            showConfirm({
+                                title: c('vd:OutsideSharing').t`Turn off public links?`,
+                                canUndo: true,
+                                message: c('vd:OutsideSharing')
+                                    .t`Every public link your members made stops opening at once, and no new ones can be made. Turning links on again makes the existing ones work as before.`,
+                                submitText: c('vd:OutsideSharing').t`Turn off`,
+                                actionType: 'danger',
+                                onSubmit: () => savePublicLinks(false),
+                            });
+                        }}
+                    />
+                    <label htmlFor="vd-public-links" data-testid="vd-public-links-status">
+                        {publicLinks
+                            ? c('vd:OutsideSharing').t`Members can share public links`
+                            : c('vd:OutsideSharing').t`Public links are off`}
+                    </label>
+                </div>
+            </SettingsSectionWide>
 
             <SettingsSectionWide>
                 <h2 className="text-bold text-xl mb-2">{c('vd:OutsideSharing').t`Linked organizations`}</h2>

@@ -1,6 +1,7 @@
 <!-- title: الشبكات المسموح بها | summary: قصر الوصول إلى مؤسستك على الشبكات التي تحددها. | order: 70 -->
 <p>يمكنك تحديد المواقع التي يصل منها منسوبوكم إلى FSS، كشبكات المكاتب والشبكة الافتراضية الخاصة (VPN). ويضبط ذلك المالكون ومسؤولو الأمان.</p>
-<p>عبر الواجهة البرمجية فقط: <code>GET</code> و<code>PUT /core/v4/organizations/networks</code>، مع <code>Enabled</code> (0 أو 1) و<code>IncludeGuests</code> (0 أو 1) و<code>Networks</code>، وهي قائمة إدخالات لكلٍّ منها <code>CIDR</code> و<code>Label</code> اختياري. ويتضمن رد <code>GET</code> الحقل <code>YourIP</code>، وهو العنوان الذي يراك الخادم عليه.</p>
+<p>تجده في صفحة <strong>الأمان</strong> بإعدادات المؤسسة، ضمن <strong>الشبكات المسموح بها</strong>. أضف كل شبكة مع وصف اختياري، أو اختر <strong>أضف عنواني</strong> للشبكة التي أنت عليها، ثم فعّل <strong>السماح بهذه الشبكات فقط</strong> واختر <strong>احفظ</strong>. وقبل حفظ قائمة مفعّلة يعرض FSS العنوان الذي يراك عليه ويطلب تأكيدك بزر <strong>احفظ وطبّق</strong>؛ وإن لم يكن عنوانك في القائمة يرفض الخادم التغيير، فلا تمنع نفسك بالخطأ. وإن فقدت الوصول لاحقًا من كل الشبكات المدرجة، فلا يستطيع إيقاف القائمة إلا مشغّل الخادم.</p>
+<p>وعبر الواجهة البرمجية: <code>GET</code> و<code>PUT /core/v4/organizations/networks</code>، مع <code>Enabled</code> (0 أو 1) و<code>IncludeGuests</code> (0 أو 1) و<code>Networks</code>، وهي قائمة إدخالات لكلٍّ منها <code>CIDR</code> و<code>Label</code> اختياري. ويتضمن رد <code>GET</code> الحقل <code>YourIP</code>، وهو العنوان الذي يراك الخادم عليه.</p>
 
 <h2 id="list">القائمة</h2>
 <ul>

@@ -32,10 +32,10 @@
 <h2 id="download">Download it</h2>
 <p><strong>Download</strong> gives a CSV file (Time, User, User name, Event, Details, IP) of up to <strong>10,000 rows</strong>. The IP address is left out for people outside the organization. This file holds the <strong>Organization</strong> tab's events; sign-ins on the <strong>Accounts</strong> tab have their own download.</p>
 <p>A few recorded events have no name in the Activity monitor and are left out of the CSV, such as failed sign-ins. They are in the JSON export.</p>
-<p><strong>JSON export</strong> (API only): <code>GET /account/organization/events/export/organization?Format=jsonl</code> gives one line per event with its hashes, oldest first, with no row limit, and the chain's head on the last line. Only the date filters apply. Use it to send the log to your own log store.</p>
+<p><strong>JSON export</strong>: on the <strong>Records and reports</strong> page, under <strong>Audit log integrity</strong>, <strong>Download for your log store (JSON lines)</strong>. Through the API it is <code>GET /account/organization/events/export/organization?Format=jsonl</code> gives one line per event with its hashes, oldest first, with no row limit, and the chain's head on the last line. Only the date filters apply. Use it to send the log to your own log store.</p>
 
 <h2 id="integrity">Tamper evidence</h2>
-<p>Every event is sealed into a chain of hashes, so an event that was changed, removed or reordered shows up. API only: <code>GET /account/organization/events/integrity</code> checks the whole chain and says where it breaks. Trimming old events, by retention, keeps the chain checkable. Your server operator can give your IT team the steps to check a downloaded export independently.</p>
+<p>Every event is sealed into a chain of hashes, so an event that was changed, removed or reordered shows up. On the <strong>Records and reports</strong> page, <strong>Check the audit log</strong> checks the whole chain and says where it breaks: <strong>Intact</strong>, or <strong>Problems found</strong> with the first broken event (API: <code>GET /account/organization/events/integrity</code>). Trimming old events, by retention, keeps the chain checkable. Your server operator can give your IT team the steps to check a downloaded export independently.</p>
 <aside class="note">Recommended for government organizations: download the JSON export on a fixed schedule into your own log store, and check the chain at the same time.</aside>
 
 <h2 id="kept">How long it is kept</h2>
