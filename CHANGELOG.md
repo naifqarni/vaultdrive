@@ -168,6 +168,13 @@ manual step).
 
 ### Changed
 
+- `vaultdrive backup -out DIR -database-only` copies the database and no
+  blocks, for moving a server to Postgres on a machine without room for a
+  second copy of its blocks; `restore` of such a backup checks that the
+  block store already holds every block, and copies none.
+- The proxy install (`deploy/proxy`) runs Postgres too, with the same
+  setup as `deploy/compose.yaml`, and docs/deploy-behind-proxy.md has its
+  move steps.
 - Postgres is now the standard database: `deploy/compose.yaml` runs a
   `postgres` service (it replaces `deploy/compose.postgres.yaml`) on a
   network only the server joins, with an ordinary database user and the

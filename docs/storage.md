@@ -71,10 +71,11 @@ cd deploy
 # 1. Give Postgres its password, in a file only the server and Postgres read.
 (umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)
 docker compose up -d --wait postgres
-# 2. Stop the server and back it up, so nothing written later is lost.
+# 2. Stop the server and back up its database, so nothing written later is lost.
+#    -database-only leaves the blocks where they are: no second copy of them.
 docker compose stop vaultdrive
-docker compose run --rm --no-deps vaultdrive backup -out /backups/move
-docker compose run --rm --no-deps vaultdrive verify-backup -from /backups/move -deep
+docker compose run --rm --no-deps vaultdrive backup -out /backups/move -database-only
+docker compose run --rm --no-deps vaultdrive verify-backup -from /backups/move
 # 3. Point it at Postgres, in vaultdrive.env:
 #    VAULTDRIVE_DB=postgres://vaultdrive@postgres:5432/vaultdrive?sslmode=disable
 docker compose run --rm --no-deps vaultdrive restore -from /backups/move
@@ -82,6 +83,18 @@ docker compose up -d --wait
 docker compose exec vaultdrive vaultdrive audit verify
 docker compose exec vaultdrive vaultdrive secrets status
 ```
+
+**Disk space.** With `-database-only` the move needs room for about two copies of the database
+(`drive.db` and the backup of it, typically under 1% of the blocks; `du -sh` the data volume's
+`drive.db`) plus the same again for Postgres. The blocks are not copied: `restore` checks that
+every block the database names is already in the server's block store, and refuses otherwise.
+Without `-database-only`, `backup -out` copies every block too, so it needs as much free space
+again as the blocks take.
+
+**`docker compose run`** starts a second container from the `vaultdrive` service. Run it only
+while the server is stopped, as above: with the operator panel (`compose.admin.yaml`, or any
+file that gives the service a fixed address on a network), that address is the running
+server's.
 
 If the server is switched to Postgres before the restore, it refuses to start while
 `DATA/drive.db` holds more accounts than Postgres (or cannot be read), instead of showing every

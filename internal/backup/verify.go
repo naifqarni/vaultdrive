@@ -55,6 +55,10 @@ func Verify(ctx context.Context, dir string, deep bool) (*Report, error) {
 		return nil, err
 	}
 	rep.Blocks = len(blocks)
+	if m.DatabaseOnly {
+		// Nothing to check here: restore checks the blocks in place.
+		return rep, nil
+	}
 	bdir, err := blobstore.NewDir(m.BlocksDir(dir))
 	if err != nil {
 		return nil, err
