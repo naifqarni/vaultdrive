@@ -153,6 +153,9 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), display-capture=()")
 		h.Set("Cache-Control", "no-store")
 		if s.OnSuccess == nil {
 			mux.ServeHTTP(w, r)

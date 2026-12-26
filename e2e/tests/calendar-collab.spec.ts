@@ -348,16 +348,22 @@ test('invite a colleague to an event, who answers yes', async () => {
     // B sees the event twice: in A's calendar, shared with them, and the invitation in their own
     // calendar, which asks for an answer. Hide A's calendar (the second in B's sidebar) to answer
     // from B's own copy.
+    // An event that crosses midnight (made late in the day: the new event starts at the next
+    // half hour) is drawn as two blocks in the week, so count blocks per copy.
     const copies = b.getByText(inviteTitle, { exact: true });
-    await expect(copies).toHaveCount(2, { timeout: 30_000 });
+    await expect.poll(() => copies.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    const both = await copies.count();
     const sharedCheckbox = b.locator('[data-testid^="calendar-checkbox-"]').nth(1);
     await sharedCheckbox.click();
     await expect(sharedCheckbox).not.toBeChecked();
-    await expect(copies).toHaveCount(1, { timeout: 30_000 });
+    await expect.poll(() => copies.count(), { timeout: 30_000 }).toBeLessThan(both);
+    const one = await copies.count();
+    expect(one).toBeGreaterThanOrEqual(1);
+    expect(both, 'two copies of the event').toBe(2 * one);
     await answerYes(bob, inviteTitle);
     await sharedCheckbox.click();
     await expect(sharedCheckbox).toBeChecked();
-    await expect(copies).toHaveCount(2, { timeout: 30_000 });
+    await expect(copies).toHaveCount(both, { timeout: 30_000 });
 
     // A: B is attending.
     await reloadCalendar(a);

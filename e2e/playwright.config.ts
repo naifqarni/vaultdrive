@@ -60,6 +60,9 @@ export default defineConfig({
     expect: { timeout: 30_000 },
     outputDir: './test-results',
     reporter: [['list'], ['./reporter/flow-reporter.ts']],
+    // Any violation of the apps' Content-Security-Policy while the specs ran fails the run
+    // (scripts/csp-check.ts; serve-client.mjs collects the browser's reports).
+    globalTeardown: './scripts/csp-check.ts',
     use: {
         baseURL,
         acceptDownloads: true,

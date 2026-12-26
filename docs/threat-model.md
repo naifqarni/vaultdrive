@@ -80,8 +80,10 @@ answer.
 The web apps (Drive, Account, Docs, Calendar) are built by us and served
 by the same deployment (`web/Caddyfile`). Nothing in the browser checks that
 the JavaScript is the reviewed build: there is no Subresource Integrity on the
-entry point, no signed web bundle, and the CSP allows `'unsafe-inline'` and
-`'unsafe-eval'` because Proton's apps need them.
+entry point and no signed web bundle. The apps' Content-Security-Policy
+(`script-src 'self'`, two inline scripts by hash, no `'unsafe-inline'` or
+`'unsafe-eval'`, [security/web-headers.md](security/web-headers.md)) keeps script injected into a
+page from running, but it is sent by the same server.
 
 **Whoever controls the server can ship a page that sends keys and passwords
 away, so for people who use the web apps, end-to-end encryption protects

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -33,9 +35,16 @@ import (
 // recognises as one of them (its own origin, or one of the same hosts, same
 // scheme). Any other site could otherwise frame it, send it <img
 // onerror=...> and run script as Drive.
+//
+// The script is the same for every host (the app hosts are in the JSON block
+// before it), so the web apps' Content-Security-Policy can allow it by its
+// hash (app_headers in web/Caddyfile; TestChallengeScriptHashInAppPolicy):
+// the policy reaches this page too, and no other inline script runs, which
+// also keeps an "html" message's <img onerror=...> from running.
 const challengeFrameHTML = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Challenge</title><style id="s"></style></head>
 <body><div id="root"></div>
+<script type="application/json" id="apps">__APPS__</script>
 <script>
 (function () {
   var params = new URLSearchParams(location.search);
@@ -44,7 +53,7 @@ const challengeFrameHTML = `<!DOCTYPE html>
   var parentOrigin = '';
   try { parentOrigin = new URL(document.referrer).origin; } catch (e) {}
   if (!parentOrigin || window.parent === window) return;
-  var apps = __APPS__;
+  var apps = JSON.parse(document.getElementById('apps').textContent) || [];
   var ours = function (origin) {
     if (origin === location.origin) return true;
     var u = new URL(origin);
@@ -98,6 +107,14 @@ const challengeFrameHTML = `<!DOCTYPE html>
 })();
 </script></body></html>`
 
+// challengeScriptHash is the CSP source of the frame's one script ("sha256-..."): the
+// frame's own policy allows it alone, and so does the apps' (TestChallengeScriptHashInAppPolicy).
+var challengeScriptHash = func() string {
+	body := challengeFrameHTML[strings.Index(challengeFrameHTML, "<script>\n")+len("<script>") : strings.LastIndex(challengeFrameHTML, "</script>")]
+	sum := sha256.Sum256([]byte(body))
+	return "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+}()
+
 func (s *Server) challengeRoutes() {
 	for _, pattern := range []string{"GET /challenge/v4/html", "GET /challenge/v5/html"} {
 		s.routes = append(s.routes, pattern)
@@ -105,7 +122,9 @@ func (s *Server) challengeRoutes() {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			apps := s.challengeFrameApps(r.Host)
-			w.Header().Set("Content-Security-Policy", "frame-ancestors "+strings.Join(append([]string{"'self'"}, apps...), " "))
+			// Its own script alone runs, whatever HTML the parent sends.
+			w.Header().Set("Content-Security-Policy", "frame-ancestors "+strings.Join(append([]string{"'self'"}, apps...), " ")+
+				"; script-src '"+challengeScriptHash+"'; object-src 'none'; base-uri 'none'")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			list, _ := json.Marshal(apps) // escapes <, > and &
 			w.Write([]byte(strings.Replace(challengeFrameHTML, "__APPS__", string(list), 1)))
