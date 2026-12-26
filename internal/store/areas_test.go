@@ -45,3 +45,39 @@ func TestBookmarks(t *testing.T) {
 		t.Fatalf("delete again: %v", err)
 	}
 }
+
+func TestFavorites(t *testing.T) {
+	st := openTest(t)
+	ctx := System(context.Background(), "test")
+	q := st.With(ctx)
+	if _, err := q.ExecContext(ctx, `INSERT INTO users(id, name, srp_salt, srp_verifier, key_salt, max_space, created) VALUES('u1','u1','','','',0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddFavorite(ctx, q, "u1", "v1", "l1", 10, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddFavorite(ctx, q, "u1", "v1", "l1", 11, 2); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	if err := AddFavorite(ctx, q, "u1", "v1", "l2", 12, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddFavorite(ctx, q, "u1", "v1", "l3", 13, 2); !errors.Is(err, ErrLimit) {
+		t.Fatalf("past the limit: %v", err)
+	}
+	if err := AddFavorite(ctx, q, "u1", "v1", "l2", 14, 2); err != nil {
+		t.Fatalf("again at the limit: %v", err)
+	}
+	list, err := Favorites(ctx, q, "u1")
+	if err != nil || len(list) != 2 || list[0].LinkID != "l2" || list[1].LinkID != "l1" || list[1].Created != 10 || list[0].LinkState.Valid {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := RemoveFavorite(gone, q, "u1", "v1", "l1"); err != nil {
+		t.Fatalf("remove after cancel: %v", err)
+	}
+	if err := RemoveFavorite(ctx, q, "u1", "v1", "l1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("remove again: %v", err)
+	}
+}

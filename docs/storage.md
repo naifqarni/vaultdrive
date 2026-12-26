@@ -140,35 +140,6 @@ migration a database has had, and a migration whose ID is not there runs at the 
 when a newer one was applied first (two branches merged in either order both apply). So a new
 migration must not depend on one from a branch that is not yet on `main`.
 
-### Databases from before the fold
-
-A database that had the 89 migrations before `20261227000000_schema.sql` already has its schema.
-Record that once, before starting a build with the fold, as the database owner; the guard
-changes nothing unless the database had exactly those 89:
-
-```sql
-BEGIN;
-DO $$
-BEGIN
-  IF (SELECT COUNT(*) FROM schema_migrations) <> 89
-     OR NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 20261226151500)
-     OR EXISTS (SELECT 1 FROM schema_migrations WHERE version > 20261226151500) THEN
-    RAISE EXCEPTION 'not a database with exactly the 89 migrations before the fold: nothing changed';
-  END IF;
-END
-$$;
-CREATE TABLE schema_migrations_before_fold AS SELECT * FROM schema_migrations;
-DELETE FROM schema_migrations;
-INSERT INTO schema_migrations(version, name, applied) VALUES (20261227000000, 'schema', extract(epoch FROM now())::bigint);
-UPDATE user_snapshots SET addresses = '{}' WHERE addresses = '';
-ALTER TABLE user_snapshots ALTER COLUMN settings DROP DEFAULT, ALTER COLUMN addresses DROP DEFAULT;
-COMMIT;
-```
-
-`schema_migrations_before_fold` is kept to go back: `BEGIN; DELETE FROM schema_migrations; INSERT
-INTO schema_migrations SELECT * FROM schema_migrations_before_fold; COMMIT;` before starting the
-build before the fold. Drop it once the new build runs.
-
 A database that has a migration this build does not know (it was migrated by a newer
 vaultdrive) is refused at start, so an older build never runs on a schema it does not
 understand; restore the backup made before the upgrade to go back.
