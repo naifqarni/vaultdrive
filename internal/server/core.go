@@ -96,17 +96,19 @@ func (s *Server) authenticate(c *ctx) error {
 	// One read: the session, its previous token pair, its limit, and what
 	// the organization's two-factor requirement needs (org_2fa_enforce.go).
 	var userID, tenantID, limit string
-	var suspended, memberState int64
+	var suspended, memberState, held, byAdmin int64
 	var t sessionTokens
 	var p twoFactorPolicyRow
 	var st sessionState
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
 		s.created, s.last_seen, COALESCE(l.kind,''), u.suspended, COALESCE((SELECT md.state FROM org_members md WHERE md.user_id=s.user_id AND md.state=? LIMIT 1), ?),
+		COALESCE((SELECT si.limit_pending FROM session_info si WHERE si.uid=s.uid), 0),
+		COALESCE((SELECT si.by_admin FROM session_info si WHERE si.uid=s.uid), 0),
 		`+twoFactorPolicyColumns+`
 		FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid
 		LEFT JOIN org_members m ON m.user_id=s.user_id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
 		WHERE s.uid=?`, memberStateDisabled, memberStateEnabled, uid).
-		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &st.created, &st.lastSeen, &limit, &suspended, &memberState}, p.dest()...)...)
+		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &st.created, &st.lastSeen, &limit, &suspended, &memberState, &held, &byAdmin}, p.dest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -131,7 +133,13 @@ func (s *Server) authenticate(c *ctx) error {
 	}
 	// The organization's session rules (org_sessions.go).
 	st.rotatedAt = t.rotatedAt
-	if err := s.checkSessionPolicy(c, uid, userID, tenantID, st); err != nil {
+	// A session an administrator opened as a member is the
+	// administrator's, and gets an administrator's limits.
+	role := p.role
+	if byAdmin != 0 {
+		role = memberRoleAdmin
+	}
+	if err := s.checkSessionPolicy(c, uid, userID, tenantID, role, st); err != nil {
 		return err
 	}
 	if current {
@@ -146,6 +154,20 @@ func (s *Server) authenticate(c *ctx) error {
 	if limit == "" {
 		if limit, err = s.twoFactorLimit(c.Context(), uid, userID, p); err != nil {
 			return err
+		}
+	}
+	// The organization's session limit, once the second factor is in
+	// (org_session_limits.go): a held sign-in, or one counted again. A
+	// member who must set up a second factor keeps that limit, but is
+	// counted too.
+	if held != 0 && (limit == "" || limit == limitTwoFactorSetup) {
+		settled, err := s.settleSignIn(c, uid, userID)
+		if err != nil {
+			c.userID, c.uid, c.tenantID = "", "", ""
+			return err
+		}
+		if limit == "" {
+			limit = settled
 		}
 	}
 	c.limit = limit
@@ -370,7 +392,20 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 // startSession signs userID in and builds the sign-in answer, without the
 // parts that depend on how they proved who they are.
 func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string, error) {
+	// The organization's limit on browsers and devices signed in at once
+	// (org_session_limits.go).
+	kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
+	unlock := lockSignIns(userID)
+	state, err := s.newSignInDecision(c, userID, kind, true)
+	if err != nil {
+		unlock()
+		return nil, "", err
+	}
 	uid, access, refresh, guestCookie, err := s.newSignInSession(c, userID)
+	if err == nil {
+		err = s.markSignIn(c, uid, kind, state)
+	}
+	unlock()
 	if err != nil {
 		return nil, "", err
 	}

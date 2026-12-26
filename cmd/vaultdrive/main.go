@@ -239,6 +239,8 @@ func serve(args []string) error {
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
 	orgSessionMaxAge := fs.Duration("org-session-max-age", envDuration("VAULTDRIVE_ORG_SESSION_MAX_AGE", 0), "sign organizations' members out this long after sign-in unless their administrator sets another lifetime; -1s leaves the server's (env VAULTDRIVE_ORG_SESSION_MAX_AGE; default 24h)")
 	orgSessionIdle := fs.Duration("org-session-idle-timeout", envDuration("VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT", 0), "sign organizations' members out after this long without a request unless their administrator sets another timeout; -1s leaves the server's (env VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT; default 1h)")
+	orgAdminMaxAge := fs.Duration("org-admin-session-max-age", envDuration("VAULTDRIVE_ORG_ADMIN_SESSION_MAX_AGE", 0), "sign organizations' administrators out this long after sign-in unless the organization sets another lifetime, never later than its members; -1s leaves the members' rule (env VAULTDRIVE_ORG_ADMIN_SESSION_MAX_AGE; default 12h)")
+	orgAdminIdle := fs.Duration("org-admin-session-idle-timeout", envDuration("VAULTDRIVE_ORG_ADMIN_SESSION_IDLE_TIMEOUT", 0), "sign organizations' administrators out after this long without a request unless the organization sets another timeout, never later than its members; -1s leaves the members' rule (env VAULTDRIVE_ORG_ADMIN_SESSION_IDLE_TIMEOUT; default 15m)")
 	twoFactorGrace := fs.Duration("two-factor-grace", envDuration("VAULTDRIVE_TWO_FACTOR_GRACE", 14*24*time.Hour), "how long members an organization's two-factor requirement covers may go on without a second factor, from when it was set or they joined; after it they can only set one up (env VAULTDRIVE_TWO_FACTOR_GRACE; 0 enforces it at once)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
 	cryptoProfile := fs.String("crypto-profile", envString("VAULTDRIVE_CRYPTO_PROFILE", server.CryptoProfileStandard), "post-quantum profile of new keys: standard (ML-KEM-768/ML-DSA-65 with Curve25519) or cnsa (ML-KEM-1024/ML-DSA-87 with P-521) (env VAULTDRIVE_CRYPTO_PROFILE)")
@@ -357,6 +359,8 @@ func serve(args []string) error {
 		SessionMaxAge:           *sessionMaxAge,
 		OrgSessionMaxAge:        *orgSessionMaxAge,
 		OrgSessionIdleTimeout:   *orgSessionIdle,
+		OrgAdminMaxAge:          *orgAdminMaxAge,
+		OrgAdminIdleTimeout:     *orgAdminIdle,
 		TwoFactorGrace:          graceConfig(*twoFactorGrace),
 		SessionRateLimit:        *sessionRate,
 		TenantRateLimit:         *tenantRate,

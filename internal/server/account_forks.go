@@ -78,6 +78,10 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 	if len(req.Payload) > 64<<10 {
 		return nil, errBadInput
 	}
+	// The organization's session limits (org_session_limits.go).
+	if err := s.checkForkLimit(c, req.Independent == 1, req.ChildClientID); err != nil {
+		return nil, err
+	}
 	s.pruneForks()
 	// A fork of a session an admin opened as a member stays the admin's.
 	byAdmin, adminUserID, err := s.sessionByAdmin(c)
@@ -89,9 +93,9 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 		if err := s.checkCodeGuesses(c); err != nil {
 			return nil, err
 		}
-		res, err := c.db().Exec(`UPDATE session_forks SET user_id=?, parent_uid=?, payload=?, independent=?, by_admin=?, admin_user_id=?
+		res, err := c.db().Exec(`UPDATE session_forks SET user_id=?, parent_uid=?, payload=?, independent=?, by_admin=?, admin_user_id=?, child_kind=?
 			WHERE user_code=? AND user_id IS NULL AND expires>=?`,
-			c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), byAdmin, adminUserID, normalizeUserCode(req.UserCode), store.Now())
+			c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), byAdmin, adminUserID, signInKindOf(req.ChildClientID), normalizeUserCode(req.UserCode), store.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -106,8 +110,8 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 		return J{"Selector": sel}, nil
 	}
 	sel := newToken()
-	if _, err := c.db().Exec(`INSERT INTO session_forks(selector,user_id,parent_uid,payload,independent,by_admin,admin_user_id,expires) VALUES(?,?,?,?,?,?,?,?)`,
-		sel, c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), byAdmin, adminUserID, time.Now().Add(forkTTL).Unix()); err != nil {
+	if _, err := c.db().Exec(`INSERT INTO session_forks(selector,user_id,parent_uid,payload,independent,by_admin,admin_user_id,child_kind,expires) VALUES(?,?,?,?,?,?,?,?,?)`,
+		sel, c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), byAdmin, adminUserID, signInKindOf(req.ChildClientID), time.Now().Add(forkTTL).Unix()); err != nil {
 		return nil, err
 	}
 	return J{"Selector": sel}, nil
@@ -176,10 +180,10 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 	sel := c.r.PathValue("selector")
 	var userID, parentUID, payload sql.NullString
 	var independent, byAdmin int
-	var adminUserID string
+	var adminUserID, childKind string
 	var expires int64
-	err := c.db().QueryRow(`SELECT user_id, parent_uid, payload, independent, by_admin, admin_user_id, expires FROM session_forks WHERE selector=?`, sel).
-		Scan(&userID, &parentUID, &payload, &independent, &byAdmin, &adminUserID, &expires)
+	err := c.db().QueryRow(`SELECT user_id, parent_uid, payload, independent, by_admin, admin_user_id, child_kind, expires FROM session_forks WHERE selector=?`, sel).
+		Scan(&userID, &parentUID, &payload, &independent, &byAdmin, &adminUserID, &childKind, &expires)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && expires < store.Now()) {
 		return nil, errNotFound
 	}
@@ -207,6 +211,13 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 		if n == 0 {
 			return nil, errNotFound
 		}
+	}
+	// The organization's session limits, by the app that pulls
+	// (org_session_limits.go).
+	defer lockSignIns(userID.String)()
+	join, kind, err := s.forkPullLimit(c, userID.String, parentUID.String, childKind, independent != 0, byAdmin != 0)
+	if err != nil {
+		return nil, err
 	}
 	uid, access, refresh, err := s.newSession(userID.String)
 	if err != nil {
@@ -236,6 +247,11 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
+	// Which sign-in it counts as (org_session_limits.go).
+	if err := s.markFork(c, uid, join, kind); err != nil {
+		return nil, err
+	}
+
 	localID, err := s.assignLocalID(c, uid, userID.String)
 	if err != nil {
 		return nil, err

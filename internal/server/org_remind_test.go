@@ -39,7 +39,7 @@ func TestOrganizationRemindersReachMembers(t *testing.T) {
 		Now: func() time.Time { return now },
 		// The clock moves past organizations' default idle timeout
 		// (org_sessions.go), which this test is not about.
-		OrgSessionMaxAge: -1, OrgSessionIdleTimeout: -1})
+		OrgSessionMaxAge: -1, OrgSessionIdleTimeout: -1, OrgAdminMaxAge: -1, OrgAdminIdleTimeout: -1})
 	// alice@example.test is outside the server's domain, so she can be mailed.
 	if res := alice.ok("POST", "/core/v4/organizations/2fa/remind", nil); res["Sent"] != float64(1) {
 		t.Fatalf("2FA reminder: %v", res)
