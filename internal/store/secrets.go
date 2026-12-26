@@ -649,3 +649,45 @@ func (s *Store) SecretsStatus(ctx context.Context) (map[string]int, error) {
 	}
 	return out, nil
 }
+
+const signPrefix = "vdmac:1:"
+
+// Sign returns a tag over data that only a holder of the keyring can make
+// (AES-GCM's GMAC, with the current key and a random nonce), for data kept
+// where others can write it, such as a backup's manifest. purpose keeps
+// tags for one use from being accepted for another.
+func (k *SecretsKeys) Sign(purpose string, data []byte) (string, error) {
+	aead := k.aeads[k.current]
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	tag := aead.Seal(nonce, nonce, nil, signAD(k.current, purpose, data))
+	return signPrefix + k.current + ":" + base64.StdEncoding.EncodeToString(tag), nil
+}
+
+// CheckSignature reports whether sig is a tag Sign made over data for
+// purpose, with any key of the keyring.
+func (k *SecretsKeys) CheckSignature(purpose, sig string, data []byte) error {
+	id, b64, ok := strings.Cut(strings.TrimPrefix(sig, signPrefix), ":")
+	if !strings.HasPrefix(sig, signPrefix) || !ok {
+		return errors.New("not a signature vaultdrive makes")
+	}
+	aead, ok := k.aeads[id]
+	if !ok {
+		return fmt.Errorf("signed with secrets key %s, which %s does not hold", id, k.Source)
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(raw) != aead.NonceSize()+aead.Overhead() {
+		return errors.New("not a signature vaultdrive makes")
+	}
+	if _, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], signAD(id, purpose, data)); err != nil {
+		return errors.New("the signature does not match")
+	}
+	return nil
+}
+
+func signAD(id, purpose string, data []byte) []byte {
+	h := sha256.Sum256(data)
+	return []byte("vaultdrive signature\x00" + id + "\x00" + purpose + "\x00" + hex.EncodeToString(h[:]))
+}

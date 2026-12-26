@@ -21,7 +21,7 @@ import (
 // last one:
 //
 //	DIR/blocks/                       every block any kept snapshot needs
-//	DIR/snapshots/20261211T031500Z/   drive.db, manifest.json, config.env
+//	DIR/snapshots/20261211T031500Z/   manifest.json, database/, blocks.jsonl, config.env
 //	DIR/LATEST                        the name of the newest snapshot
 //
 // RunSet adds a snapshot, then keeps the newest Keep snapshots and the newest
@@ -155,26 +155,42 @@ func Resolve(path string) (string, error) {
 	return "", fmt.Errorf("%s is neither a backup (no %s) nor a backup set (no snapshots/)", path, ManifestName)
 }
 
-// Latest returns when the newest finished snapshot of the set in dir was
+// Latest returns when the newest readable snapshot of the set in dir was
 // taken, or the zero time when there is none.
 func Latest(dir string) time.Time {
 	snaps, err := Snapshots(dir)
-	if err != nil || len(snaps) == 0 {
-		return time.Time{}
-	}
-	m, err := ReadManifest(filepath.Join(dir, "snapshots", snaps[0]))
 	if err != nil {
 		return time.Time{}
 	}
-	return m.Created
+	for _, s := range snaps {
+		if m, err := ReadManifest(filepath.Join(dir, "snapshots", s)); err == nil {
+			return m.Created
+		}
+	}
+	return time.Time{}
 }
 
 // pruneSet deletes the snapshots the retention does not keep, then the
 // blocks no kept snapshot needs.
+//
+// A snapshot this version cannot read (an older format, or a damaged
+// manifest) is left alone: it is neither counted nor deleted, so the
+// others are pruned as usual, and while it is there no block is deleted,
+// since the blocks it needs are unknown. Each run warns about it.
 func pruneSet(cfg SetConfig) error {
-	snaps, err := Snapshots(cfg.Dir)
+	all, err := Snapshots(cfg.Dir)
 	if err != nil {
 		return err
+	}
+	var snaps, unreadable []string
+	for _, s := range all {
+		if _, err := ReadManifest(filepath.Join(cfg.Dir, "snapshots", s)); err != nil {
+			cfg.log().Warn("backup: a snapshot in the set cannot be read, so it is kept and no block is deleted until it is moved out of the set",
+				"snapshot", filepath.Join(cfg.Dir, "snapshots", s), "err", err)
+			unreadable = append(unreadable, s)
+			continue
+		}
+		snaps = append(snaps, s)
 	}
 	keep, weekly := cfg.keep()
 	kept := keepSnapshots(snaps, keep, weekly)
@@ -185,6 +201,9 @@ func pruneSet(cfg SetConfig) error {
 				return err
 			}
 		}
+	}
+	if len(unreadable) > 0 {
+		return nil
 	}
 	need := map[string]bool{}
 	for s := range kept {

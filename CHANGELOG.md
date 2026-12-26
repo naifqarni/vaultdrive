@@ -168,13 +168,22 @@ manual step).
 
 ### Changed
 
-- `vaultdrive backup -out DIR -database-only` copies the database and no
-  blocks, for moving a server to Postgres on a machine without room for a
-  second copy of its blocks; `restore` of such a backup checks that the
-  block store already holds every block, and copies none.
+- Backups are Postgres only, in a new format (format 2): one gzipped COPY
+  file per table, a block list and a manifest with every file's SHA-256 and
+  row count, all read in one repeatable-read transaction and restored with
+  COPY in one transaction. The manifest is signed with the secrets key, and
+  `restore` refuses a backup whose signature does not match, so the key
+  must be in place before a restore. `verify-backup` checks every file
+  without a database, and the signature when it finds the key. A backup
+  restores into a database at its own schema version, with every table
+  locked.
+  Backups in the old format (a SQLite `drive.db`) are not read any more;
+  `backup -database-only` and the move from SQLite to Postgres are gone, as
+  is the check that refused to start on Postgres with accounts left in
+  `DATA/drive.db`.
+
 - The proxy install (`deploy/proxy`) runs Postgres too, with the same
-  setup as `deploy/compose.yaml`, and docs/deploy-behind-proxy.md has its
-  move steps. Upgrading a proxy install to it needs `postgres.env` before
+  setup as `deploy/compose.yaml`. Upgrading a proxy install to it needs `postgres.env` before
   `docker compose up`, as for `deploy/compose.yaml` (upgrade notes).
 - Postgres is now the standard database: `deploy/compose.yaml` runs a
   `postgres` service (it replaces `deploy/compose.postgres.yaml`) on a
@@ -182,7 +191,7 @@ manual step).
   superuser's password sign-in off, and the
   docs size every install on Postgres. SQLite is deprecated: a server on
   SQLite logs a warning on every start, and a coming release stops
-  starting on it. See docs/storage.md, "Moving from SQLite to Postgres".
+  starting on it.
 
 - Drive's web app has a new, simpler look (FSS v7): one top bar with search,
   "New" at the top of the sidebar, a shorter sidebar (My files, Recent,
@@ -288,26 +297,25 @@ manual step).
 
 ### Upgrade notes
 
+- Take a new backup (`vaultdrive backup -dir ...`) right after upgrading:
+  this version cannot read backups taken before it. An old snapshot (one
+  with a `drive.db`) left in a backup set is kept and logged on every run,
+  and no block of the set is deleted while it is there: move it out of the
+  set once it is no longer needed.
+
 - **Compose installs**: `deploy/compose.yaml` now starts Postgres, and the
   server waits for it. Before `docker compose up`, create
   `deploy/postgres.env` with `PGPASSWORD=<a long random value>`
   (`(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)`):
   the server and Postgres read it, Caddy does not. Remove
   `compose.postgres.yaml` from `COMPOSE_FILE` in `deploy/.env`: the file is
-  gone. A server that stays on SQLite for now keeps `VAULTDRIVE_DB` empty
-  in `vaultdrive.env`; move it with docs/storage.md, "Moving from SQLite to
-  Postgres". With your own Postgres, turn the stack's off as
+  gone. With your own Postgres, turn the stack's off as
   docs/runbook.md, 1.3 shows, and put its password in `postgres.env`. An
   install that used `compose.postgres.yaml` keeps its database volume, whose
   server user is still a superuser: move its password from
   `VAULTDRIVE_DB` to `PGPASSWORD` in `postgres.env`, and demote the user
   (docs/storage.md, "An ordinary database user"); the server warns on start
   until then.
-- A server set to Postgres refuses to start while `DATA/drive.db` holds
-  more accounts than Postgres, or cannot be read: move the data first, or
-  rename the file if the server is meant to start without it. Once the
-  accounts are in Postgres it renames the file to
-  `drive.db.before-postgres`.
 
 - Organization administrators are now signed out after 15 minutes without
   use and 12 hours after sign-in, unless the organization sets its own
