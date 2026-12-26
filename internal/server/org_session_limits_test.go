@@ -453,4 +453,6 @@ func TestMemberSignOutBySignIn(t *testing.T) {
 	bob.refused("DELETE", "/members/"+aliceID+"/sessions", nil, 403, 2011)
 	alice.ok("GET", "/core/v4/users", nil)
 	alice.ok("DELETE", "/members/m-bob/sessions", nil)
+	alice.ok("DELETE", "/members/me/sessions", nil)
+	alice.ok("GET", "/core/v4/users", nil)
 }

@@ -441,12 +441,8 @@ func (s *Server) listMemberSessions(c *ctx) (J, error) {
 
 // revokeMemberSession signs a member out of one session.
 func (s *Server) revokeMemberSession(c *ctx) (J, error) {
-	org, r, err := c.memberOf(c.r.PathValue("id"), true)
+	_, r, err := c.memberOf(c.r.PathValue("id"), true)
 	if err != nil {
-		return nil, err
-	}
-	// Only an Owner signs another administrator out.
-	if err := c.managesMember(c.db(), org, c.r.PathValue("id")); err != nil {
 		return nil, err
 	}
 	uid := c.r.PathValue("uid")

@@ -1582,12 +1582,8 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 }
 
 func (s *Server) revokeMemberSessions(c *ctx) (J, error) {
-	org, r, err := c.memberOf(c.r.PathValue("id"), true)
+	_, r, err := c.memberOf(c.r.PathValue("id"), true)
 	if err != nil {
-		return nil, err
-	}
-	// Only an Owner signs another administrator out.
-	if err := c.managesMember(c.db(), org, c.r.PathValue("id")); err != nil {
 		return nil, err
 	}
 	if r.userID.Valid && r.userID.String != c.userID {
