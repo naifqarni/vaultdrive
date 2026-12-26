@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/naifqarni/vaultdrive/internal/server"
-	"github.com/naifqarni/vaultdrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store/pgtest"
 )
 
 // GET /source offers the source of the running version (GNU AGPL section 13).
@@ -36,13 +36,9 @@ func TestSourceRedirect(t *testing.T) {
 func TestSourceURLMustBeHTTPS(t *testing.T) {
 	for _, bad := range []string{"http://example.com/src", "/relative", "javascript:alert(1)", "https://user@example.com/x", "https:///nohost"} {
 		dir := t.TempDir()
-		st, err := store.Open(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
+		st := pgtest.Open(t)
 		if _, err := server.New(server.Config{DataDir: dir, SourceURL: bad}, st); err == nil {
 			t.Errorf("SourceURL %q accepted", bad)
 		}
-		st.Close()
 	}
 }

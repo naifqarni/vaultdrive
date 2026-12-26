@@ -542,18 +542,17 @@ func TestAuditIntegrityBackdatedRetention(t *testing.T) {
 func TestAuditIntegrityRetentionUsesVerifiedTimes(t *testing.T) {
 	o := newAuditOrg(t, server.Config{AuditRetention: 24 * time.Hour})
 	ctx := context.Background()
-	if !strings.HasPrefix(o.dataDirOrEmpty(), "/") {
-		t.Skip("SQLite trigger syntax")
-	}
 	var old int64
 	o.q().QueryRow(`SELECT seq FROM audit_chain_heads WHERE tenant_id=?`, o.org).Scan(&old)
 	o.clock.Store(time.Now().Add(48 * time.Hour).Unix())
 	o.add(t)
 	o.add(t)
 	kept := o.head(t)
-	o.exec(t, `CREATE TRIGGER backdate AFTER DELETE ON audit_events BEGIN UPDATE audit_events SET time=1 WHERE tenant_id=OLD.tenant_id AND seq>0; END`)
+	o.exec(t, `CREATE FUNCTION backdate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE audit_events SET time=1 WHERE tenant_id=OLD.tenant_id AND seq>0; RETURN OLD; END $$`)
+	o.exec(t, `CREATE TRIGGER backdate AFTER DELETE ON audit_events FOR EACH ROW EXECUTE FUNCTION backdate()`)
 	o.srv.PruneLogs(ctx)
-	o.exec(t, `DROP TRIGGER backdate`)
+	o.exec(t, `DROP TRIGGER backdate ON audit_events`)
+	o.exec(t, `DROP FUNCTION backdate()`)
 	recent := `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND seq>? AND seq<=?`
 	if n := countRows(t, o.st, recent, o.org, old, kept.Seq); n != 2 {
 		t.Fatalf("%d of the 2 recent events left", n)
@@ -565,19 +564,9 @@ func TestAuditIntegrityRetentionUsesVerifiedTimes(t *testing.T) {
 	mustFail(t, o.check(kept), "was changed")
 }
 
-func (o *auditOrg) dataDirOrEmpty() string {
-	var file string
-	o.q().QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&file)
-	return file
-}
-
 func (o *auditOrg) dataDir(t *testing.T) string {
 	t.Helper()
-	file := o.dataDirOrEmpty()
-	if file == "" {
-		t.Skip("needs the SQLite data directory")
-	}
-	return filepath.Dir(file)
+	return o.srv.DataDir()
 }
 
 // The signing key is made on first start, kept private, read back on the

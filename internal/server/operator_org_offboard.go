@@ -163,10 +163,7 @@ var orgExportNotOrg = map[string]bool{
 
 // tableColumns lists every table of the database with its columns.
 func (s *Server) tableColumns(ctx context.Context) (map[string][]string, error) {
-	q := `SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%'`
-	if s.st.Dialect == "postgres" {
-		q = `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema=current_schema()`
-	}
+	q := `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema=current_schema()`
 	rows, err := s.st.DB.QueryContext(ctx, q)
 	if err != nil {
 		return nil, err

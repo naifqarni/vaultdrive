@@ -19,7 +19,8 @@ func TestSecretsRotate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := openStore(dir, "")
+	db := testDB(t)
+	st, err := openStore(dir, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestSecretsRotate(t *testing.T) {
 	if !strings.Contains(out.String(), "re-sealed 1 values") || strings.Contains(out.String(), "sealed with key "+old.CurrentID()) {
 		t.Fatalf("rotate:\n%s", out.String())
 	}
-	st, err = openStore(dir, "")
+	st, err = openStore(dir, db)
 	if err != nil {
 		t.Fatal(err)
 	}

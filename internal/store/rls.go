@@ -69,11 +69,8 @@ func rlsExpr(table string, p scopePath) (using, check string) {
 }
 
 // RLS reports whether Postgres row-level security is in force, and if not,
-// why. SQLite has none.
+// why.
 func (s *Store) RLS() (bool, string) {
-	if s.Dialect != "postgres" {
-		return false, "SQLite has no row-level security; the scope check applies alone"
-	}
 	if s.rls.appRole() != "" {
 		return true, ""
 	}

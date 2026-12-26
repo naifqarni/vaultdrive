@@ -10,21 +10,20 @@
  *  - carol now manages the drive: she can list and change its members. No key moved; she
  *    already had hers.
  *
- * Accounts as for shared-drives.spec.ts (scripts/sharing-users.sh). Needs the server's SQLite
- * database (E2E_DATA, default /tmp/e2edata) to make bob an administrator and to suspend him,
+ * Accounts as for shared-drives.spec.ts (scripts/sharing-users.sh). Needs the server's
+ * database (E2E_SQL_DB, a postgres:// address) to make bob an administrator and to suspend him,
  * as the operator would. Skipped unless E2E_SHARE_MEMBER is set. bob is unsuspended at the end.
  */
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 
-import { handleOnboarding, row } from './helpers';
+import { handleOnboarding, row, sqlRun } from './helpers';
 
 const admin = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 const holderName = process.env.E2E_SHARE_MEMBER || '';
 const heirName = process.env.E2E_SHARE_OTHER || 'carol';
 const emailDomain = process.env.E2E_EMAIL_DOMAIN || 'example.test';
-const db = `${process.env.E2E_DATA || '/tmp/e2edata'}/drive.db`;
+const db = process.env.E2E_SQL_DB || '';
 const run = Date.now().toString(36);
 const shots = 'test-results/share-succession';
 const driveName = `Succession ${run}`;
@@ -46,14 +45,7 @@ let bob: Person;
 let carol: Person;
 let shareID = '';
 
-const sql = (statement: string, ...args: string[]) =>
-    execFileSync('python3', [
-        '-c',
-        'import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.execute(sys.argv[2], sys.argv[3:]); d.commit()',
-        db,
-        statement,
-        ...args,
-    ]);
+const sql = (statement: string, ...args: string[]) => sqlRun(db, statement, args);
 
 const signIn = async (browser: Browser, name: string): Promise<Person> => {
     const context = await browser.newContext();

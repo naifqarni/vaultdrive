@@ -38,7 +38,7 @@ the rules for sharing between organizations are in
 - **A test calls every route with another organization's IDs.** The route list
   comes from the server itself, so a new route is covered the day it is added,
   and the test fails if a new kind of ID appears that it does not know how to
-  fill. It runs on SQLite and on Postgres in CI.
+  fill. It runs on Postgres in CI.
 
 ## What separates organizations, layer by layer
 
@@ -159,11 +159,6 @@ We would rather you hear these from us:
   guard.** They are read before sign-in and, for public keys, across linked
   organizations on purpose. Each route's own check and the cross-organization
   sweep keep them apart.
-- **On SQLite the database guard is the scope check alone.** SQLite has no
-  row-level security, so a query that has a scope but forgets its own filter
-  is caught by the route's access check, not by the database. SQLite is the
-  single-server mode; organizations that share a server with others should
-  run on Postgres.
 - **Row-level security needs a database user that may create roles.** The
   server sets it up itself when it starts on Postgres. When its database user
   may not create roles, the server logs the statements an administrator

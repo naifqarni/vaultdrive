@@ -9,6 +9,13 @@
 package main
 
 import (
+	"database/sql"
+	"errors"
+	"net/url"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
 	"fmt"
 	"os"
 	"path/filepath"
@@ -115,12 +122,37 @@ func area(route string) string {
 	return "Other"
 }
 
+func openStore() (*store.Store, func()) {
+	dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES")
+	if dsn == "" {
+		check(errors.New("VAULTDRIVE_TEST_POSTGRES is not set"))
+	}
+	admin, err := sql.Open("pgx", dsn)
+	check(err)
+	schema := fmt.Sprintf("coverage_%d", time.Now().UnixNano())
+	_, err = admin.Exec(`CREATE SCHEMA ` + schema)
+	check(err)
+	u, err := url.Parse(dsn)
+	check(err)
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	st, err := store.OpenPostgres(u.String())
+	check(err)
+	return st, func() {
+		admin.Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
+		admin.Close()
+	}
+}
+
 func main() {
 	dir, err := os.MkdirTemp("", "coverage")
 	check(err)
 	defer os.RemoveAll(dir)
-	st, err := store.Open(dir)
-	check(err)
+	// Listing the routes needs a server, and a server a database: a schema
+	// of its own on the test Postgres, dropped at the end.
+	st, drop := openStore()
+	defer drop()
 	srv, err := server.New(server.Config{DataDir: dir}, st)
 	check(err)
 	implemented := map[string]bool{}

@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -24,12 +23,6 @@ import (
 // there: a migration merged after a newer one was applied still runs. A
 // database at schema version N from before timestamp IDs has the rows 1..N,
 // so it needs nothing re-run.
-//
-// Databases made before migrations existed have the baseline's tables but no
-// schema_migrations table. They are adopted: the baseline runs (its
-// statements are all IF NOT EXISTS, so it only adds what is missing), then
-// columns that later versions added to existing tables are added with
-// ALTER TABLE, and the database is recorded as being at version 1.
 //
 // Rules for new migrations are in docs/storage.md ("Changing the schema").
 
@@ -107,7 +100,7 @@ func parseMigrations(fsys fs.FS, dir string) ([]Migration, error) {
 // an empty database, and also 0 for a database made before migrations
 // existed.
 func (s *Store) Version() (int64, error) {
-	return schemaVersion(s.DB, s.Dialect)
+	return schemaVersion(s.DB)
 }
 
 type querier interface {
@@ -115,8 +108,8 @@ type querier interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-func schemaVersion(q querier, dialect string) (int64, error) {
-	has, err := tableExists(q, dialect, "schema_migrations")
+func schemaVersion(q querier) (int64, error) {
+	has, err := tableExists(q, "schema_migrations")
 	if err != nil || !has {
 		return 0, err
 	}
@@ -128,8 +121,8 @@ func schemaVersion(q querier, dialect string) (int64, error) {
 }
 
 // applied returns the IDs of the migrations the database has had.
-func applied(q querier, dialect string) (map[int64]bool, error) {
-	has, err := tableExists(q, dialect, "schema_migrations")
+func applied(q querier) (map[int64]bool, error) {
+	has, err := tableExists(q, "schema_migrations")
 	if err != nil || !has {
 		return nil, err
 	}
@@ -169,32 +162,9 @@ func pendingFrom(all []Migration, done map[int64]bool) ([]Migration, error) {
 	return out, nil
 }
 
-// tableQuery counts tables, of one name when it is given one argument.
-func tableQuery(dialect string, named bool) string {
-	q := `SELECT COUNT(*) FROM sqlite_master WHERE type='table'`
-	if dialect == "postgres" {
-		q = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema()`
-		if named {
-			q += ` AND table_name=?`
-		}
-	} else if named {
-		q += ` AND name=?`
-	}
-	return q
-}
-
-func tableExists(q querier, dialect, name string) (bool, error) {
+func tableExists(q querier, name string) (bool, error) {
 	var n int
-	err := q.QueryRow(tableQuery(dialect, true), name).Scan(&n)
-	return n > 0, err
-}
-
-// HasData reports whether the database holds anything worth backing up: any
-// table at all, which is the case for every database a server has started
-// on.
-func (s *Store) HasData() (bool, error) {
-	var n int
-	err := s.DB.QueryRow(tableQuery(s.Dialect, false)).Scan(&n)
+	err := q.QueryRow(`SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=?`, name).Scan(&n)
 	return n > 0, err
 }
 
@@ -204,7 +174,7 @@ func (s *Store) Pending() ([]Migration, error) {
 	if err != nil {
 		return nil, err
 	}
-	done, err := applied(s.DB, s.Dialect)
+	done, err := applied(s.DB)
 	if err != nil {
 		return nil, err
 	}
@@ -217,24 +187,10 @@ const migrationsTable = `CREATE TABLE IF NOT EXISTS schema_migrations(
   applied INTEGER NOT NULL
 );`
 
-func (s *Store) migrate(opts Options) error {
+func (s *Store) migrate() error {
 	pending, err := s.Pending()
 	if err != nil {
 		return err
-	}
-	if len(pending) == 0 {
-		return nil
-	}
-	if opts.BeforeMigrate != nil {
-		has, err := s.HasData()
-		if err != nil {
-			return err
-		}
-		if has {
-			if err := opts.BeforeMigrate(s, pending); err != nil {
-				return err
-			}
-		}
 	}
 	for _, m := range pending {
 		if err := s.apply(m); err != nil {
@@ -246,24 +202,19 @@ func (s *Store) migrate(opts Options) error {
 
 // apply runs one migration and records it, in one transaction. Another
 // process may have applied it meanwhile (two commands started together), so
-// it checks again inside the transaction, under a lock on Postgres.
+// it checks again inside the transaction, under a lock.
 func (s *Store) apply(m Migration) error {
 	return s.TxContext(System(context.Background(), "schema migration"), func(tx *sql.Tx) error {
 		run := func(sql string) error {
-			if s.Dialect == "postgres" {
-				sql = pgSchema(sql)
-			}
-			_, err := tx.Exec(sql)
+			_, err := tx.Exec(pgSchema(sql))
 			return err
 		}
 		if err := run(migrationsTable); err != nil {
 			return err
 		}
 		// Nodes starting together take turns; the others find it applied.
-		if s.Dialect == "postgres" {
-			if err := Lock(tx, "schema_migrations"); err != nil {
-				return err
-			}
+		if err := Lock(tx, "schema_migrations"); err != nil {
+			return err
 		}
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version=?`, m.Version).Scan(&n); err != nil {
@@ -272,142 +223,10 @@ func (s *Store) apply(m Migration) error {
 		if n > 0 {
 			return nil
 		}
-		if m.Version == 1 && s.Dialect != "postgres" {
-			// A database from before migrations: its tables may lack
-			// columns added since they were created. (Postgres support
-			// came after migrations, so there is nothing to adopt.)
-			if err := adopt(tx, m.SQL); err != nil {
-				return err
-			}
-		}
 		if err := run(m.SQL); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO schema_migrations(version, name, applied) VALUES(?,?,?)`, m.Version, m.Name, Now())
 		return err
 	})
-}
-
-var (
-	reCreateTable = regexp.MustCompile(`(?i)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)\s*\(`)
-	reSQLComment  = regexp.MustCompile(`--[^\n]*`)
-	reColumnDef   = regexp.MustCompile(`^(\w+)\s+(\w+)(.*)$`)
-	reReferences  = regexp.MustCompile(`(?i)\s+REFERENCES\s+\w+\s*\([^)]*\)(\s+ON\s+DELETE\s+(CASCADE|SET\s+NULL))?`)
-)
-
-// adopt adds the columns of baseline tables that an existing table lacks.
-// Tables created by early versions of the server kept their old columns,
-// because the schema was applied with CREATE TABLE IF NOT EXISTS alone.
-//
-// SQLite's ADD COLUMN cannot add a NOT NULL column without a default, so
-// such a column gets the zero value of its type as default: rows written by
-// the old version never had a value for it. Foreign-key clauses are left
-// off added columns. Indexes on new columns are
-// created by the baseline itself, which runs after this.
-func adopt(tx *sql.Tx, baseline string) error {
-	baseline = reSQLComment.ReplaceAllString(baseline, "")
-	for _, loc := range reCreateTable.FindAllStringSubmatchIndex(baseline, -1) {
-		table := baseline[loc[2]:loc[3]]
-		body := tableBody(baseline[loc[1]:])
-		have, err := columns(tx, table)
-		if err != nil {
-			return err
-		}
-		if len(have) == 0 {
-			continue // a new table; the baseline creates it
-		}
-		for _, line := range splitColumnDefs(body) {
-			m := reColumnDef.FindStringSubmatch(line)
-			if m == nil || isConstraint(m[1]) || have[strings.ToLower(m[1])] {
-				continue
-			}
-			// SQLite refuses to add a REFERENCES column with a non-NULL
-			// default; old rows could not satisfy the reference anyway.
-			def := reReferences.ReplaceAllString(line, "")
-			upper := strings.ToUpper(def)
-			if strings.Contains(upper, "PRIMARY KEY") || strings.Contains(upper, " UNIQUE") {
-				return fmt.Errorf("table %s: cannot add key column %s to an existing table", table, m[1])
-			}
-			if strings.Contains(upper, "NOT NULL") && !strings.Contains(upper, "DEFAULT") {
-				def += " DEFAULT " + zeroValue(m[2])
-			}
-			if _, err := tx.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s", table, def)); err != nil {
-				return fmt.Errorf("table %s: add column %s: %w", table, m[1], err)
-			}
-		}
-	}
-	return nil
-}
-
-// tableBody returns s up to the parenthesis that closes the one just before
-// it.
-func tableBody(s string) string {
-	depth := 1
-	for i, c := range s {
-		switch c {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return s[:i]
-			}
-		}
-	}
-	return s
-}
-
-// splitColumnDefs splits a CREATE TABLE body at top-level commas.
-func splitColumnDefs(body string) []string {
-	var out []string
-	depth, start := 0, 0
-	for i, c := range body {
-		switch c {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case ',':
-			if depth == 0 {
-				out = append(out, strings.TrimSpace(body[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	return append(out, strings.TrimSpace(body[start:]))
-}
-
-func isConstraint(word string) bool {
-	switch strings.ToUpper(word) {
-	case "PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT":
-		return true
-	}
-	return false
-}
-
-func zeroValue(typ string) string {
-	switch strings.ToUpper(typ) {
-	case "INTEGER":
-		return "0"
-	case "BLOB":
-		return "x''"
-	}
-	return "''"
-}
-
-func columns(tx *sql.Tx, table string) (map[string]bool, error) {
-	rows, err := tx.Query(`SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out[strings.ToLower(name)] = true
-	}
-	return out, rows.Err()
 }

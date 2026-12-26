@@ -42,7 +42,7 @@ func secretsCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("secrets "+args[0], flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	fs.Parse(args[1:])
 	st, err := openStore(*data, *db)
 	if err != nil {

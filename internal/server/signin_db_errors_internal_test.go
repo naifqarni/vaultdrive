@@ -7,6 +7,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store/pgtest"
 )
 
 // The sign-in checks read session limits and the organization's two-factor
@@ -18,11 +19,7 @@ import (
 func newSignInErrorServer(t *testing.T) (*Server, *store.Store, string) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.OpenURL("", dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := pgtest.Open(t)
 	s, err := New(Config{DataDir: dir}, st)
 	if err != nil {
 		t.Fatal(err)

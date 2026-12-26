@@ -16,7 +16,7 @@ flowchart TB
     caddy["Caddy: TLS, web app files"]
     vd["vaultdrive server"]
     mem["Memory only:<br/>SRP challenges, failure counters,<br/>Docs and office relay rooms,<br/>sign-up email codes"]
-    db[("Database<br/>SQLite file or Postgres")]
+    db[("Database<br/>Postgres")]
     bs[("Blocks<br/>directory or S3 bucket")]
     logs["stdout logs<br/>(operator's log system)"]
     prom["Prometheus metrics<br/>(private port)"]
@@ -70,7 +70,6 @@ Upload, step by step (`files.go`, [../crypto.md §7](../crypto.md#7-file-content
 | `DATA/secrets.key` | The key that seals the server's secrets in the database (its own keys, TOTP seeds, identity provider client secrets); kept out of the database and of backups | No |
 | Database: mail outbox | Recipient, subject, body until sent | No (body emptied once sent or given up) |
 | Block store | One object per encrypted block or thumbnail, named by a random block ID | Yes, entirely |
-| `DATA/migration-backups/` | A SQLite copy made before each schema upgrade | Same as the database |
 | Logs (stdout) | Start-up, errors, warnings; with `-access-log`, one line per request with user ID, route, status and client IP | No |
 | Prometheus | Counters and histograms by route, status and result code; no user IDs | No |
 | Memory only | SRP challenges (5 min), failed-login counters (15 min), sign-up email codes (10 min, hashed), Docs rooms, office relay rooms (dropped 24 h after the last connection, and on restart) | Relay messages: yes |
@@ -82,7 +81,7 @@ is no call home, no telemetry and no vendor-operated component.
 
 | Data | Location is decided by | Notes |
 |---|---|---|
-| Database | `VAULTDRIVE_DB` (local SQLite file or a Postgres URL) | |
+| Database | `VAULTDRIVE_DB` (a Postgres URL) | |
 | Encrypted blocks | `VAULTDRIVE_BLOCKS` (local directory or an S3 bucket with an explicit region and endpoint) | Any S3-compatible service, including in-country ones. One bucket per deployment; no per-tenant bucket yet (gap G1). |
 | Web app files | Served by the deployment's own Caddy | Sentry DSNs are emptied at build time (`web/build.sh`), so the web apps report nothing to Proton or anyone else |
 | Email | The operator's SMTP provider (`VAULTDRIVE_SMTP_*`) | Leaves the deployment: recipient addresses, sender names, links and codes. Use an in-country relay where required. Optional: without SMTP no mail is sent. |
@@ -144,7 +143,7 @@ the people it was shared with.
 ## 6. Backups
 
 - `vaultdrive backup` makes a consistent snapshot of the database and the
-  blocks while the server runs, for SQLite or Postgres and disk or S3, and
+  blocks while the server runs, for disk or S3, and
   restores onto either (`internal/backup`, [../backup-restore.md](../backup-restore.md)).
 - Backups are not encrypted by vaultdrive. The blocks in them are ciphertext;
   the database copy holds everything in section 2 that is not client-encrypted,

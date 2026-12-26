@@ -251,9 +251,6 @@ func TestOperatorLogAppendOnly(t *testing.T) {
 	if _, err := st.DB.Exec(`DELETE FROM operator_audit WHERE seq=1`); err == nil {
 		t.Fatal("an entry of the operator log was deleted")
 	}
-	if st.Dialect != "sqlite" {
-		return // the rest drops SQLite triggers
-	}
 	for _, tc := range []struct {
 		name, sql, problem string
 	}{
@@ -267,7 +264,7 @@ func TestOperatorLogAppendOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			for _, q := range []string{`DROP TRIGGER operator_audit_no_update`, `DROP TRIGGER operator_audit_no_delete`, tc.sql} {
+			for _, q := range []string{`DROP TRIGGER operator_audit_no_update ON operator_audit`, `DROP TRIGGER operator_audit_no_delete ON operator_audit`, tc.sql} {
 				if _, err := tx.Exec(q); err != nil {
 					t.Fatal(err)
 				}

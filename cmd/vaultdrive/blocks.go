@@ -42,7 +42,7 @@ func blocksSync(args []string) error {
 	fs := flag.NewFlagSet("blocks sync", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	blocks := fs.String("blocks", envString("VAULTDRIVE_BLOCKS", ""), "block store, as for serve (env VAULTDRIVE_BLOCKS)")
 	mirror := mirrorFlags(fs)
 	verify := fs.Bool("verify", false, "read every copy of every block and replace copies that do not match the block's hash")

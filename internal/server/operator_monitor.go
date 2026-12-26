@@ -49,8 +49,7 @@ type Stats struct {
 	// the data directory; both are 0 where it cannot be read.
 	DataDiskFreeBytes  int64 `json:"data_disk_free_bytes"`
 	DataDiskTotalBytes int64 `json:"data_disk_total_bytes"`
-	// DatabaseBytes is the size of the database: the SQLite file's pages,
-	// or Postgres's pg_database_size.
+	// DatabaseBytes is the size of the database (pg_database_size).
 	DatabaseBytes int64 `json:"database_bytes"`
 	// The mail outbox (mail_outbox.go): messages waiting to be sent, the
 	// age of the oldest of them, and messages given up in the last week
@@ -123,10 +122,7 @@ func (s *Server) collectStats(ctx context.Context, now time.Time) (Stats, error)
 
 // databaseSizeQuery returns the size of the database in bytes.
 func (s *Server) databaseSizeQuery() string {
-	if s.st.Dialect == "postgres" {
-		return `SELECT pg_database_size(current_database())`
-	}
-	return `SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()`
+	return `SELECT pg_database_size(current_database())`
 }
 
 // registerMonitorMetrics adds the totals, the Go runtime and the build to
@@ -159,7 +155,7 @@ func (s *Server) registerMonitorMetrics(reg *obs.Registry) {
 	reg.NewGaugeFunc("vaultdrive_storage_quota_bytes", "Storage promised to all users: the sum of their quotas.", stat(func(st Stats) int64 { return st.StorageQuotaBytes }))
 	reg.NewGaugeFunc("vaultdrive_data_disk_free_bytes", "Free bytes on the file system of the data directory.", stat(func(st Stats) int64 { return st.DataDiskFreeBytes }))
 	reg.NewGaugeFunc("vaultdrive_data_disk_size_bytes", "Size of the file system of the data directory.", stat(func(st Stats) int64 { return st.DataDiskTotalBytes }))
-	reg.NewGaugeFunc("vaultdrive_database_size_bytes", "Size of the database (SQLite file pages, or Postgres pg_database_size).", stat(func(st Stats) int64 { return st.DatabaseBytes }))
+	reg.NewGaugeFunc("vaultdrive_database_size_bytes", "Size of the database (Postgres pg_database_size).", stat(func(st Stats) int64 { return st.DatabaseBytes }))
 	reg.NewGaugeFunc("vaultdrive_mail_outbox_waiting", "Emails in the outbox waiting to be sent or tried again.", stat(func(st Stats) int64 { return st.MailWaiting }))
 	reg.NewGaugeFunc("vaultdrive_mail_outbox_oldest_waiting_seconds", "Age of the oldest email waiting in the outbox, 0 when none waits.", stat(func(st Stats) int64 { return st.MailOldestWaitingSecs }))
 	reg.NewGaugeFunc("vaultdrive_mail_outbox_gave_up", "Emails given up in the last 7 days, kept so the operator can send them again.", stat(func(st Stats) int64 { return st.MailGaveUp }))

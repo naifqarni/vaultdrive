@@ -26,7 +26,7 @@ func ktCTLogListCmd(args []string, out io.Writer) error {
 	fs.SetOutput(out)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	listPath := fs.String("list", "", "log_list.json, from https://www.gstatic.com/ct/log_list/v3/")
 	sigPath := fs.String("sig", "", "log_list.sig, from the same place")
 	if err := fs.Parse(args); err != nil {

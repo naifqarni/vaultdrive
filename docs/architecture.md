@@ -56,8 +56,8 @@ share is measured, and the total is reached by adding nodes.
 
 1. **Stateless API nodes.** Any node can serve any request. Nothing a client
    depends on lives only in one process's memory.
-2. **Postgres is the system of record.** SQLite stays as the zero-setup
-   single-node mode and runs the same code and the same tests.
+2. **Postgres is the system of record.** It is the only database (SQLite
+   was removed in December 2026).
 3. **Blobs never touch the database.** Blocks go to S3-compatible storage
    (or a directory in single-node mode).
 4. **Every request carries a context.** Its deadline and cancellation reach
@@ -72,7 +72,7 @@ share is measured, and the total is reached by adding nodes.
 | Area | Today | Gap to the target |
 |---|---|---|
 | Process model | one binary, one process | in-memory state (below) pins clients to a process |
-| Metadata | SQLite by default, or Postgres (`-db`) through a translating driver; schema in versioned migrations | Postgres-first schema and indexes |
+| Metadata | Postgres (`-db`), still through a driver that translates SQLite-dialect SQL; schema in versioned migrations | Postgres-first schema and indexes |
 | Blobs | files in `data/blocks/` by default, or any S3-compatible bucket (`-blocks`, `internal/blobstore`) | none |
 | Data access | ~580 SQL statements inline in handlers | no layer, no reuse, no unit seam |
 | Context | no request context reaches the database (`noctx`: 425 call sites) | cancellations and deadlines are lost |
@@ -220,8 +220,7 @@ nothing below the handler enforces them. That is the gap.
    The application role is not the table owner and has no `BYPASSRLS`, so a
    query that forgot its tenant filter returns nothing instead of another
    tenant's rows. Cross-tenant methods run as a separate role whose policies
-   allow only the share and link joins they need. (SQLite, the single-node
-   mode, has one tenant in practice and relies on the layer alone.)
+   allow only the share and link joins they need.
 4. **Per-tenant storage.** Block object keys are prefixed with the tenant ID
    (`t/<tenant>/<block>`), so a tenant's data can be listed, exported, moved or
    deleted as a unit. A tenant can be given its own bucket, and its own
@@ -281,8 +280,8 @@ nothing below the handler enforces them. That is the gap.
   against its member's quota, so the pool cannot be exceeded.
 - Isolation tests (item 8): `TestCrossOrganizationSweep` calls every route as
   another organization's administrator with a real organization's IDs, and
-  fails when a route has a path parameter it cannot fill. It runs on SQLite
-  and on Postgres, with the scope check and RLS below on. What separates
+  fails when a route has a path parameter it cannot fill. It runs on
+  Postgres, with the scope check and RLS below on. What separates
   organizations today, and what does not yet, is summed up for buyers in
   [isolation.md](isolation.md).
 - Item 2, built differently: the scope is enforced by the database driver,
@@ -371,8 +370,8 @@ revisions and blocks, which carry most of the traffic.
 ## 6. Schema
 
 Schema changes are versioned migrations in `internal/store/migrations/` (`YYYYMMDDHHMMSS_name.sql` since 0008)
-(PR 52); nothing is added to `store.go` after that lands. Each migration runs on
-SQLite and Postgres (PR 28's translation covers the dialect differences).
+(PR 52); nothing is added to `store.go` after that lands. Each migration is
+translated to Postgres by PR 28's translation.
 
 ### Indexes the hot paths need
 
@@ -429,7 +428,7 @@ client to one node, and where each moves:
 | Recently answered invitations (2 min grace, `invitation_answered.go`) | memory | read from the invitation row (kept with its answer and time) instead; until then a client that lands on another node may see "Some invitations could not be loaded" right after accepting |
 | Organization sync to the chat server | one per organization per node | an advisory lock per organization, so two nodes do not sync one organization at once |
 | Block upload buffers (`MaxBlockBuffers`) | per node, by design | stays per node: it bounds that node's memory |
-| Garbage collector | ticker in every process | one leader per run, chosen with a Postgres advisory lock (`pg_try_advisory_lock`); on SQLite, as today |
+| Garbage collector | ticker in every process | one leader per run, chosen with a Postgres advisory lock (`pg_try_advisory_lock`) |
 | Storage-token key, Docs token key | `meta` table | shared already |
 
 After that, nodes sit behind any HTTP load balancer with no session affinity,
@@ -480,8 +479,8 @@ reaches them.
 client does, in the proportions of section 1: sign in, poll events every 30 s,
 list folders, upload and download blocks, rename, share. It reports
 throughput and p50/p95/p99 per route, and fails if a route exceeds the
-service levels. CI runs it at a small scale against SQLite on every PR to
-catch regressions; the full run is manual, against Postgres and S3, and its
+service levels. CI runs it at a small scale against Postgres to catch
+regressions; the full run is manual, against Postgres and S3, and its
 results are recorded in [performance.md](performance.md).
 
 ## 11. Delivery

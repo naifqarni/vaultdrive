@@ -5,12 +5,12 @@
  *
  *   API_TARGET=http://127.0.0.1:8099 PORT=4199 \
  *   E2E_USERNAME=alice E2E_PASSWORD=... E2E_PEER_USERNAME=mallory E2E_PEER_PASSWORD=... \
- *   E2E_GUEST_SQL_DB=/path/to/data/drive.db \
+ *   E2E_GUEST_SQL_DB=postgres://... \
  *   npx playwright test tests/outside-sharing.spec.ts --reporter=list
  *
  * Both accounts must be administrators of an organization or able to set one up (multi-user
- * support), on different organizations. With E2E_GUEST_SQL_DB (a SQLite data directory's drive.db,
- * or a postgres:// address; local servers only) the test adds a guest row for the first organization, since a
+ * support), on different organizations. With E2E_GUEST_SQL_DB (the server's postgres:// address;
+ * local servers only) the test adds a guest row for the first organization, since a
  * real guest needs an invitation email. Screenshots go to test-results/outside-sharing/.
  */
 import { type Page, expect, test } from '@playwright/test';

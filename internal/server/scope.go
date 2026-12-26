@@ -21,8 +21,8 @@ import (
 //   - A visitor of a public link may touch the organization that owns the
 //     link's share, and nothing else.
 //
-// The organizations that shared with the user are only needed by Postgres
-// row-level security, so SQLite skips the query.
+// The organizations that shared with the user are what row-level security
+// lets the request read besides its own.
 func (s *Server) requestScope(c *ctx) (store.Scope, error) {
 	if c.publicURL != "" {
 		var tenant string
@@ -36,9 +36,6 @@ func (s *Server) requestScope(c *ctx) (store.Scope, error) {
 			return store.Scope{}, err
 		}
 		return store.TenantScope(tenant), nil
-	}
-	if s.st.Dialect != "postgres" {
-		return store.TenantScope(c.tenantID), nil
 	}
 	others, err := s.sharedTenants(c, c.userID, c.tenantID)
 	if err != nil {

@@ -4,18 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 	"time"
 )
 
 func TestTxRollsBackOnErrorAndPanic(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := openTest(t)
 
 	insert := func(tx *sql.Tx, k string) error {
 		_, err := tx.Exec(`INSERT INTO meta(k,v) VALUES(?,?)`, k, []byte("v"))
@@ -69,13 +64,9 @@ func TestNewIDHasNoTilde(t *testing.T) {
 }
 
 func TestTxContextCancelled(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := openTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	err = st.TxContext(ctx, func(tx *sql.Tx) error {
+	err := st.TxContext(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(k,v) VALUES('cancelled','x')`); err != nil {
 			return err
 		}
@@ -103,21 +94,8 @@ func TestTxContextCancelled(t *testing.T) {
 // reopening them (database/sql keeps two idle by default) costs more than
 // the queries, and on Postgres loses each connection's statement cache.
 func TestPoolKeepsConnections(t *testing.T) {
-	stores := map[string]*Store{}
-	s, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	stores["sqlite"] = s
-	if dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES"); dsn != "" {
-		p, err := OpenPostgres(dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		stores["postgres"] = p
-	}
-	for name, s := range stores {
-		t.Cleanup(func() { s.Close() })
+	s := openTest(t)
+	{
 		for range 3 {
 			var wg sync.WaitGroup
 			for range 32 {
@@ -133,7 +111,7 @@ func TestPoolKeepsConnections(t *testing.T) {
 			wg.Wait()
 		}
 		if st := s.DB.Stats(); st.MaxIdleClosed > 0 {
-			t.Errorf("%s: %d connections closed for want of idle room (open %d)", name, st.MaxIdleClosed, st.OpenConnections)
+			t.Errorf("%d connections closed for want of idle room (open %d)", st.MaxIdleClosed, st.OpenConnections)
 		}
 	}
 }

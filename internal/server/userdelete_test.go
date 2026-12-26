@@ -92,11 +92,6 @@ func TestDeleteUser(t *testing.T) {
 	}
 	bob.ok("GET", "/drive/shares/"+bobShare, nil)
 	bob.ok("GET", "/core/v4/users", nil)
-	if st.Dialect == "sqlite" {
-		if fk := countRows(t, st, `SELECT COUNT(*) FROM pragma_foreign_key_check`); fk != 0 {
-			t.Fatalf("%d foreign key violations", fk)
-		}
-	}
 	if err := server.DeleteUser(st, "alice"); err == nil || !strings.Contains(err.Error(), "no user") {
 		t.Fatalf("second delete: %v", err)
 	}
@@ -126,10 +121,7 @@ func TestPruneUsers(t *testing.T) {
 // until it is added to one of the two lists.
 func TestDeleteUserCoversSchema(t *testing.T) {
 	_, st := usersWithStore(t, "alice")
-	if st.Dialect != "sqlite" {
-		t.Skip("reads the schema through SQLite pragmas")
-	}
-	rows, err := st.SystemQ("test").Query(`SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table'`)
+	rows, err := st.SystemQ("test").Query(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema=current_schema()`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +137,7 @@ func TestDeleteUserCoversSchema(t *testing.T) {
 			col != "album_id" && col != "thread_id" {
 			continue
 		}
-		if col == "client_uid" || table == "sqlite_sequence" {
+		if col == "client_uid" {
 			continue
 		}
 		if !server.UserColumnCovered(table + "." + col) {

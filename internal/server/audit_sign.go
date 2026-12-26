@@ -553,8 +553,7 @@ func (s *Server) AuditPublicKey() string {
 }
 
 // auditLock serialises the writers of the chains (the sealer, checkpoints
-// and retention) across servers that share a Postgres database; on SQLite
-// write transactions already run one at a time.
+// and retention) across servers that share the database.
 
 type auditHead struct {
 	seq  int64

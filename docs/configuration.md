@@ -35,8 +35,8 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
-| `VAULTDRIVE_DATA` | `-data` | `./data` (`/data` in the image) | Directory for `drive.db` (SQLite) and `blocks/` (encrypted file blocks). |
-| `VAULTDRIVE_DB` | `-db` | SQLite in the data directory | Metadata database: a `postgres://user:password@host:5432/db?sslmode=...` URL for PostgreSQL ([storage.md](storage.md)). **installer** with `--postgres`. |
+| `VAULTDRIVE_DATA` | `-data` | `./data` (`/data` in the image) | Directory for `blocks/` (encrypted file blocks) and the server's key files. |
+| `VAULTDRIVE_DB` | `-db` | none (required) | Metadata database: a `postgres://user:password@host:5432/db?sslmode=...` URL ([storage.md](storage.md)). **installer** with `--postgres`. |
 | `VAULTDRIVE_BLOCKS` | `-blocks` | `blocks/` in the data directory | Block store: a directory, or `s3://BUCKET/PREFIX?endpoint=HOST:PORT&path-style=1&insecure=1` for an S3-compatible bucket (MinIO, Ceph, AWS, R2, B2) ([storage.md](storage.md)). |
 | `VAULTDRIVE_S3_ACCESS_KEY_ID` | | | S3 access key. Never put credentials in the URL. Without it the usual AWS sources (environment, shared config, instance role) are tried. |
 | `VAULTDRIVE_S3_SECRET_ACCESS_KEY` | | | S3 secret key. |

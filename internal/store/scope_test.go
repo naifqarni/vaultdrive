@@ -5,58 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
-// scopeTestStores returns a fresh SQLite store, and a fresh Postgres schema
-// when VAULTDRIVE_TEST_POSTGRES is set.
+// scopeTestStores returns a fresh store, by database.
 func scopeTestStores(t *testing.T) map[string]*Store {
 	t.Helper()
-	out := map[string]*Store{}
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	out["sqlite"] = st
-	if pg := scopeTestPostgres(t); pg != nil {
-		out["postgres"] = pg
-	}
-	return out
+	return map[string]*Store{"postgres": openTest(t)}
 }
 
-func scopeTestPostgres(t testing.TB) *Store {
-	t.Helper()
-	dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES")
-	if dsn == "" {
-		return nil
-	}
-	admin, err := OpenPostgres(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("scope_test_%d", time.Now().UnixNano())
-	if _, err := admin.SystemQ("test").Exec(`CREATE SCHEMA ` + schema); err != nil {
-		t.Fatal(err)
-	}
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	st, err := OpenPostgres(dsn + sep + "search_path=" + schema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		st.Close()
-		admin.SystemQ("test").Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
-		admin.Close()
-	})
-	return st
-}
+func scopeTestPostgres(t testing.TB) *Store { return openTest(t) }
 
 // seedTenant adds a user in tenant, with a volume, a folder and a share of
 // that folder, and returns the volume, link and share IDs.
@@ -194,13 +153,9 @@ func TestTenantScope(t *testing.T) {
 // ScopedTables. A new table with such a column fails here until it is
 // listed (and so guarded, and on Postgres given a policy) or exempted.
 func TestScopedTablesCoverVolumeData(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := openTest(t)
 	q := st.SystemQ("test")
-	rows, err := q.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
+	rows, err := q.Query(`SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema()`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +170,7 @@ func TestScopedTablesCoverVolumeData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, table := range tables {
-		cols, err := q.Query(`SELECT name FROM pragma_table_info(?)`, table)
+		cols, err := q.Query(`SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=?`, table)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +201,7 @@ func TestScopedTablesCoverVolumeData(t *testing.T) {
 			continue
 		}
 		var n int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, table, p.via).Scan(&n); err != nil || n != 1 {
+		if err := q.QueryRow(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=? AND column_name=?`, table, p.via).Scan(&n); err != nil || n != 1 {
 			t.Errorf("ScopedTables[%s] goes by %s, which the table lacks", table, p.via)
 		}
 	}
@@ -359,13 +314,6 @@ func TestPostgresRowLevelSecurity(t *testing.T) {
 // changes the connection's role and tenants.
 func BenchmarkScopedQuery(b *testing.B) {
 	for name, st := range map[string]func() *Store{
-		"sqlite": func() *Store {
-			st, err := Open(b.TempDir())
-			if err != nil {
-				b.Fatal(err)
-			}
-			return st
-		},
 		"postgres": func() *Store { return scopeTestPostgres(b) },
 	} {
 		st := st()

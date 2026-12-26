@@ -42,7 +42,7 @@ func OpenPostgres(dsn string) (*Store, error) {
 		s.Close()
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	if err := s.migrate(Options{}); err != nil {
+	if err := s.migrate(); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -54,8 +54,7 @@ func OpenPostgres(dsn string) (*Store, error) {
 }
 
 // pgLockFunc defines vd_lock(key): a lock on key held until the transaction
-// ends. On SQLite, where transactions run one at a time, it does nothing
-// (see Lock).
+// ends (see Lock).
 const pgLockFunc = `CREATE OR REPLACE FUNCTION vd_lock(k text) RETURNS bigint LANGUAGE sql AS $$
   SELECT pg_advisory_xact_lock(hashtextextended(k, 0));
   SELECT 0::bigint;

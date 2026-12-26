@@ -20,7 +20,7 @@ project name (from `deploy/compose.yaml`); the volumes are therefore
 
 | What | Where | In the backup set? | How it is kept |
 |---|---|---|---|
-| Database (accounts, locked keys, SRP verifiers, files' metadata, the server's own secrets) | `drive.db` in `vaultdrive_vaultdrive-data`, or Postgres | yes | `vaultdrive backup` (daily on its own, see 2.1) |
+| Database (accounts, locked keys, SRP verifiers, files' metadata, the server's own secrets) | Postgres, in `postgres-data` | yes | `vaultdrive backup` (daily on its own, see 2.1) |
 | Encrypted file blocks | `blocks/` in the data volume, or S3 | yes | the same |
 | Settings and passwords (`vaultdrive.env`) | `deploy/vaultdrive.env` on the host | no | copy it with the off-site copy (2.3) and into the password manager |
 | Audit signing key (`audit-signing.key`) | the data volume | **no, on purpose** | its own encrypted copy, apart from the backups (2.4) |
@@ -399,18 +399,16 @@ server's realm links work again at once (the drill compared key IDs and signed a
    ```sh
    docker compose exec vaultdrive vaultdrive backup -out /backups/before-<new version>
    docker compose exec vaultdrive vaultdrive verify-backup -from /backups/before-<new version>
-   docker compose exec -T postgres pg_dump -U vaultdrive -d vaultdrive -Fc > /srv/before-<new version>.pgdump   # Postgres: also this
+   docker compose exec -T postgres pg_dump -U vaultdrive -d vaultdrive -Fc > /srv/before-<new version>.pgdump
    docker compose exec vaultdrive vaultdrive version          # write down the old version
    ```
 
    v0.1.0-alpha.2 and older have no `version` or `restore` command, and their `backup` refuses
    Postgres: on Postgres the `pg_dump` is then the backup.
 4. See what will migrate (it changes nothing):
-   `docker run --rm -v vaultdrive_vaultdrive-data:/data <new image> migrate`
-   (with Postgres add `--network vaultdrive_default -e VAULTDRIVE_DB=...`).
+   `docker run --rm --network vaultdrive_default -e VAULTDRIVE_DB=... -v vaultdrive_vaultdrive-data:/data <new image> migrate`.
 5. Switch: change the image in `compose.override.yaml` (or rebuild), then
-   `docker compose up -d --wait`. The server migrates on start; on SQLite it first writes a copy
-   of the old database to `/data/migration-backups/` and logs its name.
+   `docker compose up -d --wait`. The server migrates on start.
 6. Check: `docker compose exec vaultdrive vaultdrive migrate` says every migration is applied,
    `vaultdrive version` names the new version, then section 3.4.
 
@@ -423,24 +421,6 @@ another schema version. So a rollback puts the pre-update database back into an 
 database and starts the old image. Everything written since the update is lost: decide
 within the first hour, and take a `backup -out /backups/after-<new version>` first if you
 might want it.
-
-SQLite:
-
-```sh
-docker compose stop vaultdrive
-docker run --rm -u 65532:65532 -v vaultdrive_vaultdrive-data:/data -v vaultdrive_vaultdrive-backups:/backups \
-  busybox sh -c 'mkdir -p /data/rolled-back && mv /data/drive.db /data/drive.db-wal /data/drive.db-shm /data/rolled-back/ 2>/dev/null; \
-                 cp /backups/before-<new version>/drive.db /data/drive.db'
-# set the old image in compose.override.yaml (or git checkout the old tag)
-docker compose up -d --wait
-```
-
-Move the `-wal` and `-shm` files too: the new version's write-ahead log on top of the old
-database would damage it. Blocks need nothing: a newer version only adds blocks. When the old
-version has a `restore` command, `docker compose run --rm --no-deps vaultdrive restore -from
-/backups/before-<new version>` after moving the files aside does the same and checks the copy.
-
-Postgres:
 
 ```sh
 docker compose stop vaultdrive

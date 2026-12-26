@@ -89,6 +89,8 @@ func (s *Server) ActivityEmailBody(reader string) (string, error) {
 // backup leaves out: the operator carries it to a restored server.
 func (s *Server) AuditKeyPath() string { return filepath.Join(s.cfg.DataDir, auditKeyFile) }
 
+func (s *Server) DataDir() string { return s.cfg.DataDir }
+
 func (s *Server) SecretsKeyPath() string { return filepath.Join(s.cfg.DataDir, store.SecretsKeyFile) }
 
 // SetCTLogListKey replaces Google's CT log list key for a test and returns a

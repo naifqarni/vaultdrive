@@ -122,7 +122,7 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 | `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`org_organizations.go`, `org_members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), office co-editing (`office.go`), activity and the signed audit log (`activity*.go`, `audit*.go`, `internal/auditchain`), email (`mail_outbox.go`, `notify.go`), the operator panel (`operator_panel.go`) and monitoring (`operator_monitor.go`) |
 | `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |
 | `internal/officerelay` | The office co-editing relay: orders and forwards the editors' encrypted messages, in memory |
-| `internal/store` | Database access for SQLite and Postgres, and the schema migrations |
+| `internal/store` | Database access (Postgres) and the schema migrations |
 | `internal/account` | Account and key provisioning |
 | `internal/srpmod` | The signed SRP modulus that clients expect |
 | `docs/` | Architecture, roadmap and the endpoint inventory |

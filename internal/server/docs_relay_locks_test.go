@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -22,9 +21,6 @@ import (
 // document while an update is being stored either lands first, and the
 // update is refused, or waits for the update.
 func TestDocsRelayLocksTheDocumentNotTheVolume(t *testing.T) {
-	if os.Getenv("VAULTDRIVE_TEST_POSTGRES") == "" {
-		t.Skip("on SQLite transactions run one at a time")
-	}
 	c, st := newServer(t)
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
 		t.Fatal(err)
@@ -122,9 +118,6 @@ func TestDocsRelayLocksTheDocumentNotTheVolume(t *testing.T) {
 // the order deleteTree deletes them in, so the two do not deadlock (Postgres
 // would then stall both for its deadlock_timeout and abort one).
 func TestDocsRelayDeleteFolderWhileEditing(t *testing.T) {
-	if os.Getenv("VAULTDRIVE_TEST_POSTGRES") == "" {
-		t.Skip("on SQLite transactions run one at a time")
-	}
 	c, st := newServer(t)
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
 		t.Fatal(err)

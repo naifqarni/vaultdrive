@@ -709,8 +709,7 @@ func blockKey(id, key string) string {
 // the data arrived: the committed row keeps the data it had.
 //
 // It runs in a transaction that takes the revision's lock, as commit does,
-// so on Postgres a commit cannot count the blocks while an attempt swaps
-// one (on SQLite transactions run one at a time anyway).
+// so a commit cannot count the blocks while an attempt swaps one.
 func (s *Server) attachBlockData(revisionID, id, key string, size int64, hash string) (string, error) {
 	ctx := store.WithLocks(store.System(context.Background(), "block upload with a signed storage token"), "rev:"+revisionID)
 	var replaced string

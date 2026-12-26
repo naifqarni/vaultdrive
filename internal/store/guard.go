@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 )
 
-// The guard is a database/sql driver wrapped around the real one (SQLite or
-// the translating Postgres connection, see postgres.go). It sees every
+// The guard is a database/sql driver wrapped around the real one (the
+// translating Postgres connection, see postgres.go). It sees every
 // statement the server runs, with the statement's context, and:
 //
 //   - fails a statement that names a scoped table (ScopedTables) when neither
@@ -26,7 +26,7 @@ import (
 
 type guardConnector struct {
 	inner driver.Connector
-	pg    *rlsConfig // nil on SQLite
+	pg    *rlsConfig
 }
 
 func (c *guardConnector) Connect(ctx context.Context) (driver.Conn, error) {

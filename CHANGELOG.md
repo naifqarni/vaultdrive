@@ -143,7 +143,7 @@ manual step).
   the source tree and the server image, and an audit of the npm packages the
   web image ships; base images and GitHub Actions pinned by digest; Dependabot.
 - Upgrade test: CI starts the previous release, fills it with accounts,
-  folders and files, upgrades to the new code on SQLite and on Postgres, and
+  folders and files, upgrades to the new code on Postgres, and
   checks that everything is still there (`make upgrade-test`).
 - Calendar: route map, schema, calendars and their keys, user settings, and
   the Calendar web app at calendar.<domain>.
@@ -189,9 +189,7 @@ manual step).
   `postgres` service (it replaces `deploy/compose.postgres.yaml`) on a
   network only the server joins, with an ordinary database user and the
   superuser's password sign-in off, and the
-  docs size every install on Postgres. SQLite is deprecated: a server on
-  SQLite logs a warning on every start, and a coming release stops
-  starting on it.
+  docs size every install on Postgres.
 
 - Drive's web app has a new, simpler look (FSS v7): one top bar with search,
   "New" at the top of the sidebar, a shorter sidebar (My files, Recent,
@@ -211,6 +209,16 @@ manual step).
 - The Go toolchain is pinned in go.mod (go1.26.12), so CI, release builds and
   the vulnerability scan use the same patched standard library.
 - The server image cross-compiles for linux/amd64 and linux/arm64.
+
+### Removed
+
+- SQLite. Postgres is the only database: `VAULTDRIVE_DB` (`-db`) is required,
+  and the server and every command refuse to start without it. Gone with it:
+  the copy written to `migration-backups/` before migrating, the adoption of
+  databases from before schema migrations, and the SQLite load-test and
+  upgrade-test variants.
+  The tests need a Postgres server (`VAULTDRIVE_TEST_POSTGRES`; `make test-db`
+  starts one).
 
 ### Fixed
 
@@ -297,6 +305,10 @@ manual step).
 
 ### Upgrade notes
 
+- A server still on SQLite does not start: this version cannot move it to
+  Postgres. Move it with the previous version first (its docs/storage.md,
+  "Moving from SQLite to Postgres"), then upgrade.
+
 - Take a new backup (`vaultdrive backup -dir ...`) right after upgrading:
   this version cannot read backups taken before it. An old snapshot (one
   with a `drive.db`) left in a backup set is kept and logged on every run,
@@ -344,10 +356,9 @@ manual step).
   server refuses to start without it. Servers sharing one Postgres database
   must share the key (give them the same file or `VAULTDRIVE_SECRETS_KEY`).
   Upgrade them together: an older server cannot read sealed values. Backups
-  and `migration-backups/` copies from before hold the secrets in clear.
-- 17 schema migrations run on first start. On SQLite a copy of the database is
-  written to `<data>/migration-backups/` first; on Postgres take a `pg_dump`
-  before upgrading. `vaultdrive migrate` lists them without applying.
+  from before hold the secrets in clear.
+- 17 schema migrations run on first start: take a `pg_dump` before
+  upgrading. `vaultdrive migrate` lists them without applying.
 - `VAULTDRIVE_TRUSTED_PROXIES` defaults to loopback only. The shipped compose
   files set it to their Caddy container and need nothing. A proxy, ingress or
   load balancer that reaches vaultdrive from a private address must now be

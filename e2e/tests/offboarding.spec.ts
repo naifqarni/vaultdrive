@@ -27,22 +27,21 @@
  *
  * What happens to each kind of thing is docs/share-succession.md and "When a member leaves" in
  * docs/admin/organization-admin-guide.md. Needs the Account and Calendar apps (SSO builds), the
- * server on -domain example.test (Calendar treats other addresses as external) and its SQLite
- * database (E2E_DATA) to make bob an administrator, as the other succession spec does. Run it
+ * server on -domain example.test (Calendar treats other addresses as external) and its
+ * database (E2E_SQL_DB, a postgres:// address) to make bob an administrator, as the other succession spec does. Run it
  * with scripts/ci-run.sh offboarding.
  */
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 
-import { handleOnboarding, handleOrgSetup, openFolder, row, selectItem, signedIn } from './helpers';
+import { handleOnboarding, handleOrgSetup, openFolder, row, selectItem, signedIn, sqlRun } from './helpers';
 
 const admin = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 const leaverName = process.env.E2E_SHARE_MEMBER || '';
 const colleagueName = process.env.E2E_SHARE_OTHER || 'carol';
 const emailDomain = process.env.E2E_EMAIL_DOMAIN || 'example.test';
-const db = `${process.env.E2E_DATA || '/tmp/e2edata'}/drive.db`;
+const db = process.env.E2E_SQL_DB || '';
 const port = process.env.PORT || '4173';
 const appURL = (app: string, path = '/') => `http://${app}.vaultdrive.localhost:${port}${path}`;
 const run = Date.now().toString(36);
@@ -80,14 +79,7 @@ let driveShareID = '';
 let ownLink = ''; // bob's public link on a file of his own drive
 let membersBefore = 0;
 
-const sql = (statement: string, ...args: string[]) =>
-    execFileSync('python3', [
-        '-c',
-        'import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.execute(sys.argv[2], sys.argv[3:]); d.commit()',
-        db,
-        statement,
-        ...args,
-    ]);
+const sql = (statement: string, ...args: string[]) => sqlRun(db, statement, args);
 
 const watch = async (browser: Browser, name: string): Promise<Person> => {
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, timezoneId: 'UTC' });

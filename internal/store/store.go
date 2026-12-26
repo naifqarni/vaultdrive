@@ -1,4 +1,4 @@
-// Package store owns the SQLite database that holds all server metadata.
+// Package store owns the Postgres database that holds all server metadata.
 //
 // The schema is built by numbered migrations in migrations/; see migrate.go
 // and docs/storage.md.
@@ -12,26 +12,21 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	mrand "math/rand/v2"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"modernc.org/sqlite"
 )
 
 // Store wraps the database handle.
 type Store struct {
 	DB *sql.DB
-	// Dialect is "sqlite" or "postgres". Queries are written for SQLite;
-	// a Postgres DB translates them (see postgres.go).
+	// Dialect is "postgres". Queries are still written in SQLite's
+	// dialect and translated (see postgres.go).
 	Dialect string
 	// ReplayTx makes every transaction run its function twice: once in a
 	// transaction that is rolled back, then for real. Tests set it to prove
@@ -41,8 +36,8 @@ type Store struct {
 	// serialization failure.
 	TxRetries atomic.Int64
 
-	// rls is the row-level security setup of a Postgres store, nil on
-	// SQLite; rlsOff says why it is not in force (rls.go).
+	// rls is the row-level security setup; rlsOff says why it is not in
+	// force (rls.go).
 	rls    *rlsConfig
 	rlsOff string
 
@@ -51,80 +46,22 @@ type Store struct {
 	secrets atomic.Pointer[SecretsKeys]
 }
 
-// openSQLite opens a SQLite database through the scope guard (guard.go).
-func openSQLite(dsn string) (*sql.DB, error) {
-	c, err := sqlite.NewConnector(dsn)
-	if err != nil {
-		return nil, err
-	}
-	return sql.OpenDB(&guardConnector{inner: c}), nil
-}
-
-// OpenURL opens the metadata database named by spec: the SQLite file in
-// dataDir when spec is empty, or Postgres for a postgres:// or
-// postgresql:// URL.
+// OpenURL opens the metadata database: spec is a postgres:// or
+// postgresql:// URL. dataDir is unused, kept for callers that also name
+// the data directory.
 func OpenURL(spec, dataDir string) (*Store, error) {
 	switch {
-	case spec == "" || spec == "sqlite":
-		return Open(dataDir)
 	case strings.HasPrefix(spec, "postgres://"), strings.HasPrefix(spec, "postgresql://"):
 		return OpenPostgres(spec)
+	case spec == "":
+		return nil, errors.New("no database: set VAULTDRIVE_DB to the Postgres URL (docs/storage.md)")
 	}
-	return nil, fmt.Errorf("unknown database %q (want empty for SQLite, or a postgres:// URL)", spec)
-}
-
-// Open opens (and creates if needed) the database in dataDir and brings its
-// schema up to date (see migrate.go).
-func Open(dataDir string) (*Store, error) {
-	return OpenWith(dataDir, Options{})
-}
-
-// Options change how OpenWith prepares the database.
-type Options struct {
-	// BeforeMigrate, when set, is called before migrations are applied to a
-	// database that already holds data, with the versions about to run. An
-	// error stops the open; the database is left as it was.
-	BeforeMigrate func(s *Store, pending []Migration) error
-}
-
-// OpenReadOnly opens an existing database in dataDir without changing it:
-// no migration runs. For inspecting the schema version.
-func OpenReadOnly(dataDir string) (*Store, error) {
-	path := filepath.Join(dataDir, "drive.db")
-	if _, err := os.Stat(path); err != nil {
-		return nil, err
+	// Not the value itself: it may hold a password.
+	scheme, _, _ := strings.Cut(spec, ":")
+	if len(scheme) > 16 {
+		scheme = scheme[:16]
 	}
-	db, err := openSQLite("file:" + path + "?mode=ro&_pragma=busy_timeout(10000)")
-	if err != nil {
-		return nil, err
-	}
-	return &Store{DB: db, Dialect: "sqlite"}, nil
-}
-
-// OpenWith is Open with options.
-func OpenWith(dataDir string, opts Options) (*Store, error) {
-	dsn := "file:" + filepath.Join(dataDir, "drive.db") +
-		"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
-	db, err := openSQLite(dsn)
-	if err != nil {
-		return nil, err
-	}
-	// Write transactions take the write lock up front (_txlock=immediate), so
-	// concurrent writers queue on the busy timeout instead of failing.
-	db.SetMaxOpenConns(8)
-	// Keep every connection open between queries. database/sql keeps only two
-	// idle by default, so under load nearly every query closed a connection
-	// and opened a new one (on Postgres a new backend process, a TLS and
-	// authentication handshake, and an empty statement cache), which capped
-	// throughput (docs/performance.md, "What the load test
-	// found and fixed").
-	db.SetMaxIdleConns(8)
-	s := &Store{DB: db, Dialect: "sqlite"}
-	if err := s.migrate(opts); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return s, nil
+	return nil, fmt.Errorf("unknown database %q... (want a postgres:// URL)", scheme)
 }
 
 func (s *Store) Close() error { return s.DB.Close() }
@@ -189,9 +126,7 @@ func (s *Store) Tx(fn func(tx *sql.Tx) error) error {
 // client went away, or a deadline passed) the transaction's statements
 // stop and it rolls back.
 //
-// On SQLite a transaction takes the write lock when it begins
-// (_txlock=immediate), so transactions run one at a time. On Postgres they
-// run concurrently at READ COMMITTED, and a transaction first takes the locks
+// Transactions run concurrently at READ COMMITTED, and a transaction first takes the locks
 // named in ctx (WithLocks): transactions that name the same resource (a
 // user, a volume) run one after the other, so their read-then-write steps
 // see each other's results, while transactions on different resources run
@@ -238,12 +173,10 @@ func (s *Store) txOnce(ctx context.Context, fn func(tx *sql.Tx) error, commit bo
 			_ = tx.Rollback()
 		}
 	}()
-	if s.Dialect == "postgres" {
-		// Sorted, so two transactions that share keys cannot deadlock.
-		for _, k := range locksOf(ctx) {
-			if err := Lock(tx, k); err != nil {
-				return err
-			}
+	// Sorted, so two transactions that share keys cannot deadlock.
+	for _, k := range locksOf(ctx) {
+		if err := Lock(tx, k); err != nil {
+			return err
 		}
 	}
 	if err := fn(tx); err != nil {
@@ -259,19 +192,12 @@ func (s *Store) txOnce(ctx context.Context, fn func(tx *sql.Tx) error, commit bo
 // Lock takes a lock on key, held until q's transaction ends, so that
 // transactions taking the same key run one after the other. Event logs use
 // it: their IDs come from a sequence, and readers page by ID, so the rows of
-// one log must commit in ID order. On SQLite, where transactions already run
-// one at a time, the function does nothing.
+// one log must commit in ID order.
 func Lock(q interface {
 	Exec(string, ...any) (sql.Result, error)
 }, key string) error {
 	_, err := q.Exec(`SELECT vd_lock(?)`, key)
 	return err
-}
-
-func init() {
-	sqlite.MustRegisterDeterministicScalarFunction("vd_lock", 1, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
-		return int64(0), nil
-	})
 }
 
 type locksKey struct{}

@@ -36,7 +36,7 @@ are filled and the gaps in [README.md](README.md) are reviewed.
 
 | # | Question | Answer |
 |---|---|---|
-| C1 | Backups supported? | **Yes.** `vaultdrive backup` (SQLite or Postgres, disk or S3; online, incremental for blocks; restores across backends); an automatic database copy before each schema upgrade on SQLite. |
+| C1 | Backups supported? | **Yes.** `vaultdrive backup` (the Postgres database and disk or S3 blocks; online, incremental for blocks, signed with the server's secrets key; restores across block stores). |
 | C2 | Are backups encrypted? | **Partial.** File content in backups is ciphertext. The database copy is not encrypted by vaultdrive (G16). |
 | C3 | Restore tested? | **Yes**, in the test suite and by drills recorded in `docs/backup-drill.md`. *[vendor to complete for hosted]* |
 | C4 | High availability? | **Partial.** Postgres and S3 allow stateless API nodes for most routes; Docs and office co-editing relays and some counters are in memory, so those features need one node (G17). |
@@ -46,7 +46,7 @@ are filled and the gaps in [README.md](README.md) are reviewed.
 
 | # | Question | Answer |
 |---|---|---|
-| D1 | Are upgrades controlled? | **Yes.** Database schema migrations run once in a transaction, with a backup copy on SQLite, and a newer schema is never opened by an older binary (`docs/storage.md`). |
+| D1 | Are upgrades controlled? | **Yes.** Database schema migrations run once in a transaction (take a backup first), and a newer schema is never opened by an older binary (`docs/storage.md`). |
 | D2 | Configuration documented? | **Yes.** Every setting is a flag, environment variable or config-file key (`docs/self-hosting.md`). |
 | D3 | Signed releases? | **Yes.** Release binaries and images are signed with cosign (keyless), with SLSA build provenance and SBOMs; server binaries and image are built twice and must match (`release.yml`, `docs/releasing.md`). The web apps image is signed but not yet reproducible. |
 

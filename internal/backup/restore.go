@@ -64,9 +64,6 @@ func Restore(ctx context.Context, dir string, target *store.Store, dst blobstore
 	if err != nil {
 		return nil, err
 	}
-	if target.Dialect != "postgres" {
-		return nil, errors.New("restore: backups restore into Postgres only")
-	}
 	if opt.Keys == nil {
 		return nil, errors.New("restore: put the secrets key in place first (DATA/secrets.key, VAULTDRIVE_SECRETS_KEY_FILE or VAULTDRIVE_SECRETS_KEY): restore checks the backup's signature with it")
 	}

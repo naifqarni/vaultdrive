@@ -2,7 +2,7 @@ name: Load test
 
 # tools/loadtest against an in-process server (docs/performance.md,
 # docs/architecture.md section 10). Main, the nightly schedule and manual runs
-# play the web mix on SQLite and on Postgres, failing on any failed request or
+# play the web mix on Postgres, failing on any failed request or
 # a p99 far over the service levels; then one organization's busiest hour (the
 # org scenario, docs/performance.md "A first customer's organization"), failing
 # when an operation's p95 misses its service level (-slo default).
@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        db: ${{ fromJSON(github.event_name == 'pull_request' && '["sqlite"]' || '["sqlite", "postgres"]') }}
+        db: ["postgres"]
     services:
       postgres:
         image: postgres:16
@@ -97,8 +97,7 @@ jobs:
             clients="$IN_CLIENTS" duration="$IN_DURATION" org_clients=200 org_duration=90s
           fi
           [[ "$clients" =~ ^[0-9]+$ && "$duration" =~ ^[0-9]+[smh]$ ]] || { echo "bad clients or duration"; exit 1; }
-          db=""
-          if [ "$DB_KIND" = postgres ]; then db='postgres://load:load@127.0.0.1:5432/load?sslmode=disable'; fi
+          db='postgres://load:load@127.0.0.1:5432/load?sslmode=disable'
           echo "clients=$clients" >> "$GITHUB_OUTPUT"
           echo "duration=$duration" >> "$GITHUB_OUTPUT"
           echo "db=$db" >> "$GITHUB_OUTPUT"

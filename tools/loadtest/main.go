@@ -5,10 +5,9 @@
 // Each simulated client signs in once and then loops over a weighted mix
 // of what the web client does: polling core and volume events, listing a
 // folder, reading the user, creating folders and uploading small files.
-// With -inprocess (the default) it starts its own server on a fresh SQLite
-// database, so a run needs nothing but the repository:
+// With no -url it starts its own server on the Postgres database -db names:
 //
-//	go run ./tools/loadtest -clients 200 -duration 60s
+//	go run ./tools/loadtest -db postgres://... -clients 200 -duration 60s
 //
 // With -url it targets a running server; the users must then exist with
 // the -password given (create them with -create-users, or "vaultdrive user
@@ -68,7 +67,7 @@ func main() {
 	url := flag.String("url", "", "target server; empty starts one in-process")
 	password := flag.String("password", "loadtest password", "password of the load-test users")
 	prefix := flag.String("prefix", "load", "user names are PREFIX0, PREFIX1, ...")
-	db := flag.String("db", "", "metadata database of the in-process server: empty for SQLite, or a postgres:// URL")
+	db := flag.String("db", "", "metadata database (a postgres:// URL) of the in-process server, or with -create-users")
 	maxP99 := flag.Duration("max-p99", 0, "fail when any operation's p99 exceeds this (0: report only)")
 	sloSpec := flag.String("slo", "", "fail when an operation's p95 is over its service level: \"default\" (docs/performance.md) or pattern=p95,... (first match applies, - exempts)")
 	maxErrors := flag.Int("max-errors", 0, "fail when more requests than this failed (-1: report only)")
@@ -82,7 +81,7 @@ func main() {
 	flag.IntVar(&opts.roomSize, "room-size", 5, "office: editors per file")
 	flag.Float64Var(&opts.officeRate, "office-rate", 2, "office: edits each editor sends per second")
 	create := flag.Int("create-users", 0, "create this many users in -db (with -data) and exit, for a run against -url")
-	data := flag.String("data", "", "with -create-users: the server's data directory (for SQLite)")
+	data := flag.String("data", "", "with -create-users: the server's data directory")
 	speed := flag.Float64("speed", 1, "active, org: each client acts this many times faster than one person, so it stands for this many people")
 	oneOrg := flag.Bool("org", false, "make the users members of one organization (always on for -scenario org)")
 	flag.Float64Var(&orgOpts.active, "active", 0.3, "org: share of the members working at once (the rest only have the apps open)")
@@ -298,9 +297,7 @@ func startServer(n int, prefix, password, db, blocksSpec, mirrorSpec string, one
 	hs := httptest.NewServer(srv)
 	return hs.URL, func() {
 		hs.Close()
-		if st.Dialect == "postgres" {
-			fmt.Printf("transactions retried after a serialization failure: %d\n", st.TxRetries.Load())
-		}
+		fmt.Printf("transactions retried after a serialization failure: %d\n", st.TxRetries.Load())
 		st.Close()
 		os.RemoveAll(dir)
 	}, nil

@@ -347,12 +347,8 @@ func Schedule(ctx context.Context, st *store.Store, blocks blobstore.Store, cfg 
 
 var errBusy = errors.New("backup: another node is backing up")
 
-// runLocked runs fn holding a Postgres session advisory lock, or directly on
-// SQLite.
+// runLocked runs fn holding a Postgres session advisory lock.
 func runLocked(ctx context.Context, st *store.Store, fn func() error) error {
-	if st.Dialect != "postgres" {
-		return fn()
-	}
 	conn, err := st.DB.Conn(ctx)
 	if err != nil {
 		return err

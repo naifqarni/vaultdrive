@@ -16,7 +16,7 @@ failed or was cancelled, and counts a skipped job as a pass.
 | Check | Command | What it guards |
 |---|---|---|
 | go vet, gofmt | `go vet ./...` | Suspicious constructs, formatting |
-| Tests | `make test` | Contract tests (one or more per route) and the behaviour tests |
+| Tests | `make test` | Contract tests (one or more per route) and the behaviour tests, on Postgres (`VAULTDRIVE_TEST_POSTGRES`; `make test-db` starts one) |
 | Route coverage | `make coverage` | The README coverage tables match the tests |
 | Lint | `make lint` | `golangci-lint` with `.golangci.yml`; zero findings allowed |
 | Race detector | `make race-pr` | Data races in every package, and in the server's concurrency tests |
@@ -24,8 +24,8 @@ failed or was cancelled, and counts a skipped job as a pass.
 | Fuzz seeds | part of `make test` | Every fuzz target's seed corpus runs as an ordinary test |
 | Docker | image build, Caddyfile, start and ping | The shipped image works |
 | Browser tests | `e2e/scripts/ci-run.sh` (`.github/workflows/e2e.yml`) | Proton's real web apps against a fresh server per spec, through Playwright ([e2e/README.md](../e2e/README.md#ci)) |
-| Postgres and S3 backends | `make test-backends` on Postgres, three block stores | The server's SQL works on Postgres, not only SQLite |
-| Load test, small | `tools/loadtest -clients 20 -duration 20s` (`.github/workflows/load.yml`) | No failed request, no p99 over 1 s, on SQLite |
+| S3 backends | `make test-backends`, three block stores | The server works with every block store |
+| Load test, small | `tools/loadtest -clients 20 -duration 20s` (`.github/workflows/load.yml`) | No failed request, no p99 over 1 s, on Postgres |
 
 ### Which checks run when
 
@@ -40,7 +40,7 @@ a branch, to run the full suite before merging) run everything.
 | Job | On a pull request |
 |---|---|
 | `make test` (with vet and gofmt), `make coverage` | Go code changed (see the next line). A web-only change (`web/`, `sdk/`, `e2e/packages/`) skips them: its quick check is the Node tests, a few seconds |
-| Postgres quick check (store, backup and `cmd/vaultdrive` tests on Postgres) | Go code changed |
+| How CI runs them | `make test` runs every package but `./internal/server`; the server suite (about 20 minutes on Postgres in one job) runs in four "server tests" shards side by side (`.github/ci/backend-shard.sh`), each recording its routes, and `make coverage` adds the four route lists up instead of running the suite again |
 | Docker image | Go code, `web/Caddyfile` or the Dockerfile changed |
 | Lint, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
 | Monitoring config | `deploy/monitoring` |
@@ -70,7 +70,7 @@ every fuzz target for a few minutes each. A crashing input is uploaded as a
 workflow artifact; commit it under `testdata/fuzz/` with the fix so it stays
 a regression test.
 
-The full load test (50 clients for 60 s, SQLite and Postgres) runs on every
+The full load test (50 clients for 60 s, on Postgres) runs on every
 push to main and nightly; its reports are kept as the `loadtest-*` artifacts
 (docs/performance.md, "In CI").
 
@@ -194,8 +194,8 @@ built by `errf`, and `writeErr` turns anything else into a logged
 `rows.Err()` (both linters enforced). Left: best-effort `Row.Scan` calls whose
 errors are dropped (errcheck).
 
-**Transactions.** SQLite in WAL mode, `_txlock=immediate` so writers queue on
-the 10 s busy timeout, `Store.Tx` used about 80 times. Some checks happen
+**Transactions.** Postgres at READ COMMITTED, with per-resource advisory locks
+(docs/storage.md, "Transactions"), `Store.Tx` used about 80 times. Some checks happen
 before the transaction that acts on them (for example the quota check in the
 small-file upload), so two concurrent uploads can both pass it; the overshoot
 is bounded by one request. `Store.Tx` did not roll back when its function

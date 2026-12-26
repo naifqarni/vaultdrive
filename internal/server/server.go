@@ -1071,9 +1071,9 @@ func (s *Server) registerRoutes() {
 	s.calendarRoutes() // Proton Calendar, see calendar.go
 }
 
-// requestLocks names what a signed-in request's transactions lock first on
-// Postgres (store.TxContext): the user, so one user's concurrent writes run
-// one after the other as they do on SQLite, and the volume the route names.
+// requestLocks names what a signed-in request's transactions lock first
+// (store.TxContext): the user, so one user's concurrent writes run one
+// after the other, and the volume the route names.
 // Drive writes also lock their volume when they read a link (lockVolume).
 func requestLocks(c *ctx) []string {
 	var keys []string

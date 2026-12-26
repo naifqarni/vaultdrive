@@ -1,4 +1,4 @@
-.PHONY: test test-backends test-one-conn coverage lint race race-pr cover fuzz quality upgrade-test dist check-pinned
+.PHONY: test test-db test-backends test-one-conn coverage lint race race-pr cover fuzz quality upgrade-test dist check-pinned
 
 # Statement coverage may not fall below this (see docs/quality.md). Raise it
 # when coverage rises; never lower it to make a PR pass.
@@ -9,15 +9,23 @@ GOLANGCI_LINT ?= golangci-lint
 
 # The server package alone takes close to go test's default 10 minutes on a
 # CI runner, so the limit is raised here, as for the targets below.
+# The tests need a Postgres server: VAULTDRIVE_TEST_POSTGRES names it as a
+# superuser's postgres:// URL (each test gets a database of its own, copied
+# from a migrated template). make test-db starts one in Docker.
 test:
 	go test -timeout 20m ./...
 
-# Run the contract tests on other storage backends: Postgres when
-# VAULTDRIVE_TEST_POSTGRES is a postgres:// URL, and S3 when VAULTDRIVE_TEST_S3
+TEST_DB_PORT ?= 5432
+test-db:
+	docker run -d --rm --name vaultdrive-test-db -p 127.0.0.1:$(TEST_DB_PORT):5432 \
+		-e POSTGRES_USER=vault -e POSTGRES_PASSWORD=vault -e POSTGRES_DB=vault postgres:16
+	@echo "export VAULTDRIVE_TEST_POSTGRES='postgres://vault:vault@127.0.0.1:$(TEST_DB_PORT)/vault?sslmode=disable'"
+
+# Run the contract tests on other block stores: S3 when VAULTDRIVE_TEST_S3
 # is an s3:// URL, "fake" (the default here) for an in-process fake S3, or
 # "mirror" for blocks mirrored to a directory and the fake S3.
 # See docs/storage.md. The server package takes most of go test's default
-# 10 minutes on Postgres, so the limit is raised here.
+# 10 minutes, so the limit is raised here.
 VAULTDRIVE_TEST_S3 ?= fake
 test-backends:
 	VAULTDRIVE_TEST_S3='$(VAULTDRIVE_TEST_S3)' go test -count=1 -timeout 30m ./internal/store/ ./internal/blobstore/... ./internal/backup/ ./internal/server/ ./cmd/vaultdrive/
@@ -75,7 +83,7 @@ quality: lint race-pr cover
 
 # Upgrade test: run the previous release (FROM, default the newest release tag
 # before HEAD), fill it with data, upgrade to this checkout and check the data.
-# DB=postgres://... runs it on Postgres. See docs/releasing.md.
+# DB=postgres://... names the (empty) database. See docs/releasing.md.
 upgrade-test:
 	tools/upgradetest/run.sh
 

@@ -590,24 +590,6 @@ func (s *Store) checkSecretsKey(ctx context.Context, keys *SecretsKeys) error {
 	return err
 }
 
-// ScrubFreedSpace rewrites a SQLite database file after SealSecrets sealed
-// values that were in clear: SQLite keeps the old bytes of updated rows in
-// free space within its pages (secure_delete is off), so a copy of
-// drive.db would still hold the seeds and keys in clear. VACUUM rebuilds
-// the file and the TRUNCATE checkpoint empties the write-ahead log. On
-// Postgres the old row versions are left to autovacuum; its logical
-// backups (pg_dump) do not carry them.
-func (s *Store) ScrubFreedSpace(ctx context.Context) error {
-	if s.Dialect == "postgres" {
-		return nil
-	}
-	if _, err := s.DB.ExecContext(ctx, `VACUUM`); err != nil {
-		return err
-	}
-	_, err := s.DB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
-	return err
-}
-
 // RotateSecrets re-seals every value that is plain or sealed with an older
 // key with the current key, so the older keys can later be dropped. It
 // returns how many values it re-sealed.

@@ -4,13 +4,13 @@
  * says the old files stay locked, a new password, and signing in with it.
  *
  * The account's verified recovery email and its opt-in are written straight into the database
- * (E2E_RESET_SQL_DB, a SQLite data directory's drive.db or a postgres:// address, local servers only): verifying an
+ * (E2E_RESET_SQL_DB, the server's postgres:// address, local servers only): verifying an
  * address needs its mailbox, and turning the option on needs the password, which other specs
  * cover. The server must send mail to the sink on E2E_SMTP_PORT and offer the reset:
  *
  *   VAULTDRIVE_EMAIL_PASSWORD_RESET=true VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2527 \
  *   VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@example.test scripts/start-server.sh
- *   E2E_SMTP_PORT=2527 E2E_RESET_SQL_DB=/path/to/data/drive.db E2E_USERNAME=alice E2E_PASSWORD=... \
+ *   E2E_SMTP_PORT=2527 E2E_RESET_SQL_DB=postgres://... E2E_USERNAME=alice E2E_PASSWORD=... \
  *   npx playwright test tests/password-reset-email.spec.ts --reporter=list
  *
  * Needs the Account app (E2E_BUILD_ACCOUNT=1). It changes the account's password: run it on a

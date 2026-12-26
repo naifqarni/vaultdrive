@@ -55,6 +55,18 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,7 +82,56 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "These files need gofmt:"; echo "$unformatted"; exit 1
           fi
-      - run: make test
+      # Every package but the server, whose suite (about 20 minutes on
+      # Postgres in one job) runs in the server shards below.
+      - name: go test (all packages but ./internal/server)
+        run: go test -timeout 20m $(go list ./... | grep -v '/internal/server$')
+
+  # The server's contract suite on Postgres, in four shards side by side
+  # (.github/ci/backend-shard.sh deals the tests out by name), so a pull
+  # request's check takes about a quarter of the suite's time. Each shard
+  # records which routes answered; "make coverage" adds the four lists up.
+  server:
+    name: server tests (${{ matrix.shard }}/4)
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
+      SERVER_ONLY: "1"
+      SHARD_TIMEOUT: 15m
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go test ./internal/server (this shard)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: VAULTDRIVE_RECORD_ROUTES="$PWD/tested-$SHARD.txt" .github/ci/backend-shard.sh "$SHARD" 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-routes-${{ matrix.shard }}
+          path: tested-${{ matrix.shard }}.txt
+          retention-days: 1
+          if-no-files-found: error
 
   one-conn:
     name: one database connection
@@ -78,6 +139,18 @@ jobs:
     if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,43 +190,6 @@ jobs:
     if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: make race-pr
-
-  cover:
-    name: statement coverage floor
-    needs: changes
-    if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: make cover
-      - name: Coverage summary
-        if: always()
-        run: go run ./tools/covercheck -profile cover.out >> "$GITHUB_STEP_SUMMARY" || true
-
-  # The quick Postgres check on pull requests: the storage layer, backups and
-  # the command (migrate, the SQLite-left-behind refusal) on Postgres, a few
-  # minutes. The whole server suite on Postgres is too long for the check
-  # before merging (about 25 minutes), so it runs on main, sharded (backends).
-  postgres-quick:
-    name: Postgres quick check
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
@@ -173,7 +209,37 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test -count=1 -timeout 15m ./internal/store/ ./internal/backup/ ./cmd/vaultdrive/
+      - run: make race-pr
+
+  cover:
+    name: statement coverage floor
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make cover
+      - name: Coverage summary
+        if: always()
+        run: go run ./tools/covercheck -profile cover.out >> "$GITHUB_STEP_SUMMARY" || true
 
   # The contract suite on Postgres with each block store (docs/storage.md):
   # main, release branches and the nightly, never before merging. Each
@@ -238,15 +304,11 @@ jobs:
   # Start the previous release, fill it with data, upgrade to this code and
   # check every account, folder and file (tools/upgradetest, docs/releasing.md).
   upgrade:
-    name: upgrade from the previous release (${{ matrix.db }})
+    name: upgrade from the previous release
     needs: changes
     if: github.event_name != 'pull_request' && needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        db: [sqlite, postgres]
     services:
       postgres:
         image: postgres:16
@@ -268,14 +330,10 @@ jobs:
       - name: make upgrade-test
         env:
           BRANCH: ${{ github.base_ref || github.ref_name }}
-          DB_KIND: ${{ matrix.db }}
         run: |
           git fetch --quiet --tags origin
           case "$BRANCH" in release/*) export RELEASE_LINE="${BRANCH#release/}" ;; esac
-          if [ "$DB_KIND" = postgres ]; then
-            export DB='postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable'
-          fi
-          make upgrade-test
+          DB='postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable' make upgrade-test
 
   # The tests that need a real Keycloak (our single sign-on, docs/admin.md),
   # skipped in every other job: the admin client against Keycloak's own
@@ -287,6 +345,18 @@ jobs:
     if: github.event_name != 'pull_request' && needs.changes.outputs.keycloak == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -311,10 +381,23 @@ jobs:
 
   coverage:
     name: make coverage
-    needs: changes
+    needs: [changes, server]
     if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    # tools/coverage starts a server to list its routes, which needs Postgres.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -322,7 +405,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make coverage
+      # The routes the server shards saw answer, instead of running the
+      # suite again: the same list make coverage records, in four parts.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: tested-routes-*
+          merge-multiple: true
+          path: routes
+      - name: Regenerate the coverage tables from the shards' routes
+        run: |
+          test "$(ls routes/tested-*.txt | wc -l)" -eq 4
+          sort -u routes/tested-*.txt > docs/inventory/tested.txt
+          go run ./tools/coverage
       - name: README and coverage.md are up to date
         run: |
           if ! git diff --exit-code -- README.md docs/inventory/; then
@@ -477,7 +571,10 @@ jobs:
         run: tools/drill/keycloak-scripts-test.sh
       - name: Operations listener serves metrics and stats
         run: |
-          docker run -d --name vdops -e VAULTDRIVE_METRICS_ADDR=0.0.0.0:9090 -p 9090:9090 vaultdrive:ci
+          # On an empty database of its own, in the Postgres container started above.
+          docker exec pg psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ops OWNER vaultdrive'
+          docker run -d --name vdops --network vdnet -e VAULTDRIVE_DB='postgres://vaultdrive:ci-password@pg:5432/ops?sslmode=disable' \
+            -e VAULTDRIVE_METRICS_ADDR=0.0.0.0:9090 -p 9090:9090 vaultdrive:ci
           for i in $(seq 30); do curl -fs http://127.0.0.1:9090/healthz && break; sleep 1; done
           curl -fsS http://127.0.0.1:9090/metrics | grep -q '^vaultdrive_build_info'
           curl -fsS http://127.0.0.1:9090/stats | grep -q '"users": 0'
@@ -538,7 +635,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, test, one-conn, lint, race, cover, postgres-quick, backends, upgrade, keycloak, coverage, node, docker, monitoring]
+    needs: [changes, test, server, one-conn, lint, race, cover, backends, upgrade, keycloak, coverage, node, docker, monitoring]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

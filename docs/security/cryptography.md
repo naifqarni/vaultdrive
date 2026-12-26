@@ -189,9 +189,8 @@ tokens), SRP verifiers, the keys the clients lock (`private_key`, `token`,
   secrets; it does not change them (the server's HMAC keys stay the same, so
   sessions survive).
 
-Backups taken before this change, and the `migration-backups/` copies, hold
-these values in clear: protect them as before, or remove them once newer
-backups exist.
+Backups in the old format, taken before this change, hold these values in
+clear: protect them as before, or remove them once newer backups exist.
 
 **Gaps in the server's own cryptography:**
 

@@ -65,11 +65,9 @@ func TestPgSchema(t *testing.T) {
 }
 
 func TestOpenURL(t *testing.T) {
-	st, err := OpenURL("", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	if _, err := OpenURL("", t.TempDir()); err == nil || !strings.Contains(err.Error(), "VAULTDRIVE_DB") {
+		t.Fatalf("no database: %v", err)
 	}
-	st.Close()
 	if _, err := OpenURL("mysql://x", t.TempDir()); err == nil {
 		t.Fatal("unknown database accepted")
 	}
@@ -118,9 +116,6 @@ func TestPostgresReopen(t *testing.T) {
 		}
 		if p, err := st.Pending(); err != nil || len(p) != 0 {
 			t.Fatalf("pending after open: %v %v", p, err)
-		}
-		if has, err := st.HasData(); err != nil || !has {
-			t.Fatalf("HasData: %v %v", has, err)
 		}
 		a, err := st.Secret("x")
 		if err != nil {
