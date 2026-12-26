@@ -59,23 +59,9 @@ func defaultSettings() J {
 }
 
 func (s *Server) loadSettings(userID string) (J, error) {
-	out := defaultSettings()
-	var raw string
-	err := s.st.DB.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
-	saved := J{}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	out, saved, err := storedSettings(s.st.DB, userID)
+	if err != nil {
 		return nil, err
-	}
-	if err == nil {
-		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
-			return nil, err
-		}
-	}
-	for k, v := range saved {
-		// Keys starting with "_" are the server's own (account_logs.go).
-		if !strings.HasPrefix(k, "_") {
-			out[k] = v
-		}
 	}
 	// Two-factor state lives in its own tables (account_2fa.go).
 	tf, err := s.twoFactorSettings(userID)
@@ -120,6 +106,31 @@ func (s *Server) loadSettings(userID string) (J, error) {
 		out["TOTP"] = e & twoFactorTOTP
 	}
 	return out, nil
+}
+
+// storedSettings returns the defaults overlaid with what the account saved
+// (out), and the saved row as is (saved), read through q so that a
+// transaction can read them on its own connection. Unlike loadSettings it
+// adds no two-factor or reset-availability fields.
+func storedSettings(q querier, userID string) (out, saved J, err error) {
+	out, saved = defaultSettings(), J{}
+	var raw string
+	err = q.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, err
+	}
+	if err == nil {
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			return nil, nil, err
+		}
+	}
+	for k, v := range saved {
+		// Keys starting with "_" are the server's own (account_logs.go).
+		if !strings.HasPrefix(k, "_") {
+			out[k] = v
+		}
+	}
+	return out, saved, nil
 }
 
 // saveSetting changes one top-level setting and returns all settings.
