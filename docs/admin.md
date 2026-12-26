@@ -143,8 +143,9 @@ keys then, and you never hold a password of theirs.
 for its certificate, and you may still be setting up its sign-in, so a link sent at once could
 open on a certificate warning. The organization's page shows **Administrator's invitation:
 Not sent**. Once the web address shows **Working** and the sign-in looks right, press **Send
-invitation** (`POST /api/organizations/{id}/invite`). If the address does not work yet, the
-button says **Send anyway** and warns first; it does not stop you. The link works for 7 days
+invitation** (`POST /api/organizations/{id}/invite`). If the address does not work yet, a
+warning shows above the button, which then says **Send anyway**; it does not stop you. An
+invitation you have not sent waits however long you take. The link works for 7 days
 from when it is sent. After that the page shows when it was sent and to whom, and **Send
 again** emails a new link and stops the old one. A script that has set everything up can pass
 `"SendInvite": true` to `POST /api/organizations` to send it at once.

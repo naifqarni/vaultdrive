@@ -366,7 +366,7 @@ func TestExpiredTokensPruned(t *testing.T) {
 		n := strconv.Itoa(i)
 		execSQL(t, st, `INSERT INTO share_url_codes(share_url_id,email,code_hash,expires) VALUES(?,?,'h',?)`, "u"+n, "e", at)
 		execSQL(t, st, `INSERT INTO share_url_grants(token_hash,share_url_id,email,expires) VALUES(?,'u','e',?)`, "t"+n, at)
-		execSQL(t, st, `INSERT INTO org_join_tokens(member_id,user_id,token_hash,expires) VALUES(?,'u',?,?)`, "m"+n, "h"+n, at)
+		execSQL(t, st, `INSERT INTO org_join_tokens(member_id,user_id,token_hash,expires,sent_at) VALUES(?,'u',?,?,1)`, "m"+n, "h"+n, at)
 		execSQL(t, st, `INSERT INTO search_leases(user_id,volume_id,link_id,extractor,client_uid,deadline) VALUES('u','v',?,'x','c',?)`, "l"+n, at)
 	}
 	got, err := srv.Retain(context.Background())

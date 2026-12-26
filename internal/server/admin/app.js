@@ -857,8 +857,8 @@ async function orgPage(page, id) {
 
 // The first administrator's invitation, which the operator sends by hand
 // once the organization's setup looks right: nothing is emailed when the
-// organization is made. A first send while the web address does not work
-// yet asks to be pressed again, as "Send anyway".
+// organization is made. While the web address does not work yet, a warning
+// shows above the button, which then reads "Send anyway".
 async function inviteSection(o, box, reload) {
   const path = "api/organizations/" + encodeURIComponent(o.ID);
   const send = async () => { await api("POST", path + "/invite"); await reload(); };

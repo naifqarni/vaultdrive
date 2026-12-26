@@ -11,6 +11,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -217,11 +218,20 @@ func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domai
 	a.record(r, orgID, "operator.org_create", "organization="+orgID+",admin="+email+",invited=true")
 	out := J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "Invited": true, "InviteSent": false}
 	a.createOrgDomain(r, orgID, domain, out)
+	// The organization exists whatever happens to the email: a failed send
+	// is reported beside it, for the operator to send from its page.
 	if send {
 		if _, err := a.sendAdminInvite(r, orgID); err != nil {
-			return nil, err
+			var ae *adminError
+			if errors.As(err, &ae) {
+				out["InviteError"] = ae.msg
+			} else {
+				a.s.log.Error("operator: sending a new organization's invitation", "org", orgID, "err", err)
+				out["InviteError"] = "The invitation could not be sent"
+			}
+		} else {
+			out["InviteSent"] = true
 		}
-		out["InviteSent"] = true
 	}
 	return out, nil
 }
@@ -258,9 +268,17 @@ func (a *adminAPI) sendAdminInvite(r *http.Request, id string) (J, error) {
 	if ok, why := a.canInviteAdmin(email); !ok {
 		return nil, adminErr(http.StatusBadRequest, why)
 	}
-	token := newToken()
-	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return setJoinToken(tx, memberID, userID, token) }); err != nil {
+	// A compare-and-set on sent_at: of two sends at once (a double click,
+	// two operators), one goes out and the other is told so.
+	token, now := newToken(), time.Now()
+	expires := now.Add(joinLinkTTL).Unix()
+	res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_join_tokens SET token_hash=?, expires=?, sent_at=? WHERE member_id=? AND sent_at=?`,
+		hashToken(token), expires, now.Unix(), memberID, sentAt)
+	if err != nil {
 		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return nil, adminErr(http.StatusConflict, "The invitation was just sent by someone else. Reload the page")
 	}
 	a.mailAdminJoinLink(r.Context(), id, name, email, token)
 	if sentAt == 0 {
@@ -268,11 +286,7 @@ func (a *adminAPI) sendAdminInvite(r *http.Request, id string) (J, error) {
 	} else {
 		a.record(r, id, "operator.org_invite_resent", "organization="+id+",admin="+email)
 	}
-	var sent, expires int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT sent_at, expires FROM org_join_tokens WHERE member_id=?`, memberID).Scan(&sent, &expires); err != nil {
-		return nil, err
-	}
-	return J{"AdminEmail": email, "SentTime": sent, "ExpireTime": expires}, nil
+	return J{"AdminEmail": email, "SentTime": now.Unix(), "ExpireTime": expires}, nil
 }
 
 // createOrgDomain gives a new organization its web address, when the

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,20 @@ func TestAdminInviteSentByOperator(t *testing.T) {
 		t.Fatalf("join: %d %v", status, r)
 	}
 	a.want(409, "POST", "/api/organizations/"+id+"/invite", nil)
+
+	// An invitation the operator has not sent waits however long it takes:
+	// the clean-up of expired links leaves it.
+	late := a.ok("POST", "/api/organizations", J{"Name": "Epsilon", "AdminEmail": "e@eps.example"})["ID"].(string)
+	if _, err := s.st.DB.Exec(`UPDATE org_join_tokens SET expires=1 WHERE member_id IN (SELECT id FROM org_members WHERE org_id=?)`, late); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.srv.Retain(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.ok("POST", "/api/organizations/"+late+"/invite", nil)
+	if m := s.mails.next(t); m.to != "e@eps.example" {
+		t.Fatalf("late send: %+v", m)
+	}
 
 	// A script that has set everything up can send it with the request.
 	now := a.ok("POST", "/api/organizations", J{"Name": "Delta", "AdminEmail": "d@delta.example", "SendInvite": true})
