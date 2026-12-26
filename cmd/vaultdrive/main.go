@@ -53,6 +53,8 @@ const usage = `Usage:
   vaultdrive audit pubkey [-config FILE] [-data DIR] [-audit-signing-key FILE]
   vaultdrive operator add|reset|disable|enable [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive operator list|verify-log [-config FILE] [-data DIR] [-db URL]
+  vaultdrive secrets status|rotate [-config FILE] [-data DIR] [-db URL]
+  vaultdrive secrets new-key
   vaultdrive blocks sync [-config FILE] [-data DIR] [-db URL] [-blocks URL] -blocks-mirror URL
                          [-verify] [-dry-run]
   vaultdrive backup      [-config FILE] [-data DIR] [-db URL] [-blocks URL]
@@ -109,6 +111,14 @@ active the token no longer signs in. See docs/admin.md.
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
 
+The server's own keys, TOTP seeds and identity provider client secrets are
+sealed in the database with the secrets key: DATA/secrets.key (made on first
+start), the file VAULTDRIVE_SECRETS_KEY_FILE names, or VAULTDRIVE_SECRETS_KEY.
+Backups leave it out; keep a copy apart from them. "secrets status" shows the
+keys and what each sealed, "secrets rotate" seals everything with a new key,
+"secrets new-key" prints one. See
+docs/backup-restore.md.
+
 "audit verify" checks the tamper-evident audit log: every organization's
 hash chain, its signatures and the checkpoints given with -checkpoint, and
 exits 1 if anything was changed. See docs/audit-integrity.md.
@@ -137,6 +147,8 @@ func main() {
 		err = auditVerify(os.Args[3:], os.Stdout)
 	case os.Args[1] == "audit" && len(os.Args) > 2 && os.Args[2] == "pubkey":
 		err = auditPubkey(os.Args[3:], os.Stdout)
+	case os.Args[1] == "secrets":
+		err = secretsCmd(os.Args[2:], os.Stdout)
 	case os.Args[1] == "operator":
 		err = operatorCmd(os.Args[2:], os.Stdout)
 	case os.Args[1] == "blocks" && len(os.Args) > 2 && os.Args[2] == "sync":
@@ -307,6 +319,8 @@ func serve(args []string) error {
 		DraftTTL:                *draftTTL,
 		AuditRetention:          *auditRetention,
 		AuditSigningKey:         *auditKey,
+		SecretsKey:              secretsKeySource(*data).Env,
+		SecretsKeyFile:          secretsKeySource(*data).File,
 		AuditTrustedKeys:        *auditTrusted,
 		AuditAcceptNewKey:       *auditNewKey,
 		AuditAdopt:              *auditAdopt,

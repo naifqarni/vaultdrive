@@ -134,23 +134,70 @@ for its own tokens. These are the primitives, and where their keys live.
 | Block upload and download URLs | HMAC-SHA256 over block ID, expiry and session; 1 h download, 2 h upload | `storage-token-key`, random, **stored in the database** | `server.go`, `files.go` |
 | Email verification, public-link email codes, recovery and WebAuthn challenges | HMAC-SHA256 | `storage-token-key` (the same server secret) | `email_verify.go`, `public_email.go`, `account_recovery.go`, `account_2fa_fido2.go` |
 | Docs and office relay connection tokens | HS256 JWT, 5-minute validity | `docs-rts-token-key`, `office-relay-token-key`, random, **stored in the database** | `internal/rts/token.go`, `internal/officerelay/token.go` |
-| Operator panel sign-in | Personal account: password (PBKDF2-SHA256, 600,000 iterations) and TOTP; browser session is a random cookie stored as SHA-256, 12-hour lifetime; personal API tokens (`vdop_`, stored as SHA-256, at most 365 days). `VAULTDRIVE_ADMIN_TOKEN` only bootstraps the first account | operator TOTP secret **stored in clear** | `operator_accounts.go`, `operator_signin.go` |
+| Operator panel sign-in | Personal account: password (PBKDF2-SHA256, 600,000 iterations) and TOTP; browser session is a random cookie stored as SHA-256, 12-hour lifetime; personal API tokens (`vdop_`, stored as SHA-256, at most 365 days). `VAULTDRIVE_ADMIN_TOKEN` only bootstraps the first account | operator TOTP secret, sealed with the secrets key (section 5, "Server secrets at rest") | `operator_accounts.go`, `operator_signin.go` |
 | Audit log integrity | SHA-256 hash chain per organization; heads signed with Ed25519; operator log hash-chained, append-only by trigger | `audit-signing.key`, a **file outside the database** (not in backups) | `audit_chain.go`, `audit_sign.go`, `operator_audit.go`, [../audit-integrity.md](../audit-integrity.md) |
 | Key transparency | VRF over addresses, sparse Merkle tree per epoch, epoch certificates over ACME | `kt-vrf-key`, `kt-acme-account-key`, **stored in the database** | `kt_epochs.go`, `kt_certs.go`, [../key-transparency.md](../key-transparency.md) |
-| TOTP second factor | RFC 6238, HMAC-SHA1, 30 s steps, replay blocked by `last_step` | per-user secret **stored in clear** | `account_2fa.go` |
+| TOTP second factor | RFC 6238, HMAC-SHA1, 30 s steps, replay blocked by `last_step` | per-user secret, sealed with the secrets key (below) | `account_2fa.go` |
 | TOTP recovery codes | SHA-256 hashes | — | `account_2fa.go` |
 | FIDO2 / WebAuthn | ES256 / EdDSA / RS256 assertions checked against stored public keys | — | `account_2fa_fido2.go` |
-| Single sign-on | OIDC authorization code with PKCE; ID token checked with the provider's JWKS, **RS256 only** | IdP client secret **stored in clear** | `idp_oidc_client.go`, `idp_oidc_signin.go` |
+| Single sign-on | OIDC authorization code with PKCE; ID token checked with the provider's JWKS, **RS256 only** | IdP client secret, sealed with the secrets key (below) | `idp_oidc_client.go`, `idp_oidc_signin.go` |
 | SCIM | Bearer token, stored as a hash | — | `idp_scim.go` |
 | Organization invitations, join links | Random tokens stored as hashes | — | `org_member_invite.go` |
 | Randomness | `crypto/rand` throughout | — | |
 
+### Server secrets at rest
+
+The database keeps a few values that let whoever reads them act as the server
+or as a user. They are sealed (envelope encryption) with a key-encryption key
+that is **not in the database and not in backups** (`internal/store/secrets.go`):
+
+| Column | What it is |
+|---|---|
+| `meta.v` | The server's own keys: `storage-token-key` (block URLs, verification and reset codes), `session-token-key` (refresh tokens), `office-relay-token-key`, `docs-rts-token-key`, `kt-vrf-key`, `kt-acme-account-key` |
+| `totp.secret`, `totp.pending` | Users' TOTP seeds |
+| `operators.totp_secret`, `operators.totp_pending` | Operators' TOTP seeds |
+| `sso_providers.client_secret` | Each organization's identity provider client secret |
+
+Not sealed, because the server cannot use them to act as anyone: hashes
+(`token_hash`, `code_hash`, `password_hash`, `enroll_hash`, SCIM and operator
+tokens), SRP verifiers, the keys the clients lock (`private_key`, `token`,
+`passphrase` columns), public keys, and the holiday calendars' passphrases
+(public data the server hands everyone).
+
+- **Key**: 32 random bytes, in `DATA/secrets.key` (mode 0600, made on first
+  start, next to `audit-signing.key`), in the file `VAULTDRIVE_SECRETS_KEY_FILE`
+  names, or in `VAULTDRIVE_SECRETS_KEY` (base64, comma-separated, current key
+  first), which suits a secret manager or KMS that injects environment variables.
+- **Cipher**: AES-256-GCM with a fresh 96-bit nonce per value. The associated
+  data is the format prefix, the key ID, the column's purpose and the row's ID,
+  so a value moved to another row or column does not open.
+- **Format**: `vdenc:1:<key id>:<base64url(nonce, ciphertext, tag)>`. The
+  version and key ID let keys rotate while older values stay readable, as in
+  Rails' ActiveRecord encryption and Vault's transit engine. The key ID is the
+  first 4 bytes of a SHA-256 of the key, so it says nothing about the key.
+- **Migration**: on start the server seals every value still in clear. With
+  no key and no key file it makes one, unless the database already holds
+  sealed values: then it refuses to start and names the key it needs (a
+  restore without the key, or a second server not given the first one's).
+  Values without the prefix are read as they are.
+- **Rotation**: `vaultdrive secrets rotate` puts a new key first in the key file
+  and re-seals every value with it (with `VAULTDRIVE_SECRETS_KEY`, put a new key
+  from `vaultdrive secrets new-key` first in the list, then run it). Older keys
+  stay listed so older backups still restore; remove one once no backup needs
+  it. A running server reads the key file again when it meets a key it lacks.
+  `vaultdrive secrets status` counts values by key. Rotation re-seals the
+  secrets; it does not change them (the server's HMAC keys stay the same, so
+  sessions survive).
+
+Backups taken before this change, and the `migration-backups/` copies, hold
+these values in clear: protect them as before, or remove them once newer
+backups exist.
+
 **Gaps in the server's own cryptography:**
 
-- The server's HMAC secrets live in the same database they protect. A copy of
-  the database lets someone mint block URLs and verification codes for that
-  server. Moving them to a key file, environment variable or KMS is gap G5.
-- TOTP secrets and IdP client secrets are not encrypted at rest. Gap G5.
+- The server's own keys are sealed, not replaced: whoever read them from an
+  older backup can still use them. There is no command yet that changes them
+  (that would sign everyone out).
 - There is no FIPS 140-validated module. Go's standard library offers a FIPS
   140-3 mode (`GODEBUG=fips140=on`) since Go 1.24; it has not been tried with
   vaultdrive, and the OpenPGP code (`go-crypto`, `gopenpgp`) is outside it.
@@ -164,7 +211,8 @@ for its own tokens. These are the primitives, and where their keys live.
 | TLS certificates | Caddy (ACME) | Automatic |
 | Operator passwords, TOTP, API tokens | Each operator | Reset by another operator or `vaultdrive operator`; tokens expire |
 | Audit signing key | Server, first start (file) | New key with `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1`; old public keys kept in `VAULTDRIVE_AUDIT_TRUSTED_KEYS` |
-| Server HMAC secrets | Server, first start | No rotation command (gap G5) |
+| Secrets key (`secrets.key`) | Server, first start (file), or the operator (`VAULTDRIVE_SECRETS_KEY`) | `vaultdrive secrets rotate`; older keys stay in the file until no backup needs them |
+| Server HMAC secrets | Server, first start; sealed with the secrets key | Not changed (sealing them again does not change them) |
 | IdP client secret, SCIM token | Organization admin | Through the Account app |
 | S3 credentials, SMTP password | Operator | Environment variables |
 

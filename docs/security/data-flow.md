@@ -67,6 +67,7 @@ Upload, step by step (`files.go`, [../crypto.md §7](../crypto.md#7-file-content
 | Database: auth | Session token hashes, session info (app version), TOTP secrets **in clear**, recovery code hashes, FIDO2 public keys, device records; operator accounts (PBKDF2 password hashes, TOTP secrets **in clear**, session and token hashes) | No |
 | Database: server secrets | HMAC keys for storage URLs, sessions, relays; KT keys (`st.Secret`, `meta` table) | No |
 | `DATA/audit-signing.key`, `DATA/audit-witness.log` | The audit log's Ed25519 signing key and the witness of signed heads; kept out of the database and of backups | No |
+| `DATA/secrets.key` | The key that seals the server's secrets in the database (its own keys, TOTP seeds, identity provider client secrets); kept out of the database and of backups | No |
 | Database: mail outbox | Recipient, subject, body until sent | No (body emptied once sent or given up) |
 | Block store | One object per encrypted block or thumbnail, named by a random block ID | Yes, entirely |
 | `DATA/migration-backups/` | A SQLite copy made before each schema upgrade | Same as the database |

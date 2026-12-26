@@ -259,6 +259,15 @@ type Config struct {
 	// start. Keep it out of the database: the key is what a database-only
 	// attacker lacks. Servers that share one database must share this key.
 	AuditSigningKey string
+	// SecretsKey is the key-encryption keyring that seals the secrets the
+	// database keeps (the server's own keys, TOTP seeds, identity provider
+	// client secrets): base64 keys of 32 bytes, comma-separated, the
+	// current one first (VAULTDRIVE_SECRETS_KEY). Empty means the key file:
+	// SecretsKeyFile, or DataDir/secrets.key, made on first start. Keep it
+	// out of the database and its backups, as the audit signing key
+	// (secrets_at_rest.go, store/secrets.go).
+	SecretsKey     string
+	SecretsKeyFile string
 	// AuditTrustedKeys are more public keys (comma-separated base64) whose
 	// signatures verify, such as the key used before a rotation.
 	AuditTrustedKeys string
@@ -456,6 +465,9 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	if !validSourceURL(cfg.SourceURL) {
 		return nil, fmt.Errorf("source URL %q: want an absolute https URL", cfg.SourceURL)
+	}
+	if err := openSecrets(cfg, st); err != nil {
+		return nil, err
 	}
 	secret, err := st.Secret("storage-token-key")
 	if err != nil {

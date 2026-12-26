@@ -42,9 +42,13 @@ const (
 )
 
 type ssoProvider struct {
-	orgID, domain                  string
-	issuer, clientID, clientSecret string
-	enabled                        bool
+	orgID, domain    string
+	issuer, clientID string
+	// sealedSecret is the client secret as stored, sealed with the
+	// secrets key (store.SealSSOClientSecret); ssoCallback opens it for
+	// the token request only.
+	sealedSecret string
+	enabled      bool
 	// required: accounts on the domain that have a password are moved to
 	// the provider too (ssoConverts).
 	required bool
@@ -73,7 +77,7 @@ func realmMatchDomain(orgID string) string { return "#realm:" + orgID }
 func scanSSOProvider(row interface{ Scan(...any) error }) (ssoProvider, error) {
 	var p ssoProvider
 	var match, domains string
-	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required, &p.orgSet, &match, &domains)
+	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.sealedSecret, &p.enabled, &p.required, &p.orgSet, &match, &domains)
 	if match == ssoMatchRealm {
 		p.byRealm, p.domain, p.realmDomains = true, "", strings.Fields(domains)
 	}
@@ -591,7 +595,12 @@ func (s *Server) ssoCallback(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	claims, err := s.oidc.exchange(s.oidcContext(c.Context(), p), p, q.Get("code"), verifier, ssoRedirectURI(origin), nonce, s.now())
+	clientSecret, err := s.st.OpenString(store.SealSSOClientSecret, p.orgID, p.sealedSecret)
+	if err != nil {
+		s.writeErr(c.w, c.r, err)
+		return
+	}
+	claims, err := s.oidc.exchange(s.oidcContext(c.Context(), p), p, clientSecret, q.Get("code"), verifier, ssoRedirectURI(origin), nonce, s.now())
 	if err != nil {
 		s.log.Error("single sign-on: provider answer rejected", "org", orgID, "err", err)
 		s.m.signIns.With("sso_rejected").Inc()

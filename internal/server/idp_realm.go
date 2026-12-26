@@ -311,13 +311,17 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 	// A user of the realm, never its administrator: the operator's team
 	// runs the realm, and the customer manages people from Drive.
 	required := req.RequireSingleSignOn == nil || *req.RequireSingleSignOn
+	sealed, err := a.s.st.SealString(store.SealSSOClientSecret, id, secret)
+	if err != nil {
+		return undo(err)
+	}
 	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		now := store.Now()
 		if _, err := tx.Exec(`INSERT INTO org_realms(org_id,realm,created) VALUES(?,?,?)`, id, realm, now); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created) VALUES(?,?,?,?,?,1,?,?)`,
-			id, domain, kc.Issuer(realm), realmClientID, secret, boolInt(required), now)
+			id, domain, kc.Issuer(realm), realmClientID, sealed, boolInt(required), now)
 		return err
 	})
 	if err != nil {
@@ -483,13 +487,17 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadGateway, "Adding Drive's client to the realm failed: "+err.Error())
 	}
 	required := req.RequireSingleSignOn == nil || *req.RequireSingleSignOn
+	sealed, err := a.s.st.SealString(store.SealSSOClientSecret, id, secret)
+	if err != nil {
+		return nil, err
+	}
 	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		now := store.Now()
 		if _, err := tx.Exec(`INSERT INTO org_realms(org_id,realm,created,attached,admin_group,kc_client_id) VALUES(?,?,?,1,?,?)`, id, realm, now, adminGroup, clientUUID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created,match_by,realm_domains) VALUES(?,?,?,?,?,1,?,?,?,?)`,
-			id, domain, kc.Issuer(realm), realmClientID, secret, boolInt(required), now, match, strings.Join(realmDomains, " "))
+			id, domain, kc.Issuer(realm), realmClientID, sealed, boolInt(required), now, match, strings.Join(realmDomains, " "))
 		return err
 	})
 	if err != nil {

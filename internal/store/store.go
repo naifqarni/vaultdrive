@@ -45,6 +45,10 @@ type Store struct {
 	// SQLite; rlsOff says why it is not in force (rls.go).
 	rls    *rlsConfig
 	rlsOff string
+
+	// secrets seals the secrets kept in the database (secrets.go); nil
+	// until SetSecretsKeys.
+	secrets atomic.Pointer[SecretsKeys]
 }
 
 // openSQLite opens a SQLite database through the scope guard (guard.go).
@@ -138,12 +142,14 @@ func NewID() string {
 // Now returns the current unix time in seconds.
 func Now() int64 { return time.Now().Unix() }
 
-// Secret returns a persistent random server secret, creating it on first use.
+// Secret returns a persistent random server secret, creating it on first
+// use. It is kept in the meta table sealed with the secrets key
+// (secrets.go), when the store has one.
 func (s *Store) Secret(name string) ([]byte, error) {
 	var v []byte
 	err := s.DB.QueryRow(`SELECT v FROM meta WHERE k=?`, name).Scan(&v)
 	if err == nil {
-		return v, nil
+		return s.Open(SealMeta, name, string(v))
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -152,11 +158,19 @@ func (s *Store) Secret(name string) ([]byte, error) {
 	if _, err := rand.Read(v); err != nil {
 		return nil, err
 	}
-	if _, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?)`, name, v); err != nil {
+	stored := v
+	if s.secrets.Load() != nil {
+		sealed, err := s.Seal(SealMeta, name, v)
+		if err != nil {
+			return nil, err
+		}
+		stored = []byte(sealed)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?)`, name, stored); err != nil {
 		// Another server sharing the database may have made it first.
 		var theirs []byte
 		if rerr := s.DB.QueryRow(`SELECT v FROM meta WHERE k=?`, name).Scan(&theirs); rerr == nil {
-			return theirs, nil
+			return s.Open(SealMeta, name, string(theirs))
 		}
 		return nil, err
 	}
