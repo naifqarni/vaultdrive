@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -27,45 +26,37 @@ func mustNewest(t *testing.T) int64 {
 	return all[len(all)-1].Version
 }
 
-func TestMigrationsNumbered(t *testing.T) {
+func TestMigrationsNamed(t *testing.T) {
 	all, err := Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) == 0 || all[0].Name != "baseline" {
-		t.Fatalf("first migration must be 0001_baseline.sql, got %+v", all)
+	if len(all) == 0 || all[0].File() != "20261227000000_schema.sql" {
+		t.Fatalf("first migration must be 20261227000000_schema.sql, got %+v", all)
 	}
 	for _, m := range all {
 		if strings.TrimSpace(m.SQL) == "" {
-			t.Errorf("%04d_%s.sql is empty", m.Version, m.Name)
+			t.Errorf("%s is empty", m.File())
 		}
 	}
 }
 
 // Timestamp IDs: a migration merged after a newer one was applied still
-// runs, numbered migrations stop at 0008, and IDs must not repeat.
+// runs, and IDs must be times and must not repeat.
 func TestMigrationIDs(t *testing.T) {
-	files := fstest.MapFS{}
-	for i := 1; i <= lastNumbered; i++ {
-		files[fmt.Sprintf("m/%04d_n%d.sql", i, i)] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+	files := fstest.MapFS{
+		"m/20261227000000_schema.sql":  &fstest.MapFile{Data: []byte("SELECT 1;")},
+		"m/20261229021600_later.sql":   &fstest.MapFile{Data: []byte("SELECT 1;")},
+		"m/20261229010000_earlier.sql": &fstest.MapFile{Data: []byte("SELECT 1;")},
 	}
-	files["m/20261210021600_later.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
-	files["m/20261210010000_earlier.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
 	all, err := parseMigrations(files, "m")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 10 || all[8].Name != "earlier" || all[9].Name != "later" || all[9].File() != "20261210021600_later.sql" || all[0].File() != "0001_n1.sql" {
+	if len(all) != 3 || all[1].Name != "earlier" || all[2].Name != "later" || all[2].File() != "20261229021600_later.sql" {
 		t.Fatalf("order: %+v", all)
 	}
-
-	// A live database at the old schema version 8 has rows 1..8: nothing of
-	// them runs again.
-	done := map[int64]bool{}
-	for i := int64(1); i <= lastNumbered; i++ {
-		done[i] = true
-	}
-	done[20261210021600] = true // the later one was applied first
+	done := map[int64]bool{20261227000000: true, 20261229021600: true} // the later one was applied first
 	p, err := pendingFrom(all, done)
 	if err != nil || len(p) != 1 || p[0].Name != "earlier" {
 		t.Fatalf("pending %+v, %v", p, err)
@@ -76,9 +67,9 @@ func TestMigrationIDs(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{
-		"m/0009_numbered.sql":        "numbered migrations end at 0008",
+		"m/0009_numbered.sql":        "name must be",
 		"m/20261310000000_month.sql": "not a YYYYMMDDHHMMSS time",
-		"m/20261210021600_dup.sql":   "the same ID",
+		"m/20261229021600_dup.sql":   "the same ID",
 		"m/2026121002_short.sql":     "name must be",
 	} {
 		bad := fstest.MapFS{name: &fstest.MapFile{Data: []byte("SELECT 1;")}}
@@ -130,5 +121,29 @@ func TestNewerDatabaseRefused(t *testing.T) {
 	s.Close()
 	if _, err := OpenPostgres(url); err == nil || !strings.Contains(err.Error(), "newer vaultdrive") {
 		t.Fatalf("opening a newer database: %v", err)
+	}
+}
+
+// Every table has a rowid identity column: queries order by it, as they
+// did by SQLite's implicit rowid (docs/storage.md, "Changing the schema").
+func TestEveryTableHasRowid(t *testing.T) {
+	s := openTest(t)
+	rows, err := s.SystemQ("test").Query(`SELECT t.table_name FROM information_schema.tables t
+		WHERE t.table_schema=current_schema() AND t.table_type='BASE TABLE' AND t.table_name<>'schema_migrations'
+		AND NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema=t.table_schema
+			AND c.table_name=t.table_name AND c.column_name='rowid' AND c.is_identity='YES')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		t.Errorf("table %s has no rowid identity column", name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 }

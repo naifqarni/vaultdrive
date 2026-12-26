@@ -1,6 +1,6 @@
 // Package store owns the Postgres database that holds all server metadata.
 //
-// The schema is built by numbered migrations in migrations/; see migrate.go
+// The schema is built by the migrations in migrations/; see migrate.go
 // and docs/storage.md.
 //
 // Everything the server stores about files is ciphertext produced by the
