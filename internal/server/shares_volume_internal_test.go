@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 // out, so a query that has no index to use still shows "Seq Scan".
 func queryPlan(t testing.TB, st *store.Store, query string, args ...any) string {
 	t.Helper()
-	tx, err := st.DB.Begin()
+	tx, err := st.DB.BeginTx(store.System(context.Background(), "test: query plan"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

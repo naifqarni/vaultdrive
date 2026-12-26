@@ -93,7 +93,7 @@ func exportFile(t *testing.T, st *store.Store, srv *server.Server, path, tenant 
 
 func TestAuditVerifyCommand(t *testing.T) {
 	data := t.TempDir()
-	st, err := openStore(data, "")
+	st, err := openStore(data, testDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func mustRead(t *testing.T, path string) []byte {
 // log again.
 func TestAuditVerifyAfterRestorePrintsAcceptRollback(t *testing.T) {
 	data := t.TempDir()
-	st, err := openStore(data, "")
+	st, err := openStore(data, testDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,43 +1,30 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/backup"
 	"github.com/naifqarni/vaultdrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store/pgtest"
 )
 
-// testPostgresURL makes a fresh schema in VAULTDRIVE_TEST_POSTGRES and
-// returns a URL for it, or skips.
+// testPostgresURL returns the URL of a new, migrated database for this test.
 func testPostgresURL(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES")
-	if dsn == "" {
-		t.Skip("VAULTDRIVE_TEST_POSTGRES is not set")
-	}
-	admin, err := store.OpenPostgres(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("cmd_%d", time.Now().UnixNano())
-	if _, err := admin.SystemQ("test").Exec(`CREATE SCHEMA ` + schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		admin.SystemQ("test").Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
-		admin.Close()
-	})
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	return dsn + sep + "search_path=" + schema
+	return pgtest.URL(t)
+}
+
+// testDB is testPostgresURL, also set as VAULTDRIVE_DB for the commands the
+// test runs.
+func testDB(t *testing.T) string {
+	t.Helper()
+	db := pgtest.URL(t)
+	t.Setenv("VAULTDRIVE_DB", db)
+	return db
 }
 
 func TestBackupVerifyRestoreCommands(t *testing.T) {

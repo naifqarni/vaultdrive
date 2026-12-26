@@ -8,6 +8,7 @@ import (
 
 func TestBlocksSync(t *testing.T) {
 	data := t.TempDir()
+	testDB(t)
 	t.Setenv("VAULTDRIVE_BLOCKS_MIRROR", "")
 	if err := blocksSync([]string{"-data", data}); err == nil || !strings.Contains(err.Error(), "-blocks-mirror") {
 		t.Fatalf("without a mirror: %v", err)

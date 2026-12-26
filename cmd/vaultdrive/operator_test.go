@@ -8,6 +8,7 @@ import (
 
 func TestOperatorCommands(t *testing.T) {
 	data := t.TempDir()
+	testDB(t)
 	t.Setenv("USER", "root")
 	t.Setenv("SUDO_USER", "")
 	run := func(args ...string) (string, error) {

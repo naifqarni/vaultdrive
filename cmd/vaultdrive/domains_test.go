@@ -19,7 +19,7 @@ import (
 // the certificate script issues from it without any credential.
 func TestDomainsListForCertificates(t *testing.T) {
 	data := t.TempDir()
-	st, err := openStore(data, "")
+	st, err := openStore(data, testDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +57,9 @@ func TestDomainsListForCertificates(t *testing.T) {
 	if err := domainsList([]string{"-data", data, "extra"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("extra argument accepted")
 	}
-	// It only reads: a wrong data folder is an error, and makes nothing.
+	// With no database it is an error, and makes nothing.
 	empty := filepath.Join(t.TempDir(), "nothing")
-	if err := domainsList([]string{"-data", empty, "-json"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "no database") {
+	if err := domainsList([]string{"-db", "", "-data", empty, "-json"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "postgres://") {
 		t.Fatalf("no database: %v", err)
 	}
 	if _, err := os.Stat(empty); err == nil {

@@ -12,7 +12,7 @@ data="${E2E_DATA:-/tmp/e2edata}"
 owner="${E2E_USERNAME:-alice}"
 pass="${E2E_PASSWORD:-correct horse battery}"
 bin="${E2E_VAULTDRIVE_BIN:-$data/vaultdrive}"
-db="${VAULTDRIVE_DB:?the server's postgres:// address}"
+db="${VAULTDRIVE_DB:?set VAULTDRIVE_DB to the postgres:// address of the server database}"
 for u in "${E2E_SHARE_MEMBER:-bob}" "${E2E_SHARE_OTHER:-carol}" ${E2E_OUTSIDER:-}; do
   if [ ! -f "$data/.user-$u" ]; then
     VAULTDRIVE_PASSWORD="$pass" "$bin" user add -data "$data" -name "$u" -email "$u@example.test"

@@ -4,7 +4,7 @@
 #   VAULTDRIVE_DB (required: the database, a postgres:// address; make test-db starts one),
 #   E2E_DATA (default /tmp/e2edata), E2E_USERNAME (alice), E2E_PASSWORD (correct horse battery)
 set -euo pipefail
-: "${VAULTDRIVE_DB:?set VAULTDRIVE_DB to the server's postgres:// address}"
+: "${VAULTDRIVE_DB:?set VAULTDRIVE_DB to the postgres:// address of the server database}"
 export VAULTDRIVE_DB
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 data="${E2E_DATA:-/tmp/e2edata}"
