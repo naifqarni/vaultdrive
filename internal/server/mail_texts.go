@@ -554,3 +554,65 @@ Open Calendar, signed in as %s, to see the invitation and answer it:
 You received this because someone invited your %s account to an event and you have not opened Calendar yet.
 `, organizer, brand, invitee, link, brand)
 }
+
+// twoFactorResetMail tells someone that another person removed their
+// second factors (twofactor_reset.go). org is the name of the organization
+// whose administrator did it, "" when the server's operator did.
+func twoFactorResetMail(lang, brand, org string, at time.Time, link string) (subject, body string) {
+	day := mailDateTime(lang, at)
+	if lang == langArabic {
+		who := "مشغّل الخادم"
+		if org != "" {
+			who = "أحد مسؤولي " + quoteName(lang, org)
+		}
+		return fmt.Sprintf("أُزيلت المصادقة الثنائية من حسابك على %s", brand), fmt.Sprintf(
+			`أزال %[1]s في %[2]s تطبيق المصادقة ومفاتيح الأمان من حسابك على %[3]s، وسُجّل خروجك من كل أجهزتك.
+
+إذا كنت طلبت ذلك لأنك فقدت هاتفك أو مفتاحك، فسجّل الدخول وأعدّ تطبيق مصادقة أو مفتاح أمان جديدًا في الحال:
+
+%[4]s
+
+إذا لم تطلبه، فتواصل مع مسؤولك فورًا، وغيّر كلمة المرور: قد يحاول شخص آخر الدخول إلى حسابك.
+`, who, day, brand, link)
+	}
+	who := "The server's operator"
+	if org != "" {
+		who = "An administrator of " + quoteName(lang, org)
+	}
+	return fmt.Sprintf("Two-factor sign-in was removed from your %s account", brand), fmt.Sprintf(
+		`%[1]s removed the authenticator app and security keys from your %[3]s account on %[2]s, and signed you out on every device.
+
+If you asked for this because you lost your phone or key, sign in and set up a new authenticator app or security key straight away:
+
+%[4]s
+
+If you did not ask for it, contact your administrator at once and change your password: someone else may be trying to get into your account.
+`, who, day, brand, link)
+}
+
+// orgNetworksOffMail tells an organization's administrators that the
+// server's operator turned off its allowed networks (org_networks.go).
+func orgNetworksOffMail(lang, brand, org string, at time.Time, link string) (subject, body string) {
+	o := quoteName(lang, org)
+	day := mailDateTime(lang, at)
+	if lang == langArabic {
+		return fmt.Sprintf("أُوقفت قائمة الشبكات المسموح بها لـ%s", o), fmt.Sprintf(
+			`أوقف مشغّل %[2]s في %[3]s قائمة الشبكات المسموح بها للمؤسسة %[1]s. يستطيع أفرادها الآن الدخول من أي شبكة.
+
+بقيت القائمة محفوظة. راجعها وأعد تشغيلها من صفحة الأمان في إعدادات المؤسسة:
+
+%[4]s
+
+إذا لم يطلب أحد في مؤسستك ذلك، فتواصل مع الجهة التي تدير %[2]s.
+`, o, brand, day, link)
+	}
+	return fmt.Sprintf("Allowed networks were turned off for %s", o), fmt.Sprintf(
+		`The operator of %[2]s turned off the allowed networks of the organization %[1]s on %[3]s. Its people can now sign in from any network.
+
+The list is kept. Check it and turn it back on from the organization's security settings:
+
+%[4]s
+
+If nobody in your organization asked for this, contact whoever runs %[2]s.
+`, o, brand, day, link)
+}

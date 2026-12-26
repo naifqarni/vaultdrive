@@ -112,7 +112,7 @@ func TestAdminOperators(t *testing.T) {
 	var rootID string
 	st.DB.QueryRow(`SELECT id FROM operators WHERE name='root'`).Scan(&rootID)
 	root.want(409, "POST", "/api/operators/"+rootID+"/disable", nil)
-	root.want(409, "POST", "/api/operators/"+rootID+"/reset", nil)
+	root.want(409, "POST", "/api/operators/"+rootID+"/reset", root.confirm(st, nil))
 	root.want(404, "POST", "/api/operators/op_nobody/disable", nil)
 
 	// Disabling signs them out at once; enabling lets them sign in again.
@@ -123,7 +123,11 @@ func TestAdminOperators(t *testing.T) {
 	root.want(409, "POST", "/api/operators/"+bobID+"/enable", nil)
 
 	// A reset voids the password, the app and the tokens, with a new code.
-	res = root.ok("POST", "/api/operators/"+bobID+"/reset", nil)
+	// It needs the caller's password and a fresh code, and an API token
+	// cannot do it.
+	root.want(400, "POST", "/api/operators/"+bobID+"/reset", nil)
+	root.want(403, "POST", "/api/operators/"+bobID+"/reset", J{"Password": operatorPassword, "Code": "000000"})
+	res = root.ok("POST", "/api/operators/"+bobID+"/reset", root.confirm(st, nil))
 	if res["SetupCode"] == code || res["SetupCode"] == "" {
 		t.Fatalf("reset: %v", res)
 	}

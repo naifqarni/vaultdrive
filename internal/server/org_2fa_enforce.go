@@ -223,15 +223,18 @@ type twoFactorPolicyRow struct {
 	role          int
 	memberCreated int64
 	graceFrom     int64
-	orgSettings   string
+	// reset is when someone else removed the member's second factors
+	// (twofactor_reset.go), 0 for never.
+	reset       int64
+	orgSettings string
 }
 
 // twoFactorPolicyColumns are the columns of a twoFactorPolicyRow, from users
 // u, org_members m and organizations o joined as in twoFactorPolicyOf.
-const twoFactorPolicyColumns = `u.sso, COALESCE(m.role,0), COALESCE(m.created,0), COALESCE(m.two_factor_grace_from,0), COALESCE(o.settings,'')`
+const twoFactorPolicyColumns = `u.sso, COALESCE(m.role,0), COALESCE(m.created,0), COALESCE(m.two_factor_grace_from,0), COALESCE(m.two_factor_reset,0), COALESCE(o.settings,'')`
 
 func (p *twoFactorPolicyRow) dest() []any {
-	return []any{&p.sso, &p.role, &p.memberCreated, &p.graceFrom, &p.orgSettings}
+	return []any{&p.sso, &p.role, &p.memberCreated, &p.graceFrom, &p.reset, &p.orgSettings}
 }
 
 // twoFactorLimit is the limit the organization's requirement puts on a
@@ -244,7 +247,11 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 	}
 	o := orgTwoFactorSetting(p.orgSettings)
 	deadline, covered := s.twoFactorDeadline(o, p.role, p.memberCreated, p.graceFrom)
-	if !covered || s.now().Unix() < deadline {
+	// A member whose factors someone else removed must set up a new one
+	// before anything else, grace period or not: whoever signs in with the
+	// password alone gets no more than that.
+	afterReset := covered && p.reset > 0
+	if !covered || (!afterReset && s.now().Unix() < deadline) {
 		return "", nil
 	}
 	enabled, err := s.twoFactorEnabled(userID)
@@ -260,7 +267,9 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 			return "", nil
 		}
 	}
-	if o.lockout {
+	// Not locked out after a reset either: setting up the new factor is
+	// what the reset was for.
+	if o.lockout && !afterReset {
 		return limitTwoFactorLocked, nil
 	}
 	return limitTwoFactorSetup, nil

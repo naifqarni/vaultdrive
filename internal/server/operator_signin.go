@@ -669,8 +669,15 @@ func (a *adminAPI) targetOperator(r *http.Request) (id, name string, err error) 
 
 // resetOperator puts another operator back to pending, with a new setup
 // code: for someone who lost their password or authenticator app.
+//
+// It takes the caller's Password and Code (confirmOperator): a reset hands
+// whoever gets the setup code that operator's account.
 func (a *adminAPI) resetOperator(r *http.Request) (any, error) {
-	if err := needSession(r); err != nil {
+	var req operatorConfirm
+	if err := decodeConfirm(r, &req); err != nil {
+		return nil, err
+	}
+	if err := a.confirmOperator(r, req); err != nil {
 		return nil, err
 	}
 	id, name, err := a.targetOperator(r)

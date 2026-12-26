@@ -463,6 +463,9 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 		if _, err := tx.Exec(`UPDATE totp SET secret=pending, pending=NULL, last_step=? WHERE user_id=?`, step, c.userID); err != nil {
 			return err
 		}
+		if err := clearTwoFactorReset(tx, c.userID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM totp_recovery_codes WHERE user_id=?`, c.userID); err != nil {
 			return err
 		}

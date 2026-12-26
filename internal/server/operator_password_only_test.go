@@ -87,7 +87,7 @@ func TestAdminPasswordOnly(t *testing.T) {
 	st.DB.QueryRow(`SELECT id FROM operators WHERE name='dev'`).Scan(&devID)
 	root.ok("POST", "/api/operators/"+devID+"/disable", nil)
 	root.ok("POST", "/api/operators/"+devID+"/enable", nil)
-	reset := root.ok("POST", "/api/operators/"+devID+"/reset", nil)["SetupCode"].(string)
+	reset := root.ok("POST", "/api/operators/"+devID+"/reset", root.confirm(st, nil))["SetupCode"].(string)
 	fresh := newAdminNoToken(t, off)
 	secret, step := fresh.enroll(reset)
 	fresh.signIn("dev", secret, step+1)

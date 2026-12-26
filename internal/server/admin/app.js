@@ -396,6 +396,33 @@ const AR = {
   "Not sent: {error}. It will be tried again.": "لم تُرسل: {error}. ستُعاد المحاولة.",
   "{n} failed": "{n} فشلت",
   "{n} waiting": "{n} بالانتظار",
+  "Confirm it is you": "أكّد أنك أنت",
+  "Your password": "كلمة المرور الخاصة بك",
+  "Optional on this development server.": "اختياري على خادم التطوير هذا.",
+  "Reason": "السبب",
+  "How you checked who asked, or a ticket number. It goes in the logs.": "كيف تحققت من هوية من طلب ذلك، أو رقم تذكرة. يُحفظ في السجلات.",
+  "Reset password and app for {name}": "إعادة تعيين كلمة المرور والتطبيق لـ {name}",
+  "Their password, authenticator app, sessions and tokens stop working, and they get a new setup code. Only do this once you know it is really them asking.": "تتوقف كلمة المرور وتطبيق المصادقة والجلسات والرموز عن العمل، ويحصل على رمز إعداد جديد. لا تفعل ذلك إلا بعد أن تتأكد أن الطلب منه فعلًا.",
+  "Two-factor": "المصادقة الثنائية",
+  "Authenticator app": "تطبيق مصادقة",
+  "{n} security keys": "مفاتيح أمان: {n}",
+  "None": "لا شيء",
+  "Through the organization's identity provider": "عبر مزوّد هوية المؤسسة",
+  "Reset two-factor": "إعادة تعيين المصادقة الثنائية",
+  "Reset two-factor for {name}": "إعادة تعيين المصادقة الثنائية لـ {name}",
+  "For someone who lost their phone or security key. This removes their authenticator app, recovery codes and security keys, and signs them out everywhere. Their password and files are not touched. People posing as a locked-out user are a common attack: check who is asking through a channel you already trust, such as a call back on a known number.": "لمن فقد هاتفه أو مفتاح الأمان. يزيل ذلك تطبيق المصادقة ورموز الاسترداد ومفاتيح الأمان، ويسجّل خروجه من كل مكان. لا تُمس كلمة المرور ولا الملفات. انتحال شخصية مستخدم فقد الوصول هجوم شائع: تحقق ممن يطلب ذلك عبر قناة تثق بها مسبقًا، كأن تعاود الاتصال برقم معروف.",
+  "They are emailed about it.": "سيصله بريد بذلك.",
+  "Two-factor was removed from {name}. Their organization requires it, so their next sign-in can only set up a new one.": "أُزيلت المصادقة الثنائية من {name}. تشترطها مؤسسته، لذا لا يتيح تسجيل دخوله التالي إلا إعداد واحدة جديدة.",
+  "Two-factor was removed from {name}. They can sign in with their password and set up a new one.": "أُزيلت المصادقة الثنائية من {name}. يمكنه الدخول بكلمة المرور وإعداد واحدة جديدة.",
+  "Allowed networks": "الشبكات المسموح بها",
+  "On: its people can only reach the server from these networks.": "مفعّلة: لا يصل أفراد المؤسسة إلى الخادم إلا من هذه الشبكات.",
+  "Off. The organization's administrators manage the list in their security settings.": "متوقفة. يدير مسؤولو المؤسسة القائمة من إعدادات الأمان لديهم.",
+  "Guests too": "والضيوف أيضًا",
+  "Turn off allowed networks": "إيقاف الشبكات المسموح بها",
+  "Turn off allowed networks for {name}": "إيقاف الشبكات المسموح بها لـ {name}",
+  "For an organization that locked itself out. Its people can then sign in from any network until an administrator turns the list back on. The list is kept, and its administrators are emailed.": "لمؤسسة أغلقت الباب على نفسها. يستطيع أفرادها بعدها الدخول من أي شبكة حتى يعيد أحد المسؤولين تشغيل القائمة. تبقى القائمة محفوظة، ويصل بريد إلى مسؤوليها.",
+  "Allowed networks are off for {name}.": "أُوقفت الشبكات المسموح بها لـ {name}.",
+  "Confirm": "تأكيد",
 };
 
 const prefs = {
@@ -839,19 +866,20 @@ async function orgPage(page, id) {
   setPage.call(page, "orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
   const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
-  const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), danger = el("div", {}), invite = el("div", {});
+  const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), danger = el("div", {}), invite = el("div", {}), networks = el("div", {});
   fill(page, 
     el("div", { class: "tiles" },
       tile(t("Members"), t("{used} of {max}", { used: o.Members, max: o.MaxMembers }), o.Invited ? el("div", { class: "note" }, t("{n} invited", { n: o.Invited })) : null),
       tile(t("Storage"), size(o.UsedSpace), el("div", {}, el("div", { class: "note" }, t("{used} of {max}", { used: size(o.UsedSpace), max: size(o.MaxSpace) })), bar(o.UsedSpace, o.MaxSpace))),
       tile(t("Owner"), el("span", { class: "sub" }, o.Owner || "—"), el("div", { class: "note" }, t("Created") + " " + date(o.CreateTime))),
       tile(t("ID"), el("span", { class: "sub" }, copyable(o.ID)))),
-    el("div", { class: "stack" }, invite, address, signin, limits, danger));
+    el("div", { class: "stack" }, invite, address, signin, networks, limits, danger));
   // Sections load on their own, so a slow one (the certificate check) does
   // not hold up the rest.
   if (o.OwnerPending) run(() => inviteSection(o, invite, reload));
   run(() => addressSection(o, address, reload));
   run(() => signinSection(o, signin, reload));
+  run(() => networksSection(o, networks, reload));
   limitsSection(o, limits, reload);
   dangerSection(o, danger, reload);
 }
@@ -1120,6 +1148,30 @@ function limitsSection(o, box, reload) {
         el("button", { type: "button", onclick: () => { state.users = { offset: 0, q: o.ID }; go("#/users"); } }, t("Show users"))))));
 }
 
+// The organization's allowed networks, read only, with the way out for an
+// organization that locked itself out (docs/org-networks.md).
+async function networksSection(o, box, reload) {
+  const n = await api("GET", "api/organizations/" + encodeURIComponent(o.ID) + "/networks");
+  const name = o.Name || o.ID;
+  if (!n.Enabled) {
+    fill(box, card(t("Allowed networks"), chip(t("Off")), el("p", { class: "muted" }, t("Off. The organization's administrators manage the list in their security settings."))));
+    return;
+  }
+  fill(box, card(t("Allowed networks"), chip(t("On"), "warn"),
+    el("p", { class: "muted" }, t("On: its people can only reach the server from these networks."), n.IncludeGuests ? " " + t("Guests too") + "." : ""),
+    el("ul", { class: "plain" }, n.Networks.map((x) => el("li", {}, el("code", {}, x.CIDR), x.Label ? el("span", { class: "sub" }, " " + x.Label) : null))),
+    el("div", { class: "row" }, action(t("Turn off allowed networks"), () => confirmDialog({
+      title: t("Turn off allowed networks for {name}", { name }),
+      text: t("For an organization that locked itself out. Its people can then sign in from any network until an administrator turns the list back on. The list is kept, and its administrators are emailed."),
+      button: t("Turn off allowed networks"),
+      run: async (body) => {
+        await api("DELETE", "api/organizations/" + encodeURIComponent(o.ID) + "/networks", body);
+        await reload();
+        return t("Allowed networks are off for {name}.", { name });
+      },
+    }), "danger"))));
+}
+
 // Export, suspend and delete (docs/admin.md, "Export and delete an
 // organization"). Deleting is scheduled: the organization is suspended for
 // a grace period, then deleted, unless the operator cancels.
@@ -1165,6 +1217,50 @@ function dangerSection(o, box, reload) {
           item(t("Delete the organization"), t("Deletes it with all its users, files, sign-in realm and web address. This cannot be undone."), confirm, del))
         : item(t("Delete the organization"), t("Suspends it now and deletes it with all its users, files, sign-in realm and web address after the grace period. Its owners are emailed the date."),
           confirm, days, el("span", { class: "sub" }, t("Days before it is deleted")), del))));
+}
+
+// ---- Confirm who you are ---------------------------------------------------
+
+// confirmDialog asks for the operator's password and a fresh authenticator code
+// (and a reason, with reason: true) before an action that takes a protection off
+// someone. run gets the body to send; what it returns is shown, or the dialog closes.
+async function confirmDialog({ title, text, button, reason, run: act }) {
+  const dlg = $("dialog");
+  const me = await api("GET", "api/me");
+  const password = el("input", { type: "password", required: true, autocomplete: "current-password" });
+  const code = el("input", { inputmode: "numeric", autocomplete: "one-time-code", pattern: "[0-9 ]{6,7}", required: !me.PasswordOnly });
+  const why = reason ? el("input", { required: true, maxlength: "200" }) : null;
+  const close = () => dlg.close();
+  const submit = el("button", { type: "submit", class: "danger solid" }, button);
+  const form = el("form", { onsubmit: (ev) => { ev.preventDefault(); go(); } },
+    el("div", { class: "head" }, el("h2", {}, title), el("button", { type: "button", class: "ghost", onclick: close, "aria-label": t("Close") }, "✕")),
+    el("div", { class: "body" },
+      el("p", {}, text),
+      why ? field(t("Reason"), why, t("How you checked who asked, or a ticket number. It goes in the logs.")) : null,
+      el("h3", {}, t("Confirm it is you")),
+      el("div", { class: "fields" }, field(t("Your password"), password),
+        field(t("Code from your authenticator app"), code, me.PasswordOnly ? t("Optional on this development server.") : null))),
+    el("div", { class: "foot" }, el("button", { type: "button", onclick: close }, t("Cancel")), submit));
+  fill(dlg, form);
+  dlg.showModal();
+  (why || password).focus();
+  async function go() {
+    submit.disabled = true;
+    try {
+      const body = { Password: password.value, Code: code.value.replace(/\s/g, "") };
+      if (why) body.Reason = why.value.trim();
+      const done = await act(body);
+      if (!done) { close(); return; }
+      fill(dlg, el("div", {},
+        el("div", { class: "head" }, el("h2", {}, title)),
+        el("div", { class: "body" }, el("div", { class: "callout ok" }, el("p", {}, done))),
+        el("div", { class: "foot" }, el("button", { type: "button", class: "primary", onclick: close }, t("Done")))));
+    } catch (e) {
+      submit.disabled = false;
+      password.value = code.value = "";
+      if (e.message !== "Signed out") showDialogError(form, e.message);
+    }
+  }
 }
 
 // ---- Create organization -------------------------------------------------
@@ -1318,7 +1414,9 @@ function userDetail(u, reload) {
       el("dt", {}, t("ID")), el("dd", {}, copyable(u.ID)),
       el("dt", {}, t("Last sign-in")), el("dd", {}, date(u.LastSignIn)),
       el("dt", {}, t("Sessions")), el("dd", {}, String(u.Sessions)),
-      u.Suspended ? [el("dt", {}, t("Suspended")), el("dd", {}, date(u.Suspended))] : null),
+      u.Suspended ? [el("dt", {}, t("Suspended")), el("dd", {}, date(u.Suspended))] : null,
+      el("dt", {}, t("Two-factor")), el("dd", {}, u.SSO ? t("Through the organization's identity provider")
+        : [u.Authenticator ? t("Authenticator app") : null, u.SecurityKeys ? t("{n} security keys", { n: u.SecurityKeys }) : null].filter(Boolean).join(", ") || t("None"))),
     el("div", { class: "row" },
       el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
         await api("PUT", "api/users/" + id + "/quota", { MaxSpace: Math.round(Number(quota.value) * GiB) });
@@ -1326,7 +1424,20 @@ function userDetail(u, reload) {
       }); } }, quota, el("span", { class: "sub" }, "GB"), el("button", { type: "submit" }, t("Set quota"))),
       u.Suspended
         ? action(t("Unsuspend"), async () => { await api("POST", "api/users/" + id + "/unsuspend"); await reload(); })
-        : action(t("Suspend"), async () => { await api("POST", "api/users/" + id + "/suspend"); await reload(); }, "danger")),
+        : action(t("Suspend"), async () => { await api("POST", "api/users/" + id + "/suspend"); await reload(); }, "danger"),
+      !u.SSO && (u.Authenticator || u.SecurityKeys) ? action(t("Reset two-factor"), () => confirmDialog({
+        title: t("Reset two-factor for {name}", { name: u.Name }),
+        text: t("For someone who lost their phone or security key. This removes their authenticator app, recovery codes and security keys, and signs them out everywhere. Their password and files are not touched. People posing as a locked-out user are a common attack: check who is asking through a channel you already trust, such as a call back on a known number.")
+          + " " + (state.overview && state.overview.MailConfigured ? t("They are emailed about it.") : ""),
+        button: t("Reset two-factor"),
+        reason: true,
+        run: async (body) => {
+          const r = await api("POST", "api/users/" + id + "/2fa/reset", body);
+          await reload();
+          return r.MustSetUp ? t("Two-factor was removed from {name}. Their organization requires it, so their next sign-in can only set up a new one.", { name: u.Name })
+            : t("Two-factor was removed from {name}. They can sign in with their password and set up a new one.", { name: u.Name });
+        },
+      }), "danger") : null),
     el("div", { class: "row" }, confirm, del))));
 }
 
@@ -1482,7 +1593,17 @@ async function operatorsPage(page, shown) {
       }, cls || "ghost small");
       acts = el("div", { class: "row" },
         o.Status === "disabled" ? act(t("Enable"), "enable") : act(t("Disable"), "disable", t("Disable {name}? They are signed out and their tokens stop working.", { name: o.Name }), "danger small"),
-        act(t("Reset password and app"), "reset", t("Reset {name}? Their password and authenticator app stop working, and they get a new setup code.", { name: o.Name })));
+        action(t("Reset password and app"), () => confirmDialog({
+          title: t("Reset password and app for {name}", { name: o.Name }),
+          text: t("Their password, authenticator app, sessions and tokens stop working, and they get a new setup code. Only do this once you know it is really them asking."),
+          button: t("Reset password and app"),
+          run: async (body) => {
+            const r = await api("POST", "api/operators/" + encodeURIComponent(o.ID) + "/reset", body);
+            $("dialog").close();
+            await reload({ box: "code", title: t("New setup code for {name}:", { name: o.Name }), secret: r.SetupCode,
+              note: t("It works once, until {when}. Their old password, app, sessions and tokens no longer work.", { when: when(r.Expires) }) });
+          },
+        }), "ghost small"));
     }
     return el("tr", {},
       el("td", {}, o.Name, o.CreatedBy ? el("div", { class: "sub" }, t("added by {name}", { name: o.CreatedBy })) : null),
