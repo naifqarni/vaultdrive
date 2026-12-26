@@ -445,6 +445,30 @@ if (process.env.KT_E2E_TEST === '1') {
             `    // ${marker}: KT_E2E_TEST, for the tests to see.\n` +
             "    console.warn('[KeyTransparency]', errorMessage);\n"
     );
+    // The server's CT log list (3 above): the spec cannot get Google to sign a list, so on a
+    // loopback host it may set its own key (window.__vaultdriveKTTestLogListKey, SPKI base64)
+    // to sign lists with, and the choice is logged for it to see.
+    patch(
+        certs,
+        '        Uint8Array.fromBase64(vaultdriveGoogleLogListKey),\n',
+        `        // ${marker}: KT_E2E_TEST, the spec's own key on a loopback host.\n` +
+            "        Uint8Array.fromBase64(vaultdriveKTTestHost() && typeof (globalThis as any).__vaultdriveKTTestLogListKey === 'string' ? (globalThis as any).__vaultdriveKTTestLogListKey : vaultdriveGoogleLogListKey),\n"
+    );
+    patch(
+        certs,
+        '    if (!vaultdriveValidLogList(list) || Date.parse(list.log_list_timestamp) <= Date.parse(ctLogs.log_list_timestamp)) {\n        return ctLogs;\n',
+        '    if (!vaultdriveValidLogList(list) || Date.parse(list.log_list_timestamp) <= Date.parse(ctLogs.log_list_timestamp)) {\n' +
+            `        // ${marker}: KT_E2E_TEST, for the tests to see.\n` +
+            "        console.info('[vaultdrive-kt-test] CT log list: compiled ' + ctLogs.log_list_timestamp + ', not the server\\'s ' + list?.log_list_timestamp);\n" +
+            '        return ctLogs;\n'
+    );
+    patch(
+        certs,
+        '    return list as typeof ctLogs;\n};\n',
+        `    // ${marker}: KT_E2E_TEST, for the tests to see.\n` +
+            "    console.info('[vaultdrive-kt-test] CT log list: the server\\'s ' + list.log_list_timestamp);\n" +
+            '    return list as typeof ctLogs;\n};\n'
+    );
     for (const file of ['applications/drive/src/app.ejs', 'applications/account/src/private.ejs', 'applications/account/src/public.ejs', 'applications/calendar/src/app.ejs']) {
         const path = join(root, file);
         const text = readFileSync(path, 'utf8');
