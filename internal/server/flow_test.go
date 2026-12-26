@@ -36,6 +36,8 @@ type client struct {
 	xff string
 	// host, when set, is sent as the Host header (custom domains).
 	host string
+	// locale, when set, is sent as x-pm-locale, the apps' language.
+	locale string
 }
 
 // call sends a JSON request and returns the HTTP status and decoded body.
@@ -53,6 +55,9 @@ func (c *client) call(method, path string, body any) (int, J) {
 	}
 	if c.xff != "" {
 		req.Header.Set("X-Forwarded-For", c.xff)
+	}
+	if c.locale != "" {
+		req.Header.Set("x-pm-locale", c.locale)
 	}
 	if c.uid != "" {
 		req.Header.Set("x-pm-uid", c.uid)

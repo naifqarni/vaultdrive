@@ -89,6 +89,8 @@ const vdApps = {
     'vd:OrgOverview': ['account'],
     'vd:OrgSetup': ['account', 'drive'],
     'vd:OutsideSharing': ['account'],
+    // The organization policy sections and Records and reports page (web/org-policies).
+    'vd:OrgPolicies': ['account'],
     'vd:Signup': ['account'],
     // The app switcher is in every app (web/apps).
     'vd:Apps': ['account', 'drive', 'calendar', 'docs'],

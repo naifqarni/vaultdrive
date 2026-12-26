@@ -1072,8 +1072,9 @@ func (s *Server) setRequire2FA(on bool) handler {
 			if req.Require != 1 && req.Require != 2 {
 				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Require is 1 (administrators) or 2 (everyone)")
 			}
-			if g := req.GracePeriodDays; g != nil && (*g < 0 || *g > maxTwoFactorGraceDays) {
-				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "GracePeriodDays is 0 to 90")
+			// -1 goes back to the server's grace period.
+			if g := req.GracePeriodDays; g != nil && (*g < -1 || *g > maxTwoFactorGraceDays) {
+				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "GracePeriodDays is 0 to 90, or -1 for the server's")
 			}
 		}
 		org, err := c.requireOrgAdminFor("account.security_policy.update")
@@ -1110,8 +1111,11 @@ func (s *Server) setRequire2FA(on bool) handler {
 				o.since = store.Now()
 			}
 			o.req = req.Require
-			if req.GracePeriodDays != nil {
-				o.graceDays = *req.GracePeriodDays
+			if g := req.GracePeriodDays; g != nil && *g < 0 {
+				o.graceDays = -1
+				delete(st, "_TwoFactorGraceDays")
+			} else if g != nil {
+				o.graceDays = *g
 				st["_TwoFactorGraceDays"] = o.graceDays
 			}
 			st["_TwoFactorRequired"], st["_TwoFactorRequiredSince"] = o.req, o.since

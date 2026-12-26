@@ -17,6 +17,7 @@ func (s *Server) accountRoutes() {
 	s.accountForkRoutes()
 	s.accountSignupRoutes()
 	s.accountPasswordRoutes()
+	s.passwordReminderRoutes()
 	s.accountSettingsRoutes()
 	s.accountKeyRoutes()
 	s.postQuantumRoutes()
@@ -100,6 +101,9 @@ func (s *Server) loadSettings(userID string) (J, error) {
 		if !r.on || !optedIn {
 			m["Reset"] = 0
 		}
+	}
+	if err := s.addPasswordReminder(s.st.DB, userID, out, saved); err != nil {
+		return nil, err
 	}
 	out["2FA"] = tf
 	if e, ok := tf["Enabled"].(int); ok {
@@ -245,8 +249,24 @@ func (s *Server) accountSettingsRoutes() {
 		if flags == nil {
 			flags = J{}
 		}
+		// loadSettings shows the check-in opt-out as 0 while the organization
+		// enforces check-ins (addPasswordReminder); keep the member's own
+		// choice for when it stops.
+		delete(flags, "PasswordReminderOptOut")
+		if _, saved, err := storedSettings(c.db(), c.userID); err != nil {
+			return nil, err
+		} else if sf, ok := saved["Flags"].(map[string]any); ok {
+			if v, ok := sf["PasswordReminderOptOut"]; ok {
+				flags["PasswordReminderOptOut"] = v
+			}
+		}
 		if v, ok := req["SupportPgpV6Keys"]; ok {
 			if err := s.checkV6Opt(c, v); err != nil {
+				return nil, err
+			}
+		}
+		if v, ok := req["PasswordReminderOptOut"]; ok {
+			if err := s.checkReminderOptOut(c, v); err != nil {
 				return nil, err
 			}
 		}

@@ -72,11 +72,13 @@ var sessionLimitRoutes = map[string]map[string]bool{
 	limitMnemonic: {
 		"GET /core/v4/settings/mnemonic/reset":  true,
 		"POST /core/v4/settings/mnemonic/reset": true,
-		"GET /core/v4/users":                    true,
-		"DELETE /auth/v4":                       true,
-		"DELETE /core/v4/auth":                  true,
-		"GET /auth/v4/scopes":                   true,
-		"GET /core/v4/auth/scopes":              true,
+		// The organization's password rules, for the new password.
+		"GET /auth/v4/password-policies": true,
+		"GET /core/v4/users":             true,
+		"DELETE /auth/v4":                true,
+		"DELETE /core/v4/auth":           true,
+		"GET /auth/v4/scopes":            true,
+		"GET /core/v4/auth/scopes":       true,
 	},
 }
 

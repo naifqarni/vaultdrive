@@ -7,8 +7,10 @@ import "testing"
 func TestWebSharedRoutes(t *testing.T) {
 	c, _, _ := setup(t)
 
-	c.ok("POST", "/auth/v4/reminder", J{"Type": 1})
-	c.ok("POST", "/auth/v4/reminder", nil)
+	// Password check-ins (account_password_reminder.go, TestPasswordCheckIns):
+	// answering one takes the password; putting it off does not.
+	c.refused("POST", "/auth/v4/reminder", nil, 422, 2001)
+	c.refused("POST", "/auth/v4/reminder", J{"ClientEphemeral": "", "ClientProof": "", "SRPSession": ""}, 422, 8002)
 	c.ok("DELETE", "/auth/v4/reminder", nil)
 
 	if got := c.ok("GET", "/account/v1/session-verifications", nil)["SessionVerificationRequests"].([]any); len(got) != 0 {

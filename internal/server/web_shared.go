@@ -7,17 +7,6 @@ import "net/http"
 // organizations, no session verification and no key transparency log, so
 // each one answers the way the hosted API does for an account without them.
 func (s *Server) webSharedRoutes() {
-	// The password reminder banner (@proton/account-recovery) records that
-	// it was shown or dismissed. Nothing to remember: the server never asks.
-	s.handle("POST /auth/v4/reminder", true, func(c *ctx) (J, error) {
-		var body struct{}
-		if err := c.bodyOpt(&body); err != nil {
-			return nil, err
-		}
-		return J{}, nil
-	})
-	s.handle("DELETE /auth/v4/reminder", true, func(c *ctx) (J, error) { return J{}, nil })
-
 	// Sign-in approval requests from new devices (@proton/account-security).
 	// This server never holds a sign-in for approval, so there are none.
 	s.handle("GET /account/v1/session-verifications", true, func(c *ctx) (J, error) {
