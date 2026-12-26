@@ -220,6 +220,9 @@ pg_setup 0; sed -i 's/@postgres:5432/@db.example.net:5432/' "$R/vaultdrive.env"
 ! "$rel/golive.sh" >"$t/out" 2>&1 || fail "pg golive with another host succeeded"
 grep -q "stack's own Postgres" "$t/out" && [ "$(image)" = vaultdrive:prev ] || fail "pg: another host was not refused"
 ! grep -qs "compose stop" "$t/stub/log" || fail "pg: the server was stopped for another host"
+pg_setup 0; sed -i 's/?sslmode=disable/?sslmode=disable\&host=db.example.net/' "$R/vaultdrive.env"
+! "$rel/golive.sh" >"$t/out" 2>&1 || fail "pg golive with host= in the query succeeded"
+grep -q "may carry only" "$t/out" || fail "pg: host= in the query was not refused"
 echo "ok   postgres: refuses a database outside the stack"
 
 # P9. the undo cannot restore the database: the server is left stopped, not started on it
@@ -227,6 +230,7 @@ pg_setup 1; touch "$t/stub/fail_web" "$t/stub/restore_fails"
 ! "$rel/golive.sh" >"$t/out" 2>&1 || fail "pg golive with failing web succeeded"
 grep -q "left stopped" "$t/out" && [ "$(cat "$t/stub/running")" = stopped ] || { cat "$t/out"; fail "pg: a server was started on a database that was not restored"; }
 [ "$(cat "$rel/STAGE")" = failed-db-not-restored ] || fail "pg: stage not recorded"
+[ "$(image)" = vaultdrive:dev-abc-1 ] || fail "pg: .env names the previous image over a database it may not read"
 echo "ok   postgres: an undo that cannot restore leaves the server stopped"
 
 # P10. a rollback whose restore fails stops, with the server stopped

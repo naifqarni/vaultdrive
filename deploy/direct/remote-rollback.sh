@@ -64,6 +64,11 @@ if [ "$DO_SERVER" = 1 ] && ! did server; then
         else need=$(( $(du -sk "$C" | cut -f1) + 64 * 1024 )); fi
         free=$(df -Pk "$VOL" | awk 'NR==2 {print $4}')
         [ "$free" -gt "$need" ] || { echo "not enough free disk to restore the database: stopping"; exit 1; }
+        if [ "$DB_KIND" = postgres ]; then # where the replaced database is kept
+            mkdir -p -m 700 "$PG_COPIES"
+            free=$(df -Pk "$PG_COPIES" | awk 'NR==2 {print $4}')
+            [ "$free" -gt $(( $(db_size_kib) + 64 * 1024 )) ] || { echo "not enough free disk in $PG_COPIES to keep the current database: stopping"; exit 1; }
+        fi
         restore_db=1
     fi
 fi
@@ -80,7 +85,7 @@ if [ "$DO_SERVER" = 1 ] && ! did server; then
     compose stop vaultdrive
     if [ "$restore_db" = 1 ]; then
         db_restore "$C" "migration-backups/drive-rolledback-$ID-$T" ||
-            { echo "ROLLBACK: the database could not be restored from $C; the server is left stopped. Nothing else was changed."; exit 1; }
+            { echo "ROLLBACK: the database could not be restored from $C; the server is left stopped and .env still names $NEW_IMAGE. Check the database, then run the rollback again."; exit 1; }
         mark db
         echo "database restored from $C; the one it replaced is $(db_path "migration-backups/drive-rolledback-$ID-$T")"
     fi

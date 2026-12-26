@@ -44,6 +44,11 @@ if [ "$DO_SERVER" = 1 ]; then
     else need=$(( $(db_size_kib) * 3 + 512 * 1024 )); fi
     free=$(df -Pk "$VOL" | awk 'NR==2 {print $4}')
     [ "$free" -gt "$need" ] || { echo "not enough free disk: ${free} KiB free, ${need} KiB needed"; exit 1; }
+    if [ "$DB_KIND" = postgres ]; then # the copies' folder may be on another disk than the volume
+        mkdir -p -m 700 "$PG_COPIES"
+        free=$(df -Pk "$PG_COPIES" | awk 'NR==2 {print $4}') need=$(( $(db_size_kib) * 2 + 64 * 1024 ))
+        [ "$free" -gt "$need" ] || { echo "not enough free disk for the database copies in $PG_COPIES: ${free} KiB free, ${need} KiB needed"; exit 1; }
+    fi
     docker build -q -t "$NEW_IMAGE" "$here/image"
 fi
 if [ "$DO_WEB" = 1 ]; then
@@ -75,9 +80,9 @@ undo() {
                 echo "database restored from $C (the database as the failed version left it: $(db_path "migration-backups/drive-failed-$ID"))"
             else
                 # The previous server may not read the database the failed one migrated: leave it stopped.
+                # .env stays on the new image, so the next deploy refuses until this is sorted out.
                 echo "WARNING: the database could not be restored from $C. The server is left stopped, on $NEW_IMAGE's"
-                echo "database; restore $C by hand before starting $PREV_IMAGE."
-                set_image "$PREV_IMAGE"
+                echo "database (.env still names $NEW_IMAGE); restore $C by hand before starting $PREV_IMAGE."
                 if [ -n "$prev_last" ]; then echo "$prev_last" >"$LAST"; else rm -f "$LAST"; fi
                 stage failed-db-not-restored
                 exit 1
@@ -138,6 +143,7 @@ prune 2 "$ROOT"/backup-vaultdrive-*-dev-*/
 prune 2 "$VOL"/migration-backups/drive-pre-2*-dev-*.db
 prune 2 "$PG_COPIES"/migration-backups/drive-pre-2*-dev-*.pgdump
 prune 2 "$VOL"/migration-backups/drive-failed-dev-*.db "$VOL"/migration-backups/drive-rolledback-dev-*.db
+prune 2 "$VOL"/migration-backups/drive-pre-2*-dev-*.pgdump # copies made before they moved to $PG_COPIES
 prune 2 "$PG_COPIES"/migration-backups/drive-failed-dev-*.pgdump "$PG_COPIES"/migration-backups/drive-rolledback-dev-*.pgdump
 if [ "$DO_SERVER" = 1 ]; then
     # Keep the new image, the previous one and the newest other one (newest first in the list).

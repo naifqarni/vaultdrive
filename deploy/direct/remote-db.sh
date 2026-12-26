@@ -35,6 +35,14 @@ db_detect() {
         echo "VAULTDRIVE_DB must point at the stack's own Postgres (host $PG_SERVICE, port 5432), where the copies are taken: stopping"
         return 1 ;;
     esac
+    # pgx lets query parameters override the address (host=, dbname=, ...): allow only harmless ones.
+    local kv q=""; case "$path" in *\?*) q="${path#*\?}" ;; esac
+    for kv in ${q//&/ }; do
+        case "${kv%%=*}" in sslmode | application_name | connect_timeout) ;; *)
+            echo "VAULTDRIVE_DB may carry only sslmode, application_name and connect_timeout after ?: stopping"
+            return 1 ;;
+        esac
+    done
     DB_KIND=postgres PG_OWNER="${auth%%:*}" PG_DB="${path%%\?*}"
     local re='^[a-z_][a-z0-9_]{0,62}$'
     [[ "$PG_OWNER" =~ $re ]] && [[ "$PG_DB" =~ $re ]] || {
@@ -114,12 +122,16 @@ db_restore() {
     *.db)
         [ "$DB_KIND" = sqlite ] || { echo "$c is a SQLite copy but this server is on Postgres: stopping"; return 1; }
         [ -f "$c" ] || { echo "the database copy $c is gone: stopping"; return 1; }
+        # The copy is copied in beside the live files first, so a failed cp changes nothing.
         local k; k="$(db_path "$keep")"
         for e in "" -wal -shm; do
-            [ ! -e "$VOL/drive.db$e" ] || mv "$VOL/drive.db$e" "$k$e" || return 1
+            rm -f "$VOL/drive.db.restoring$e"
+            [ ! -e "$c$e" ] || cp --preserve=mode,ownership "$c$e" "$VOL/drive.db.restoring$e" ||
+                { rm -f "$VOL"/drive.db.restoring*; return 1; }
         done
         for e in "" -wal -shm; do
-            [ ! -e "$c$e" ] || cp --preserve=mode,ownership "$c$e" "$VOL/drive.db$e" || return 1
+            [ ! -e "$VOL/drive.db$e" ] || mv "$VOL/drive.db$e" "$k$e" || return 1
+            [ ! -e "$VOL/drive.db.restoring$e" ] || mv "$VOL/drive.db.restoring$e" "$VOL/drive.db$e" || return 1
         done
         ;;
     *) echo "$c is not a database copy: stopping"; return 1 ;;
