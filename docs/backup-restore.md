@@ -27,6 +27,27 @@ server that finds signed logs but no key refuses to start, and says how to go on
 is lost, `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1` starts a new key. The old signatures then verify
 only with the old public key, listed in `VAULTDRIVE_AUDIT_TRUSTED_KEYS`.
 
+The fifth is the **secrets key** (`secrets.key` in the data directory, the file
+`VAULTDRIVE_SECRETS_KEY_FILE` names, or `VAULTDRIVE_SECRETS_KEY`). The database keeps the
+server's own keys (the ones that sign sessions and block URLs), every TOTP seed and every
+identity provider client secret sealed with it (AES-256-GCM, security/cryptography.md), so a
+backup alone cannot mint sessions or get past anyone's second factor. Backups leave it out on
+purpose, and a config file copied into a backup has its `VAULTDRIVE_SECRETS_KEY` line left
+out. Keep a copy of it apart from the backups, with the audit key
+(`docker compose cp vaultdrive:/data/secrets.key .`, then encrypt it), and put it back in the
+data directory before you start a restored server. **Without it a backup cannot be used**: a
+server that finds sealed secrets but no key refuses to start and names the key it needs
+(`restore` says so too). After `vaultdrive secrets rotate`, take a new copy; the file keeps
+the older keys, so backups taken before the rotation still restore with it.
+If you also back up the whole data volume (a disk or volume snapshot), `DATA/secrets.key`
+goes with it: point `VAULTDRIVE_SECRETS_KEY_FILE` at a file outside that volume, such as a
+mounted secret, so the snapshot and the key stay apart. Prefer the file to
+`VAULTDRIVE_SECRETS_KEY`: an environment variable shows in `docker inspect` and in the
+process's environment to anyone who can read it. Copies of the database made before the
+upgrade that sealed its secrets (`migration-backups/`, older backups) still hold them in
+clear; the server warns about the first and you can delete them once you no longer need
+them to roll back.
+
 Everything in a backup is as private as the server: the keys are locked with the users'
 passwords, but the database still holds everything an attacker needs to try guessing them.
 Encrypt copies you move off the machine (restic and borg do).
@@ -157,13 +178,14 @@ first if you might want it back.
    cd deploy
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
-   # the audit signing key you kept, owned by the server's user (65532):
+   # the audit signing key and the secrets key you kept, owned by the server's user (65532):
    docker compose create
-   tar -c --owner=65532 --group=65532 --mode=0600 audit-signing.key | docker compose cp - vaultdrive:/data/
+   tar -c --owner=65532 --group=65532 --mode=0600 audit-signing.key secrets.key | docker compose cp - vaultdrive:/data/
    docker compose up -d
    ```
 4. Sign in with a client. Sessions from before the backup still work, because the server's
-   session and storage secrets come back with the database. Files uploaded after the snapshot
+   session and storage secrets come back with the database (sealed, opened with the secrets
+   key). Files uploaded after the snapshot
    are gone, and clients that kept a newer copy may show sync errors for them.
 
 With Postgres or S3, set `VAULTDRIVE_DB` and `VAULTDRIVE_BLOCKS` in `vaultdrive.env` first
@@ -210,8 +232,9 @@ the backup taken before the update with the old version. [runbook.md](runbook.md
   restore into an empty data directory, a second server on the copy, and that server's first
   scheduled backup. It then runs `tools/drill/compose-drill.sh`, the runbook on the compose
   stack (SQLite, then Postgres): install, accounts and files through Caddy, backup, copy off,
-  `down -v`, restore into fresh volumes with the audit key put back, and every account signs in
-  and reads every file; and `tools/drill/keycloak-scripts-test.sh` for the Keycloak scripts.
+  `down -v`, restore into fresh volumes with the audit key and the secrets key put back
+  (checking that the backup set holds no copy of the secrets key, and that a restored copy
+  started without it refuses to start), and every account signs in and reads every file; and `tools/drill/keycloak-scripts-test.sh` for the Keycloak scripts.
 - `cmd/vaultdrive`'s `TestAuditVerifyAfterRestorePrintsAcceptRollback` restores an older audit
   log under a witness and checks that the setting `audit verify` prints is accepted, and that a
   log edited in place, or restored and also edited below its signed head, is not offered as a

@@ -125,6 +125,20 @@ func restoreCmd(args []string) error {
 			fmt.Printf("put the audit signing key (key %s) at %s before starting the server: backups leave it out\n", keyID, keyPath)
 		}
 	}
+	// So is the secrets key (internal/store/secrets.go).
+	if sealed, ids, err := st.HasSealedSecrets(context.Background()); err == nil && sealed && st.SecretsKeys() == nil {
+		src := secretsKeySource(*data)
+		fmt.Printf("put the secrets key (key %s) at %s, or set VAULTDRIVE_SECRETS_KEY, before starting the server: backups leave it out\n",
+			strings.Join(ids, ", "), src.Path())
+	} else if err == nil && sealed {
+		for _, id := range ids {
+			if !st.SecretsKeys().Has(id) {
+				fmt.Printf("the secrets key %s (%s) is not the one the backup's secrets are sealed with (key %s): put that one in its place before starting the server\n",
+					st.SecretsKeys().CurrentID(), st.SecretsKeys().Source, strings.Join(ids, ", "))
+				break
+			}
+		}
+	}
 	return nil
 }
 

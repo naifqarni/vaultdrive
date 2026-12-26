@@ -279,7 +279,7 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(t.TempDir(), "vaultdrive.env")
-	os.WriteFile(cfg, []byte("VAULTDRIVE_ADMIN_TOKEN=secret\n"), 0o600)
+	os.WriteFile(cfg, []byte("VAULTDRIVE_ADMIN_TOKEN=secret\nexport VAULTDRIVE_SECRETS_KEY = c2VjcmV0c2tleQ==\n"), 0o600)
 	snap := t.TempDir()
 	m, err := Snapshot(ctx, src, bs, snap, Options{ConfigFile: cfg})
 	if err != nil {
@@ -290,6 +290,10 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Join(snap, ConfigName)); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("config copy: %v %v", info, err)
+	}
+	// The secrets key never goes into a backup (store/secrets.go).
+	if b, _ := os.ReadFile(filepath.Join(snap, ConfigName)); !strings.Contains(string(b), "VAULTDRIVE_ADMIN_TOKEN=secret") || strings.Contains(string(b), "c2VjcmV0c2tleQ") {
+		t.Fatalf("config copy:\n%s", b)
 	}
 	rep, err := Verify(ctx, snap, true)
 	if err != nil || len(rep.Missing) != 1 {

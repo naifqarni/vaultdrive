@@ -57,6 +57,10 @@ import (
 
 type J = map[string]any
 
+// loadTestSecretsKey seals the in-process server's secrets. Load tests only:
+// it is public.
+const loadTestSecretsKey = "bG9hZC10ZXN0IHNlY3JldHMga2V5LCBwdWJsaWMhISE="
+
 func main() {
 	clients := flag.Int("clients", 50, "simulated clients, each its own user")
 	duration := flag.Duration("duration", 30*time.Second, "how long to run the mix after signing in")
@@ -105,6 +109,18 @@ func main() {
 	}
 	if *create > 0 {
 		st, err := store.OpenURL(*db, *data)
+		if err == nil {
+			// The server's secrets key, to open the secrets it sealed.
+			var keys *store.SecretsKeys
+			keys, _, err = store.LoadSecretsKeys(store.SecretsKeySource{
+				Env: os.Getenv("VAULTDRIVE_SECRETS_KEY"), File: os.Getenv("VAULTDRIVE_SECRETS_KEY_FILE"), DataDir: *data}, false)
+			if keys != nil {
+				st.SetSecretsKeys(keys)
+			}
+			if errors.Is(err, store.ErrNoSecretsKey) {
+				err = nil
+			}
+		}
 		if err == nil {
 			err = createUsers(st, *create, *prefix, *password)
 			if err == nil && *oneOrg {
@@ -260,8 +276,10 @@ func startServer(n int, prefix, password, db, blocksSpec, mirrorSpec string, one
 	// Each run has a fresh data directory, so a database kept from an
 	// earlier run (-db postgres://...) has audit chains signed with a key
 	// that is gone; a load test starts a new one.
+	// The secrets key is fixed for the same reason: a kept database's
+	// sealed secrets open in the next run.
 	cfg := server.Config{DataDir: dir, Blocks: blocks, AnonRateLimit: -1, SessionRateLimit: -1, TenantRateLimit: -1,
-		AuditAcceptNewKey: true, Logger: logger()}
+		AuditAcceptNewKey: true, SecretsKey: loadTestSecretsKey, Logger: logger()}
 	if rateLimits {
 		cfg.AnonRateLimit, cfg.SessionRateLimit, cfg.TenantRateLimit = 0, 0, 0
 	}

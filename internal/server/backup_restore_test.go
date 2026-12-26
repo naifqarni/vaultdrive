@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
@@ -149,6 +150,21 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 				t.Fatal("restore over an account was allowed")
 			}
 			checkUsageCounters(t, target.st)
+			// Nor is the secrets key: without it the restored server
+			// refuses to start, rather than making a key of its own.
+			if _, err := server.New(target.cfg, target.st); err == nil || !strings.Contains(err.Error(), "secrets key: ") || !strings.Contains(err.Error(), "is missing") {
+				t.Fatalf("started without the secrets key: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(target.cfg.DataDir, store.SecretsKeyFile)); err == nil {
+				t.Fatal("a refused start made a secrets key")
+			}
+			secretsKey, err := os.ReadFile(srv.SecretsKeyPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(target.cfg.DataDir, store.SecretsKeyFile), secretsKey, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			rsrv, err := server.New(target.cfg, target.st)
 			if err != nil {
 				t.Fatal(err)
