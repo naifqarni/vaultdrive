@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -27,45 +26,37 @@ func mustNewest(t *testing.T) int64 {
 	return all[len(all)-1].Version
 }
 
-func TestMigrationsNumbered(t *testing.T) {
+func TestMigrationsNamed(t *testing.T) {
 	all, err := Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) == 0 || all[0].Name != "baseline" {
-		t.Fatalf("first migration must be 0001_baseline.sql, got %+v", all)
+	if len(all) == 0 || all[0].File() != "20261227000000_schema.sql" {
+		t.Fatalf("first migration must be 20261227000000_schema.sql, got %+v", all)
 	}
 	for _, m := range all {
 		if strings.TrimSpace(m.SQL) == "" {
-			t.Errorf("%04d_%s.sql is empty", m.Version, m.Name)
+			t.Errorf("%s is empty", m.File())
 		}
 	}
 }
 
 // Timestamp IDs: a migration merged after a newer one was applied still
-// runs, numbered migrations stop at 0008, and IDs must not repeat.
+// runs, and IDs must be times and must not repeat.
 func TestMigrationIDs(t *testing.T) {
-	files := fstest.MapFS{}
-	for i := 1; i <= lastNumbered; i++ {
-		files[fmt.Sprintf("m/%04d_n%d.sql", i, i)] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+	files := fstest.MapFS{
+		"m/20261227000000_schema.sql":  &fstest.MapFile{Data: []byte("SELECT 1;")},
+		"m/20261229021600_later.sql":   &fstest.MapFile{Data: []byte("SELECT 1;")},
+		"m/20261229010000_earlier.sql": &fstest.MapFile{Data: []byte("SELECT 1;")},
 	}
-	files["m/20261210021600_later.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
-	files["m/20261210010000_earlier.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
 	all, err := parseMigrations(files, "m")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 10 || all[8].Name != "earlier" || all[9].Name != "later" || all[9].File() != "20261210021600_later.sql" || all[0].File() != "0001_n1.sql" {
+	if len(all) != 3 || all[1].Name != "earlier" || all[2].Name != "later" || all[2].File() != "20261229021600_later.sql" {
 		t.Fatalf("order: %+v", all)
 	}
-
-	// A live database at the old schema version 8 has rows 1..8: nothing of
-	// them runs again.
-	done := map[int64]bool{}
-	for i := int64(1); i <= lastNumbered; i++ {
-		done[i] = true
-	}
-	done[20261210021600] = true // the later one was applied first
+	done := map[int64]bool{20261227000000: true, 20261229021600: true} // the later one was applied first
 	p, err := pendingFrom(all, done)
 	if err != nil || len(p) != 1 || p[0].Name != "earlier" {
 		t.Fatalf("pending %+v, %v", p, err)
@@ -76,9 +67,9 @@ func TestMigrationIDs(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{
-		"m/0009_numbered.sql":        "numbered migrations end at 0008",
+		"m/0009_numbered.sql":        "name must be",
 		"m/20261310000000_month.sql": "not a YYYYMMDDHHMMSS time",
-		"m/20261210021600_dup.sql":   "the same ID",
+		"m/20261229021600_dup.sql":   "the same ID",
 		"m/2026121002_short.sql":     "name must be",
 	} {
 		bad := fstest.MapFS{name: &fstest.MapFile{Data: []byte("SELECT 1;")}}

@@ -168,6 +168,11 @@ manual step).
 
 ### Changed
 
+- The schema is one file. The 89 migrations that built it are folded into
+  `internal/store/migrations/20261227000000_schema.sql`, plain Postgres SQL
+  that runs without translation; later changes go in new files after it. A
+  database made from it has the same schema as one that had all 89.
+
 - Backups are Postgres only, in a new format (format 2): one gzipped COPY
   file per table, a block list and a manifest with every file's SHA-256 and
   row count, all read in one repeatable-read transaction and restored with
@@ -304,6 +309,12 @@ manual step).
   locks out new visitors or slows every request.
 
 ### Upgrade notes
+
+- A database from before the schema fold has migrations this build does not
+  know, and is refused at start. Its schema is already the folded one: record
+  that once, in one transaction, before starting the new build:
+  `DELETE FROM schema_migrations; INSERT INTO schema_migrations(version, name,
+  applied) VALUES(20261227000000, 'schema', extract(epoch FROM now())::bigint);`
 
 - A server still on SQLite does not start: this version cannot move it to
   Postgres. Move it with the previous version first (its docs/storage.md,
