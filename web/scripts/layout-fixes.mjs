@@ -128,32 +128,22 @@ const vdRememberLocale = (locale?: string) => {
     'remember the language for signed-out pages'
 );
 
-// Proton's default theme is the light one whatever the device prefers. Someone who never chose a
-// theme (and every visitor of a public link, who has no settings) now gets the device's light or
-// dark mode, as Google Drive and Microsoft 365 do; a theme chosen in Appearance still wins.
-patch(
-    'packages/theme/themes.ts',
-    `    const theme = {
-        Mode: ThemeModeSetting.Light,
-        LightTheme: themeType || PROTON_DEFAULT_THEME,`,
-    `    const theme = {
-        Mode: ThemeModeSetting.Auto,
-        LightTheme: themeType || PROTON_DEFAULT_THEME,`,
-    'follow the device theme by default'
-);
+// Proton's default theme is the light one whatever the device prefers, and so is ours: someone who
+// never chose a theme (and every visitor of a public link, who has no settings) gets light; dark
+// and "sync with system" are a choice in Appearance (or the signed-out pages' switch).
 // The public link page set Proton's light Snow theme over that on every visit; it now keeps the
-// visitor's saved choice or the device's (the effect stays, it only deletes the stored password).
+// visitor's saved choice or our light default (the effect stays, it only deletes the stored password).
 patch(
     'applications/drive/src/app/sections/publicPage/PublicPage.tsx',
     `        deleteStoredUrlPassword();
         setTheme(ThemeTypes.Snow);
     }, [setTheme]);`,
     `        deleteStoredUrlPassword();
-        // vaultdrive (web/scripts/layout-fixes.mjs): no fixed theme; the visitor's or the device's.
+        // vaultdrive (web/scripts/layout-fixes.mjs): no fixed theme; the visitor's choice, else light.
         void setTheme;
         void ThemeTypes;
     }, [setTheme]);`,
-    'public link page follows the device theme'
+    'public link page keeps the chosen theme'
 );
 
 // On a phone the sidebar (the navigation drawer) hid its logo row, and with it the app switcher:

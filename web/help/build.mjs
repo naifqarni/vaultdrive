@@ -595,7 +595,7 @@ function frame({ lang, dir, title, summary, main, nav, other, cssPath, iconPath,
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <title>${esc(title)} · ${esc(L.titleSuffix)}</title>
 ${summary ? `<meta name="description" content="${esc(summary)}">\n` : ''}<link rel="stylesheet" href="${esc(relFile(dir, cssPath))}">
 <link rel="icon" href="${esc(relFile(dir, iconPath))}" type="image/svg+xml">

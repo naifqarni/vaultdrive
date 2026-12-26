@@ -1,8 +1,9 @@
 /* FSS help pages: the Ledger look (ui-redesign/final/FINAL.md, ledger.css) for reading.
    Ink on warm paper; blue only for links and focus; Plex for every script; mono only for
    real values. tokens.css (type, space, radius, fonts) comes first in the same stylesheet.
-   Logical properties only: RTL comes from <html dir>. No scripts: the theme follows the
-   system (prefers-color-scheme, prefers-contrast).
+   Logical properties only: RTL comes from <html dir>. No scripts: the pages are light
+   whatever the system prefers (the dark palette is kept for :root[data-theme="dark"], which only
+   an explicit choice would set; nothing sets it yet); high contrast follows prefers-contrast.
 
    Colours are the generated Ledger themes (ui-redesign/final/themes.css), the ones these
    pages use, with their contrast checked in contrast-report.txt: text 17.5:1 and 15.6:1,
@@ -18,7 +19,7 @@
   --warning:#884d01; --warning-soft:#fff1df; --warning-line:#ebcba7;
   --mark-tile:#1b1b1a; --mark-tile-line:#1b1b1a; --mark-sheet:#ffffff; --mark-fold:#2f64d6;
   --hair-w:1px; --focus-w:2px;
-  color-scheme:light dark;
+  color-scheme:light;
 
   /* Reading sizes: the guides are read, not scanned, so the body runs a step above the app's 14px. */
   --t-prose:16px/26px; --t-h2:20px/28px; --t-h3:16px/24px; --t-lead:17px/26px;
@@ -27,16 +28,15 @@
 }
 :root[lang="ar"]{--t-prose:17px/30px; --t-h2:20px/32px; --t-h3:17px/28px; --t-lead:18px/30px}
 
-@media (prefers-color-scheme:dark){
-  :root{
-    --bg:#13110e; --panel:#181613; --sunken:#0c0a08;
-    --line:#2d2b28; --line-strong:#3c3a37; --line-control:#716e6b; --rule:#a7a4a0;
-    --text:#ece9e5; --text-weak:#b3b1ad;
-    --ink:#ece9e5; --text-on-ink:#111111;
-    --signal-text:#8fb4fb; --signal-soft:#20304f; --signal-line:#30497b; --focus:#8db4ff; --signal:#6392f1;
-    --warning:#f1ad71; --warning-soft:#2f210c; --warning-line:#5c4221;
-    --mark-tile:#2e2e2c; --mark-tile-line:#4a4a46;
-  }
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#13110e; --panel:#181613; --sunken:#0c0a08;
+  --line:#2d2b28; --line-strong:#3c3a37; --line-control:#716e6b; --rule:#a7a4a0;
+  --text:#ece9e5; --text-weak:#b3b1ad;
+  --ink:#ece9e5; --text-on-ink:#111111;
+  --signal-text:#8fb4fb; --signal-soft:#20304f; --signal-line:#30497b; --focus:#8db4ff; --signal:#6392f1;
+  --warning:#f1ad71; --warning-soft:#2f210c; --warning-line:#5c4221;
+  --mark-tile:#2e2e2c; --mark-tile-line:#4a4a46;
 }
 /* High contrast differs in structure too: visible hairlines, 3px focus (FINAL.md §23). */
 @media (prefers-contrast:more){
@@ -49,8 +49,8 @@
     --focus-w:3px;
   }
 }
-@media (prefers-contrast:more) and (prefers-color-scheme:dark){
-  :root{
+@media (prefers-contrast:more){
+  :root[data-theme="dark"]{
     --bg:#000000; --panel:#000000; --sunken:#040302;
     --line:#888682; --line-strong:#c0bdb9; --line-control:#e0ddda; --rule:#ffffff;
     --text:#ffffff; --text-weak:#e0ddda; --ink:#ffffff; --text-on-ink:#000000;

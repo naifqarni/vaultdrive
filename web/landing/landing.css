@@ -1,6 +1,7 @@
 /* FSS landing page, in the Ledger design (the apps' theme: web/ledger). Ink on warm paper, one ink
    rule, IBM Plex for Latin, Arabic and values. Everything is served from this host: no outside fonts,
-   scripts or images. Light and dark follow the visitor's system (prefers-color-scheme). */
+   scripts or images. Light by default, whatever the visitor's system prefers; the dark palette is kept
+   for :root[data-theme="dark"], which only an explicit choice would set (nothing sets it yet). */
 
 /* ---------- Fonts: IBM Plex, self-hosted (OFL, fonts/LICENSE-IBM-Plex-OFL.txt). The Arabic face is a
    separate family limited to Arabic code points; its 500 uses the 600 file and its 600 the 700 file,
@@ -60,33 +61,31 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #13110e;
-    --panel: #181613;
-    --sunken: #0c0a08;
-    --line: #2d2b28;
-    --line-strong: #3c3a37;
-    --line-control: #716e6b;
-    --rule: #a7a4a0;
-    --text: #ece9e5;
-    --text-weak: #b3b1ad;
-    --text-hint: #8e8c88;
-    --ink: #ece9e5;
-    --ink-hover: #ffffff;
-    --ink-press: #d3d0cd;
-    --text-on-ink: #111111;
-    --signal: #6392f1;
-    --signal-text: #8fb4fb;
-    --focus: #8db4ff;
-    --seal: #56cb98;
-    --danger: #f2897e;
-    --mark-tile: #2e2e2c;
-    --mark-line: #4a4a46;
-    --shot-line: var(--line-strong);
-    --shadow-pop: 0 0 0 1px var(--line-strong), 0 12px 32px -6px rgb(0 0 0 / .6);
-    color-scheme: dark;
-  }
+:root[data-theme="dark"] {
+  --bg: #13110e;
+  --panel: #181613;
+  --sunken: #0c0a08;
+  --line: #2d2b28;
+  --line-strong: #3c3a37;
+  --line-control: #716e6b;
+  --rule: #a7a4a0;
+  --text: #ece9e5;
+  --text-weak: #b3b1ad;
+  --text-hint: #8e8c88;
+  --ink: #ece9e5;
+  --ink-hover: #ffffff;
+  --ink-press: #d3d0cd;
+  --text-on-ink: #111111;
+  --signal: #6392f1;
+  --signal-text: #8fb4fb;
+  --focus: #8db4ff;
+  --seal: #56cb98;
+  --danger: #f2897e;
+  --mark-tile: #2e2e2c;
+  --mark-line: #4a4a46;
+  --shot-line: var(--line-strong);
+  --shadow-pop: 0 0 0 1px var(--line-strong), 0 12px 32px -6px rgb(0 0 0 / .6);
+  color-scheme: dark;
 }
 
 /* Arabic keeps its own metrics: more leading, no tracking, a 13px floor. */
@@ -178,15 +177,13 @@ a { color: inherit; }
 .sheet { background: var(--bg); border: 1px solid var(--shot-line); border-bottom: 0; border-radius: var(--r-dialog) var(--r-dialog) 0 0; overflow: hidden; box-shadow: var(--shadow-pop); }
 .shot figcaption { font: var(--t-meta); color: var(--text-weak); padding: 12px 0 0; }
 
-/* The screenshot that matches the page: language and system theme. */
+/* The screenshot that matches the page: language and theme (light unless data-theme="dark"). */
 .s-dark, .s-ar { display: none; }
 :root[lang="ar"] .s-en { display: none; }
 :root[lang="ar"] .s-ar.s-light { display: block; }
-@media (prefers-color-scheme: dark) {
-  .s-light { display: none !important; }
-  :root:not([lang="ar"]) .s-dark.s-en { display: block; }
-  :root[lang="ar"] .s-dark.s-ar { display: block; }
-}
+:root[data-theme="dark"] .s-light { display: none !important; }
+:root[data-theme="dark"]:not([lang="ar"]) .s-dark.s-en { display: block; }
+:root[data-theme="dark"][lang="ar"] .s-dark.s-ar { display: block; }
 
 /* ---------- Sections: the white sheet below the paper hero, one ink rule under each heading. */
 .section { padding: 88px 0; background: var(--bg); border-top: 1px solid var(--line); }
