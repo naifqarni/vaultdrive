@@ -91,6 +91,25 @@ const upload = async (page: Page, files: { name: string; mimeType: string; buffe
     for (const file of files) {
         await expect(row(page, file.name)).toBeVisible({ timeout: 60_000 });
     }
+    // Done when the upload panel has none of them still going (a running upload reads
+    // "Encrypting on this device as it uploads", web/scripts/ledger-drive.mjs): the list
+    // redraws the row when its upload completes, and a selection made before that is lost.
+    await expect
+        .poll(
+            async () => {
+                const going: string[] = [];
+                for (const r of await page.getByTestId('transfer-item-row').all()) {
+                    const name = (await r.getByTestId('transfer-row:name').textContent().catch(() => '')) || '';
+                    const status = (await r.getByTestId('transfer-row:status').textContent().catch(() => '')) || '';
+                    if (files.some((f) => name.includes(f.name)) && /Uploading|Encrypting|Preparing|Waiting|Paused/.test(status)) {
+                        going.push(`${name}: ${status}`);
+                    }
+                }
+                return going;
+            },
+            { timeout: 120_000 }
+        )
+        .toEqual([]);
 };
 
 const text = (name: string, content: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) });
@@ -306,8 +325,14 @@ test.describe.serial('trash', () => {
         await expect.poll(async () => parseSize(await usedSpace(page)), { timeout: 60_000 }).toBeGreaterThan(before + 2 * 1024 * 1024);
         const withFile = parseSize(await usedSpace(page));
 
-        await selectItem(page, big);
-        await page.getByTestId('toolbar-trash').click();
+        // The list can redraw the new row once more (its events) and drop the selection before
+        // Trash is clicked: select and click again until the trash call goes out.
+        await expect(async () => {
+            await selectItem(page, big);
+            const sent = page.waitForRequest((r) => /\/trash_multiple$/.test(new URL(r.url()).pathname), { timeout: 5_000 });
+            await page.getByTestId('toolbar-trash').click({ timeout: 5_000 });
+            await sent;
+        }).toPass({ timeout: 60_000 });
         await expect(row(page, big)).toBeHidden();
         await goToTrash(page);
         await selectMany(page, [big, many[2]]);

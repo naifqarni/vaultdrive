@@ -34,7 +34,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
-import { ApiRecorder, authenticator, handleOnboarding, handleOrgSetup, readDownload, row } from './helpers';
+import { ApiRecorder, authenticator, handleOnboarding, handleOrgSetup, readDownload, row, selectOnly } from './helpers';
 
 const admin = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -174,6 +174,13 @@ const createPhrase = async (page: Page, pass: string, app?: Authenticator) => {
         .click({ timeout: 3000 })
         .catch(() => {});
     const dialog = page.getByRole('dialog').filter({ hasText: 'Download your recovery phrase' });
+    // Where the browser can save the PDF kit, the dialog offers it first, and the phrase as
+    // text behind "Or copy recovery phrase as text" (as in org-admin.spec.ts).
+    const toText = dialog.getByTestId('switch-to-copy');
+    await expect(dialog.getByTestId('copy-recovery-phrase').or(toText).first()).toBeVisible({ timeout: 30_000 });
+    if (await toText.isVisible()) {
+        await toText.click();
+    }
     await dialog.getByTestId('copy-recovery-phrase').click();
     await confirmPassword(page, pass, app);
     const shown = dialog.getByTestId('account:recovery:generatedRecoveryPhrase');
@@ -292,7 +299,8 @@ test('2. the member forgot the password and lost the phone: the recovery phrase 
     // The new one signs in with no code, and the file decrypts with the keys he had.
     const drive = await newPage();
     await signInDrive(drive, bob, bobNewPassword);
-    await row(drive, fileName).click();
+    // A plain click opens the row; its checkbox selects it (helpers.ts, selectOnly).
+    await selectOnly(row(drive, fileName));
     const download = await readDownload(drive, () => drive.getByTestId('toolbar-download').click());
     expect(download.name).toBe(fileName);
     expect(readFileSync(download.path!).equals(fileBody)).toBe(true);
@@ -354,7 +362,8 @@ test('5. a member with no recovery phrase who forgot the password is told it can
     // With no phrase, the one way left is a browser where she is still signed in (a signed-in
     // reset, after a grace period). She has none: the app says it cannot recover the account,
     // rather than sending a code that never comes.
-    await expect(page.getByText('Are you already signed in to Proton in a browser?')).toBeVisible({ timeout: 30_000 });
+    // The product name is the build's BRAND_NAME (FSS in CI, web/scripts/fss-parts.mjs; Proton unpatched).
+    await expect(page.getByText(/^Are you already signed in to .+ in a browser\?$/)).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'No', exact: true }).click();
     await expect(page.getByText('Couldn’t recover your account')).toBeVisible({ timeout: 30_000 });
     await shot(page, '05-no-recovery-method');
