@@ -445,7 +445,7 @@ New in this threat model (not yet fixed):
 | 13.4 | No re-keying on removal | Removed members keep the keys to new content under shared folders (7) | A "re-key share" action in the client: new share and node keys for the subtree, old ones dropped | Large, client work |
 | 13.5 | Rollback and forks undetected | Server can show stale or different state (3.3) | Signed, client-checked tree heads; out of reach without client changes | Large |
 | 13.6 | ~~Shared chat server without reach checks~~ | Moot: chat taken out (`f6b36b2`) | | |
-| 13.7 | Tenants share one database and block store | A handler bug can cross tenants (ciphertext only). Since #237 the route sweep and the scope guard back up the handler checks on the Drive, Calendar and contacts tables, with Postgres RLS on the Drive tables; SQLite has no RLS, and other tables rely on handler checks | Per-tenant block prefixes or keys | Medium |
+| 13.7 | Tenants share one database and block store | A handler bug can cross tenants (ciphertext only). Since #237 the route sweep and the scope guard back up the handler checks on the Drive, Calendar and contacts tables, with Postgres RLS on the Drive tables, and other tables rely on handler checks | Per-tenant block prefixes or keys | Medium |
 | 13.8 | ~~Refresh-token reuse not detected~~ | Done: reuse after a 2-minute grace ends the session (`session_tokens.go`) | | |
 | 13.9 | One shared operator token | Audit log cannot name the operator | Named operator accounts (#228/#244) | Done |
 | 13.10 | Offline password guessing from a database copy | Weak passwords fall to whoever has a backup (3.4) | Minimum password strength at sign-up; encrypted backups; SSO with no backup password | Small to medium |

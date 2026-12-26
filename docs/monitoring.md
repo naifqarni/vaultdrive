@@ -65,7 +65,7 @@ anyway).
 | `vaultdrive_data_disk_free_bytes`, `vaultdrive_data_disk_size_bytes` | | the file system of the data directory |
 | `vaultdrive_stats_up` | | 1 when the totals query worked, 0 when the database fails |
 | `vaultdrive_db_open_connections`, `vaultdrive_db_in_use_connections`, `vaultdrive_db_wait_seconds_total`, `vaultdrive_db_tx_retries_total` | | database pool |
-| `vaultdrive_database_size_bytes` | | size of the database: the SQLite file, or Postgres's `pg_database_size` |
+| `vaultdrive_database_size_bytes` | | size of the database: Postgres's `pg_database_size` |
 | `vaultdrive_mail_total` | kind, result | emails by kind (share_invitation, signup_code, …) and result: sent, retry, gave_up |
 | `vaultdrive_mail_outbox_waiting` | | emails waiting in the outbox to be sent or tried again |
 | `vaultdrive_mail_outbox_oldest_waiting_seconds` | | age of the oldest waiting email, 0 when none waits |
@@ -222,7 +222,7 @@ server and in `deploy/monitoring` for the monitoring stack.
 | Alert | Severity | Fires when | First steps |
 |---|---|---|---|
 | VaultdriveDown | critical, direct | Prometheus cannot scrape the server for 2 minutes | `docker compose ps`; `docker compose logs --tail 200 vaultdrive`. A container that exits at start names the bad setting in its last log line. If it runs, check the operations listener (`VAULTDRIVE_METRICS_ADDR`) and the backend network. |
-| VaultdriveDatabaseFailing | critical | the totals query fails for 5 minutes | `GET /errors` on the operations listener. SQLite: disk full or the file's permissions; Postgres: `pg_isready`, connections, disk. |
+| VaultdriveDatabaseFailing | critical | the totals query fails for 5 minutes | `GET /errors` on the operations listener, then Postgres: `pg_isready`, connections, disk. |
 | VaultdriveHighErrorRate | critical | over 5% of requests answer 5xx for 10 minutes, with traffic | The dashboard's Errors panel names the route; `GET /errors` has the error text and request IDs to find in the log. A release just deployed: roll back ([releasing.md](releasing.md)). |
 | VaultdriveDataDiskCritical | critical | under 3% free on the data disk | Uploads are about to fail. Free space now (old backups, Docker images: `docker image prune`), then grow the disk or move blocks to S3 ([storage.md](storage.md)). |
 | VaultdriveDataDiskLow | warning | under 10% free on the data disk | As above, within days. |

@@ -38,7 +38,7 @@ flowchart TB
     monitor["Monitoring"]
     jobs["Background jobs"]
   end
-  server --> db[("Database<br/>SQLite or Postgres")]
+  server --> db[("Database<br/>Postgres")]
   server --> blocks[("Block storage<br/>disk or S3")]
   server --> smtp["Mail provider (SMTP)"]
 ```

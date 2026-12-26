@@ -4,9 +4,8 @@
 # every account, folder and file survived and that new writes work. See
 # docs/releasing.md ("Upgrade test").
 #
-#   tools/upgradetest/run.sh                       # from the highest release tag not on HEAD
+#   DB=postgres://... tools/upgradetest/run.sh     # from the highest release tag not on HEAD
 #   FROM=v0.1.0-alpha.2 tools/upgradetest/run.sh   # from a given release
-#   DB=postgres://... tools/upgradetest/run.sh     # on Postgres instead of SQLite
 #   RELEASE_LINE=0.2 tools/upgradetest/run.sh      # previous release of the 0.2 line or older
 #
 # OLD_BIN / NEW_BIN skip building a release (for example to test a
@@ -18,7 +17,7 @@ cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/vaultdrive-upgrade.XXXXXX")
 port=${PORT:-18080}
 url="http://127.0.0.1:$port"
-db=${DB:-}
+db=${DB:?set DB to an empty Postgres database, postgres://...}
 users=(alice bob)
 export VAULTDRIVE_PASSWORD='upgrade test password'
 pid=
@@ -65,8 +64,7 @@ go build -o "$work/upgradetest" ./tools/upgradetest
 
 data=$work/data
 mkdir -p "$data"
-common=(-data "$data")
-[ -n "$db" ] && common+=(-db "$db")
+common=(-data "$data" -db "$db")
 
 serve() { # binary log
 	# Something else answering on the port (another test server) would be
@@ -111,9 +109,6 @@ serve "$new" "$work/new.log"
 if grep -q '^pending:' "$work/migrate-after.txt"; then
 	echo "upgradetest: migrations still pending after the new release started" >&2
 	exit 1
-fi
-if [ -z "$db" ] && [ -n "$(ls "$data/migration-backups" 2>/dev/null)" ]; then
-	echo "pre-migration copy of the database: $(ls "$data/migration-backups")"
 fi
 "$work/upgradetest" check -url "$url" -state "$work/state.json"
 # The old accounts can still be managed with the new CLI.

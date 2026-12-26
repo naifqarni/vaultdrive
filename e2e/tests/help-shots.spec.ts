@@ -16,8 +16,8 @@
  * organization's owner, who takes the pictures), bob and carol in her organization, dave the
  * administrator of another one. The spec gives them fictional names, renames the organizations
  * ("Ministry of Example", "وزارة المثال") and sets up the rest through the apps, in English,
- * before it switches the interface to the language of the pictures. It needs the server's SQLite
- * database (E2E_DATA, as ci-run.sh sets it) for what an operator would do: the names, a single
+ * before it switches the interface to the language of the pictures. It needs the server's
+ * database (E2E_SQL_DB, a postgres:// address, as ci-run.sh sets it) for what an operator would do: the names, a single
  * sign-on provider, a guest, and suspending the holder of a shared drive.
  *
  * Every picture is taken on its own: one that fails is reported and the others are still
@@ -25,13 +25,12 @@
  * (E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1, then E2E_APP_MODE=sso, as e2e.yml builds them).
  */
 import { type Browser, type BrowserContext, type Locator, type Page, expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { handleOnboarding, handleOrgSetup, row, signedIn } from './helpers';
+import { handleOnboarding, handleOrgSetup, row, signedIn, sqlRun } from './helpers';
 
 type Lang = 'en' | 'ar';
 
@@ -43,7 +42,7 @@ const heirName = process.env.E2E_SHARE_OTHER || 'carol';
 const outsiderName = process.env.E2E_OUTSIDER || 'dave';
 const emailDomain = process.env.E2E_EMAIL_DOMAIN || 'example.test';
 const email = (name: string) => `${name}@${emailDomain}`;
-const db = join(process.env.E2E_DATA || '/tmp/e2edata', 'drive.db');
+const db = process.env.E2E_SQL_DB || process.env.VAULTDRIVE_DB || '';
 const outDir = resolve(process.env.HELP_SHOTS_DIR || join(here, '..', 'results', 'help-shots'));
 const langs = (process.env.HELP_SHOTS_LANG || 'en,ar').split(',').filter((l): l is Lang => l === 'en' || l === 'ar');
 
@@ -144,14 +143,7 @@ const startsWith = (...msgids: string[]) => new RegExp(`^\\s*(${words(...msgids)
 
 // ---- the server's database, for what the operator would do ----
 
-const sql = (statement: string, ...args: string[]) =>
-    execFileSync('python3', [
-        '-c',
-        'import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.execute(sys.argv[2], sys.argv[3:]); d.commit()',
-        db,
-        statement,
-        ...args,
-    ]);
+const sql = (statement: string, ...args: string[]) => sqlRun(db, statement, args);
 
 /** The organizations' and the people's names in the language of the pictures. */
 const nameEverything = (lang: Lang) => {
@@ -172,26 +164,19 @@ const nameEverything = (lang: Lang) => {
 const operatorSetup = (lang: Lang) => {
     const orgOf = `(SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name=?))`;
     sql(
-        `INSERT OR IGNORE INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,created) VALUES(${orgOf},'ministry.example','https://sso.ministry.example/realms/ministry','fss-drive','not-a-secret',0,1)`,
+        `INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,created) VALUES(${orgOf},'ministry.example','https://sso.ministry.example/realms/ministry','fss-drive','not-a-secret',0,1) ON CONFLICT DO NOTHING`,
         username
     );
-    execFileSync('python3', [
-        '-c',
-        `
-import sqlite3, sys, time
-db = sqlite3.connect(sys.argv[1])
-org = db.execute("SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name=?)", (sys.argv[2],)).fetchone()[0]
-name = "guest:" + org + ":consultant@partner.example"
-if not db.execute("SELECT 1 FROM users WHERE id='help-guest'").fetchone():
-    db.execute("INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created,tenant_id,guest_of) VALUES('help-guest',?,?,?,?,'',0,?,?,?)",
-        (name, sys.argv[3], b"0" * 10, b"0" * 256, int(time.time()), org, org))
-    db.execute("INSERT INTO addresses(id,user_id,email,ord) VALUES('addr-help-guest','help-guest',?,1)", (name,))
-db.commit()
-`,
-        db,
-        username,
-        demo[lang].guest,
-    ]);
+    const org = sqlRun(db, 'SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name=?)', [username]);
+    const name = `guest:${org}:consultant@partner.example`;
+    if (!sqlRun(db, `SELECT 1 FROM users WHERE id='help-guest'`)) {
+        sqlRun(
+            db,
+            `INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created,tenant_id,guest_of) VALUES('help-guest',?,?,?,?,'',0,?,?,?)`,
+            [name, demo[lang].guest, Buffer.alloc(10, '0'), Buffer.alloc(256, '0'), Math.floor(Date.now() / 1000), org, org]
+        );
+        sqlRun(db, `INSERT INTO addresses(id,user_id,email,ord) VALUES('addr-help-guest','help-guest',?,1)`, [name]);
+    }
 };
 
 // ---- pictures ----

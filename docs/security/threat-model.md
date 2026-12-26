@@ -20,7 +20,7 @@ flowchart LR
     proxy["TLS proxy (Caddy)<br/>serves the web apps' JavaScript"]
     server["vaultdrive server<br/>API, relays, jobs"]
     admin["Operator panel<br/>private port"]
-    db[("Database<br/>SQLite or Postgres")]
+    db[("Database<br/>Postgres")]
     blocks[("Block store<br/>disk or S3")]
   end
   idp["Organization's identity provider<br/>(OIDC, SCIM)"]

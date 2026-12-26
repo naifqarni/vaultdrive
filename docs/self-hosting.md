@@ -97,7 +97,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_HOST` | | | Host name Caddy serves and gets a certificate for. Only Caddy reads it. |
 | `VAULTDRIVE_PUBLIC_URL` | `-public-url` | taken from each request | The external address, such as `https://drive.example.com`. Block upload and download URLs and public share links are built from it. Set it whenever there is a proxy in front. |
 | `VAULTDRIVE_CUSTOMER_DOMAIN` | | the public host without its first label | The parent of organizations' web addresses: `acme.<it>`. Set it to make addresses such as `acme.drive.example.com`. |
-| `VAULTDRIVE_DATA` | `-data` | `./data` (`/data` in the image) | Directory for `drive.db` and `blocks/`. |
+| `VAULTDRIVE_DATA` | `-data` | `./data` (`/data` in the image) | Directory for `blocks/` and the server's key files. |
 | `VAULTDRIVE_LISTEN` | `-listen` | `127.0.0.1:8080` (`0.0.0.0:8080` in the image) | Address and port the server listens on. |
 | `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | Let anyone who can reach the server create an account from a client. The [admin panel](admin.md) can override it at run time (open, invite only or closed). |
 | `VAULTDRIVE_ADMIN_ADDR` | `-admin-addr` | off | Serve the operator's [admin panel](admin.md) on this address, such as `127.0.0.1:8081`. Never on the public API listener. |
@@ -505,7 +505,7 @@ The main metrics are `vaultdrive_http_requests_total{route,status,code}`, `vault
 ## Backups
 
 The compose file takes a backup every day into the `vaultdrive-backups` volume
-(`/backups/set`): the database (SQLite or Postgres) and every block it names, keeping the
+(`/backups/set`): the database and every block it names, keeping the
 newest 7 snapshots and one for each of the 4 weeks before them. The database holds the locked
 keys and SRP verifiers, so keep backups as private as the server, and copy them off the
 machine together with `vaultdrive.env`, which is not in them.
@@ -543,9 +543,8 @@ docker compose up -d --build --wait                  # returns when (healthy)
 docker compose exec vaultdrive vaultdrive migrate    # every migration applied
 ```
 
-On start, the new version migrates the database schema if it needs to. Before it changes
-anything it writes a copy of the old database to `/data/migration-backups/` and logs the path;
-see [storage.md](storage.md#schema-migrations). `docker compose exec vaultdrive vaultdrive
+On start, the new version migrates the database schema if it needs to (take a backup
+first; see [storage.md](storage.md#schema-migrations)). `docker compose exec vaultdrive vaultdrive
 migrate` shows the schema version. Going back to an older version is not supported, and an
 older version refuses to open a database a newer one has migrated: put the backup taken
 before the upgrade back into an empty database instead (runbook.md, 4.2).

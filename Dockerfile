@@ -20,7 +20,7 @@ COPY go.mod go.sum ./
 COPY third_party/go-crypto third_party/go-crypto
 RUN go mod download
 COPY . .
-# modernc.org/sqlite is pure Go, so the binary needs no C library, and the
+# The server is pure Go, so the binary needs no C library, and the
 # build stage runs on the builder's own platform and cross-compiles for the
 # target (a multi-platform build needs no emulation).
 ARG VERSION=dev

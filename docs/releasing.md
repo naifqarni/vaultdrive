@@ -212,7 +212,7 @@ Not covered by Dependabot, and bumped by hand:
 ## Upgrade test
 
 Every pull request, push and release runs the upgrade test
-(`tools/upgradetest/run.sh`, `make upgrade-test`), on SQLite and on Postgres:
+(`tools/upgradetest/run.sh`, `make upgrade-test`), on Postgres:
 
 1. Build the previous release (the highest `v*` version not tagged on this
    commit) and this commit.
@@ -228,8 +228,8 @@ Every pull request, push and release runs the upgrade test
    upload a new file and read it back, and create another account with the new
    CLI (`tools/upgradetest check`).
 
-Run it against any release with `FROM=v0.1.0-alpha.1 make upgrade-test`, on
-Postgres with `DB=postgres://user:pass@host/db?sslmode=disable`, or against
+Run it with `DB=postgres://user:pass@host/db?sslmode=disable` (an empty
+database), against any release with `FROM=v0.1.0-alpha.1`, or against
 signed release binaries you downloaded with `OLD_BIN=... NEW_BIN=...`.
 
 ## Upgrading a deployment
@@ -242,9 +242,7 @@ The operator's step-by-step version, with the compose commands, is
    order, and the upgrade test covers the jump from the previous release.
 2. **Verify** the image or binary as above.
 3. **Back up.** `docker compose exec vaultdrive vaultdrive backup -out
-   /backups/before-<version>`; on Postgres also `pg_dump`. SQLite databases are
-   copied to `migration-backups/` automatically before migrating, but that copy
-   is on the same disk.
+   /backups/before-<version>`, and a `pg_dump`.
 4. **Look at the migrations**, if you like: run the new version's `vaultdrive
    migrate` against the data (it lists pending migrations without applying
    them).
@@ -267,9 +265,7 @@ The operator's step-by-step version, with the compose commands, is
 
 **Rolling back.** Older versions refuse a database a newer one migrated, and
 `restore` refuses a database at another schema version, so a rollback puts the
-backup from step 3 into an **empty** database: stop the server, move `drive.db`,
-`drive.db-wal` and `drive.db-shm` aside (on Postgres, drop and create the
-database and `pg_restore` the dump), copy the backup's `drive.db` in (or the
-`migration-backups/` copy), and start the old version. The full commands, tried
+backup from step 3 into an **empty** database: stop the server, drop and create
+the database, `pg_restore` the dump, and start the old version. The full commands, tried
 in the drill of 2026-12-25, are in [runbook.md](runbook.md#42-roll-back).
 Anything written after the upgrade is lost, so decide quickly.

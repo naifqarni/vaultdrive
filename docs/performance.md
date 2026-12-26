@@ -6,7 +6,7 @@ Measured numbers for one vaultdrive node, from `tools/loadtest`
 ## How to run
 
 ```sh
-go run ./tools/loadtest -clients 50 -duration 30s            # in-process server on SQLite
+go run ./tools/loadtest -db postgres://... -clients 50 -duration 30s   # in-process server
 go run ./tools/loadtest -clients 200 -db 'postgres://user:pass@localhost/load?sslmode=disable'  # on Postgres
 go run ./tools/loadtest -scenario blocks -blocks-mirror data    # blocks mirrored to a second directory
 go run ./tools/loadtest -url https://drive.example.com -clients 200 -prefix load -password '...'

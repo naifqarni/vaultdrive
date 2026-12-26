@@ -413,10 +413,9 @@ rm -rf web && mv web-prev/web-<stamp>-<previous> web
 docker compose up -d && docker compose restart web
 ```
 
-**Database migrations.** A new version may migrate the database schema. Before it does,
-it writes a copy of the old database to `/data/migration-backups/` and logs the path. An
-older version refuses to open a database that a newer one has migrated. So if the deploy
-migrated, rolling back also means restoring that copy, or a backup
+**Database migrations.** A new version may migrate the database schema. An older version
+refuses to open a database that a newer one has migrated. So if the deploy migrated,
+rolling back also means restoring the backup taken before it
 ([storage.md](../storage.md#schema-migrations)). `vaultdrive migrate` shows the schema
 version.
 

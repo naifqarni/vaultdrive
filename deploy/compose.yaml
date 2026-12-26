@@ -57,9 +57,7 @@ services:
   #
   # `vaultdrive backup` reads Postgres in one consistent transaction, so the
   # daily backup set covers it with no pg_dump (docs/backup-restore.md).
-  # Postgres's own data is in the postgres-data volume. A server still on
-  # SQLite (VAULTDRIVE_DB empty) moves with docs/storage.md, "Moving from
-  # SQLite to Postgres".
+  # Postgres's own data is in the postgres-data volume.
   #
   # Upgrading Postgres to a new major version needs a dump and restore (or
   # `vaultdrive backup` and `restore` into the new one); move the tag below only
