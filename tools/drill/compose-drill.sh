@@ -93,10 +93,12 @@ mkdir -m 700 "$work/offsite"
 # (apart from them) the audit signing key and the secrets key.
 docker compose cp vaultdrive:/backups/set "$work/offsite/set"
 cp vaultdrive.env postgres.env "$work/offsite/"
-docker compose cp vaultdrive:/data/audit-signing.key "$work/offsite/audit-signing.key"
-docker compose cp vaultdrive:/data/secrets.key "$work/offsite/secrets.key"
+# The keys are kept apart from the backups: the secrets key signs them.
+mkdir -m 700 "$work/keys"
+docker compose cp vaultdrive:/data/audit-signing.key "$work/keys/audit-signing.key"
+docker compose cp vaultdrive:/data/secrets.key "$work/keys/secrets.key"
 # The backup must not hold the secrets key, in any file.
-if grep -rqF "$(grep -v '^#' "$work/offsite/secrets.key" | head -1)" "$work/offsite/set"; then
+if grep -rqF "$(grep -v '^#' "$work/keys/secrets.key" | head -1)" "$work/offsite/set"; then
 	echo "drill: the backup set holds the secrets key" >&2
 	exit 1
 fi
@@ -117,7 +119,7 @@ docker compose up -d --wait postgres
 # The keys go into the data volume first: restore checks the backup's
 # signature with the secrets key.
 docker compose create vaultdrive
-tar -C "$work/offsite" -c --owner=65532 --group=65532 --mode=0600 audit-signing.key secrets.key | docker compose cp - vaultdrive:/data/
+tar -C "$work/keys" -c --owner=65532 --group=65532 --mode=0600 audit-signing.key secrets.key | docker compose cp - vaultdrive:/data/
 docker compose run --rm --no-deps -v "$work/offsite/set:/restore:ro" vaultdrive verify-backup -from /restore -deep | tee "$work/verify.txt"
 grep -q 'signed with this server' "$work/verify.txt"
 docker compose run --rm --no-deps -v "$work/offsite/set:/restore:ro" vaultdrive restore -from /restore

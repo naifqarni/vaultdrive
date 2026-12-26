@@ -79,6 +79,8 @@ type Manifest struct {
 	MissingIDs []string `json:"missing_block_ids,omitempty"`
 	// Config is ConfigName when the server's config file was copied.
 	Config string `json:"config,omitempty"`
+	// ConfigSHA256 is the config copy's SHA-256, so the signature covers it.
+	ConfigSHA256 string `json:"config_sha256,omitempty"`
 	// Signature is a tag over the rest of the manifest made with the
 	// server's secrets key (store.SecretsKeys.Sign), so that a backup
 	// someone edited, files and checksums alike, is refused by restore.
@@ -216,6 +218,9 @@ func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir str
 			return nil, fmt.Errorf("backup: copy config file: %w", err)
 		}
 		m.Config = ConfigName
+		if m.ConfigSHA256, err = fileSHA256(filepath.Join(dir, ConfigName)); err != nil {
+			return nil, err
+		}
 	} else {
 		os.Remove(filepath.Join(dir, ConfigName))
 	}

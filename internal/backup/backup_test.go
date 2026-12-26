@@ -341,6 +341,13 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 	if err != nil || len(rep.Missing) != 1 {
 		t.Fatalf("verify: %+v %v", rep, err)
 	}
+	// The config copy is covered too.
+	cfgCopy, _ := os.ReadFile(filepath.Join(snap, ConfigName))
+	os.WriteFile(filepath.Join(snap, ConfigName), append(cfgCopy, []byte("VAULTDRIVE_BLOCKS=s3://evil\n")...), 0o600)
+	if _, err := Verify(ctx, snap, false, testKeys); err == nil || !strings.Contains(err.Error(), ConfigName) {
+		t.Fatalf("verify of a changed config copy: %v", err)
+	}
+	os.WriteFile(filepath.Join(snap, ConfigName), cfgCopy, 0o600)
 
 	// A second run copies nothing new.
 	if _, err := Snapshot(ctx, src, bs, snap, Options{}); err != nil {

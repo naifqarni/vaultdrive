@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
@@ -91,6 +92,11 @@ func Restore(ctx context.Context, dir string, target *store.Store, dst blobstore
 	}
 
 	// Every file is checked before anything is written.
+	if m.Config != "" {
+		if sum, err := fileSHA256(filepath.Join(dir, m.Config)); err != nil || sum != m.ConfigSHA256 {
+			return nil, fmt.Errorf("restore: %s does not match its manifest: the backup is damaged or was changed", m.Config)
+		}
+	}
 	for _, t := range m.Tables {
 		if err := checkTable(dir, t); err != nil {
 			return nil, err

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -36,6 +37,15 @@ func Verify(ctx context.Context, dir string, deep bool, keys *store.SecretsKeys)
 		}
 		if err := checkTable(dir, t); err != nil {
 			return nil, err
+		}
+	}
+	if m.Config != "" {
+		sum, err := fileSHA256(filepath.Join(dir, m.Config))
+		if err != nil {
+			return nil, err
+		}
+		if sum != m.ConfigSHA256 {
+			return nil, fmt.Errorf("%s does not match its manifest: the backup is damaged or was changed", m.Config)
 		}
 	}
 	rep := &Report{Manifest: m, SchemaVersion: m.SchemaVersion, Tables: m.Rows(), Unsigned: keys == nil}

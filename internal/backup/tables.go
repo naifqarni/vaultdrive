@@ -60,6 +60,9 @@ func (m *Manifest) check() error {
 	if !isSHA256(m.BlockList) {
 		return errors.New("bad block list checksum")
 	}
+	if (m.Config == "") != (m.ConfigSHA256 == "") || m.Config != "" && (m.Config != ConfigName || !isSHA256(m.ConfigSHA256)) {
+		return errors.New("bad config copy entry")
+	}
 	// The block directory is the snapshot's own, or a backup set's shared
 	// one (set.go): never anywhere else on the machine.
 	switch m.Blocks {
