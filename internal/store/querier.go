@@ -29,7 +29,9 @@ type Querier interface {
 }
 
 var (
-	// ErrNotFound is a row that is not there.
+	// ErrNotFound is a row that is not there. Return it only for what the
+	// client asked for (the handlers answer it as "not found", without a
+	// log); a row that should exist and is missing is an internal error.
 	ErrNotFound = errors.New("store: not found")
 	// ErrExists is a row that is already there.
 	ErrExists = errors.New("store: already exists")
