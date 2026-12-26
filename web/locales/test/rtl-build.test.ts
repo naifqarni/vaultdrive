@@ -27,7 +27,8 @@ test('Drive is built with logical CSS, so Arabic lays out right to left', () => 
 
 test('the e2e rig builds Drive the same way', () => {
     const script = readFileSync(join(repo, 'e2e/scripts/build-client.sh'), 'utf8');
-    const start = script.indexOf('pnpm exec proton-pack build');
+    const start = script.indexOf('exec proton-pack build');
+    assert.notEqual(start, -1);
     const drive = script.slice(start, script.indexOf('--no-sri', start));
     assert.match(drive, /--app-mode=/);
     assert.doesNotMatch(drive, /--convert-logical-css/);
@@ -35,7 +36,7 @@ test('the e2e rig builds Drive the same way', () => {
 
 test('the e2e rig builds Account with logical CSS too', () => {
     const script = readFileSync(join(repo, 'e2e/scripts/build-client.sh'), 'utf8');
-    const start = script.indexOf('cd applications/account');
+    const start = script.indexOf('/applications/account"');
     assert.notEqual(start, -1);
     const account = script.slice(start, script.indexOf('--no-sri', start));
     assert.doesNotMatch(account, /--convert-logical-css/);

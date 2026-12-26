@@ -7,7 +7,7 @@ the API calls the client made during it. An endpoint whose calls come from a pas
 marked "verified with a real client".
 
 > **Status:** all flows pass (sign up needs the Account app, `E2E_BUILD_ACCOUNT=1`) against `cmd/vaultdrive` with the client at the
-> pinned commit, built from the public npm registry (`E2E_NO_PROTON_REGISTRY=1`, see below).
+> pinned commit, built from the public npm registry with the shipped image's patches (see below).
 > `results/flows.md` holds the latest run.
 
 **Safety.** The flows create, share and delete files with the test account. The rig refuses
@@ -34,16 +34,22 @@ browser sees a single origin: no CORS, and cookies work over plain http.
 
 ## Requirements
 
-- Node.js 26.13.1 and pnpm 12.25.1 for the client build (the versions WebClients requires; they
-  are pinned in `webclients.lock`). The Playwright part runs on Node 22 or newer.
-- Network access to `registry.npmjs.org`, `github.com` and **`pkg.protontech.ch`**. The last one
-  is Proton's own package registry: `@protontech/crypto`, the Drive SDK and about a dozen other
-  packages are published there. Without it, set `E2E_NO_PROTON_REGISTRY=1` for
-  `npm run build:client`: the `@protontech` packages then come from npmjs (same tarballs, the
-  lockfile hashes still hold), and `@proton/proton-foundation-search`, Drive's search engine,
-  which is only on Proton's registry, is replaced by the drop-in in
+- Node.js 26.13.1 for the client build (the version WebClients requires, pinned in
+  `webclients.lock`; pnpm runs through `npx` at the pinned version). The Playwright part runs on
+  Node 22 or newer.
+- Network access to `registry.npmjs.org` and `github.com`. As in the image, the `@protontech`
+  packages come from npmjs (same tarballs, the lockfile hashes still hold), and
+  `@proton/proton-foundation-search`, Drive's search engine, which is only on Proton's registry,
+  is replaced by the drop-in in
   [`packages/proton-foundation-search`](packages/proton-foundation-search/README.md). Search
   keeps working, in the browser.
+- **The build is the shipped image's.** `scripts/build-client.sh` and `scripts/build-docs.sh`
+  call the same functions as `web/build.sh` (`web/Dockerfile`): `drive_deps` from
+  `web/build-deps.sh` for the checkout and packages, `drive_patches` and `docs_source` from
+  `web/build-steps.sh` for every patch (minimal UI, Ledger, FSS parts, Arabic, ...). Only the
+  compile differs: development mode (the standalone `/login` page the specs use), `--no-sri`, the
+  plain-http SDK and websocket fixes and, with `E2E_KT_TEST=1`, the key transparency test
+  authority. `web/scripts/build-steps.test.mjs` fails if a patch is added to one build only.
 - Network access to `www.gstatic.com` for a current CT log list (key transparency,
   `web/scripts/key-transparency.mjs`). Without it the build fails once the pinned list is over
   30 days old; `KT_ALLOW_OLD_CT_LIST=1` lets it through. `E2E_KT_TEST=1` makes the test build
@@ -93,7 +99,7 @@ npm run report                       # prints results/flows.md
 | `ACCOUNT_DIST` | `.cache/WebClients/applications/account/dist` | serve-client: the built Account app. |
 | `E2E_BUILD_CALENDAR` | unset | Build step: `1` also builds Proton's Calendar app in SSO mode (sign-in through the Account app), served for `calendar.*` hosts. |
 | `CALENDAR_DIST` | `.cache/WebClients/applications/calendar/dist` | serve-client: the built Calendar app. |
-| `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
+| `BRAND_DOMAIN`, `WEB_FULL_UI` | unset | Build step: as for `web/build.sh` (rebranding; `WEB_FULL_UI=1` keeps Proton's full UI, which the image never ships). |
 
 ## CI
 
@@ -483,9 +489,9 @@ Both concern the install only, not the client's code:
   managers other than pnpm. `pnpm rebuild` then runs the dependency build scripts the workspace
   allow-lists.
 
-With `E2E_NO_PROTON_REGISTRY=1`, the build takes the `@protontech/*` packages from the public
-npm registry (where Proton also publishes them; pnpm still checks them against the lockfile's
-integrity hashes) and makes two more changes:
+The build takes the `@protontech/*` packages from the public npm registry (where Proton also
+publishes them; pnpm still checks them against the lockfile's integrity hashes) and makes two
+more changes:
 
 - `@proton/proton-foundation-search` is not published anywhere public.
   `scripts/stub-unpublished-deps.mjs` links a stub (`stubs/proton-foundation-search`) whose

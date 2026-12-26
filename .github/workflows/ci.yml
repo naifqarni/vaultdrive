@@ -329,6 +329,9 @@ jobs:
       - name: inline scripts against the apps' policy (web/scripts/csp-inline.mjs)
         if: success() || failure()
         run: node --test web/scripts/csp-inline.test.mjs
+      - name: e2e builds use the image's build steps (web/build-steps.sh)
+        if: success() || failure()
+        run: node --test web/scripts/build-steps.test.mjs
       - name: help pages (web/help)
         if: success() || failure()
         # The checks' own tests, then the real pages as the image builds them (web/Dockerfile).

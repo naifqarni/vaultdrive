@@ -52,7 +52,7 @@ the reverse), and Drive rebuilds the index when that happens.
 
 ## Using it
 
-`../../scripts/build-client.sh` uses it when `E2E_NO_PROTON_REGISTRY=1` is set:
+`../../scripts/build-client.sh` and `web/build.sh` (through `web/build-deps.sh`) always use it:
 `../../scripts/replace-unpublished-deps.mjs` copies this directory into the WebClients checkout
 and points Drive's dependency at it (`link:`), in `package.json` and in `pnpm-lock.yaml`.
 

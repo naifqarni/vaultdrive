@@ -115,6 +115,10 @@ while IFS= read -r f; do
 	case "$f" in
 	web/* | sdk/* | e2e/packages/*) on[node]=true on[e2e]=true matched=true ;;
 	esac
+	# The e2e builds' scripts, which web/scripts/build-steps.test.mjs keeps in step with the image's.
+	case "$f" in
+	e2e/scripts/build-client.sh | e2e/scripts/build-docs.sh) on[node]=true ;;
+	esac
 	# Web pages we add to Proton's apps: the shards that use each one. Shared
 	# parts (build scripts, locales, crypto) and anything unlisted run them all.
 	case "$f" in

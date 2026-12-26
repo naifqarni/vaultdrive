@@ -149,25 +149,10 @@ export SENTRYCLI_SKIP_DOWNLOAD=1
 # shellcheck source=web/build-deps.sh
 source "$repo/web/build-deps.sh"
 
-no_sentry() { # <app dir>: empty the DSNs in appConfig.ts
-    sed -i -E "s#(sentry(Desktop)?: )'[^']*'#\1''#" "$1/appConfig.ts"
-    if grep -qE "sentry(Desktop)?: '[^']+'" "$1/appConfig.ts"; then
-        echo "web/build.sh: could not remove the Sentry DSN from $1/appConfig.ts" >&2
-        exit 1
-    fi
-}
-
-brand() { # <checkout>: optional rebranding, see e2e/scripts/brand.mjs
-    if [ -n "${BRAND_DOMAIN:-}" ]; then
-        node "$repo/e2e/scripts/brand.mjs" "$1"
-    fi
-}
-
-minimal() { # <checkout> <app...>: take out Proton's other products, plans and support (web/scripts/minimal.mjs)
-    if [ "${WEB_FULL_UI:-}" != 1 ]; then
-        node "$repo/web/scripts/minimal.mjs" "$@"
-    fi
-}
+# no_sentry, brand, minimal, drive_patches and docs_source: the patches, shared with the browser
+# tests' builds (e2e/scripts/build-client.sh, build-docs.sh) so they test what this builds.
+# shellcheck source=web/build-steps.sh
+source "$repo/web/build-steps.sh"
 
 build_app() { # <checkout> <app> <extra proton-pack flags...>
     local src="$1" app="$2"
@@ -186,57 +171,9 @@ build_app() { # <checkout> <app> <extra proton-pack flags...>
 build_drive() {
     local src
     drive_deps
-    no_sentry "$src/applications/drive"
-    no_sentry "$src/applications/account"
-    no_sentry "$src/applications/calendar"
-    no_sentry "$src/applications/verify"
-    brand "$src"
-    minimal "$src" drive account calendar
-    if [ -n "${BRAND_DOMAIN:-}" ]; then
-        node "$repo/web/scripts/recovery-kit.mjs" "$src"
-    fi
-    node "$repo/web/scripts/teams.mjs" "$src"
-    node "$repo/web/scripts/pqc-default.mjs" "$src"
-    node "$repo/web/scripts/crypto-profile.mjs" "$src"
-    node "$repo/web/scripts/layout-fixes.mjs" "$src"
-    node "$repo/web/scripts/csp-fixes.mjs" "$src"
-    node "$repo/web/scripts/modal-reopen.mjs" "$src"
-    node "$repo/web/scripts/a11y.mjs" "$src"
-    node "$repo/web/scripts/search-fresh.mjs" "$src"
-    node "$repo/web/scripts/account-settings.mjs" "$src"
-    node "$repo/web/scripts/member-disable.mjs" "$src"
-    node "$repo/web/scripts/activity.mjs" "$src"
-    node "$repo/web/scripts/watermark.mjs" "$src"
-    node "$repo/web/scripts/link-email-codes.mjs" "$src"
-    node "$repo/web/scripts/shared-drives.mjs" "$src"
-    node "$repo/web/scripts/office.mjs" "$src"
-    node "$repo/web/scripts/org-sso.mjs" "$src"
-    node "$repo/web/scripts/org-signin.mjs" "$src"
-    node "$repo/web/scripts/org-setup.mjs" "$src"
-    node "$repo/web/scripts/first-use.mjs" "$src"
-    node "$repo/web/scripts/files-look.mjs" "$src"
-    node "$repo/web/scripts/app-switcher.mjs" "$src"
-    node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
-    node "$repo/web/scripts/outside-sharing.mjs" "$src"
-    node "$repo/web/scripts/no-desktop-check.mjs" "$src"
-    node "$repo/web/scripts/org-overview.mjs" "$src"
-    node "$repo/web/scripts/phone-layout.mjs" "$src"
-    # Ledger, the FSS design: themes, Plex fonts, lockup and host chip in every app. After the
-    # Files look and the phone layout, whose components it builds on (web/ledger/README.md).
-    node "$repo/web/scripts/ledger.mjs" "$src"
-    # Ledger in Drive's own pages: file-type icons, empty views, page titles (web/ledger/drive).
-    node "$repo/web/scripts/ledger-drive.mjs" "$src"
-    # The organization admin pages in Ledger: the admin band, tables and figures (web/admin-look).
-    node "$repo/web/scripts/admin-look.mjs" "$src"
-    # Ledger on the signed-out pages and in personal Settings (web/scripts/ledger-auth.mjs).
-    node "$repo/web/scripts/ledger-auth.mjs" "$src"
-    # The FSS parts in the places minimal.mjs empties: org identity and Help in the account menu,
-    # storage-full and seat cards, sign-in and sign-up wording, report and data-collection cards,
-    # FSS product names (web/scripts/fss-parts.mjs, web/fss-parts). After Ledger, whose components
-    # and tokens they use.
-    node "$repo/web/scripts/fss-parts.mjs" "$src"
-    env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
-    node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
+    # The image is never a test build: no key transparency test authority, whatever the
+    # environment says (drive_patches without --kt-test).
+    drive_patches "$src"
 
     # The flags of each app's own "build:web" script, but Drive's --convert-logical-css: it turns
     # the stylesheet's logical properties into left-to-right ones, and Drive has Arabic. Without
@@ -269,28 +206,7 @@ build_docs() {
     local src="$cache/docs-WebClients"
     mkdir -p "$cache"
     checkout "$src" "$WEBCLIENTS_COMMIT"
-    node "$repo/e2e/scripts/prune-internal-deps.mjs" "$src"
-    node "$repo/e2e/scripts/patched-deps.mjs" "$src"
-    node "$repo/e2e/scripts/stub-docs-deps.mjs" "$src"
-    npmjs_protontech "$src"
-    no_sentry "$src/applications/docs"
-    no_sentry "$src/applications/docs-editor"
-    brand "$src"
-    minimal "$src" docs docs-editor
-    node "$repo/web/scripts/crypto-profile.mjs" "$src"
-    node "$repo/web/scripts/layout-fixes.mjs" "$src"
-    node "$repo/web/scripts/modal-reopen.mjs" "$src"
-    node "$repo/web/scripts/docs-create-once.mjs" "$src"
-    node "$repo/web/scripts/app-switcher.mjs" "$src" --packages-only
-    node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
-    node "$repo/web/scripts/watermark-docs.mjs" "$src"
-
-    # @proton/activation is imported by @proton/components without being declared, so a
-    # filtered install would skip it. Name it too.
-    local filters=(--filter 'proton-docs...' --filter 'proton-docs-editor...' --filter '@proton/activation...')
-    (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
-    (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
-    node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
+    docs_source "$src"
 
     # The flags of each app's own "build:web" script (this older proton-pack spells them in
     # camelCase).

@@ -35,7 +35,7 @@ RUN web/build-deps.sh && rm -rf web/openpgp/.cache
 # Our patches and the apps' production builds, on top of the layer above.
 FROM drive-deps AS drive
 COPY e2e/scripts e2e/scripts
-COPY web/build.sh web/
+COPY web/build.sh web/build-steps.sh web/
 COPY web/scripts web/scripts
 COPY web/locales web/locales
 COPY web/activity web/activity

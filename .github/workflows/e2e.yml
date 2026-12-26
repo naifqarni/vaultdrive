@@ -30,7 +30,7 @@ concurrency:
 
 env:
   # Bump to throw away the cached client builds.
-  CLIENT_CACHE_VERSION: v2
+  CLIENT_CACHE_VERSION: v3
 
 jobs:
   # Scheduled runs test main only when it changed since this workflow's last finished run.
@@ -143,14 +143,13 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: e2e
         env:
-          # pkg.protontech.ch does not answer GitHub's runners; npmjs has the same
-          # tarballs, as in web/build.sh (README, "Requirements").
-          E2E_NO_PROTON_REGISTRY: "1"
           # The key transparency spec's test authority (web/scripts/key-transparency.mjs).
           # Never deployed: deploy/proxy/package.sh refuses such a build.
           E2E_KT_TEST: "1"
+        # The checkout, packages and patches of the shipped image (web/build-deps.sh,
+        # web/build-steps.sh), so the tests run what customers get; build-client.sh lists the
+        # few test-only differences. Both cache keys hash web/**, which holds those scripts.
         run: |
-          npm install -g "pnpm@${{ steps.versions.outputs.pnpm }}"
           # Drive standalone (its own /login page), the Account app and Calendar.
           E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 bash scripts/build-client.sh
           # Drive as Proton deploys it, signing in through the Account app (dist-sso).
@@ -182,7 +181,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache key
         id: key
-        run: echo "key=e2e-docs-${CLIENT_CACHE_VERSION}-${{ hashFiles('e2e/docs-webclients.lock', 'e2e/scripts/build-docs.sh', 'e2e/scripts/stub-docs-deps.mjs', 'e2e/scripts/prune-internal-deps.mjs', 'web/scripts/watermark-docs.mjs', 'web/scripts/docs-create-once.mjs') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=e2e-docs-${CLIENT_CACHE_VERSION}-${{ hashFiles('e2e/docs-webclients.lock', 'e2e/scripts/build-docs.sh', 'e2e/scripts/*.mjs', 'e2e/scripts/*.json', 'web/**') }}" >> "$GITHUB_OUTPUT"
       - name: Look for a cached build
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
