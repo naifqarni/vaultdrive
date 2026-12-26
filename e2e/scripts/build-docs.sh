@@ -3,6 +3,10 @@
 # Proton's open-source WebClients, in standalone mode with the API at the same-origin path /api,
 # the same way build-client.sh builds Drive. serve-client.mjs serves them next to Drive.
 #
+# The checkout, its patches and its install are web/build.sh's docs part (docs_source in
+# web/build-steps.sh). Only the build differs: development mode and standalone (the sign-in page
+# the specs use), --no-sri, and the plain-http fixes below for the SDK and the websocket.
+#
 # Output: <cache>/docs-WebClients/applications/{docs,docs-editor}/dist
 #
 # Why a different WebClients commit than Drive (docs-webclients.lock explains the pin): newer
@@ -11,66 +15,33 @@
 # applications/docs-editor/src. stub-docs-deps.mjs replaces the three @proton-docs packages,
 # which that commit only uses behind feature flags that stay off.
 #
-# Needs: git, Node.js and pnpm at the versions in docs-webclients.lock, and registry.npmjs.org.
-# pkg.protontech.ch is not needed.
+# Needs: git, Node.js at the version in docs-webclients.lock (pnpm is run through npx), and
+# github.com and registry.npmjs.org. pkg.protontech.ch is not needed.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+repo="$(cd "$here/.." && pwd)"
 # shellcheck disable=SC1091
 source "$here/docs-webclients.lock"
-
 cache="${E2E_CACHE_DIR:-$here/.cache}"
 src="$cache/docs-WebClients"
+export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=8192}"
+export SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}"
 
-node_major="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$node_major" != "${NODE_VERSION%%.*}" ]; then
-    echo "build-docs: Node $NODE_VERSION is required (found $(node -v))." >&2
-    exit 1
-fi
+# checkout, check_node and npmjs_protontech (web/build-deps.sh); docs_source, the patches and
+# install of web/build.sh's docs part (web/build-steps.sh).
+# shellcheck source=web/build-deps.sh
+source "$repo/web/build-deps.sh"
+# shellcheck source=web/build-steps.sh
+source "$repo/web/build-steps.sh"
+
+check_node "$NODE_VERSION"
 pnpm=(npx -y "pnpm@$PNPM_VERSION")
-
 mkdir -p "$cache"
-if [ ! -d "$src/.git" ]; then
-    git init -q "$src"
-    git -C "$src" remote add origin https://github.com/ProtonMail/WebClients.git
-fi
-if [ "$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$WEBCLIENTS_COMMIT" ]; then
-    git -C "$src" fetch -q --depth 1 origin "$WEBCLIENTS_COMMIT"
-    git -C "$src" checkout -q -f FETCH_HEAD
-fi
-
-# Optional: BRAND_DOMAIN=example.com (and BRAND_NAME, default vaultdrive) rebrands the apps for a
-# real deployment: names, logos, favicons, and links to Proton sites pointed at that domain.
-# brand.mjs explains. Sources are reset first so an unbranded build stays unbranded.
-git -C "$src" checkout -q -- applications packages
-# Install-only patches, reset first so the script can run again.
-git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
-    applications/docs/package.json applications/docs-editor/package.json \
-    packages/docs-core/lib/Realtime/getWebSocketServerURL.ts
-node "$here/scripts/prune-internal-deps.mjs" "$src"
-node "$here/scripts/stub-docs-deps.mjs" "$src"
-# Watermarks over the document viewer (docs/watermark.md, "Proton Docs").
-node "$here/../web/scripts/watermark-docs.mjs" "$src"
-# One new document per "New document" (web/scripts/docs-create-once.mjs explains).
-node "$here/../web/scripts/docs-create-once.mjs" "$src"
-# The app switcher every app shares (web/scripts/app-switcher.mjs).
-node "$here/../web/scripts/app-switcher.mjs" "$src" --packages-only
-if [ -n "${BRAND_DOMAIN:-}" ]; then
-    node "$here/scripts/brand.mjs" "$src"
-    # A branded build is a deployment: take out Proton's other products, plans and support links.
-    node "$here/../web/scripts/minimal.mjs" "$src" docs docs-editor
-fi
-# Every @protontech package Docs needs is on registry.npmjs.org too, byte for byte the same,
-# so the lockfile's hashes still check out.
-sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$src/.npmrc"
+checkout "$src" "$WEBCLIENTS_COMMIT"
+docs_source "$src"
 
 cd "$src"
-# @proton/activation is imported by @proton/components (the contacts drawer) without being one of
-# its declared dependencies, so a filtered install would skip its node_modules. Name it too.
-filters=(--filter 'proton-docs...' --filter 'proton-docs-editor...' --filter '@proton/activation...')
-CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}"
-"${pnpm[@]}" rebuild "${filters[@]}"
-
 # Same Drive SDK patch as build-client.sh: follow the page's protocol for the API host.
 for sdk_config in node_modules/.pnpm/@protontech+drive-sdk@*/node_modules/@protontech/drive-sdk/dist/config.js; do
     if ! grep -qF 'location?.protocol' "$sdk_config"; then
@@ -82,7 +53,7 @@ for sdk_config in node_modules/.pnpm/@protontech+drive-sdk@*/node_modules/@proto
     fi
 done
 
-# The one source change: the Docs client always opens its realtime websocket with wss://.
+# e2e only: the Docs client always opens its realtime websocket with wss://.
 # The rig serves over plain http, so use ws:// when the page itself is http. Over https nothing
 # changes.
 ws_url=packages/docs-core/lib/Realtime/getWebSocketServerURL.ts

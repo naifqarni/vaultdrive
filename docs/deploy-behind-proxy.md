@@ -36,7 +36,7 @@ The server machine does not need Node: build on another machine and copy the res
 ```sh
 cd e2e
 npm install
-BRAND_DOMAIN=example.com E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 E2E_NO_PROTON_REGISTRY=1 npm run build:client
+BRAND_DOMAIN=example.com E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 npm run build:client
 BRAND_DOMAIN=example.com npm run build:docs
 ```
 

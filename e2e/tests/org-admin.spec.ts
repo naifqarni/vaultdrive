@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { handleOnboarding, row } from './helpers';
+import { handleOnboarding, row, signedIn } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -220,7 +220,7 @@ const signInAccount = async (page: Page, user: string, pass: string, totpSecret 
         await page.locator('#totp').fill(await freshCode(totpSecret));
         await page.keyboard.press('Enter');
     }
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
 };
 
 const signInDrive = async (page: Page, user: string, pass: string) => {
@@ -600,7 +600,7 @@ test('i. the member turns on two-factor authentication and signs in with a code'
     expect((await wrong).status()).toBeGreaterThanOrEqual(400);
     await fresh.locator('#totp').fill(await freshCode(totpSecret));
     await fresh.keyboard.press('Enter');
-    await fresh.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(fresh);
 });
 
 test('j. the member turns two-factor authentication off again', async () => {

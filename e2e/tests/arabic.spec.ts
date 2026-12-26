@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem, signedIn } from './helpers';
 
 // Chromium names a download "download" when the file name cannot be written in the system's
 // character set: without a UTF-8 locale (LANG unset, as in many containers) every Arabic name
@@ -210,7 +210,7 @@ test('a. switch the language to Arabic in the Account app', async () => {
     }
     await account.locator('#password').fill(password);
     await account.keyboard.press('Enter');
-    await account.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(account);
     await setLanguage('عربي');
     // The Account app itself turns right to left at once.
     await expect(account.locator('html')).toHaveAttribute('lang', /^ar/, { timeout: 30_000 });

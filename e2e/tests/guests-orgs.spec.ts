@@ -38,7 +38,7 @@ import { type Browser, type BrowserContext, type Page, type TestInfo, expect, te
 import { mkdirSync } from 'node:fs';
 import { type Server as NetServer, createServer } from 'node:net';
 
-import { handleOnboarding, openFolder, row, selectItem, skipRecoveryMethod } from './helpers';
+import { handleOnboarding, openFolder, row, selectItem, signedIn, skipRecoveryMethod } from './helpers';
 
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
@@ -237,14 +237,19 @@ const accountPage = async (p: Person) => {
     const page = await p.context.newPage();
     watch(p, page);
     await page.goto(`${accountURL}/login`);
-    // Signed in before in this browser: the Account app goes straight in, or lists the account.
+    // Signed in before in this browser: the Account app goes straight in (on to Drive in the
+    // shipped build, web/scripts/minimal.mjs), or lists the account.
     const username = page.locator('#username');
-    await expect(username.or(page.getByText(p.email).first())).toBeVisible({ timeout: 30_000 });
+    const listed = page.getByText(p.email).first();
+    const inApp = () => /^\/(u\/\d+|apps)(\/|$)/.test(new URL(page.url()).pathname);
+    await expect
+        .poll(async () => (await username.isVisible()) || inApp() || (await listed.isVisible()), { timeout: 30_000 })
+        .toBe(true);
     if (!(await username.isVisible())) {
-        if (!/\/u\/\d|\/apps/.test(page.url())) {
+        if (!inApp()) {
             await page.getByText(p.email).first().click();
         }
-        await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+        await signedIn(page);
         return page;
     }
     await username.fill(p.name);
@@ -253,7 +258,7 @@ const accountPage = async (p: Person) => {
     }
     await page.locator('#password').fill(password);
     await page.keyboard.press('Enter');
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
     return page;
 };
 

@@ -21,7 +21,7 @@ import { type Server as NetServer, createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { handleOnboarding, row } from './helpers';
+import { handleOnboarding, row, signedIn } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -209,7 +209,7 @@ const signInAccount = async (page: Page, user: string, pass: string) => {
     }
     await page.locator('#password').fill(pass);
     await page.keyboard.press('Enter');
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
 };
 
 
@@ -474,6 +474,8 @@ test('g. invite a user by email; they join with their own password and stay priv
         await ivyPage.locator('#password-repeat').fill(invitee.password);
         await ivyPage.locator('form[name=loginForm] button[type=submit]').click();
         await ivyPage.waitForURL((u) => !u.pathname.startsWith('/join'), { timeout: 60_000 });
+        // The shipped build goes on to Drive (helpers.ts, signedIn).
+        await signedIn(ivyPage);
         await ivyPage.screenshot({ path: join(shotsDir, '07-invitee-joined.png') });
     } finally {
         await ivy.close();

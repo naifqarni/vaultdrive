@@ -31,7 +31,7 @@ import http from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { handleOnboarding, handleOrgSetup, row } from './helpers';
+import { handleOnboarding, handleOrgSetup, row, signedIn } from './helpers';
 
 type Lang = 'en' | 'ar';
 
@@ -323,7 +323,7 @@ const signIn = async (page: Page, user: string) => {
     }
     await page.locator('#password').fill(password);
     await page.keyboard.press('Enter');
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
 };
 
 /** Answers the "confirm it's really you" prompt if it shows up. */

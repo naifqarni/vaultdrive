@@ -229,11 +229,21 @@ const createInvitation = async (page: Page, title: string, email: string) => {
     const stored = eventSynced(page);
     await page.getByTestId('create-event-modal:save').click();
     // Proton asks before sending the invitations.
-    const send = page.getByRole('dialog').getByRole('button', { name: /^(Send|Send invitation|Save)$/ });
-    if (await send.first().isVisible({ timeout: 5_000 }).catch(() => false)) {
-        await send.first().click();
-    }
-    await expect(page.getByTestId('create-event-modal:save')).toBeHidden({ timeout: 30_000 });
+    // Not the editor's own Save, which is a dialog's button too: while the editor waits for this
+    // question its Save stays disabled, and a click on it waited for good.
+    const save = page.getByTestId('create-event-modal:save');
+    const send = page
+        .getByRole('dialog')
+        .getByRole('button', { name: /^(Send|Send invitation|Save)$/ })
+        .and(page.locator(':not([data-testid="create-event-modal:save"])'));
+    // The question may come a moment after the click (isVisible() does not wait for it): answer
+    // it whenever it shows, until the editor has closed.
+    await expect(async () => {
+        if (await send.first().isVisible()) {
+            await send.first().click({ timeout: 2_000 });
+        }
+        await expect(save).toBeHidden({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
     await expect(eventIn(page, title)).toBeVisible();
     expect((await stored).status(), 'events/sync').toBe(200);
     await noErrorToast(page);

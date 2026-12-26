@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, inflateRawSync } from 'node:zlib';
 
-import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem, signedIn } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -450,7 +450,7 @@ test('watermark: the organization locks one in, owners included', async () => {
         }
         await admin.locator('#password').fill(password);
         await admin.keyboard.press('Enter');
-        await admin.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+        await signedIn(admin);
 
         await admin.goto(`${accountURL}/u/0/drive/multi-user-support`);
         const enable = admin.getByRole('button', { name: /^(Set up organization|Enable multi-user support)$/ });
@@ -617,7 +617,7 @@ const accountPage = async (browser: Browser): Promise<Page | undefined> => {
     }
     await p.locator('#password').fill(password);
     await p.keyboard.press('Enter');
-    await p.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(p);
     admin = p;
     return p;
 };

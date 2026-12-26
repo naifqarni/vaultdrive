@@ -19,6 +19,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { signedIn } from './helpers';
+
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
 const admin = { user: process.env.E2E_USERNAME || '', pass: process.env.E2E_PASSWORD || '' };
@@ -49,7 +51,7 @@ const signIn = async (page: Page, who: { user: string; pass: string }) => {
     }
     await page.locator('#password').fill(who.pass);
     await page.keyboard.press('Enter');
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
 };
 
 const setUpOrganization = async (page: Page, who: { user: string; pass: string }, name: string) => {

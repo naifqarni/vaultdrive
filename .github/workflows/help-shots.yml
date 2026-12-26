@@ -21,7 +21,7 @@ concurrency:
 env:
   # The same cache as e2e.yml's client builds (keep the two in step): a run on
   # a commit whose web/ and rig e2e.yml has already built reuses that build.
-  CLIENT_CACHE_VERSION: v2
+  CLIENT_CACHE_VERSION: v3
 
 jobs:
   clients:
@@ -68,12 +68,10 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: e2e
         env:
-          # As in e2e.yml: npmjs instead of pkg.protontech.ch, and the key transparency
-          # spec's test authority, so that the build is the one e2e.yml caches.
-          E2E_NO_PROTON_REGISTRY: "1"
+          # As in e2e.yml: the key transparency spec's test authority, so that the build is
+          # the one e2e.yml caches.
           E2E_KT_TEST: "1"
         run: |
-          npm install -g "pnpm@${{ steps.versions.outputs.pnpm }}"
           E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 bash scripts/build-client.sh
           E2E_APP_MODE=sso bash scripts/build-client.sh
       - name: Save the build

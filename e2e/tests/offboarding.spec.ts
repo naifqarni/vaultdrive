@@ -35,7 +35,7 @@ import { type Browser, type BrowserContext, type Page, expect, test } from '@pla
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 
-import { handleOnboarding, handleOrgSetup, openFolder, row, selectItem } from './helpers';
+import { handleOnboarding, handleOrgSetup, openFolder, row, selectItem, signedIn } from './helpers';
 
 const admin = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -297,7 +297,7 @@ test.beforeAll(async ({ browser }) => {
     await handleOrgSetup(aliceAccount, password);
     await aliceAccount.goto(appURL('account', '/login'));
     await signInAccount(aliceAccount, admin);
-    await aliceAccount.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(aliceAccount);
     await openUsers(aliceAccount);
     // bob administers the organization too, so that he can hold a shared drive.
     sql(`UPDATE org_members SET role=2 WHERE user_id=(SELECT id FROM users WHERE name=?)`, leaverName);

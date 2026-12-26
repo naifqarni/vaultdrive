@@ -22,7 +22,7 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ApiRecorder, startMailSink } from './helpers';
+import { ApiRecorder, signedIn, startMailSink } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -122,8 +122,9 @@ test('forgot password: a code by email, a warning about the old files, a new pas
         }
         await page.locator('#password').fill(newPassword);
         await page.keyboard.press('Enter');
-        await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
     }
+    // Either way the shipped build goes on to Drive (helpers.ts, signedIn).
+    await signedIn(page);
     await page.screenshot({ path: join(results, 'password-reset-email-done.png') });
 
     // The recovery email is told.
