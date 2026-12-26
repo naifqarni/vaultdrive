@@ -195,7 +195,7 @@ E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol npx playwright test tests/calendar-co
 ```
 
 `tests/operator-console.spec.ts` is the operator console on the admin port: the first operator
-sets up their account with the shared admin token, a password and an authenticator code; an
+sets up their account with a setup code from `vaultdrive operator add`, a password and an authenticator code; an
 operator sets a user's quota, suspends them (Drive refuses their sign-in) and lifts it; creates
 an organization with a web address and, when the server has our single sign-on, its realm in
 Keycloak (checked in Keycloak, synced, deleted); sets the organization's watermark; deletes it;

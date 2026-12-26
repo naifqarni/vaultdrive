@@ -597,9 +597,8 @@ three steps:
    behind its binary, rather than list nothing.
 
    To run the script on another machine, give it an `https://` `VAULTDRIVE_ADMIN_URL` and
-   `VAULTDRIVE_ADMIN_TOKEN_FILE` with an operator **API token** instead (Operators, API tokens).
-   The shared `VAULTDRIVE_ADMIN_TOKEN` does not work for this once an operator account exists,
-   and an API token expires (365 days at most), so the local command is the better choice. When
+   `VAULTDRIVE_OPERATOR_TOKEN_FILE` with an operator **API token** instead (Operators, API
+   tokens). An API token expires (365 days at most), so the local command is the better choice. When
    the script cannot read the list it stops with a message saying why (`journalctl -u
    vaultdrive-customer-certs`) and changes nothing.
 3. **Sign-in follows.** The organization's realm in our single sign-on sends people back to the
@@ -749,23 +748,19 @@ The log is append-only:
   number and hash the tab shows from time to time, somewhere else: a later log must hold that
   hash at that number.
 
-## Upgrading from the shared token
+## The first operator
 
-Before operator accounts, one shared `VAULTDRIVE_ADMIN_TOKEN` signed everyone in, and the
-audit log could only say "operator". After the upgrade:
+There is no shared admin token. The first operator account, like every account after it on a
+server with none active, comes from the server's command line:
 
-1. Nothing signs in with the token any more, in the browser or as a bearer token for scripts.
-2. While no operator account is active, the sign-in page offers **Set up the first operator
-   with the shared admin token**: enter the token and your name, and you get a setup code for
-   that account (running it again before the account is set up replaces the code).
-   `vaultdrive operator add` on the server does the same without the token.
-3. As soon as one operator account is active, the token does nothing at all, the log says
-   `operator.shared_token_retired`, and the server warns at start while it is still set.
-   Remove `VAULTDRIVE_ADMIN_TOKEN` from `vaultdrive.env` or the config file.
-4. Scripts that sent the token: make an API token under **Operators** and send that instead.
-   The browser tests (`E2E_ADMIN_TOKEN`) take such a token too.
+```sh
+docker compose exec vaultdrive vaultdrive operator add -name <you>
+```
 
-Browsers signed in with the token are signed out by the upgrade.
+It prints a one-time setup code, valid for 24 hours. On the panel's sign-in page choose
+**Set up an account with a setup code**, enter it, choose a password and enroll an
+authenticator. Scripts use personal API tokens made under **Operators** (the browser tests take
+one as `E2E_ADMIN_TOKEN`).
 
 ## Security
 
@@ -837,7 +832,7 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 
 The sign-in page's own routes need no sign-in (but the header): `GET /api/state`,
 `POST /api/login` `{"Name", "Password", "Code"}`, `POST /api/logout`,
-`POST /api/bootstrap` `{"Token", "Name"}`, `POST /api/enroll` `{"SetupCode", "Password"}`
+`POST /api/enroll` `{"SetupCode", "Password"}`
 (answers the authenticator key `Secret` and its `otpauth://` `URI`) and
 `POST /api/enroll/confirm` `{"SetupCode", "Code"}`.
 

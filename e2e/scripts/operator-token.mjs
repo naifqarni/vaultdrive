@@ -1,15 +1,15 @@
 // Prints an operator API token (vdop_...) for the admin panel at ADMIN_URL, for specs that call the
 // operator's API (org-onboarding). The panel has named operator accounts with an authenticator
-// code (docs/admin.md, "Operators"); a fresh server lets the shared VAULTDRIVE_ADMIN_TOKEN set up
-// the first one. This does what a person does in the panel: set up the account, enroll the
+// code (docs/admin.md, "Operators"); "vaultdrive operator add -name NAME" makes one and prints its
+// setup code. This does what that person does in the panel: choose a password, enroll the
 // authenticator, sign in, and make an API token.
 //
-//   node scripts/operator-token.mjs http://127.0.0.1:8097 <shared admin token> [name]
+//   node scripts/operator-token.mjs http://127.0.0.1:8097 <setup code> [name]
 import { createHmac, randomBytes } from 'node:crypto';
 
-const [adminURL, sharedToken, name = 'e2e'] = process.argv.slice(2);
-if (!adminURL || !sharedToken) {
-    console.error('usage: operator-token.mjs ADMIN_URL SHARED_TOKEN [NAME]');
+const [adminURL, SetupCode, name = 'e2e'] = process.argv.slice(2);
+if (!adminURL || !SetupCode) {
+    console.error('usage: operator-token.mjs ADMIN_URL SETUP_CODE [NAME]');
     process.exit(2);
 }
 
@@ -52,7 +52,6 @@ const totp = (secret, step) => {
 };
 
 const password = randomBytes(18).toString('base64url');
-const { SetupCode } = await call('POST', 'api/bootstrap', { Token: sharedToken, Name: name });
 const { Secret } = await call('POST', 'api/enroll', { SetupCode, Password: password });
 let step = Math.floor(Date.now() / 30000);
 await call('POST', 'api/enroll/confirm', { SetupCode, Code: totp(Secret, step) });

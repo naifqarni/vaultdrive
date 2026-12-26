@@ -28,10 +28,8 @@ import (
 // A new account starts pending with a one-time setup code, valid for a day,
 // that its owner uses once to choose the password and register the app;
 // nobody else ever sees either. The setup code comes from another operator
-// in the panel, from "vaultdrive operator add" on the server, or, for the
-// first account of a server that used the old shared token
-// (VAULTDRIVE_ADMIN_TOKEN), from that token. Once one operator is active the
-// shared token signs nothing in any more.
+// in the panel, or from "vaultdrive operator add" on the server (the only
+// way to make the first one).
 
 const (
 	operatorPending  = 0
@@ -50,10 +48,6 @@ const (
 	// cliOperator is the actor of the operator commands, which run on the
 	// server with access to its database.
 	cliOperator = "cli"
-
-	// bootstrapActor is the creator of an account made with the old shared
-	// token.
-	bootstrapActor = "shared admin token"
 )
 
 // operatorPasswordIterations is the PBKDF2-SHA256 work factor of new
@@ -163,16 +157,14 @@ func activeOperators(q interface {
 
 // newEnrollment makes a pending account (create), or puts an existing one
 // back to pending, with a fresh setup code, and ends its sessions and
-// tokens. by is who did it, kept as the creator of a new account. A
-// bootstrap run again takes over the pending account the last one made. An
+// tokens. by is who did it, kept as the creator of a new account. An
 // account is put back to pending only if another active operator is left,
 // unless allowLast (the command line, which needs the database anyway).
 func newEnrollment(tx *sql.Tx, name, by, code string, create, allowLast bool) (id string, err error) {
 	now := store.Now()
 	exp := time.Now().Add(operatorEnrollTTL).Unix()
 	var status int
-	var createdBy string
-	err = tx.QueryRow(`SELECT id, status, created_by FROM operators WHERE name=?`, name).Scan(&id, &status, &createdBy)
+	err = tx.QueryRow(`SELECT id, status FROM operators WHERE name=?`, name).Scan(&id, &status)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if !create {
@@ -184,7 +176,7 @@ func newEnrollment(tx *sql.Tx, name, by, code string, create, allowLast bool) (i
 		return id, err
 	case err != nil:
 		return "", err
-	case create && (status != operatorPending || createdBy != bootstrapActor || by != bootstrapActor):
+	case create:
 		return "", errOperatorExists
 	}
 	if status == operatorActive && !allowLast {

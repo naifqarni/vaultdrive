@@ -212,6 +212,14 @@ manual step).
 
 ### Removed
 
+- The shared admin token (`VAULTDRIVE_ADMIN_TOKEN`) and the panel's "Set up the
+  first operator with the shared admin token". `vaultdrive operator add -name
+  <you>` on the server is the only way to make the first operator.
+  `VAULTDRIVE_ADMIN_TOKEN` is now an unknown setting: remove it from
+  `vaultdrive.env` or the config file before upgrading, or the server will not
+  start with that file. The certificate job's API token is now
+  `VAULTDRIVE_OPERATOR_TOKEN_FILE` (or `VAULTDRIVE_OPERATOR_TOKEN`).
+
 - SQLite. Postgres is the only database: `VAULTDRIVE_DB` (`-db`) is required,
   and the server and every command refuse to start without it. Gone with it:
   the copy written to `migration-backups/` before migrating, the adoption of
