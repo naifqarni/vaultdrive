@@ -1,4 +1,5 @@
 import { type Locator, type Page, type Response, type TestInfo, expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -438,4 +439,30 @@ export const signedIn = async (page: Page, timeout = 60_000) => {
             throw new Error(`signedIn: still moving after ${timeout} ms (last at ${page.url()})`);
         }
     }
+};
+
+/**
+ * Runs one SQL statement on the test server's database, for the specs that set up what only an
+ * email or a long flow would otherwise make (local servers only). target is a SQLite drive.db
+ * path or a postgres:// address (scripts/ci-run.sh, E2E_DB). ? marks the parameters. Returns the
+ * first column of the first row, or '' when there is none.
+ */
+export const sqlRun = (target: string, sql: string, params: (string | number | Buffer)[] = []): string => {
+    if (/^postgres(ql)?:\/\//.test(target)) {
+        const lit = (v: string | number | Buffer) =>
+            Buffer.isBuffer(v) ? `'\\x${v.toString('hex')}'::bytea` : typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`;
+        let i = 0;
+        const q = sql.replace(/\?/g, () => lit(params[i++]));
+        return execFileSync('psql', ['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-d', target, '-c', q], { encoding: 'utf8' }).trim().split('\n')[0] ?? '';
+    }
+    const script = `
+import json, sqlite3, sys
+args = [bytes.fromhex(a["hex"]) if isinstance(a, dict) else a for a in json.loads(sys.argv[3])]
+db = sqlite3.connect(sys.argv[1])
+row = db.execute(sys.argv[2], args).fetchone()
+db.commit()
+print("" if row is None else row[0])
+`;
+    const args = JSON.stringify(params.map((v) => (Buffer.isBuffer(v) ? { hex: v.toString('hex') } : v)));
+    return execFileSync('python3', ['-c', script, target, sql, args], { encoding: 'utf8' }).trim();
 };
