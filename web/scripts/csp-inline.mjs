@@ -31,12 +31,25 @@ export const allowedHashes = (caddyfile) => {
     return new Set([...scriptSrc[1].matchAll(/'(sha256-[A-Za-z0-9+/=]+)'/g)].map((m) => m[1]));
 };
 
+// The MIME types a browser runs a classic script for (the HTML standard's "JavaScript MIME type
+// essence match"), and "module".
+export const jsTypes =
+    /^(?:module|(?:application|text)\/(?:javascript|ecmascript|x-javascript|x-ecmascript)|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
+
+// The value of an attribute of a tag's attribute text (not a word inside another attribute's
+// name, such as data-src), or undefined. A quoted value may end without its quote: a template
+// tag's ">" in it (src="/x.js?v=<%= v %>") ends the tag text there.
+export const attr = (attrs, name) => {
+    const m = attrs.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"?|'([^']*)'?|([^\\s"'>]+))`, 'i'));
+    return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
+};
+
 const runs = (attrs) => {
-    if (/\bsrc\s*=/i.test(attrs)) {
+    if (attr(attrs, 'src') !== undefined) {
         return false;
     }
-    const type = attrs.match(/\btype\s*=\s*["']?([^"'\s>]+)/i);
-    return !type || /^(text\/javascript|application\/javascript|module)$/i.test(type[1]);
+    const type = attr(attrs, 'type')?.trim();
+    return !type || jsTypes.test(type);
 };
 
 // The problems of one page: inline scripts not in `allowed`, inline handlers, javascript: URLs.

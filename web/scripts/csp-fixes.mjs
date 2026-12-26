@@ -61,9 +61,17 @@ append(
 // with <script src>, which 'self' allows. It stays where it was in the page, so it still runs
 // after the deferred bundle tags it looks for and before they run.
 // web/scripts/csp-inline.mjs then fails any build with an inline script left.
+const scriptAttr = (attrs, name) => {
+    const m = attrs.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"?|'([^']*)'?|([^\\s"'>]+))`, 'i'));
+    return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
+};
+// A classic script (a module stays inline, and csp-inline.mjs then fails the build).
 const isJs = (attrs) => {
-    const type = attrs.match(/\btype\s*=\s*["']?([^"'\s>]+)/i);
-    return !type || /^(text\/javascript|application\/javascript)$/i.test(type[1]);
+    const type = scriptAttr(attrs, 'type')?.trim();
+    return (
+        !type ||
+        /^(?:(?:application|text)\/(?:javascript|ecmascript|x-javascript|x-ecmascript)|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i.test(type)
+    );
 };
 for (const app of readdirSync(join(root, 'applications'))) {
     const srcDir = join(root, 'applications', app, 'src');
@@ -74,10 +82,11 @@ for (const app of readdirSync(join(root, 'applications'))) {
         const file = join(srcDir, name);
         const text = readFileSync(file, 'utf8');
         const next = text.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (all, attrs, body) => {
-            if (/\bsrc\s*=/i.test(attrs) || !isJs(attrs) || body.trim() === '') {
+            if (scriptAttr(attrs, 'src') !== undefined || !isJs(attrs) || body.trim() === '') {
                 return all;
             }
-            if (body.includes('<%')) {
+            // Template tags: <%= %> and the {{= }} delimiters some of the templates use.
+            if (body.includes('<%') || body.includes('{{')) {
                 // A script filled in by the template differs per build: it cannot be a fixed file.
                 console.warn(`csp-fixes: applications/${app}/src/${name}: an inline script with template tags stays inline`);
                 return all;

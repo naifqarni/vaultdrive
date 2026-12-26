@@ -88,3 +88,41 @@ test("csp-fixes.mjs leaves the apps' page templates without an inline script", (
     run();
     assert.equal(readFileSync(join(root, 'applications/drive/src/app.ejs'), 'utf8'), page);
 });
+
+// A browser runs every JavaScript MIME type, and an attribute named like data-src is no src: the
+// check must not wave such a script through (the policy would block it in the browser).
+test('every inline script the browser runs is checked', () => {
+    for (const tag of ['<script type="text/ecmascript">', "<script type='application/x-javascript'>", '<script type="">',
+        '<script data-src="/x.js">', '<script type=" text/javascript ">', '<SCRIPT TYPE=module>']) {
+        assert.equal(checkPage(`${tag}go()</script>`, new Set()).length, 1, tag);
+    }
+    for (const tag of ['<script src="/x.js">', "<script defer src='/x.js'>", '<script type="application/json">', '<script type="text/plain">']) {
+        assert.deepEqual(checkPage(`${tag}go()</script>`, new Set()), [], tag);
+    }
+});
+
+// A script with the {{= }} template delimiters is filled in per build: it stays inline, so
+// that csp-inline.mjs fails the build, rather than move to a file with the tags left in.
+test('csp-fixes.mjs leaves a templated script inline', () => {
+    const root = mkdtempSync(join(tmpdir(), 'csp-fixes-'));
+    mkdirSync(join(root, 'applications/account/src'), { recursive: true });
+    const page = '<html><body><script>window.url = "{{= url }}";</script><script data-x="1">go()</script></body></html>';
+    writeFileSync(join(root, 'applications/account/src/public.ejs'), page);
+    execFileSync('node', [new URL('./csp-fixes.mjs', import.meta.url).pathname, root], { stdio: 'pipe' });
+    const out = readFileSync(join(root, 'applications/account/src/public.ejs'), 'utf8');
+    assert.ok(out.includes('<script>window.url = "{{= url }}";</script>'), out);
+    assert.match(out, /<script src="\/assets\/csp\/inline-[0-9a-f]{16}\.js"><\/script><\/body>/);
+    assert.equal(checkPage(out, new Set()).length, 1);
+});
+
+// A template tag's ">" in an attribute (Docs' src="/assets/doc2-boot.js?v=<%= v %>") ends the
+// tag text early: the script is still one with a src, and stays as it is.
+test("csp-fixes.mjs keeps a script whose src holds a template tag", () => {
+    const root = mkdtempSync(join(tmpdir(), 'csp-fixes-'));
+    mkdirSync(join(root, 'applications/docs/src'), { recursive: true });
+    const page = '<html><head><script src="/assets/doc2-boot.js?v=<%= doc2BootVersion %>"></script></head></html>';
+    writeFileSync(join(root, 'applications/docs/src/app.ejs'), page);
+    execFileSync('node', [new URL('./csp-fixes.mjs', import.meta.url).pathname, root], { stdio: 'pipe' });
+    assert.equal(readFileSync(join(root, 'applications/docs/src/app.ejs'), 'utf8'), page);
+    assert.ok(!existsSync(join(root, 'applications/docs/public')));
+});

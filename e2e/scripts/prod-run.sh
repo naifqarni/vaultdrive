@@ -72,7 +72,7 @@ chmod -R a+rX "$apps" "$work/front.Caddyfile"
 docker network create "$net" >/dev/null
 docker run -d --name "$net-web" --network "$net" --network-alias web --add-host vaultdrive:host-gateway \
     -v "$caddyfile:/etc/caddy/Caddyfile:ro" -v "$apps:/srv/web:ro" caddy:2.11 >/dev/null
-docker run -d --name "$net-front" --network "$net" -p 443:443 -v "$work/front.Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11 >/dev/null
+docker run -d --name "$net-front" --network "$net" -p 127.0.0.1:443:443 -v "$work/front.Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11 >/dev/null
 for _ in $(seq 50); do
     curl -fsk -o /dev/null --resolve "drive.$domain:443:127.0.0.1" "https://drive.$domain/core/v4/tests/ping" && break
     sleep 0.3
