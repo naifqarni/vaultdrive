@@ -371,7 +371,7 @@ func (s *Server) accountNoticeAddresses(c *ctx, userID string) []string {
 		return nil
 	}
 	var to []string
-	if r, err := s.verifiedRecoveryEmail(userID); err == nil && r != "" {
+	if r, err := s.verifiedRecoveryEmail(s.st.DB, userID); err == nil && r != "" {
 		to = append(to, r)
 	}
 	rows, err := s.st.DB.QueryContext(c.bg(), `SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
