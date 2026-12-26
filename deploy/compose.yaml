@@ -80,9 +80,9 @@ services:
     networks:
       db: {}
     healthcheck:
-      # Signs in as the server's user over TCP, with the password from
-      # postgres.env: if the init scripts did not run, it fails and the
-      # server does not start.
+      # Signs in as the server's user: if the init scripts did not make it,
+      # this fails and the server does not start. The image trusts loopback,
+      # so the password itself is checked by the server's own sign-in.
       test: ["CMD-SHELL", "psql -h 127.0.0.1 -U vaultdrive -d vaultdrive -Atqc 'SELECT 1' >/dev/null"]
       interval: 5s
       timeout: 5s
