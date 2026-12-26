@@ -417,6 +417,7 @@ const AR = {
   "Two-factor was removed from {name}. They can sign in with their password and set up a new one.": "أُزيلت المصادقة الثنائية من {name}. يمكنه الدخول بكلمة المرور وإعداد واحدة جديدة.",
   "Allowed networks": "الشبكات المسموح بها",
   "Enable {name}": "تفعيل {name}",
+  "A token works without signing in until it expires, so keep it like a password.": "يعمل الرمز دون تسجيل دخول حتى تنتهي صلاحيته، فاحفظه كما تحفظ كلمة المرور.",
   "Disable {name}": "تعطيل {name}",
   "They can sign in again with their password and app.": "يمكنه تسجيل الدخول مجددًا بكلمة المرور والتطبيق.",
   "{name} can then do everything you can here. Their setup code is shown once.": "سيستطيع {name} بعدها فعل كل ما تفعله هنا. يظهر رمز الإعداد الخاص به مرة واحدة.",
@@ -1643,11 +1644,17 @@ async function operatorsPage(page, shown) {
   const label = el("input", { placeholder: t("label, such as backup script"), "aria-label": t("Label") });
   const days = el("input", { type: "number", min: "1", max: "365", value: "90", title: t("Days"), "aria-label": t("Days") });
   days.style.width = "80px";
-  const tokenForm = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-    const r = await api("POST", "api/tokens", { Label: label.value, Days: Number(days.value) || 90 });
-    await reload({ box: "token", title: t("Your new API token:"), secret: r.Token,
-      note: t("It is shown once. It works until {date}.", { date: date(r.Expires) }) });
-  }); } }, label, days, el("button", { type: "submit", class: "primary" }, t("Make token")));
+  const tokenForm = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(() => confirmDialog({
+    title: t("Make token"),
+    text: t("A token works without signing in until it expires, so keep it like a password."),
+    button: t("Make token"),
+    run: async (body) => {
+      const r = await api("POST", "api/tokens", { ...body, Label: label.value, Days: Number(days.value) || 90 });
+      $("dialog").close();
+      await reload({ box: "token", title: t("Your new API token:"), secret: r.Token,
+        note: t("It is shown once. It works until {date}.", { date: date(r.Expires) }) });
+    },
+  })); } }, label, days, el("button", { type: "submit", class: "primary" }, t("Make token")));
 
   const table = (head, body, emptyText) => body.length ? el("table", {}, el("thead", {}, el("tr", {}, head.map(([h, c]) => el("th", c ? { class: c } : {}, h)))), el("tbody", {}, body))
     : el("div", { class: "empty" }, emptyText);

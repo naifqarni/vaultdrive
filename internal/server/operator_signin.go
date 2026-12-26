@@ -756,16 +756,20 @@ func (a *adminAPI) listTokens(r *http.Request) (any, error) {
 
 // createToken makes an API token for scripts, acting as the caller. It is
 // shown once; the server keeps its hash.
+//
+// It takes the caller's Password and Code (confirmOperator): a token
+// outlives the session that made it.
 func (a *adminAPI) createToken(r *http.Request) (any, error) {
-	if err := needSession(r); err != nil {
-		return nil, err
-	}
 	var req struct {
+		operatorConfirm
 		Label string
 		Days  int
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil {
-		return nil, adminErr(http.StatusBadRequest, "Bad request")
+	if err := decodeConfirm(r, &req); err != nil {
+		return nil, err
+	}
+	if err := a.confirmOperator(r, req.operatorConfirm); err != nil {
+		return nil, err
 	}
 	if req.Days == 0 {
 		req.Days = operatorTokenDays

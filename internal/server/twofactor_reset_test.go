@@ -74,7 +74,7 @@ func TestOperatorResetsTwoFactor(t *testing.T) {
 	a.want(400, "POST", path, a.confirm(st, J{"Reason": "  \n "}))
 	a.want(403, "POST", path, J{"Password": operatorPassword, "Code": "000000", "Reason": "lost phone"})
 	a.want(403, "POST", path, J{"Password": "not the password", "Code": totpAt(t, a.secret, totpStep()), "Reason": "lost phone"})
-	token := a.ok("POST", "/api/tokens", J{"Label": "script"})["Token"].(string)
+	token := a.ok("POST", "/api/tokens", a.confirm(st, J{"Label": "script"}))["Token"].(string)
 	script := &adminClient{t: t, base: a.base, hc: &http.Client{}, bearer: token}
 	script.want(403, "POST", path, a.confirm(st, J{"Reason": "lost phone"}))
 	a.want(404, "POST", "/api/users/nobody/2fa/reset", a.confirm(st, J{"Reason": "lost phone"}))
@@ -201,4 +201,22 @@ func TestCLITwoFactorResetMarks(t *testing.T) {
 	bob2 := bob.as("", "")
 	bob2.login("bob", "correct horse")
 	enrollOnly(t, "bob after the command line's reset", bob2)
+}
+
+// A few wrong confirmations end the panel session, and they do not lock
+// the operator's name out of signing in again.
+func TestConfirmFailuresEndSession(t *testing.T) {
+	_, st, _, a := newAdminServer(t, server.Config{})
+	bad := J{"Password": operatorPassword, "Code": "000000"}
+	for i := 0; i < 4; i++ {
+		a.want(403, "POST", "/api/tokens", bad)
+	}
+	a.want(401, "POST", "/api/tokens", bad)
+	a.want(401, "GET", "/api/me", nil)
+	if log := logActions(t, st); !strings.Contains(log, "operator.sign_out") {
+		t.Fatalf("operator log: %s", log)
+	}
+	st.DB.Exec(`UPDATE operators SET totp_last_step=0 WHERE name='root'`)
+	a.signIn("root", a.secret, totpStep())
+	a.ok("GET", "/api/me", nil)
 }

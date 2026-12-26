@@ -77,11 +77,11 @@ in as a user.
   people they cannot reset, such as an organization's owner.
 
 **Confirming it is you.** Reset two-factor, turning off an organization's allowed networks,
-and adding, disabling, enabling or resetting another operator ask for your password and a new code from
+adding, disabling, enabling or resetting another operator, and making an API token ask for your password and a new code from
 your authenticator app (each code works once), even though you are signed in: a panel left
 open, or a stolen session cookie, is then not enough to take a protection off someone. A
 wrong password or code counts towards the sign-in limits and is in the operator log as
-`operator.confirm_failed`. API tokens cannot do these. (Changing an organization's identity
+`operator.confirm_failed`; after five in one session the session ends. API tokens cannot do these. (Changing an organization's identity
 provider or its realm's administrator does not ask for it yet.) With `VAULTDRIVE_ADMIN_PASSWORD_ONLY`
 (development servers only) the password alone is enough.
 
@@ -831,7 +831,7 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 | `POST /api/operators` | `{"Name", "Password", "Code"}`: a pending operator; answers its `SetupCode`. Session only. |
 | `POST /api/operators/{id}/reset` | `{"Password", "Code"}`: see [Operators](#operators). Session only. |
 | `POST /api/operators/{id}/disable`, `.../enable` | `{"Password", "Code"}`: see [Operators](#operators). Session only. |
-| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | Your API tokens; `{"Label", "Days"}` makes one and answers `Token` once. Making one needs a session. |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | Your API tokens; `{"Label", "Days", "Password", "Code"}` makes one and answers `Token` once. Making one needs a session. |
 | `GET /api/operator-log?q=&offset=` | 50 entries per page, newest first. `q` is an operator's name, the start of an action, or text in its details. |
 | `GET /api/operator-log/verify` | `{"Intact", "Entries", "HeadSeq", "HeadHash", "BrokenAt", "Problem"}` |
 

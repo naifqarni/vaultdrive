@@ -48,6 +48,8 @@ const (
 	mailTwoFactorReset = "two_factor_reset"
 	mailNetworksOff    = "org_networks_off"
 	maxResetReason     = 200
+	// maxConfirmFails wrong confirmations end the panel session.
+	maxConfirmFails = 5
 )
 
 var errNoSecondFactor = errors.New("no second factor")
@@ -109,7 +111,7 @@ func (s *Server) notifyTwoFactorReset(ctx context.Context, userID, tenant, orgNa
 	}
 	base := s.orgSiteURLOrServer(ctx, tenant)
 	link := appURLFrom(base, "account")
-	seen := map[string]bool{}
+	seen, sent := map[string]bool{}, 0
 	first := primaryEmail(s.st.DB, userID)
 	recovery, err := s.verifiedRecoveryEmail(s.st.DB, userID)
 	if err != nil {
@@ -122,9 +124,11 @@ func (s *Server) notifyTwoFactorReset(ctx context.Context, userID, tenant, orgNa
 		}
 		seen[addr] = true
 		subject, body := twoFactorResetMail(s.userMailLang(s.st.DB, userID), s.brand(), orgName, at, link)
-		s.queueMail(mailTwoFactorReset, addr, subject, body)
+		if s.queueMailOK(mailTwoFactorReset, addr, subject, body) {
+			sent++
+		}
 	}
-	return len(seen)
+	return sent
 }
 
 // logText makes free text, such as a reason, safe for a log target: one
@@ -166,14 +170,14 @@ type operatorConfirm struct {
 // an organization's sign-in, such as its identity provider, do not ask for
 // it yet.) With AdminPasswordOnly
 // (development servers) the password alone is enough when no code is
-// given. Failures count towards the sign-in limits and go to the operator
-// log.
+// given. Failures count towards the address's sign-in limit, go to the
+// operator log, and after maxConfirmFails end the session.
 func (a *adminAPI) confirmOperator(r *http.Request, p operatorConfirm) error {
 	if err := needSession(r); err != nil {
 		return err
 	}
 	op := operatorOf(r.Context())
-	if a.limited(r, op.name) {
+	if a.s.blocked("admin-ip:"+a.clientIP(r), adminFailsPerIP) {
 		return adminErr(http.StatusTooManyRequests, "Too many failed attempts. Try again later")
 	}
 	var stored, secret string
@@ -210,8 +214,22 @@ func (a *adminAPI) confirmOperator(r *http.Request, p operatorConfirm) error {
 		}
 	}
 	if !ok {
-		a.fail(r, op.name)
+		// Counted per address and per session, not per operator name: a
+		// stolen session must not be able to lock the operator out of
+		// signing in. After a few failures the session ends.
+		a.s.failed("admin-ip:"+a.clientIP(r), adminFailsPerIP)
 		a.logOperator(r, nil, "", "operator.confirm_failed", "operator="+op.id+",path="+logText(redactPath(r.URL.Path), 120))
+		if ck, err := r.Cookie(adminCookie); err == nil && ck.Value != "" {
+			key := "admin-confirm:" + sha256Hex(ck.Value)
+			a.s.failed(key, maxConfirmFails)
+			if a.s.blocked(key, maxConfirmFails) {
+				if _, err := a.s.st.DB.ExecContext(r.Context(), `DELETE FROM operator_sessions WHERE id=?`, sha256Hex(ck.Value)); err != nil {
+					return err
+				}
+				a.logOperator(r, nil, "", "operator.sign_out", "reason=confirm_failed")
+				return adminErr(http.StatusUnauthorized, "Too many wrong passwords or codes. Sign in again")
+			}
+		}
 		return adminErr(http.StatusForbidden, "Wrong password or code")
 	}
 	return nil
@@ -271,7 +289,11 @@ func (a *adminAPI) resetUserTwoFactor(r *http.Request) (any, error) {
 	// The reason may hold a phone number or a ticket: it goes in the
 	// operator log only, and the organization's audit log names the user.
 	a.logOperator(r, nil, tenant, "operator.user_2fa_reset", "user="+id+",reason="+reason)
-	a.s.appendAudit(context.WithoutCancel(r.Context()), auditRecord{tenant: tenant, user: "operator", action: "operator.user_2fa_reset", target: "user=" + id, ip: a.clientIP(r)})
+	auditTenant := tenant
+	if auditTenant == "" {
+		auditTenant = "operator"
+	}
+	a.s.appendAudit(context.WithoutCancel(r.Context()), auditRecord{tenant: auditTenant, user: "operator", action: "operator.user_2fa_reset", target: "user=" + id, ip: a.clientIP(r)})
 	sent := a.s.notifyTwoFactorReset(context.WithoutCancel(r.Context()), id, tenant, "", now)
 	return J{"MustSetUp": a.s.twoFactorRequiredOf(r.Context(), id), "Emailed": sent > 0}, nil
 }

@@ -29,7 +29,7 @@ func TestAdminPasswordOnly(t *testing.T) {
 	if s := root.ok("GET", "/api/state", nil); s["PasswordOnly"] != false {
 		t.Fatalf("state off: %v", s)
 	}
-	rootToken := root.ok("POST", "/api/tokens", J{"Label": "with code"})["Token"].(string)
+	rootToken := root.ok("POST", "/api/tokens", root.confirm(st, J{"Label": "with code"}))["Token"].(string)
 	// Off, enrolling needs the code, and signing in needs it.
 	code := root.ok("POST", "/api/operators", root.confirm(st, J{"Name": "strict"}))["SetupCode"].(string)
 	strict := newAdminNoToken(t, off)
@@ -52,7 +52,7 @@ func TestAdminPasswordOnly(t *testing.T) {
 	if me := dev.ok("GET", "/api/me", nil); me["Name"] != "dev" || me["PasswordOnly"] != true {
 		t.Fatalf("me: %v", me)
 	}
-	devToken := dev.ok("POST", "/api/tokens", J{"Label": "no code"})["Token"].(string)
+	devToken := dev.ok("POST", "/api/tokens", J{"Label": "no code", "Password": operatorPassword})["Token"].(string)
 
 	// On: an operator with an authenticator may leave the code out, but a
 	// code given must be right.

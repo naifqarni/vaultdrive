@@ -185,8 +185,8 @@ func TestAdminOperators(t *testing.T) {
 
 func TestAdminOperatorTokens(t *testing.T) {
 	_, st, _, a := newAdminServer(t, server.Config{})
-	a.want(400, "POST", "/api/tokens", J{"Label": "x", "Days": 400})
-	res := a.ok("POST", "/api/tokens", J{"Label": "backup script"})
+	a.want(400, "POST", "/api/tokens", a.confirm(st, J{"Label": "x", "Days": 400}))
+	res := a.ok("POST", "/api/tokens", a.confirm(st, J{"Label": "backup script"}))
 	tok, id := res["Token"].(string), res["ID"].(string)
 	if !strings.HasPrefix(tok, "vdop_") {
 		t.Fatalf("token: %v", res)
