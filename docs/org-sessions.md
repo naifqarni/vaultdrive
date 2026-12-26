@@ -123,7 +123,17 @@ native clients show it:
   "Session limit reached" page with **Sign out of all other devices**: that
   button calls `DELETE /auth/v4/sessions/external/{token}`, with a token
   from the message that only works from that session, for 30 minutes, and
-  signs out the person's other browsers (not their devices). Once the
+  signs out the person's other browsers (not their devices). Our build of
+  the page (web/scripts/session-limit.mjs) also lists those other browsers,
+  each with a **Sign out** button, so the person can sign out just one, and
+  it offers no upgrade. With the same token, from the same session:
+  `GET /auth/v4/sessions/external/{token}` gives `Kind` (`Browser` or
+  `Device`), `Limit` and `SignIns`, the sign-ins of that kind that take a
+  place (`ID`, `ClientName`, `DeviceName` from a fixed list, `CreateTime`,
+  `LastUsedTime`; no addresses), and
+  `DELETE /auth/v4/sessions/external/{token}/{ID}` signs one of them out
+  (audited as `session.limit_sign_out_one`). Both follow
+  `OnlySignedInMayEndOthers` like the button. Once the
   person is under the limit, whichever way they got there, the same
   session is a full one. A held sign-in nobody completes ends after 30
   minutes.

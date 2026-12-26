@@ -89,6 +89,10 @@ const vdApps = {
     'vd:OrgOverview': ['account'],
     'vd:OrgSetup': ['account', 'drive'],
     'vd:OutsideSharing': ['account'],
+    // Sessions and devices (web/org-sessions) and the "Session limit reached" page's list
+    // (web/session-limit) are Account's.
+    'vd:Sessions': ['account'],
+    'vd:SessionLimit': ['account'],
     // The organization policy sections and Records and reports page (web/org-policies).
     'vd:OrgPolicies': ['account'],
     'vd:Signup': ['account'],

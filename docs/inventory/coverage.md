@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 145 | 145 (100%) | 0 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 147 | 147 (100%) | 0 |
 | Operator console API (admin port) | 59 | 59 (100%) | 0 |
 
 ## All routes
@@ -703,7 +703,9 @@ Routes the server implements that no client inventory lists.
 | `GET /auth/sso/callback` | yes | – |
 | `GET /auth/sso/org` | yes | – |
 | `GET /auth/sso/{token}` | yes | – |
+| `DELETE /auth/v4/sessions/external/{token}/{id}` | yes | – |
 | `DELETE /auth/v4/sessions/external/{token}` | yes | – |
+| `GET /auth/v4/sessions/external/{token}` | yes | – |
 | `GET /calendar/v4/events/latest` | yes | – |
 | `GET /calendar/v4/events/{id}` | yes | – |
 | `GET /calendar/v5/events/latest` | yes | – |

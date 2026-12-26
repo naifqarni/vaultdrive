@@ -350,6 +350,8 @@ func TestSessionLimitHeldSignOutFollowsPolicy(t *testing.T) {
 	held.refused("DELETE", "/auth/v4/sessions/"+first.uid, nil, 403, 9101)
 	held.refused("DELETE", "/auth/v4/sessions", nil, 403, 9101)
 	held.refused("DELETE", "/auth/v4/sessions/external/"+token, nil, 403, 9101)
+	held.refused("GET", "/auth/v4/sessions/external/"+token, nil, 422, 2011)
+	held.refused("DELETE", "/auth/v4/sessions/external/"+token+"/"+first.uid, nil, 403, 9101)
 	first.ok("GET", "/drive/shares", nil)
 }
 
@@ -383,7 +385,16 @@ func TestSessionLimitAdminHeldAfterSecondFactor(t *testing.T) {
 	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxBrowserSessions": 1})
 	w1, _, _ := signInWith(t, bob, "bob", webVer)
 	w2, _, _ := signInWith(t, bob, "bob", webVer)
-	if list := alice.ok("GET", "/core/v4/members/m-bob/sign-ins", nil)["SignIns"].([]any); len(list) < 2 || list[0].(J)["Waiting"] != 1.0 {
+	// Both sign-ins can share a creation second, so their order in the
+	// list is not fixed: count the two waiting ones rather than read list[0].
+	list := alice.ok("GET", "/core/v4/members/m-bob/sign-ins", nil)["SignIns"].([]any)
+	waiting := 0
+	for _, s := range list {
+		if s.(J)["Waiting"] == 1.0 {
+			waiting++
+		}
+	}
+	if waiting != 2 {
 		t.Fatalf("waiting sign-ins are not shown as such: %v", list)
 	}
 	w1.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step)})
@@ -455,4 +466,56 @@ func TestMemberSignOutBySignIn(t *testing.T) {
 	alice.ok("DELETE", "/members/m-bob/sessions", nil)
 	alice.ok("DELETE", "/members/me/sessions", nil)
 	alice.ok("GET", "/core/v4/users", nil)
+}
+
+// The "Session limit reached" page lists the other browsers that take a
+// place, and signs out just the one the person picks.
+func TestSessionLimitChooseOne(t *testing.T) {
+	alice, _, carol, _, _, _ := newOrgWithMembers(t)
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxBrowserSessions": 2})
+	first, _, _ := signInWith(t, carol, "carol", webVer)
+	second, _, _ := signInWith(t, carol, "carol", webVer)
+	first.ok("GET", "/drive/shares", nil)
+	second.ok("GET", "/drive/shares", nil)
+	held, _, _ := signInWith(t, carol, "carol", webVer)
+	_, res := held.call("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "web-drive"})
+	token := limitToken(t, res)
+	if msg := res["Error"].(string); strings.Contains(msg, "Account settings") {
+		t.Fatalf("message still sends the person elsewhere: %s", msg)
+	}
+
+	// Only from the session the token was given to.
+	first.refused("GET", "/auth/v4/sessions/external/"+token, nil, 422, 2011)
+	list := held.ok("GET", "/auth/v4/sessions/external/"+token, nil)
+	signIns := list["SignIns"].([]any)
+	if list["Kind"] != "Browser" || list["Limit"] != 2.0 || len(signIns) != 2 {
+		t.Fatalf("list: %v", list)
+	}
+	for _, g := range signIns {
+		if g.(J)["ID"] == held.uid || g.(J)["DeviceName"] != "Chrome on Windows" {
+			t.Fatalf("listed: %v", g)
+		}
+	}
+	// carol's own device session is not a browser: it can't be picked.
+	held.refused("DELETE", "/auth/v4/sessions/external/"+token+"/"+carol.uid, nil, 422, 2501)
+	held.refused("DELETE", "/auth/v4/sessions/external/"+token+"/"+held.uid, nil, 422, 2501)
+	first.refused("DELETE", "/auth/v4/sessions/external/"+token+"/"+second.uid, nil, 422, 2011)
+
+	held.ok("DELETE", "/auth/v4/sessions/external/"+token+"/"+first.uid, nil)
+	first.refused("GET", "/core/v4/users", nil, 401, 401)
+	second.ok("GET", "/drive/shares", nil)
+	carol.ok("GET", "/drive/shares", nil)
+	held.ok("GET", "/drive/shares", nil)
+	held.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "web-drive", "Independent": 0})
+
+	// With "only signed-in sessions may sign others out", a held sign-in
+	// neither lists nor picks.
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"OnlySignedInMayEndOthers": 1, "MaxBrowserSessions": 1})
+	// An administrator's browser is held, never refused: alice has two.
+	a2, _, _ := signInWith(t, alice, "alice", webVer)
+	a3, _, _ := signInWith(t, alice, "alice", webVer)
+	a2.ok("GET", "/drive/shares", nil)
+	_, res = a3.call("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "web-drive"})
+	at := limitToken(t, res)
+	a3.ok("GET", "/auth/v4/sessions/external/"+at, nil)
 }

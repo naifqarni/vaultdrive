@@ -92,10 +92,12 @@ func (s *Server) account2FARoutes() {
 }
 
 // sessionLimit returns the limit kind of a session, or "" for a full session.
-func (s *Server) sessionLimit(uid string) string {
+// A database error is returned, never read as "no limit": callers refuse
+// the request rather than treat a limited session as a full one.
+func (s *Server) sessionLimit(uid string) (string, error) {
 	var kind string
-	s.st.DB.QueryRow(`SELECT kind FROM session_limits WHERE uid=?`, uid).Scan(&kind)
-	return kind
+	err := s.st.DB.QueryRow(`SELECT kind FROM session_limits WHERE uid=?`, uid).Scan(&kind)
+	return kind, ignoreNoRows(err)
 }
 
 func (s *Server) setSessionLimit(uid, kind string) error {
@@ -208,7 +210,11 @@ func (s *Server) authSecondFactor(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if s.sessionLimit(c.uid) == limitTwoFactor {
+	limit, err := s.sessionLimit(c.uid)
+	if err != nil {
+		return nil, err
+	}
+	if limit == limitTwoFactor {
 		if _, err := s.verifySecondFactor(c, c.userID, req.TwoFactorCode, req.FIDO2, true); err != nil {
 			var ae *apiError
 			if errors.As(err, &ae) && ae.Message == twoFactorWrongText {
@@ -301,7 +307,11 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		// Counted already. A sign-in that keeps failing its second factor
 		// is ended, so a guessed password does not allow unlimited code
 		// guesses.
-		if n >= maxTwoFactorFails && s.sessionLimit(c.uid) == limitTwoFactor {
+		limit, err := s.sessionLimit(c.uid)
+		if err != nil {
+			return false, err
+		}
+		if n >= maxTwoFactorFails && limit == limitTwoFactor {
 			s.m.sessionsEnded.With("twofactor").Inc()
 			if err := s.endSession(c, c.uid, false); err != nil {
 				return false, err
@@ -320,7 +330,9 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 // factor to sign in within the "password" scope's lifetime.
 func (s *Server) signInSecondFactorRecent(c *ctx) bool {
 	var at int64
-	c.db().QueryRow(`SELECT second_factor_at FROM session_info WHERE uid=?`, c.uid).Scan(&at)
+	if err := c.db().QueryRow(`SELECT second_factor_at FROM session_info WHERE uid=?`, c.uid).Scan(&at); err != nil {
+		return false // no row, or the database failed: not proven
+	}
 	return at > 0 && at >= time.Now().Add(-passwordScopeTTL).Unix()
 }
 
@@ -335,7 +347,9 @@ func (s *Server) hasTwoFactorScope(c *ctx) bool {
 		return true
 	}
 	var until int64
-	c.db().QueryRow(`SELECT until FROM session_scope_2fa WHERE uid=?`, c.uid).Scan(&until)
+	if err := c.db().QueryRow(`SELECT until FROM session_scope_2fa WHERE uid=?`, c.uid).Scan(&until); err != nil {
+		return false // no row, or the database failed: not proven
+	}
 	return until >= store.Now()
 }
 

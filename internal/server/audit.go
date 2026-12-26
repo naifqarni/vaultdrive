@@ -28,6 +28,7 @@ var auditActions = map[string]string{
 	"PUT /core/v4/organizations/session-policy":   "organization.session_policy",
 
 	"DELETE /auth/v4/sessions/external/{token}":                 "session.limit_sign_out_others",
+	"DELETE /auth/v4/sessions/external/{token}/{id}":            "session.limit_sign_out_one",
 	"PUT /core/v4/organizations/session-policy/members/{id}":    "organization.session_member_rule",
 	"DELETE /core/v4/organizations/session-policy/members/{id}": "organization.session_member_rule",
 
@@ -168,6 +169,9 @@ func pathParams(c *ctx, pattern string) string {
 		}
 		name := rest[i+1 : i+j]
 		rest = rest[i+j+1:]
+		if name == "token" && strings.Contains(pattern, "/auth/v4/sessions/external/") {
+			continue // the session limit's sign-out secret, never worth keeping
+		}
 		if b.Len() > 0 {
 			b.WriteByte(',')
 		}

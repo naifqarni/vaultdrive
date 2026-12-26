@@ -374,7 +374,9 @@ func (s *Server) fido2Register(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Too many security keys")
 		}
 		var exists int
-		tx.QueryRow(`SELECT COUNT(*) FROM fido2_keys WHERE id=?`, id).Scan(&exists)
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM fido2_keys WHERE id=?`, id).Scan(&exists); err != nil {
+			return err
+		}
 		if exists > 0 {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "This security key is already registered")
 		}

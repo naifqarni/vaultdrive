@@ -70,6 +70,7 @@ DELETE /auth/v4/devices/{deviceId}
 DELETE /auth/v4/reminder
 DELETE /auth/v4/sessions
 DELETE /auth/v4/sessions/external/{token}
+DELETE /auth/v4/sessions/external/{token}/{id}
 DELETE /auth/v4/sessions/forks/{selector}
 DELETE /auth/v4/sessions/{uid}
 DELETE /calendar/v1/{calendarID}
@@ -145,6 +146,7 @@ GET /auth/v4/modulus
 GET /auth/v4/password-policies
 GET /auth/v4/scopes
 GET /auth/v4/sessions
+GET /auth/v4/sessions/external/{token}
 GET /auth/v4/sessions/forks
 GET /auth/v4/sessions/forks/code/{code}
 GET /auth/v4/sessions/forks/{selector}
