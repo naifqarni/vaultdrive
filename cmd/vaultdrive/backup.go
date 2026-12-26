@@ -160,6 +160,13 @@ func verifyBackupCmd(args []string) error {
 		return err
 	}
 	rep, err := backup.Verify(context.Background(), snap, *deep)
+	if rep != nil && rep.Manifest.DatabaseOnly && err == nil {
+		m := rep.Manifest
+		fmt.Printf("%s: taken %s from %s, schema version %d, %d accounts; database only: its %d blocks are not in it and were not checked (restore checks they are in the block store)\n",
+			snap, m.Created.Format("2006-01-02 15:04 MST"), m.Source, rep.SchemaVersion, rep.Tables["users"], rep.Blocks)
+		fmt.Println("ok: the database")
+		return nil
+	}
 	if rep != nil {
 		m := rep.Manifest
 		fmt.Printf("%s: taken %s from %s, schema version %d, %d accounts, %d blocks, %d missing, %d damaged\n",

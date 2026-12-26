@@ -53,3 +53,35 @@ func TestDatabaseOnlyBackup(t *testing.T) {
 		t.Fatalf("rows written by a refused restore: %d %v", n, err)
 	}
 }
+
+// A manifest edited to say "database only" while it names a block directory
+// is refused, so it cannot make verify or restore skip blocks that are there.
+func TestDatabaseOnlyManifestEdited(t *testing.T) {
+	ctx := context.Background()
+	src, _ := openSQLite(t)
+	bs := newDir(t)
+	putBlock(t, src, bs, "block-a", []byte("ciphertext a"))
+	snap := t.TempDir()
+	if _, err := Snapshot(ctx, src, bs, snap, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(snap, ManifestName)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(b), `"blocks":`, `"database_only":true,"blocks":`, 1)
+	if edited == string(b) {
+		t.Fatal("manifest has no blocks field")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(ctx, snap, true); err == nil || !strings.Contains(err.Error(), "database only") {
+		t.Fatalf("verify: %v", err)
+	}
+	target, _ := openSQLite(t)
+	if _, err := Restore(ctx, snap, target, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "database only") {
+		t.Fatalf("restore: %v", err)
+	}
+}

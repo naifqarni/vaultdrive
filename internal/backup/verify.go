@@ -56,6 +56,9 @@ func Verify(ctx context.Context, dir string, deep bool) (*Report, error) {
 	}
 	rep.Blocks = len(blocks)
 	if m.DatabaseOnly {
+		if m.Blocks != "" {
+			return rep, errInconsistentDatabaseOnly
+		}
 		// Nothing to check here: restore checks the blocks in place.
 		return rep, nil
 	}

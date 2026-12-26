@@ -87,7 +87,9 @@ docker compose exec vaultdrive vaultdrive secrets status
 **Disk space.** With `-database-only` the move needs room for about two copies of the database
 (`drive.db` and the backup of it, typically under 1% of the blocks; `du -sh` the data volume's
 `drive.db`) plus the same again for Postgres. The blocks are not copied: `restore` checks that
-every block the database names is already in the server's block store, and refuses otherwise.
+every block the database names is already in the server's block store (with the right size; it
+does not read them), and refuses otherwise. As the move's backup holds no blocks, check first that
+a recent full backup set exists (`verify-backup -from /backups/set -deep`).
 Without `-database-only`, `backup -out` copies every block too, so it needs as much free space
 again as the blocks take.
 

@@ -174,7 +174,8 @@ manual step).
   block store already holds every block, and copies none.
 - The proxy install (`deploy/proxy`) runs Postgres too, with the same
   setup as `deploy/compose.yaml`, and docs/deploy-behind-proxy.md has its
-  move steps.
+  move steps. Upgrading a proxy install to it needs `postgres.env` before
+  `docker compose up`, as for `deploy/compose.yaml` (upgrade notes).
 - Postgres is now the standard database: `deploy/compose.yaml` runs a
   `postgres` service (it replaces `deploy/compose.postgres.yaml`) on a
   network only the server joins, with an ordinary database user and the

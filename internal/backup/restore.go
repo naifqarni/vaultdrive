@@ -93,6 +93,9 @@ func Restore(ctx context.Context, dir string, target *store.Store, dst blobstore
 	}
 	rep.Blocks = len(blocks)
 	srcDir := m.BlocksDir(dir)
+	if m.DatabaseOnly && m.Blocks != "" {
+		return nil, errInconsistentDatabaseOnly
+	}
 	if m.DatabaseOnly {
 		// No blocks to copy: dst must hold them all already. Copying from
 		// an empty store copies nothing and names every block dst lacks.
@@ -114,7 +117,7 @@ func Restore(ctx context.Context, dir string, target *store.Store, dst blobstore
 	rep.BlocksCopied, rep.Missing = copied, missing
 	if m.DatabaseOnly && len(unexpectedMissing(m, missing)) > 0 && !opt.AllowMissing {
 		u := unexpectedMissing(m, missing)
-		return rep, fmt.Errorf("restore: this backup holds the database only, and %d of the blocks it needs are not in the block store it restores into (first: %s); restore onto the server's own blocks, or pass -allow-missing to restore without them",
+		return rep, fmt.Errorf("restore: this backup holds the database only, and %d of the blocks it needs are not in the block store it restores into (first: %s): check that VAULTDRIVE_BLOCKS (or the data volume) is the server's own block store",
 			len(u), u[0])
 	}
 	if unexpected := unexpectedMissing(m, missing); len(unexpected) > 0 && !opt.AllowMissing {

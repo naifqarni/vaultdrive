@@ -205,5 +205,7 @@ service a fixed address (the operator panel's) would otherwise clash with the ru
 ## Upgrade and roll back
 
 Load the new image, unpack the new web builds over `web/`, change `VAULTDRIVE_IMAGE` and run
-`docker compose up -d`. Take a backup first (`vaultdrive backup`, see self-hosting.md); to roll
+`docker compose up -d`. A release that brings Postgres to this layout (the first with
+`postgres-init/`) also needs `postgres.env` before that `up`, even while the server stays on
+SQLite: `(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)`. Take a backup first (`vaultdrive backup`, see self-hosting.md); to roll
 back, put the old image tag back and restore the backup if the database was migrated.

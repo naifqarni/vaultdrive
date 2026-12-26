@@ -84,6 +84,11 @@ type Manifest struct {
 	Tables map[string]int64 `json:"tables"` // rows per table
 }
 
+// errInconsistentDatabaseOnly refuses a manifest that says it holds the
+// database only but names a block directory: Snapshot never writes one, so
+// it was edited, and believing it would skip checking blocks that are there.
+var errInconsistentDatabaseOnly = errors.New("backup: the manifest says database only but names a block directory; it was not written by vaultdrive backup")
+
 // Options change what Snapshot writes.
 type Options struct {
 	// BlocksDir is where blocks are copied; dir/blocks when empty.
