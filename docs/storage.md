@@ -43,19 +43,20 @@ links all keep working; the keys in the data directory (`secrets.key`, `audit-si
 and the blocks stay where they are. `tools/drill/compose-drill.sh` runs this procedure in CI
 (`DB=move`).
 
-On the compose stack (`deploy/compose.yaml` runs the `postgres` service):
+On the compose stack (`deploy/compose.yaml` runs the `postgres` service, on a network of its
+own that only the server joins, with an ordinary database user that owns only its database):
 
 ```sh
 cd deploy
-# 1. Give Postgres a password: one long random value, in vaultdrive.env.
-#    POSTGRES_PASSWORD=<it>    (leave VAULTDRIVE_DB empty for now)
+# 1. Give Postgres its password, in a file only the server and Postgres read.
+(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)
 docker compose up -d --wait postgres
 # 2. Stop the server and back it up, so nothing written later is lost.
 docker compose stop vaultdrive
 docker compose run --rm --no-deps vaultdrive backup -out /backups/move
 docker compose run --rm --no-deps vaultdrive verify-backup -from /backups/move -deep
 # 3. Point it at Postgres, in vaultdrive.env:
-#    VAULTDRIVE_DB=postgres://vaultdrive:<it>@postgres:5432/vaultdrive?sslmode=disable
+#    VAULTDRIVE_DB=postgres://vaultdrive@postgres:5432/vaultdrive?sslmode=disable
 docker compose run --rm --no-deps vaultdrive restore -from /backups/move
 docker compose up -d --wait
 docker compose exec vaultdrive vaultdrive audit verify
@@ -63,11 +64,23 @@ docker compose exec vaultdrive vaultdrive secrets status
 ```
 
 If the server is switched to Postgres before the restore, it refuses to start while
-`DATA/drive.db` still holds accounts and Postgres holds none, instead of showing every user an
-empty server; the error names the file and this section. `DATA/drive.db` is left in place after
-the move: it is the way back. To go back, empty `VAULTDRIVE_DB` and start the server; anything
-written after the move is then lost. Delete the file (and `DATA/migration-backups/`) once the
-server has run on Postgres for a while.
+`DATA/drive.db` holds more accounts than Postgres (or cannot be read), instead of showing every
+user an empty server; the error names the file and this section. On the first start with the
+accounts in Postgres it renames `DATA/drive.db` to `DATA/drive.db.before-postgres` and never
+looks at it again.
+
+**Going back** to that file is only safe before anyone has used the server on Postgres: it is
+the server as it was before the move, so everything since is undone without a trace, including
+security changes (accounts disabled or removed, sessions and share links revoked, passwords and
+second factors reset, permissions taken away) and the audit entries that recorded them. Once
+people have used it, go back the other way round: `vaultdrive backup` from Postgres, then
+`restore` into an empty SQLite data directory, and export the organizations' audit logs first.
+
+**Afterwards**, once the server has run on Postgres for a few days, delete the copies the move
+left: `DATA/drive.db.before-postgres` (with its `-wal` and `-shm` files),
+`DATA/migration-backups/` and `/backups/move`. They hold password verifiers, sealed secrets and
+audit rows, and nothing else keeps them up to date: an account deleted on Postgres is still in
+them.
 
 ## Schema migrations
 

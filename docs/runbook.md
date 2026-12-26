@@ -108,16 +108,22 @@ them later with `docker compose exec vaultdrive vaultdrive mail-test -to you@exa
 
 The database is Postgres ([storage.md](storage.md)):
 
-- **Postgres in the stack** (standard): set both lines in `vaultdrive.env`, with the same long
-  random password twice (`openssl rand -hex 24`):
+- **Postgres in the stack** (standard): `vaultdrive.env` already points at it
+  (`VAULTDRIVE_DB=postgres://vaultdrive@postgres:5432/vaultdrive?sslmode=disable`). Give it a
+  password in `postgres.env`, which only the server and Postgres read (not Caddy):
 
   ```sh
-  POSTGRES_PASSWORD=<password>
-  VAULTDRIVE_DB=postgres://vaultdrive:<password>@postgres:5432/vaultdrive?sslmode=disable
+  (umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)
   ```
 
-- **Your own Postgres**: `VAULTDRIVE_DB` pointing at it, with `sslmode=verify-full`, and the
-  stack's own `postgres` service turned off in `compose.override.yaml`:
+  Keep `postgres.env` with `vaultdrive.env` in the install record. On its first start Postgres
+  makes the server's database user (not a superuser) with that password and switches off
+  password sign-in for its superuser; `docker compose exec postgres psql -U postgres` still works
+  on the machine.
+
+- **Your own Postgres**: `VAULTDRIVE_DB` pointing at it, with `sslmode=verify-full`, a database
+  user that is not a superuser and owns the database, its password as `PGPASSWORD` in
+  `postgres.env`, and the stack's own `postgres` service turned off in `compose.override.yaml`:
 
   ```yaml
   services:

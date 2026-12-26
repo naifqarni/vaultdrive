@@ -1,8 +1,8 @@
 # vaultdrive behind Caddy, which gets and renews a TLS certificate by itself.
 #
 #   cd deploy
-#   cp vaultdrive.env.example vaultdrive.env    # set VAULTDRIVE_HOST, VAULTDRIVE_PUBLIC_URL,
-#                                               # POSTGRES_PASSWORD and VAULTDRIVE_DB
+#   cp vaultdrive.env.example vaultdrive.env    # set VAULTDRIVE_HOST and VAULTDRIVE_PUBLIC_URL
+#   (umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)
 #   docker compose up -d
 #   docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 #
@@ -15,7 +15,9 @@ services:
       context: ..
     image: vaultdrive:local
     restart: unless-stopped
-    env_file: vaultdrive.env
+    # postgres.env holds only PGPASSWORD, the database password; Caddy,
+    # which faces the internet, never gets it.
+    env_file: [vaultdrive.env, postgres.env]
     environment:
       VAULTDRIVE_DATA: /data
       VAULTDRIVE_LISTEN: 0.0.0.0:8080
@@ -36,22 +38,28 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      default: {}
+      db: {}
     # Not published: only Caddy talks to it.
     expose:
       - "8080"
 
-  # The database (docs/storage.md). vaultdrive.env needs both of these, with
-  # the same long random password:
+  # The database (docs/storage.md), reachable only from vaultdrive: it is on
+  # the db network alone, which Caddy does not join, and its port is not
+  # published. On its first start, postgres-init/10-vaultdrive.sh makes the
+  # server's database user, an ordinary user that owns only its database,
+  # with the password in postgres.env (PGPASSWORD), and switches off password
+  # sign-in for the superuser (the POSTGRES_PASSWORD below only exists for
+  # that first start). vaultdrive.env points the server at it:
   #
-  #   POSTGRES_PASSWORD=...
-  #   VAULTDRIVE_DB=postgres://vaultdrive:...@postgres:5432/vaultdrive?sslmode=disable
+  #   VAULTDRIVE_DB=postgres://vaultdrive@postgres:5432/vaultdrive?sslmode=disable
   #
-  # The password only works inside the compose network: the database port is
-  # not published. `vaultdrive backup` reads Postgres in one consistent
-  # transaction, so the daily backup set covers it with no pg_dump
-  # (docs/backup-restore.md). Postgres's own data is in the postgres-data volume.
-  # A server still on SQLite (VAULTDRIVE_DB empty) moves with docs/storage.md,
-  # "Moving from SQLite to Postgres".
+  # `vaultdrive backup` reads Postgres in one consistent transaction, so the
+  # daily backup set covers it with no pg_dump (docs/backup-restore.md).
+  # Postgres's own data is in the postgres-data volume. A server still on
+  # SQLite (VAULTDRIVE_DB empty) moves with docs/storage.md, "Moving from
+  # SQLite to Postgres".
   #
   # Upgrading Postgres to a new major version needs a dump and restore (or
   # `vaultdrive backup` and `restore` into the new one); move the tag below only
@@ -59,14 +67,18 @@ services:
   postgres:
     image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
+    env_file: postgres.env
     environment:
-      POSTGRES_USER: vaultdrive
       POSTGRES_DB: vaultdrive
       POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
-    # POSTGRES_PASSWORD comes from vaultdrive.env.
-    env_file: vaultdrive.env
+      # Needed by the image on its first start only; the init script then
+      # switches the superuser's password sign-in off.
+      POSTGRES_PASSWORD: superuser-password-switched-off-at-first-start
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks:
+      db: {}
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "vaultdrive", "-d", "vaultdrive"]
       interval: 5s
@@ -93,6 +105,12 @@ services:
       - ./web:/srv/web:ro
       - caddy-data:/data
       - caddy-config:/config
+
+networks:
+  default:
+  # vaultdrive and Postgres only, with no way out of the machine.
+  db:
+    internal: true
 
 volumes:
   postgres-data:

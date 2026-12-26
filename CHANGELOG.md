@@ -169,7 +169,9 @@ manual step).
 ### Changed
 
 - Postgres is now the standard database: `deploy/compose.yaml` runs a
-  `postgres` service (it replaces `deploy/compose.postgres.yaml`), and the
+  `postgres` service (it replaces `deploy/compose.postgres.yaml`) on a
+  network only the server joins, with an ordinary database user and the
+  superuser's password sign-in off, and the
   docs size every install on Postgres. SQLite is deprecated: a server on
   SQLite logs a warning on every start, and a coming release stops
   starting on it. See docs/storage.md, "Moving from SQLite to Postgres".
@@ -279,16 +281,23 @@ manual step).
 ### Upgrade notes
 
 - **Compose installs**: `deploy/compose.yaml` now starts Postgres, and the
-  server waits for it. Add `POSTGRES_PASSWORD=<a long random value>` to
-  `vaultdrive.env` before `docker compose up`, or Postgres refuses to
-  start and the server with it. Remove `compose.postgres.yaml` from
-  `COMPOSE_FILE` in `deploy/.env`: the file is gone. A server that stays on
-  SQLite for now keeps `VAULTDRIVE_DB` empty; move it with docs/storage.md,
-  "Moving from SQLite to Postgres". With your own Postgres, turn the stack's
-  off as docs/runbook.md, 1.3 shows.
-- A server set to Postgres refuses to start while the Postgres database has
-  no accounts and `DATA/drive.db` still has some: move the data first, or
-  rename the file if the server is meant to start empty.
+  server waits for it. Before `docker compose up`, create
+  `deploy/postgres.env` with `PGPASSWORD=<a long random value>`
+  (`(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)`):
+  the server and Postgres read it, Caddy does not. Remove
+  `compose.postgres.yaml` from `COMPOSE_FILE` in `deploy/.env`: the file is
+  gone. A server that stays on SQLite for now keeps `VAULTDRIVE_DB` empty
+  in `vaultdrive.env`; move it with docs/storage.md, "Moving from SQLite to
+  Postgres". With your own Postgres, turn the stack's off as
+  docs/runbook.md, 1.3 shows, and put its password in `postgres.env`. An
+  install that used `compose.postgres.yaml` keeps its database volume, whose
+  server user is still a superuser: move its password from
+  `VAULTDRIVE_DB` to `PGPASSWORD` in `postgres.env`.
+- A server set to Postgres refuses to start while `DATA/drive.db` holds
+  more accounts than Postgres, or cannot be read: move the data first, or
+  rename the file if the server is meant to start without it. Once the
+  accounts are in Postgres it renames the file to
+  `drive.db.before-postgres`.
 
 - Organization administrators are now signed out after 15 minutes without
   use and 12 hours after sign-in, unless the organization sets its own

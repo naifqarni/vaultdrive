@@ -70,15 +70,11 @@ step "install ($db)"
 install
 cp vaultdrive.env.example vaultdrive.env
 sed -i "s#^VAULTDRIVE_HOST=.*#VAULTDRIVE_HOST=$host#; s#^VAULTDRIVE_PUBLIC_URL=.*#VAULTDRIVE_PUBLIC_URL=https://$host#" vaultdrive.env
-# The stack always runs Postgres; a SQLite server leaves VAULTDRIVE_DB unset.
-pw=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
-sed -i "s#^POSTGRES_PASSWORD=.*#POSTGRES_PASSWORD=$pw#" vaultdrive.env
-pg_url="postgres://vaultdrive:$pw@postgres:5432/vaultdrive?sslmode=disable"
-if [ "$db" = postgres ]; then
-	sed -i "s#^VAULTDRIVE_DB=.*#VAULTDRIVE_DB=$pg_url#" vaultdrive.env
-else
-	sed -i "s#^VAULTDRIVE_DB=.*#VAULTDRIVE_DB=#" vaultdrive.env
-fi
+# The stack always runs Postgres, with its password in postgres.env; a SQLite
+# server leaves VAULTDRIVE_DB empty.
+(umask 077; echo "PGPASSWORD=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" > postgres.env)
+pg_url=$(sed -n 's/^VAULTDRIVE_DB=//p' vaultdrive.env.example)
+[ "$db" = postgres ] || sed -i "s#^VAULTDRIVE_DB=.*#VAULTDRIVE_DB=#" vaultdrive.env
 docker compose up -d --wait
 caddy_ca() {
 	docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "$work/caddy-root.crt"
@@ -103,7 +99,7 @@ mkdir -m 700 "$work/offsite"
 # What the runbook copies off the machine: the backup set, vaultdrive.env and
 # (apart from them) the audit signing key and the secrets key.
 docker compose cp vaultdrive:/backups/set "$work/offsite/set"
-cp vaultdrive.env "$work/offsite/"
+cp vaultdrive.env postgres.env "$work/offsite/"
 docker compose cp vaultdrive:/data/audit-signing.key "$work/offsite/audit-signing.key"
 docker compose cp vaultdrive:/data/secrets.key "$work/offsite/secrets.key"
 # The backup must not hold the secrets key, in any file.
@@ -127,7 +123,7 @@ if [ "$db" = move ]; then
 		echo "drill: the server started on an empty Postgres with the accounts still in SQLite" >&2
 		exit 1
 	fi
-	if ! grep -q 'holds 2 accounts' <<<"$out"; then
+	if ! grep -q 'drive.db holds 2' <<<"$out"; then
 		echo "drill: the server did not say why it refused to start: $out" >&2
 		exit 1
 	fi
@@ -142,7 +138,7 @@ cd "$root"
 
 step "restore into a fresh install"
 install
-cp "$work/offsite/vaultdrive.env" .
+cp "$work/offsite/vaultdrive.env" "$work/offsite/postgres.env" .
 (cd "$work/offsite/set" && sha256sum --quiet -c SHA256SUMS)
 # The container's user (65532) reads the copy.
 chmod -R a+rX "$work/offsite/set"
@@ -165,6 +161,14 @@ fi
 key_after=$(docker compose exec -T vaultdrive vaultdrive audit pubkey)
 if [ "$key_before" != "$key_after" ]; then
 	echo "drill: the restored server signs with another audit key: $key_after, not $key_before" >&2
+	exit 1
+fi
+# The server's database user is an ordinary one, and the superuser has no
+# password to sign in with.
+roles=$(docker compose exec -T postgres psql -U postgres -d vaultdrive -Atc \
+	"SELECT rolname, rolsuper, rolcreaterole, rolbypassrls, rolpassword IS NULL FROM pg_authid WHERE rolname IN ('postgres','vaultdrive') ORDER BY 1")
+if [ "$roles" != "$(printf 'postgres|t|t|t|t\nvaultdrive|f|f|f|f')" ]; then
+	echo "drill: database roles are not as the stack sets them up: $roles" >&2
 	exit 1
 fi
 if [ "$db" != sqlite ]; then

@@ -117,7 +117,6 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_ALERT_TOKEN":                      true,
 	"VAULTDRIVE_ADMIN_HOST":                       true, // used by the Caddyfile, ignored by the server
 	"VAULTDRIVE_HOST":                             true, // used by the Caddyfile, ignored by the server
-	"POSTGRES_PASSWORD":                           true, // used by the compose stack's postgres container, ignored by the server
 	"VAULTDRIVE_APPS_DOMAIN":                      true, // used by web/Caddyfile, ignored by the server
 	"VAULTDRIVE_DOCS_RTS_HOST":                    true, // used by the Caddyfile, ignored by the server
 	"VAULTDRIVE_LANDING_HOSTS":                    true, // used by web/Caddyfile, ignored by the server
