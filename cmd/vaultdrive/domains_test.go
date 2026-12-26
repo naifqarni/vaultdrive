@@ -57,6 +57,14 @@ func TestDomainsListForCertificates(t *testing.T) {
 	if err := domainsList([]string{"-data", data, "extra"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("extra argument accepted")
 	}
+	// It only reads: a wrong data folder is an error, and makes nothing.
+	empty := filepath.Join(t.TempDir(), "nothing")
+	if err := domainsList([]string{"-data", empty, "-json"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "no database") {
+		t.Fatalf("no database: %v", err)
+	}
+	if _, err := os.Stat(empty); err == nil {
+		t.Fatal("made a data folder")
+	}
 
 	// The script, with certbot and nginx faked.
 	for _, tool := range []string{"bash", "python3"} {
@@ -97,7 +105,7 @@ func TestDomainsListForCertificates(t *testing.T) {
 	}
 
 	// A list it cannot read stops it with a message, and changes nothing.
-	if out, err := run("VAULTDRIVE_DOMAINS_CMD=false"); err == nil || !strings.Contains(out, `customer-certs: "false" failed`) {
+	if out, err := run("VAULTDRIVE_DOMAINS_CMD=false"); err == nil || !strings.Contains(out, `customer-certs: false (VAULTDRIVE_DOMAINS_CMD) failed`) {
 		t.Fatalf("failing command: %v %s", err, out)
 	}
 	if out, err := run("VAULTDRIVE_DOMAINS_CMD=echo {}"); err == nil || !strings.Contains(out, "could not read the list of web addresses") {
@@ -112,6 +120,11 @@ func TestDomainsListForCertificates(t *testing.T) {
 	if out, err := run("VAULTDRIVE_ADMIN_URL="+api.URL, "VAULTDRIVE_ADMIN_TOKEN=shared-token-123456789012345"); err == nil ||
 		!strings.Contains(out, "refused the list of web addresses (HTTP 401)") || strings.Contains(out, "shared-token-123") {
 		t.Fatalf("refused API: %v %s", err, out)
+	}
+	// The token never goes over plain HTTP to another host.
+	if out, err := run("VAULTDRIVE_ADMIN_URL=http://admin.example.test:8081", "VAULTDRIVE_ADMIN_TOKEN=shared-token-123456789012345"); err == nil ||
+		!strings.Contains(out, "must be https://") {
+		t.Fatalf("plain http: %v %s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(conf, "customer-medna-example-test.conf")); err != nil {
 		t.Fatal("a failed run removed a block")

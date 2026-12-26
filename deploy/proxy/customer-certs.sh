@@ -22,8 +22,11 @@
 #
 # Settings (environment):
 #   VAULTDRIVE_DOMAINS_CMD       prints the list, default "vaultdrive domains list -json";
-#                                with Docker: "docker exec vaultdrive vaultdrive domains list -json"
-#   VAULTDRIVE_ADMIN_URL         instead, read GET /api/domains here (another machine), with
+#                                with Docker: "docker exec vaultdrive vaultdrive domains list -json";
+#                                installed natively: "runuser -u vaultdrive -- vaultdrive domains
+#                                list -json -config /etc/vaultdrive.env". Keep secrets
+#                                (a database password) in that config, not in this command.
+#   VAULTDRIVE_ADMIN_URL         instead, read GET /api/domains here (https, or loopback), with
 #   VAULTDRIVE_ADMIN_TOKEN_FILE  a file holding an operator API token (Operators, API tokens),
 #                                or VAULTDRIVE_ADMIN_TOKEN. The shared admin token does not work
 #                                once an operator account exists.
@@ -68,6 +71,11 @@ fi
 err="$(mktemp)"
 trap 'rm -f "$err"' EXIT
 if [ -n "$token" ]; then
+    # Never send the token in the clear over a network.
+    case "$api" in
+        https://*|http://127.0.0.1[:/]*|http://127.0.0.1|http://localhost[:/]*|http://localhost|http://\[::1\]*) ;;
+        *) fail "VAULTDRIVE_ADMIN_URL must be https:// (or a loopback address) to carry the token: $api" ;;
+    esac
     # The token goes to curl on stdin, not on its command line (ps).
     json="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -sS --config - -w '\n%{http_code}' "$api/api/domains" 2>"$err")" ||
         fail "cannot reach the operator API at $api: $(cat "$err")"
@@ -78,7 +86,8 @@ if [ -n "$token" ]; then
     fi
 else
     domains_cmd="${VAULTDRIVE_DOMAINS_CMD:-vaultdrive domains list -json}"
-    json="$($domains_cmd 2>"$err")" || fail "\"$domains_cmd\" failed: $(tail -n 5 "$err")"
+    # Only the command's first word is logged: the rest may hold settings.
+    json="$($domains_cmd 2>"$err")" || fail "${domains_cmd%% *} (VAULTDRIVE_DOMAINS_CMD) failed: $(tail -n 5 "$err")"
 fi
 
 # First line: every domain an organization has. Then one line per verified

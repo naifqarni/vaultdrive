@@ -558,7 +558,12 @@ three steps:
    VAULTDRIVE_DOMAINS_CMD=docker exec vaultdrive vaultdrive domains list -json
    ```
 
-   To run the script on another machine, give it `VAULTDRIVE_ADMIN_URL` and
+   Installed without Docker, run it as the server's user with its config:
+   `VAULTDRIVE_DOMAINS_CMD=runuser -u vaultdrive -- vaultdrive domains list -json -config /etc/vaultdrive.env`.
+   The command only reads: it refuses to run where there is no database, or when the database is
+   behind its binary, rather than list nothing.
+
+   To run the script on another machine, give it an `https://` `VAULTDRIVE_ADMIN_URL` and
    `VAULTDRIVE_ADMIN_TOKEN_FILE` with an operator **API token** instead (Operators, API tokens).
    The shared `VAULTDRIVE_ADMIN_TOKEN` does not work for this once an operator account exists,
    and an API token expires (365 days at most), so the local command is the better choice. When
