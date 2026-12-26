@@ -41,7 +41,7 @@ const password = process.env.E2E_PASSWORD || '';
 const leaverName = process.env.E2E_SHARE_MEMBER || '';
 const colleagueName = process.env.E2E_SHARE_OTHER || 'carol';
 const emailDomain = process.env.E2E_EMAIL_DOMAIN || 'example.test';
-const db = process.env.E2E_SQL_DB || process.env.VAULTDRIVE_DB || '';
+const db = process.env.E2E_SQL_DB || '';
 const port = process.env.PORT || '4173';
 const appURL = (app: string, path = '/') => `http://${app}.vaultdrive.localhost:${port}${path}`;
 const run = Date.now().toString(36);

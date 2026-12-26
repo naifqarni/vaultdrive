@@ -13,6 +13,11 @@ owner="${E2E_USERNAME:-alice}"
 pass="${E2E_PASSWORD:-correct horse battery}"
 bin="${E2E_VAULTDRIVE_BIN:-$data/vaultdrive}"
 db="${VAULTDRIVE_DB:?set VAULTDRIVE_DB to the postgres:// address of the server database}"
+# The password goes to psql in its environment, not on its command line.
+if [[ "$db" =~ ^(postgres(ql)?://[^:@/]+):([^@/]*)@(.*)$ ]]; then
+  export PGPASSWORD="${BASH_REMATCH[3]}"
+  db="${BASH_REMATCH[1]}@${BASH_REMATCH[4]}"
+fi
 for u in "${E2E_SHARE_MEMBER:-bob}" "${E2E_SHARE_OTHER:-carol}" ${E2E_OUTSIDER:-}; do
   if [ ! -f "$data/.user-$u" ]; then
     VAULTDRIVE_PASSWORD="$pass" "$bin" user add -data "$data" -name "$u" -email "$u@example.test"

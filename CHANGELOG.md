@@ -215,8 +215,8 @@ manual step).
 - SQLite. Postgres is the only database: `VAULTDRIVE_DB` (`-db`) is required,
   and the server and every command refuse to start without it. Gone with it:
   the copy written to `migration-backups/` before migrating, the adoption of
-  databases from before schema migrations, the start-up refusal of a SQLite
-  database left behind, and the SQLite load-test and upgrade-test variants.
+  databases from before schema migrations, and the SQLite load-test and
+  upgrade-test variants.
   The tests need a Postgres server (`VAULTDRIVE_TEST_POSTGRES`; `make test-db`
   starts one).
 

@@ -28,4 +28,4 @@ if ! curl -fs -o /dev/null http://127.0.0.1:$port/core/v4/auth/modulus; then
   done
 fi
 echo "server up, log in $data/server.log"
-echo "API_TARGET=http://127.0.0.1:$port E2E_USERNAME=$user E2E_PASSWORD='$pass' E2E_SQL_DB=$VAULTDRIVE_DB"
+echo "API_TARGET=http://127.0.0.1:$port E2E_USERNAME=$user E2E_PASSWORD='$pass' E2E_SQL_DB=\"\$VAULTDRIVE_DB\""

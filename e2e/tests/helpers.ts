@@ -443,17 +443,31 @@ export const signedIn = async (page: Page, timeout = 60_000) => {
 
 /**
  * Runs one SQL statement on the test server's database, for the specs that set up what only an
- * email or a long flow would otherwise make (local servers only). target is the server's
- * postgres:// address (scripts/ci-run.sh, E2E_SQL_DB). ? marks the parameters. Returns the
- * first column of the first row, or '' when there is none.
+ * email or a long flow would otherwise make. target is the server's postgres:// address on
+ * this machine (scripts/ci-run.sh, E2E_SQL_DB): a database elsewhere is refused. ? marks the
+ * parameters. Returns the first column of the first row, or '' when there is none. The password
+ * goes to psql in its environment, so it is in no error message or process list.
  */
 export const sqlRun = (target: string, sql: string, params: (string | number | Buffer)[] = []): string => {
-    if (!/^postgres(ql)?:\/\//.test(target)) {
-        throw new Error(`sqlRun: ${target ? 'not a postgres:// address' : 'no database (E2E_SQL_DB)'}`);
+    let url: URL;
+    try {
+        url = new URL(target);
+    } catch {
+        throw new Error('sqlRun: no database (E2E_SQL_DB, a postgres:// address)');
     }
+    if (!/^postgres(ql)?:$/.test(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+        throw new Error('sqlRun: E2E_SQL_DB must be a postgres:// address on 127.0.0.1 or localhost');
+    }
+    const env = { ...process.env, PGPASSWORD: decodeURIComponent(url.password) };
+    url.password = '';
     const lit = (v: string | number | Buffer) =>
         Buffer.isBuffer(v) ? `'\\x${v.toString('hex')}'::bytea` : typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`;
     let i = 0;
     const q = sql.replace(/\?/g, () => lit(params[i++]));
-    return execFileSync('psql', ['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-d', target, '-c', q], { encoding: 'utf8' }).trim().split('\n')[0] ?? '';
+    try {
+        return execFileSync('psql', ['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-d', url.toString(), '-c', q], { encoding: 'utf8', env }).trim().split('\n')[0] ?? '';
+    } catch (e) {
+        const err = e as { stderr?: string };
+        throw new Error(`sqlRun failed: ${String(err.stderr ?? '').trim()}`);
+    }
 };

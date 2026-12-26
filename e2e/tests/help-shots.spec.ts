@@ -42,7 +42,7 @@ const heirName = process.env.E2E_SHARE_OTHER || 'carol';
 const outsiderName = process.env.E2E_OUTSIDER || 'dave';
 const emailDomain = process.env.E2E_EMAIL_DOMAIN || 'example.test';
 const email = (name: string) => `${name}@${emailDomain}`;
-const db = process.env.E2E_SQL_DB || process.env.VAULTDRIVE_DB || '';
+const db = process.env.E2E_SQL_DB || '';
 const outDir = resolve(process.env.HELP_SHOTS_DIR || join(here, '..', 'results', 'help-shots'));
 const langs = (process.env.HELP_SHOTS_LANG || 'en,ar').split(',').filter((l): l is Lang => l === 'en' || l === 'ar');
 
@@ -814,7 +814,7 @@ test.beforeAll(async ({ browser }) => {
     test.setTimeout(180_000);
     const ok = (await served('account', '/login')) && (await served('calendar', '/')) && (await served('drive', '/'));
     test.skip(!ok, 'needs the Account app, Drive in SSO mode and Calendar (E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1)');
-    test.skip(!existsSync(db), `needs the server's database at ${db} (E2E_DATA)`);
+    test.skip(!db, "needs the server's database (E2E_SQL_DB, a postgres:// address)");
     mkdirSync(join(outDir, 'failed'), { recursive: true });
     nameEverything(langs[0]);
     operatorSetup(langs[0]);

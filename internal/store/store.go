@@ -56,7 +56,12 @@ func OpenURL(spec, dataDir string) (*Store, error) {
 	case spec == "":
 		return nil, errors.New("no database: set VAULTDRIVE_DB to the Postgres URL (docs/storage.md)")
 	}
-	return nil, fmt.Errorf("unknown database %q (want a postgres:// URL)", spec)
+	// Not the value itself: it may hold a password.
+	scheme, _, _ := strings.Cut(spec, ":")
+	if len(scheme) > 16 {
+		scheme = scheme[:16]
+	}
+	return nil, fmt.Errorf("unknown database %q... (want a postgres:// URL)", scheme)
 }
 
 func (s *Store) Close() error { return s.DB.Close() }
