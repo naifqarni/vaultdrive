@@ -23,7 +23,11 @@
 //      and which turns key transparency off 70 days after it was made, is
 //      Google's current list when it can be fetched at build time
 //      (https://www.gstatic.com/ct/log_list/v3/log_list.json), else the one
-//      the pinned client came with. Rebuild at least every 70 days.
+//      the pinned client came with. The clients also take Google's current
+//      list from the server (/api/kt/ct-log-list, internal/server/kt_ctlist.go)
+//      when it is newer than the compiled one, after checking Google's
+//      signature themselves, so a deployed build keeps verifying for as long as
+//      the server keeps its list fresh; the server cannot make one up.
 //
 // With KT_E2E_TEST=1 (the browser tests only, never a release build), the
 // clients also trust the test certificate authority's roots from
@@ -246,15 +250,121 @@ const certs = 'packages/key-transparency/lib/constants/certificates.ts';
     }
     // The clients turn key transparency off 70 days after the list was made.
     const age = Math.floor((Date.now() - Date.parse(effective)) / 86400000);
-    console.log(`key-transparency: CT log list of ${effective} (${age} days old; key transparency stops ${70 - age} days from now)`);
+    console.log(
+        `key-transparency: CT log list of ${effective} (${age} days old; without a newer one from the server, ` +
+            `key transparency stops ${70 - age} days from now)`
+    );
     if (age > 30 && process.env.KT_E2E_TEST !== '1' && process.env.KT_ALLOW_OLD_CT_LIST !== '1') {
         console.error(
             'key-transparency: the CT log list is over 30 days old, so key transparency would switch itself off soon after ' +
-                'this build is deployed. Let the build reach www.gstatic.com, or set KT_ALLOW_OLD_CT_LIST=1.'
+                'this build is deployed unless the server serves a newer one. Let the build reach www.gstatic.com, or set ' +
+                'KT_ALLOW_OLD_CT_LIST=1 when the server keeps its own list (docs/key-transparency.md, "The CT log list").'
         );
         process.exit(1);
     }
 }
+
+// 3. A newer CT log list from the server. The clients check Google's
+// signature on it (RSASSA-PKCS1-v1_5, SHA-256, Google's key above) and its
+// shape, and use it, for the 70-day check and for the SCTs, only when it is
+// newer than the compiled one. Anything else (no list, a failed request, a
+// bad signature) leaves the compiled list, so the server can neither make up
+// a list nor roll the clients back.
+{
+    const path = join(root, certs);
+    const text = readFileSync(path, 'utf8');
+    if (!text.includes('export const vaultdriveCtLogs')) {
+        const spki = googleLogListKey.replace(/-----[A-Z ]+-----|\s/g, '');
+        writeFileSync(
+            path,
+            text +
+                `
+// ${marker}: Google's CT log list from the server, when newer than ctLogs.
+const vaultdriveGoogleLogListKey = '${spki}';
+const vaultdriveValidLogList = (list: any): boolean =>
+    !!list &&
+    typeof list.log_list_timestamp === 'string' &&
+    !Number.isNaN(Date.parse(list.log_list_timestamp)) &&
+    Array.isArray(list.operators) &&
+    list.operators.length > 0 &&
+    list.operators.every(
+        (op: any) =>
+            !!op &&
+            typeof op.name === 'string' &&
+            Array.isArray(op.logs) &&
+            Array.isArray(op.tiled_logs) &&
+            [...op.logs, ...op.tiled_logs].every(
+                (log: any) =>
+                    !!log &&
+                    typeof log.log_id === 'string' &&
+                    /^[A-Za-z0-9+/]{43}=$/.test(log.log_id) &&
+                    typeof log.key === 'string' &&
+                    /^[A-Za-z0-9+/]+=*$/.test(log.key) &&
+                    (log.state === undefined || (typeof log.state === 'object' && log.state !== null))
+            )
+    );
+const vaultdriveFetchCtLogs = async (): Promise<typeof ctLogs> => {
+    const res = await fetch('/api/kt/ct-log-list', { credentials: 'omit' });
+    if (!res.ok) {
+        return ctLogs;
+    }
+    const body = await res.json();
+    if (typeof body?.LogList !== 'string' || typeof body?.Signature !== 'string') {
+        return ctLogs;
+    }
+    const data = Uint8Array.fromBase64(body.LogList);
+    const key = await crypto.subtle.importKey(
+        'spki',
+        Uint8Array.fromBase64(vaultdriveGoogleLogListKey),
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        false,
+        ['verify']
+    );
+    if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, Uint8Array.fromBase64(body.Signature), data))) {
+        console.warn('[KeyTransparency] the server sent a CT log list without a valid Google signature; ignored');
+        return ctLogs;
+    }
+    const list = JSON.parse(new TextDecoder().decode(data));
+    if (!vaultdriveValidLogList(list) || Date.parse(list.log_list_timestamp) <= Date.parse(ctLogs.log_list_timestamp)) {
+        return ctLogs;
+    }
+    return list as typeof ctLogs;
+};
+let vaultdriveCtLogsPromise: Promise<typeof ctLogs> | undefined;
+// The list to use: fetched once per page, again after a failed request.
+export const vaultdriveCtLogs = (): Promise<typeof ctLogs> => {
+    if (!vaultdriveCtLogsPromise) {
+        vaultdriveCtLogsPromise = vaultdriveFetchCtLogs().catch(() => {
+            vaultdriveCtLogsPromise = undefined;
+            return ctLogs;
+        });
+    }
+    return vaultdriveCtLogsPromise;
+};
+`
+        );
+    }
+}
+patch(
+    'packages/key-transparency/lib/shared/ktStatus.ts',
+    '    const { KT_DATA_VALIDITY_PERIOD, ctLogs } = await importCertificates();\n',
+    `    // ${marker}: the server's CT log list when newer.\n` +
+        '    const { KT_DATA_VALIDITY_PERIOD, vaultdriveCtLogs } = await importCertificates();\n' +
+        '    const ctLogs = await vaultdriveCtLogs();\n'
+);
+patch(
+    'packages/key-transparency/lib/shared/ktStatus.ts',
+    '    if (keyTransparencyDataAge > KT_DATA_VALIDITY_PERIOD) {\n        return false;\n',
+    '    if (keyTransparencyDataAge > KT_DATA_VALIDITY_PERIOD) {\n' +
+        `        // ${marker}: say why, rather than switch off silently.\n` +
+        "        console.warn('[KeyTransparency] off: the CT log list of ' + ctLogs.log_list_timestamp + ' is over 70 days old and the server has no newer one (docs/key-transparency.md)');\n" +
+        '        return false;\n'
+);
+patch(
+    'packages/key-transparency/lib/verification/verifyCertificates.ts',
+    '    const { ctLogs } = await importCertificates();\n',
+    `    // ${marker}: the server's CT log list when newer.\n` + '    const ctLogs = await (await importCertificates()).vaultdriveCtLogs();\n'
+);
 
 // Google's CT log list, checked against Google's signature
 // (https://googlechrome.github.io/CertificateTransparency/log_lists.html).
@@ -334,6 +444,30 @@ if (process.env.KT_E2E_TEST === '1') {
         'export const ktSentryReport = (errorMessage: string, ktErrorType: KT_ERROR_TYPE, extra?: { [key: string]: any }) => {\n' +
             `    // ${marker}: KT_E2E_TEST, for the tests to see.\n` +
             "    console.warn('[KeyTransparency]', errorMessage);\n"
+    );
+    // The server's CT log list (3 above): the spec cannot get Google to sign a list, so on a
+    // loopback host it may set its own key (window.__vaultdriveKTTestLogListKey, SPKI base64)
+    // to sign lists with, and the choice is logged for it to see.
+    patch(
+        certs,
+        '        Uint8Array.fromBase64(vaultdriveGoogleLogListKey),\n',
+        `        // ${marker}: KT_E2E_TEST, the spec's own key on a loopback host.\n` +
+            "        Uint8Array.fromBase64(vaultdriveKTTestHost() && typeof (globalThis as any).__vaultdriveKTTestLogListKey === 'string' ? (globalThis as any).__vaultdriveKTTestLogListKey : vaultdriveGoogleLogListKey),\n"
+    );
+    patch(
+        certs,
+        '    if (!vaultdriveValidLogList(list) || Date.parse(list.log_list_timestamp) <= Date.parse(ctLogs.log_list_timestamp)) {\n        return ctLogs;\n',
+        '    if (!vaultdriveValidLogList(list) || Date.parse(list.log_list_timestamp) <= Date.parse(ctLogs.log_list_timestamp)) {\n' +
+            `        // ${marker}: KT_E2E_TEST, for the tests to see.\n` +
+            "        console.info('[vaultdrive-kt-test] CT log list: compiled ' + ctLogs.log_list_timestamp + ', not the server\\'s ' + list?.log_list_timestamp);\n" +
+            '        return ctLogs;\n'
+    );
+    patch(
+        certs,
+        '    return list as typeof ctLogs;\n};\n',
+        `    // ${marker}: KT_E2E_TEST, for the tests to see.\n` +
+            "    console.info('[vaultdrive-kt-test] CT log list: the server\\'s ' + list.log_list_timestamp);\n" +
+            '    return list as typeof ctLogs;\n};\n'
     );
     for (const file of ['applications/drive/src/app.ejs', 'applications/account/src/private.ejs', 'applications/account/src/public.ejs', 'applications/calendar/src/app.ejs']) {
         const path = join(root, file);

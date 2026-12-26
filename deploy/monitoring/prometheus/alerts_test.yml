@@ -114,6 +114,71 @@ tests:
               summary: No backup for 1d 5h 0m 0s
               description: The newest snapshot in the scheduled backup set (VAULTDRIVE_BACKUP_DIR) is more than a day old. The log line "scheduled backup failed" has the error; docs/backup-restore.md says how to take one by hand.
 
+  - name: a CT log list 32 days old
+    interval: 5m
+    input_series:
+      # Made 32 days before the start (Unix time 0).
+      - series: 'vaultdrive_kt_ct_log_list_timestamp_seconds{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: -2764800+0x30
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: VaultdriveKTCTLogListAging
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: VaultdriveKTCTLogListAging
+        exp_alerts:
+          - exp_labels: { severity: warning, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: Key transparency in the web clients switches itself off in 37d 22h 0m 0s
+              description: The CT log list the server serves is over 30 days old, and the web clients stop verifying keys 70 days after it was made, without telling anyone. The server fetches Google's list every 12 hours (VAULTDRIVE_KT_CT_LOG_LIST_URL); the log line "CT log list not fetched" has the error. A server that cannot reach Google needs "vaultdrive kt ct-log-list import" (docs/key-transparency.md, "The CT log list").
+      - eval_time: 2h
+        alertname: VaultdriveKTCTLogListExpiring
+        exp_alerts: []
+
+  - name: a CT log list 57 days old
+    interval: 5m
+    input_series:
+      - series: 'vaultdrive_kt_ct_log_list_timestamp_seconds{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: -4924800+0x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: VaultdriveKTCTLogListExpiring
+        exp_alerts:
+          - exp_labels: { severity: critical, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: Key transparency in the web clients switches itself off in 12d 23h 50m 0s
+              description: The CT log list the server serves is over 56 days old. At 70 days the web clients stop verifying keys. Fetch or import a current list now (docs/key-transparency.md, "The CT log list").
+
+  - name: a fresh CT log list
+    interval: 5m
+    input_series:
+      - series: 'vaultdrive_kt_ct_log_list_timestamp_seconds{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: -86400+0x30
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: VaultdriveKTCTLogListAging
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: VaultdriveKTCTLogListMissing
+        exp_alerts: []
+
+  - name: no CT log list at all
+    interval: 5m
+    input_series:
+      - series: 'vaultdrive_kt_ct_log_list_timestamp_seconds{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 0+0x60
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: VaultdriveKTCTLogListMissing
+        exp_alerts:
+          - exp_labels: { severity: warning, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: vaultdrive has no CT log list for the web clients' key transparency
+              description: The web clients fall back to the CT log list built into them and turn key transparency off, without telling anyone, 70 days after it was made. The server fetches Google's list every 12 hours (VAULTDRIVE_KT_CT_LOG_LIST_URL); the log line "CT log list not fetched" has the error. A server that cannot reach Google needs "vaultdrive kt ct-log-list import" (docs/key-transparency.md, "The CT log list").
+      - eval_time: 3h
+        alertname: VaultdriveKTCTLogListAging
+        exp_alerts: []
+
   - name: scheduled backups failing twice in six hours
     interval: 1h
     input_series:

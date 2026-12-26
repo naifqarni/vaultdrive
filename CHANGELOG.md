@@ -18,6 +18,17 @@ manual step).
 
 ### Added
 
+- Key transparency keeps working after the build ages (needs security
+  review). The web clients turn key transparency off, without telling
+  anyone, 70 days after the Certificate Transparency log list built into
+  them was made. The server now keeps Google's current list, signed by
+  Google (fetched every 12 hours, `VAULTDRIVE_KT_CT_LOG_LIST_URL`, or
+  imported with `vaultdrive kt ct-log-list import` on a server that cannot
+  reach Google), and serves it at `GET /api/kt/ct-log-list`; the clients
+  check Google's signature themselves and use it when it is newer than
+  their own. The metric `vaultdrive_kt_ct_log_list_timestamp_seconds`, three
+  alerts (40 and 14 days before the cutoff, and no list at all) and a tile
+  on the operator panel's overview say when it is getting old.
 - Data recovery contacts (Settings, under Recovery): an account names up to
   five people it trusts, accounts of this server (members of its
   organization when it shares one), who can help unlock its files,
@@ -250,6 +261,15 @@ manual step).
   locks out new visitors or slows every request.
 
 ### Upgrade notes
+
+- A server with key transparency on in the web clients
+  (`VAULTDRIVE_KT_CLIENTS` not `off`) now fetches
+  `https://www.gstatic.com/ct/log_list/v3/log_list.json` and `.sig` every 12
+  hours. Allow that host through the firewall, point
+  `VAULTDRIVE_KT_CT_LOG_LIST_URL` at a mirror, or set it to `off` and run
+  `vaultdrive kt ct-log-list import` at least monthly
+  (docs/key-transparency.md, "The CT log list"). Rebuild the web apps
+  image so the clients read the server's list.
 
 - Members of organizations without their own session rules are signed out
   24 hours after sign-in, or after 1 hour without use, from the first request

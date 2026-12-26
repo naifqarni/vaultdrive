@@ -289,7 +289,8 @@ func (a *adminAPI) overview(r *http.Request) (any, error) {
 	return J{"Mail": mailCounts, "MailConfigured": a.s.cfg.Mailer != nil,
 		"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
 		"UsedSpace": used, "AllocatedSpace": allocated, "SignupMode": mode, "Invites": invites,
-		"SingleSignOnService": a.s.cfg.Keycloak != nil, "CustomerDomain": a.s.customerParent()}, nil
+		"SingleSignOnService": a.s.cfg.Keycloak != nil, "CustomerDomain": a.s.customerParent(),
+		"KeyTransparency": a.s.ktCTStatus()}, nil
 }
 
 // page reads the offset and the search text of a list request.

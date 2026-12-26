@@ -155,7 +155,7 @@ var orgExportNotOrg = map[string]bool{
 	// The key-transparency log is the server's, one chain for every
 	// account; it holds hashes and VRF prefixes, no plaintext addresses.
 	"kt_epochs": true, "kt_leaves": true, "kt_identities": true, "kt_acme_challenges": true, "kt_lease": true,
-	"kt_issued": true,
+	"kt_issued": true, "kt_ct_log_list": true,
 	// The audit log's signing key record (a public key) and the watermark
 	// of rows from before signing are the server's.
 	"audit_signing_key": true, "audit_legacy_watermark": true,
