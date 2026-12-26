@@ -327,8 +327,7 @@ manual step).
 - A database from before the schema fold has migrations this build does not
   know, and is refused at start. If it had all 89 (its newest is
   20261226151500), its schema is already the folded one: record that once,
-  before starting the new build, with the guarded SQL in docs/storage.md
-  ("Databases from before the fold"). Backups made before the fold restore
+  before starting the new build, with a one-time SQL step (done on ranlab.dev, the only such install). Backups made before the fold restore
   only with the build before it.
 
 - A server still on SQLite does not start: this version cannot move it to
