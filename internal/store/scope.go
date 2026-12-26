@@ -17,8 +17,7 @@ import (
 // run with a Scope, carried by the context of the call or of its
 // transaction. The database driver checks this on every statement (see
 // guard.go): a statement that names a scoped table without a scope fails
-// with ErrNoScope before it reaches the database, on SQLite and Postgres
-// alike, so no code path can read another organization's rows by
+// with ErrNoScope before it reaches the database, so no code path can read another organization's rows by
 // forgetting to say whose rows it means.
 //
 // A scope is one of two kinds:
@@ -198,8 +197,7 @@ type scopePath struct{ via string }
 // their organization through an account (users.tenant_id) rather than a
 // volume, and calendars are shared across organizations on purpose, which
 // the request scope (the organizations that shared Drive items with the
-// caller) does not cover. On SQLite, which has no row-level security, it
-// is the same guard as for the drive tables.
+// caller) does not cover.
 var guardOnly = scopePath{via: "guard"}
 
 var reTableRef = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+([A-Za-z_][A-Za-z0-9_]*)`)

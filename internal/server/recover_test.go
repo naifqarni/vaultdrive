@@ -9,16 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/naifqarni/vaultdrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store/pgtest"
 )
 
 func TestHandlerPanicAnswersInternalError(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := pgtest.Open(t)
 	var logs bytes.Buffer
 	s, err := New(Config{DataDir: dir, Logger: slog.New(slog.NewTextHandler(&logs, nil))}, st)
 	if err != nil {

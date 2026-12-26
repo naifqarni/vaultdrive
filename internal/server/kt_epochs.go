@@ -96,10 +96,9 @@ func (s *Server) checkAddressFree(q account.Querier, email string) error {
 		return err
 	}
 	if tx, ok := q.(*sql.Tx); ok {
-		// Two spellings made at once must not both pass: on Postgres,
-		// transactions run side by side, so they take one lock per
-		// canonical address until they commit (nothing on SQLite, where
-		// they run one at a time).
+		// Two spellings made at once must not both pass: transactions run
+		// side by side, so they take one lock per canonical address until
+		// they commit.
 		if err := store.Lock(tx, "address-canonical:"+kt.CanonicalEmail(email)); err != nil {
 			return err
 		}

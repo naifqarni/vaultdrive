@@ -6,24 +6,33 @@ import (
 	"testing"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store/pgtest"
 )
 
-// queryPlan is SQLite's plan for a query, one step per line.
+// queryPlan is Postgres's plan for a query, with sequential scans priced
+// out, so a query that has no index to use still shows "Seq Scan".
 func queryPlan(t testing.TB, st *store.Store, query string, args ...any) string {
 	t.Helper()
-	rows, err := st.SystemQ("test").Query(`EXPLAIN QUERY PLAN `+query, args...)
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(`EXPLAIN `+query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	var steps []string
 	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+		var step string
+		if err := rows.Scan(&step); err != nil {
 			t.Fatal(err)
 		}
-		steps = append(steps, detail)
+		steps = append(steps, step)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
@@ -35,13 +44,9 @@ func queryPlan(t testing.TB, st *store.Store, query string, args ...any) string 
 // volume's shares by index: it used to read every share on the server
 // (docs/performance.md, "A first customer's organization").
 func TestVolumePollFindsSharesByIndex(t *testing.T) {
-	st, err := store.OpenURL("", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := pgtest.Open(t)
 	plan := queryPlan(t, st, convertibleExternalQuery, "v")
-	if !strings.Contains(plan, "USING INDEX shares_volume (volume_id=?)") || strings.Contains(plan, "SCAN s") {
+	if !strings.Contains(plan, "shares_volume") || strings.Contains(plan, "Seq Scan on shares") {
 		t.Fatalf("plan reads every share:\n%s", plan)
 	}
 }
@@ -50,15 +55,12 @@ func TestVolumePollFindsSharesByIndex(t *testing.T) {
 // volumes (go test -run '^$' -bench ConvertibleExternal ./internal/server/):
 // 580 µs a poll before the index, 27 µs with it, on a 4-core Xeon.
 func BenchmarkConvertibleExternal(b *testing.B) {
-	st, err := store.OpenURL("", b.TempDir())
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer st.Close()
-	st.DB.SetMaxOpenConns(1) // so the pragma below holds for every statement
+	st := pgtest.Open(b)
+	st.DB.SetMaxOpenConns(1) // so the setting below holds for every statement
 	q := st.SystemQ("bench")
-	// Volumes and shares alone: no users behind them.
-	for _, stmt := range []string{`PRAGMA foreign_keys=OFF`, `DROP TRIGGER volumes_tenant_insert`} {
+	// Volumes and shares alone: no users behind them, so no foreign key
+	// checks or triggers (the test database's owner is a superuser).
+	for _, stmt := range []string{`SET session_replication_role = replica`} {
 		if _, err := q.Exec(stmt); err != nil {
 			b.Fatal(err)
 		}

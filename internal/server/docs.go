@@ -247,7 +247,7 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 	return b.s.st.TxContext(store.System(context.Background(), "live editing: document updates"), func(tx *sql.Tx) error {
 		// The document may have been deleted, trashed or moved into the
 		// trash since the connection opened.
-		if err := lockLiveDocument(tx, b.s.st.Dialect, d); err != nil {
+		if err := lockLiveDocument(tx, d); err != nil {
 			return err
 		}
 		// Readers page by update ID, so one document's updates commit in
@@ -271,16 +271,12 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 // same folders share. The rows are locked from the top folder down, the
 // order in which deleteTree deletes them, so deleting a folder while its
 // document is being edited waits instead of deadlocking (and stalling for
-// Postgres's deadlock_timeout before a retry). On SQLite transactions run one
-// at a time already. One
+// Postgres's deadlock_timeout before a retry). One
 // query reads and locks the whole path; if a folder on it was moved between
 // the walk and the lock, the locked rows no longer form the path and the
 // query runs again.
-func lockLiveDocument(tx *sql.Tx, dialect string, d rts.Doc) error {
-	lock := ""
-	if dialect == "postgres" {
-		lock = " FOR SHARE OF l"
-	}
+func lockLiveDocument(tx *sql.Tx, d rts.Doc) error {
+	const lock = " FOR SHARE OF l"
 	for attempt := 0; attempt < 5; attempt++ {
 		rows, err := tx.Query(`WITH RECURSIVE up(id, d) AS (
 			SELECT id, 0 FROM links WHERE volume_id=?1 AND id=?2
@@ -340,12 +336,8 @@ func (b docsBackend) Commit(d rts.Doc) (string, int, error) {
 		// Hold the link, so that a deletion (deleteTree removes the link
 		// first, then the document's rows) waits for this commit and then
 		// removes it too.
-		forShare := ""
-		if b.s.st.Dialect == "postgres" {
-			forShare = " FOR SHARE"
-		}
 		var one int
-		if err := tx.QueryRow(`SELECT 1 FROM links WHERE volume_id=? AND id=?`+forShare, d.VolumeID, d.LinkID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		if err := tx.QueryRow(`SELECT 1 FROM links WHERE volume_id=? AND id=? FOR SHARE`, d.VolumeID, d.LinkID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
 			return nil
 		} else if err != nil {
 			return err

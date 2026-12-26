@@ -3,11 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -26,8 +24,9 @@ func domainsList(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("domains list", flag.ContinueOnError)
 	flags.SetOutput(out)
 	flags.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
-	data := flags.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := flags.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	// -data is still accepted (scripts pass it), though only the database is read.
+	flags.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA); not read")
+	db := flags.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB)")
 	asJSON := flags.Bool("json", false, `print {"Domains": [...]}, as GET /api/domains answers`)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -42,13 +41,8 @@ func domainsList(args []string, out io.Writer) error {
 	var err error
 	if strings.HasPrefix(*db, "postgres://") || strings.HasPrefix(*db, "postgresql://") {
 		st, err = store.OpenPostgresReadOnly(*db)
-	} else if *db == "" || *db == "sqlite" {
-		st, err = store.OpenReadOnly(*data)
-		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("domains list: no database in %s (set -data, VAULTDRIVE_DATA or -config)", *data)
-		}
 	} else {
-		return fmt.Errorf("domains list: -db must be empty, sqlite or a postgres:// URL")
+		return fmt.Errorf("domains list: -db (or VAULTDRIVE_DB) must be a postgres:// URL")
 	}
 	if err != nil {
 		return err

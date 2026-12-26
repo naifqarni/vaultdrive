@@ -33,7 +33,7 @@ func auditVerify(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("audit verify", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	keyFile := fs.String("audit-signing-key", envString("VAULTDRIVE_AUDIT_SIGNING_KEY", ""), "the audit signing key (env VAULTDRIVE_AUDIT_SIGNING_KEY; default DATA/audit-signing.key)")
 	trusted := fs.String("audit-trusted-keys", envString("VAULTDRIVE_AUDIT_TRUSTED_KEYS", ""), "more trusted base64 public keys, comma-separated (env VAULTDRIVE_AUDIT_TRUSTED_KEYS)")
 	org := fs.String("org", "", "check only this organization (tenant ID)")

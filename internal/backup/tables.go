@@ -142,9 +142,6 @@ func schemaVersion(ctx context.Context, tx pgx.Tx) (int64, error) {
 // list into dir, in one repeatable-read transaction, and fills in the
 // manifest's database fields. It returns the block list.
 func exportDatabase(ctx context.Context, st *store.Store, dir string, m *Manifest) ([]block, error) {
-	if st.Dialect != "postgres" {
-		return nil, errors.New("backups need the server's Postgres database")
-	}
 	if err := os.Mkdir(filepath.Join(dir, DatabaseDir), 0o700); err != nil {
 		return nil, err
 	}

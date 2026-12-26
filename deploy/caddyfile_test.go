@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/naifqarni/vaultdrive/internal/server"
-	"github.com/naifqarni/vaultdrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store/pgtest"
 )
 
 // apiPrefixes reads the paths of the @api matcher in the Caddyfile. A path
@@ -63,11 +63,7 @@ func proxied(prefixes []string, path string) bool {
 func TestCaddyForwardsServerRoutes(t *testing.T) {
 	prefixes := apiPrefixes(t)
 	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := pgtest.Open(t)
 	srv, err := server.New(server.Config{DataDir: dir}, st)
 	if err != nil {
 		t.Fatal(err)

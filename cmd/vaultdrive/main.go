@@ -77,9 +77,8 @@ VAULTDRIVE_PUBLIC_URL), or in a KEY=VALUE config file named by -config or
 VAULTDRIVE_CONFIG. Flags win over the environment, and the environment wins
 over the file.
 
-Storage (both default to files in the data directory; see docs/storage.md):
-  -db       metadata database: empty for SQLite in DIR/drive.db, or a
-            postgres:// URL.
+Storage (see docs/storage.md):
+  -db       metadata database: a postgres:// URL (required).
   -blocks   encrypted file blocks: empty for DIR/blocks, a directory, or an
             S3-compatible bucket as
             s3://BUCKET/PREFIX?endpoint=HOST:PORT&region=R&path-style=1&insecure=1&create=1
@@ -202,7 +201,7 @@ func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	blocks := fs.String("blocks", envString("VAULTDRIVE_BLOCKS", ""), "block store: empty for the data directory, a directory, or s3://BUCKET/PREFIX?endpoint=... (env VAULTDRIVE_BLOCKS)")
 	mirror := mirrorFlags(fs)
 	mirrorSync := fs.Duration("blocks-mirror-sync", envDuration("VAULTDRIVE_BLOCKS_MIRROR_SYNC", time.Hour), "with -blocks-mirror, how often to copy blocks that one store lacks to it (env VAULTDRIVE_BLOCKS_MIRROR_SYNC; 0 turns it off)")
@@ -326,19 +325,14 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
-	if st.Dialect != "postgres" {
-		slog.Warn("this server keeps its database in SQLite, which a coming release stops supporting: move it to Postgres (docs/storage.md, \"Moving from SQLite to Postgres\")")
+	var super bool
+	if err := st.DB.QueryRow(`SELECT rolsuper FROM pg_roles WHERE rolname = session_user`).Scan(&super); err != nil {
+		return fmt.Errorf("check the database user: %w", err)
 	}
-	if st.Dialect == "postgres" {
-		var super bool
-		if err := st.DB.QueryRow(`SELECT rolsuper FROM pg_roles WHERE rolname = session_user`).Scan(&super); err != nil {
-			return fmt.Errorf("check the database user: %w", err)
-		}
-		if super {
-			slog.Warn("the server signs in to Postgres as a superuser, which can step around row-level security and run programs on the database machine: give it an ordinary user (docs/storage.md, \"An ordinary database user\")")
-		}
+	if super {
+		slog.Warn("the server signs in to Postgres as a superuser, which can step around row-level security and run programs on the database machine: give it an ordinary user (docs/storage.md, \"An ordinary database user\")")
 	}
-	if on, why := st.RLS(); st.Dialect == "postgres" && !on {
+	if on, why := st.RLS(); !on {
 		slog.Warn("Postgres row-level security is off; organizations are kept apart by the scope check alone", "reason", why)
 	}
 	bs, err := mirror.open(*blocks, *data, log)
@@ -549,7 +543,7 @@ func userAdd(args []string) error {
 	fs := flag.NewFlagSet("user add", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	name := fs.String("name", "", "login name")
 	email := fs.String("email", "", "email address")
 	quota := fs.Int64("quota-gb", envInt("VAULTDRIVE_QUOTA_GB", 100), "storage quota in GiB (env VAULTDRIVE_QUOTA_GB)")
@@ -581,7 +575,7 @@ func userAdd(args []string) error {
 func userDisable2FA(args []string) error {
 	fs := flag.NewFlagSet("user disable-2fa", flag.ExitOnError)
 	data := fs.String("data", "./data", "data directory")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	name := fs.String("name", "", "login name")
 	fs.Parse(args)
 	if *name == "" {
@@ -604,7 +598,7 @@ func userDisable2FA(args []string) error {
 func userTwoFactorGrace(args []string) error {
 	fs := flag.NewFlagSet("user 2fa-grace", flag.ExitOnError)
 	data := fs.String("data", "./data", "data directory")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	name := fs.String("name", "", "login name")
 	fs.Parse(args)
 	if *name == "" {
@@ -630,7 +624,7 @@ func userDelete(args []string) error {
 	fs := flag.NewFlagSet("user delete", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	name := fs.String("name", "", "login name")
 	fs.Parse(args)
 	if *name == "" {
@@ -658,7 +652,7 @@ func userPrune(args []string) error {
 	fs := flag.NewFlagSet("user prune", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: a postgres:// URL (env VAULTDRIVE_DB, required)")
 	prefix := fs.String("prefix", "", "delete accounts whose login name starts with this (required)")
 	olderThan := fs.Duration("older-than", 24*time.Hour, "only accounts created at least this long ago")
 	fs.Parse(args)

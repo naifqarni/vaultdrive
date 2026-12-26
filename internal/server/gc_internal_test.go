@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
-	"github.com/naifqarni/vaultdrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store/pgtest"
 )
 
 // BenchmarkStraySweep is the collector's sweep for stray block files over a
@@ -17,11 +17,7 @@ import (
 // as long (125 ms against 41 ms on a 4-core Xeon).
 func BenchmarkStraySweep(b *testing.B) {
 	dir := b.TempDir()
-	st, err := store.OpenURL("", dir)
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer st.Close()
+	st := pgtest.Open(b)
 	blocks, err := blobstore.NewDir(dir + "/blocks")
 	if err != nil {
 		b.Fatal(err)

@@ -293,12 +293,9 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 // the epoch to the other server.
 func (k *ktCerts) stillHeld(tx *sql.Tx) error {
 	var holder string
-	q := `SELECT holder FROM kt_lease WHERE id=1`
-	if k.s.st.Dialect == "postgres" {
-		// Held until the commit, so the lease cannot change hands between
-		// this check and the write.
-		q += ` FOR UPDATE`
-	}
+	// Held until the commit, so the lease cannot change hands between this
+	// check and the write.
+	q := `SELECT holder FROM kt_lease WHERE id=1 FOR UPDATE`
 	if err := tx.QueryRow(q).Scan(&holder); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

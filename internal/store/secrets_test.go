@@ -1,10 +1,8 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,44 +281,5 @@ func TestSealSecretsOneKeyWins(t *testing.T) {
 				t.Fatalf("the first key: %d %v", n, err)
 			}
 		})
-	}
-}
-
-// TestScrubFreedSpace: after sealing, the old values are gone from the
-// SQLite file, not only from its rows.
-func TestScrubFreedSpace(t *testing.T) {
-	dir := t.TempDir()
-	st, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := st.SystemQ("test")
-	const users = 200
-	seed := func(i int) []byte { return []byte(fmt.Sprintf("SEEDSEEDSEED%04d", i)) }
-	for i := range users {
-		if _, err := q.Exec(`INSERT INTO users(id, name, srp_salt, srp_verifier, key_salt, max_space, created) VALUES(?,?,'','','',0,0)`, fmt.Sprint("u", i), fmt.Sprint("u", i)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := q.Exec(`INSERT INTO totp(user_id, secret) VALUES(?, ?)`, fmt.Sprint("u", i), string(seed(i))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	st.DB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-	ctx := context.Background()
-	st.SetSecretsKeys(testKeys(t, newKey(t)))
-	if n, err := st.SealSecrets(ctx); err != nil || n != users {
-		t.Fatalf("sealed %d: %v", n, err)
-	}
-	if err := st.ScrubFreedSpace(ctx); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	for _, f := range []string{"drive.db", "drive.db-wal"} {
-		b, _ := os.ReadFile(filepath.Join(dir, f))
-		for i := range users {
-			if bytes.Contains(b, seed(i)) {
-				t.Fatalf("%s still holds seed %d in clear", f, i)
-			}
-		}
 	}
 }
