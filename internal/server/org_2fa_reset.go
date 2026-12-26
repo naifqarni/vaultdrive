@@ -93,7 +93,12 @@ func (s *Server) resetMemberTwoFactor(c *ctx) (J, error) {
 		orgName = "your organization"
 	}
 	sent := s.notifyTwoFactorReset(context.WithoutCancel(c.Context()), userID, org.id, orgName, now)
-	res["MustSetUp"] = boolInt(s.twoFactorRequiredOf(c.Context(), userID))
+	// The reset is done; a failed read only leaves the hint out.
+	mustSetUp, err := s.twoFactorRequiredOf(c.Context(), userID)
+	if err != nil {
+		s.log.Error("two-factor reset: read the requirement", "err", err, "user", userID)
+	}
+	res["MustSetUp"] = boolInt(mustSetUp)
 	res["Emailed"] = boolInt(sent > 0)
 	return res, nil
 }
@@ -126,7 +131,9 @@ const freshUnlock = 2 * time.Minute
 // freshUnlock.
 func (s *Server) freshPasswordScope(c *ctx) bool {
 	var until int64
-	c.db().QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until)
+	if err := c.db().QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until); err != nil {
+		return false // no row, or the database failed: not unlocked
+	}
 	granted := until - int64(passwordScopeTTL/time.Second)
 	return granted >= store.Now()-int64(freshUnlock/time.Second)
 }

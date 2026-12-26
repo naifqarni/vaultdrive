@@ -981,7 +981,9 @@ func (s *Server) sessionAlive(uid string) bool {
 		return false
 	}
 	var n int
-	s.st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=?`, uid).Scan(&n)
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=?`, uid).Scan(&n); err != nil {
+		return false // the database failed: not proven alive
+	}
 	if n > 0 {
 		return true
 	}

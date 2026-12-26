@@ -180,13 +180,18 @@ func orgTwoFactorOf(stored J) orgTwoFactor {
 }
 
 // orgTwoFactorSetting reads the requirement from an organization's
-// settings JSON.
+// settings JSON. Settings that name a requirement but cannot be read are
+// taken as requiring it of everyone (without lock-out), never as no
+// requirement: the server writes this JSON itself, so only a damaged row
+// gets here, and it must not switch the requirement off.
 func orgTwoFactorSetting(settings string) orgTwoFactor {
 	if !strings.Contains(settings, "_TwoFactorRequired") {
 		return orgTwoFactor{graceDays: -1}
 	}
 	stored := J{}
-	json.Unmarshal([]byte(settings), &stored)
+	if err := json.Unmarshal([]byte(settings), &stored); err != nil {
+		return orgTwoFactor{req: 2, graceDays: -1}
+	}
 	return orgTwoFactorOf(stored)
 }
 
@@ -273,7 +278,9 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 	// session of another user.
 	if uid != "" {
 		var parentUser string
-		s.st.DB.QueryRowContext(ctx, `SELECT p.user_id FROM session_info i JOIN sessions p ON p.uid=i.parent_uid WHERE i.uid=?`, uid).Scan(&parentUser)
+		if err := s.st.DB.QueryRowContext(ctx, `SELECT p.user_id FROM session_info i JOIN sessions p ON p.uid=i.parent_uid WHERE i.uid=?`, uid).Scan(&parentUser); ignoreNoRows(err) != nil {
+			return "", err
+		}
 		if parentUser != "" && parentUser != userID {
 			return "", nil
 		}
@@ -287,27 +294,38 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 }
 
 // twoFactorPolicyOf reads the policy row of a user, for callers other than
-// authenticate.
-func (s *Server) twoFactorPolicyOf(ctx context.Context, userID string) twoFactorPolicyRow {
+// authenticate. An unknown user has the empty row (no requirement); a
+// database error is returned, so that no caller reads a failed read as "no
+// requirement" and lets a locked-out member through.
+func (s *Server) twoFactorPolicyOf(ctx context.Context, userID string) (twoFactorPolicyRow, error) {
 	var p twoFactorPolicyRow
-	s.st.DB.QueryRowContext(ctx, `SELECT `+twoFactorPolicyColumns+`
+	err := s.st.DB.QueryRowContext(ctx, `SELECT `+twoFactorPolicyColumns+`
 		FROM users u LEFT JOIN org_members m ON m.user_id=u.id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
 		WHERE u.id=?`, userID).Scan(p.dest()...)
-	return p
+	if errors.Is(err, sql.ErrNoRows) {
+		return twoFactorPolicyRow{}, nil
+	}
+	return p, err
 }
 
 // effectiveLimit is the limit of a session as authenticate sees it: the
 // stored one, or the one the requirement gives.
 func (s *Server) effectiveLimit(ctx context.Context, uid string) (string, error) {
-	if kind := s.sessionLimit(uid); kind != "" {
-		return kind, nil
+	if kind, err := s.sessionLimit(uid); err != nil || kind != "" {
+		return kind, err
 	}
 	var userID string
-	s.st.DB.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&userID)
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&userID); ignoreNoRows(err) != nil {
+		return "", err
+	}
 	if userID == "" {
 		return "", nil
 	}
-	return s.twoFactorLimit(ctx, uid, userID, s.twoFactorPolicyOf(ctx, userID))
+	p, err := s.twoFactorPolicyOf(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	return s.twoFactorLimit(ctx, uid, userID, p)
 }
 
 // orgTwoFactorJSON is TwoFactorRequired and TwoFactorGracePeriod of the

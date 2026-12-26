@@ -282,7 +282,9 @@ func (s *Server) mnemonicReauth(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.sessionLimit(c.uid) == limitTwoFactor {
+	if limit, err := s.sessionLimit(c.uid); err != nil {
+		return nil, err
+	} else if limit == limitTwoFactor {
 		if err := s.setSessionLimit(c.uid, ""); err != nil {
 			return nil, err
 		}
@@ -501,7 +503,9 @@ func (s *Server) disableMnemonic(c *ctx) (J, error) {
 // stronger secret: whoever has it can already reset the password and sign
 // in.
 func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
-	if s.sessionLimit(c.uid) != limitMnemonic {
+	if limit, err := s.sessionLimit(c.uid); err != nil {
+		return nil, err
+	} else if limit != limitMnemonic {
 		return nil, errf(http.StatusForbidden, codeMissingScope, "Sign in with the recovery phrase first")
 	}
 	var req struct {

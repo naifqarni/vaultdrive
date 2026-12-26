@@ -46,7 +46,11 @@ func (s *Server) orgPasswordSignInRules(c *ctx, userID string, limits []failLimi
 	}
 	// A member locked out under their organization's two-factor
 	// requirement gets no session (org_2fa_enforce.go).
-	if kind, err := s.twoFactorLimit(c.Context(), "", userID, s.twoFactorPolicyOf(c.Context(), userID)); err != nil {
+	p, err := s.twoFactorPolicyOf(c.Context(), userID)
+	if err != nil {
+		return err
+	}
+	if kind, err := s.twoFactorLimit(c.Context(), "", userID, p); err != nil {
 		return err
 	} else if kind == limitTwoFactorLocked {
 		s.succeededAll(limits)

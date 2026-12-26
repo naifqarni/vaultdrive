@@ -1052,7 +1052,11 @@ func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
 // (org_2fa_enforce.go).
 func (s *Server) twoFactorRequired(orgID string) orgTwoFactor {
 	var raw string
-	s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw)
+	// Shown to administrators only; enforcement reads the requirement on
+	// its own (twoFactorPolicyOf, authenticate).
+	if err := s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw); ignoreNoRows(err) != nil {
+		s.log.Error("organization two-factor requirement: read", "err", err, "org", orgID)
+	}
 	return orgTwoFactorSetting(raw)
 }
 
@@ -1086,7 +1090,10 @@ func (s *Server) setRequire2FA(on bool) handler {
 		// the console on their next request.
 		var self *twoFactorPolicyRow
 		if on {
-			p := s.twoFactorPolicyOf(c.Context(), c.userID)
+			p, err := s.twoFactorPolicyOf(c.Context(), c.userID)
+			if err != nil {
+				return nil, err
+			}
 			enabled, err := s.twoFactorEnabled(c.userID)
 			if err != nil {
 				return nil, err
