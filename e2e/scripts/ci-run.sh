@@ -66,6 +66,9 @@ scenario() {
     spec_env=()
     operator_bootstrap="" # the shared admin token: mint an operator API token once the server runs
     kt=0                  # 1: a test certificate authority (Pebble) for key transparency epochs
+    # Where specs that write test rows straight into the database find it (tests/helpers.ts sqlRun).
+    local sqldb="$data/drive.db"
+    [ "$db_mode" = sqlite ] || sqldb="$E2E_POSTGRES_URL"
     case "$1" in
     drive-flows)
         # New accounts get an address on this domain; with no public URL the server has none.
@@ -112,7 +115,7 @@ scenario() {
         # Changes alice's password: a server of its own. The spec writes the recovery email
         # into the database (the address needs its mailbox to be verified).
         server_env+=(VAULTDRIVE_EMAIL_PASSWORD_RESET=true VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2527 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@example.test)
-        spec_env+=(E2E_SMTP_PORT=2527 "E2E_RESET_SQL_DB=$data/drive.db") ;;
+        spec_env+=(E2E_SMTP_PORT=2527 "E2E_RESET_SQL_DB=$sqldb") ;;
     link-email-codes | multi-user | org-admin)
         server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2525 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@example.test)
         spec_env+=(E2E_SMTP_PORT=2525) ;;
@@ -125,7 +128,7 @@ scenario() {
         spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_SMTP_PORT=2526) ;;
     outside-sharing)
         users="alice mallory"
-        spec_env+=(E2E_PEER_USERNAME=mallory "E2E_PEER_PASSWORD=$pass" "E2E_GUEST_SQL_DB=$data/drive.db") ;;
+        spec_env+=(E2E_PEER_USERNAME=mallory "E2E_PEER_PASSWORD=$pass" "E2E_GUEST_SQL_DB=$sqldb") ;;
     nextcloud-migration)
         users="alice bob"
         server_env+=(VAULTDRIVE_NEXTCLOUD_URL=${NC_URL:-http://127.0.0.1:8081})
