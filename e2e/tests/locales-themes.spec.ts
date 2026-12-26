@@ -276,6 +276,9 @@ const tappable = async (cell: Cell, s: Session, where: string, name: string, tar
         return false;
     }
     await el.scrollIntoViewIfNeeded().catch(() => {});
+    // A dialog that is closing (its backdrop fading out) covers the page for a moment, as for a
+    // person; judge what is under it once it has gone.
+    await s.page.locator('.modal-two-backdrop--out').first().waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {});
     const hit = await el.evaluate((node) => {
         const r = node.getBoundingClientRect();
         const x = r.left + r.width / 2;
