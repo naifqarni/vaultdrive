@@ -31,35 +31,8 @@ func (s *Server) deviceRoutes() {
 	s.handle("DELETE /drive/devices/{deviceID}", true, s.deleteDevice)
 }
 
-type device struct {
-	ID, VolumeID, ShareID, LinkID string
-	Type, SyncState               int
-	Name                          string
-	LastSync                      sql.NullInt64
-	Created, Modified             int64
-}
-
-// devicesOf lists the caller's devices, newest first.
-func (s *Server) devicesOf(q querier, userID string) ([]device, error) {
-	rows, err := q.Query(`SELECT d.id, d.volume_id, d.share_id, d.link_id, d.type, d.sync_state, d.name, d.last_sync, d.created, d.modified
-		FROM devices d JOIN volumes v ON v.id=d.volume_id WHERE d.user_id=? AND v.state=1 AND v.locked=0 ORDER BY d.created DESC, d.seq DESC`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []device
-	for rows.Next() {
-		var d device
-		if err := rows.Scan(&d.ID, &d.VolumeID, &d.ShareID, &d.LinkID, &d.Type, &d.SyncState, &d.Name, &d.LastSync, &d.Created, &d.Modified); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
 func (s *Server) listDevices(c *ctx) (J, error) {
-	devs, err := s.devicesOf(c.db(), c.userID)
+	devs, err := store.Devices(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +50,7 @@ func (s *Server) listDevices(c *ctx) (J, error) {
 }
 
 func (s *Server) listDevicesV2(c *ctx) (J, error) {
-	devs, err := s.devicesOf(c.db(), c.userID)
+	devs, err := store.Devices(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -162,9 +135,8 @@ func (s *Server) createDevice(c *ctx) (J, error) {
 			req.Link.NodePassphraseSignature, email, email, req.Link.NodeHashKey, now, now); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO devices(id,user_id,volume_id,share_id,link_id,type,sync_state,name,created,modified)
-			VALUES(?,?,?,?,?,?,?,?,?,?)`, deviceID, c.userID, volumeID, shareID, linkID, *req.Device.Type, *req.Device.SyncState, name, now, now)
-		return err
+		return store.AddDevice(c.Context(), tx, store.Device{ID: deviceID, UserID: c.userID, VolumeID: volumeID, ShareID: shareID,
+			LinkID: linkID, Type: *req.Device.Type, SyncState: *req.Device.SyncState, Name: name, Created: now, Modified: now})
 	})
 	if err != nil {
 		return nil, err
@@ -198,51 +170,25 @@ func (s *Server) updateDevice(c *ctx) (J, error) {
 			return nil, errBadInput
 		}
 	}
-	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		id := c.r.PathValue("deviceID")
-		var seq int64
-		err := tx.QueryRow(`SELECT seq FROM devices WHERE id=? AND user_id=?`, id, c.userID).Scan(&seq)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if d := req.Device; d != nil {
-			if d.SyncState != nil {
-				if _, err := tx.Exec(`UPDATE devices SET sync_state=? WHERE seq=?`, *d.SyncState, seq); err != nil {
-					return err
-				}
-			}
-			if d.LastSyncTime != nil {
-				if _, err := tx.Exec(`UPDATE devices SET last_sync=? WHERE seq=?`, *d.LastSyncTime, seq); err != nil {
-					return err
-				}
-			}
-		}
-		if req.Share != nil && req.Share.Name != nil {
-			if _, err := tx.Exec(`UPDATE devices SET name=? WHERE seq=?`, *req.Share.Name, seq); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Exec(`UPDATE devices SET modified=? WHERE seq=?`, store.Now(), seq)
-		return err
-	})
+	ch := store.DeviceChange{}
+	if d := req.Device; d != nil {
+		ch.SyncState, ch.LastSync = d.SyncState, d.LastSyncTime
+	}
+	if req.Share != nil {
+		ch.Name = req.Share.Name
+	}
+	return J{}, store.UpdateDevice(c.Context(), c.db(), c.userID, c.r.PathValue("deviceID"), ch, store.Now())
 }
 
 // deleteDevice removes the device, its share and everything synced into it.
 func (s *Server) deleteDevice(c *ctx) (J, error) {
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var volumeID, shareID, linkID string
-		err := tx.QueryRow(`SELECT volume_id, share_id, link_id FROM devices WHERE id=? AND user_id=?`, c.r.PathValue("deviceID"), c.userID).
-			Scan(&volumeID, &shareID, &linkID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errNotFound
-		}
+		d, err := store.GetDevice(c.Context(), tx, c.userID, c.r.PathValue("deviceID"))
 		if err != nil {
 			return err
 		}
-		root, err := getLink(tx, volumeID, linkID)
+		volumeID, shareID := d.VolumeID, d.ShareID
+		root, err := getLink(tx, volumeID, d.LinkID)
 		if err != nil {
 			return err
 		}
@@ -252,8 +198,7 @@ func (s *Server) deleteDevice(c *ctx) (J, error) {
 		if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, shareID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM devices WHERE id=? AND user_id=?`, c.r.PathValue("deviceID"), c.userID)
-		return err
+		return store.DeleteDevice(c.Context(), tx, c.userID, d.ID)
 	})
 	if err != nil {
 		return nil, err
