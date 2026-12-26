@@ -82,7 +82,56 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "These files need gofmt:"; echo "$unformatted"; exit 1
           fi
-      - run: make test
+      # Every package but the server, whose suite (about 20 minutes on
+      # Postgres in one job) runs in the server shards below.
+      - name: go test (all packages but ./internal/server)
+        run: go test -timeout 20m $(go list ./... | grep -v '/internal/server$')
+
+  # The server's contract suite on Postgres, in four shards side by side
+  # (.github/ci/backend-shard.sh deals the tests out by name), so a pull
+  # request's check takes about a quarter of the suite's time. Each shard
+  # records which routes answered; "make coverage" adds the four lists up.
+  server:
+    name: server tests (${{ matrix.shard }}/4)
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
+      SERVER_ONLY: "1"
+      SHARD_TIMEOUT: 15m
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go test ./internal/server (this shard)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: VAULTDRIVE_RECORD_ROUTES="$PWD/tested-$SHARD.txt" .github/ci/backend-shard.sh "$SHARD" 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-routes-${{ matrix.shard }}
+          path: tested-${{ matrix.shard }}.txt
+          retention-days: 1
+          if-no-files-found: error
 
   one-conn:
     name: one database connection
@@ -332,22 +381,10 @@ jobs:
 
   coverage:
     name: make coverage
-    needs: changes
+    needs: [changes, server]
     if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: vault
-          POSTGRES_PASSWORD: vault
-          POSTGRES_DB: vault
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
-    env:
-      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -355,7 +392,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make coverage
+      # The routes the server shards saw answer, instead of running the
+      # suite again: the same list make coverage records, in four parts.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: tested-routes-*
+          merge-multiple: true
+          path: routes
+      - name: Regenerate the coverage tables from the shards' routes
+        run: |
+          test "$(ls routes/tested-*.txt | wc -l)" -eq 4
+          sort -u routes/tested-*.txt > docs/inventory/tested.txt
+          go run ./tools/coverage
       - name: README and coverage.md are up to date
         run: |
           if ! git diff --exit-code -- README.md docs/inventory/; then
@@ -574,7 +622,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, test, one-conn, lint, race, cover, backends, upgrade, keycloak, coverage, node, docker, monitoring]
+    needs: [changes, test, server, one-conn, lint, race, cover, backends, upgrade, keycloak, coverage, node, docker, monitoring]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -5,7 +5,8 @@
 # The server package is the long part (about 25 minutes on Postgres in one
 # job), so its top-level tests are dealt out round-robin by sorted name; each
 # shard runs its share with -run. Shard 1 also runs the other packages, which
-# are short. Every test runs in exactly one shard.
+# are short, unless SERVER_ONLY=1 (the pull request check, whose "make test"
+# job runs them). Every test runs in exactly one shard.
 set -euo pipefail
 
 shard=${1:?shard}
@@ -23,7 +24,7 @@ if [ -z "$pick" ]; then
 fi
 echo "shard $shard of $shards: $(wc -w <<<"${pick//|/ }") of $(wc -l <<<"$tests") server tests"
 
-if [ "$shard" = 1 ]; then
+if [ "$shard" = 1 ] && [ "${SERVER_ONLY:-}" != 1 ]; then
 	go test -count=1 -timeout 30m ./internal/store/ ./internal/blobstore/... ./internal/backup/ ./cmd/vaultdrive/
 fi
-go test -count=1 -timeout 30m -run "^(${pick})\$" ./internal/server/
+go test -count=1 -timeout "${SHARD_TIMEOUT:-30m}" -run "^(${pick})\$" ./internal/server/

@@ -40,6 +40,7 @@ a branch, to run the full suite before merging) run everything.
 | Job | On a pull request |
 |---|---|
 | `make test` (with vet and gofmt), `make coverage` | Go code changed (see the next line). A web-only change (`web/`, `sdk/`, `e2e/packages/`) skips them: its quick check is the Node tests, a few seconds |
+| How CI runs them | `make test` runs every package but `./internal/server`; the server suite (about 20 minutes on Postgres in one job) runs in four "server tests" shards side by side (`.github/ci/backend-shard.sh`), each recording its routes, and `make coverage` adds the four route lists up instead of running the suite again |
 | Docker image | Go code, `web/Caddyfile` or the Dockerfile changed |
 | Lint, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
 | Monitoring config | `deploy/monitoring` |
