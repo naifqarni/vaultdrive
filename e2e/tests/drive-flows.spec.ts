@@ -102,7 +102,9 @@ test('sign up', async ({ browser }) => {
         const domains = guest.waitForResponse((r) => r.url().includes('/domains/available'));
         await guest.goto(accountUrl);
         await domains;
-        await guest.getByText('Get a new encrypted email address').click();
+        // A username on this server (web/scripts/minimal.mjs, section 7a: Proton's "Get a new
+        // encrypted email address").
+        await guest.getByText('Sign up with a username instead').click();
         // The username field is rendered inside the anti-abuse challenge frame.
         const username = guest.frameLocator('iframe[src*="Name=email"]').locator('#username');
         await username.fill(newUser);

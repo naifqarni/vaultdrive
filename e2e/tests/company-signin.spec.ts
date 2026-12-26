@@ -38,7 +38,7 @@
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-import { ApiRecorder, handleOnboarding, readDownload, row, selectItem, startMailSink } from './helpers';
+import { ApiRecorder, handleOnboarding, readDownload, row, selectItem, signedIn, startMailSink } from './helpers';
 
 const smtpPort = Number(process.env.E2E_SMTP_PORT || 0);
 const adminURL = process.env.E2E_ADMIN_URL || '';
@@ -269,6 +269,8 @@ test('a. the administrator links the company identity provider and turns single 
     await page.locator('#password-repeat').fill(itAdmin.password);
     await page.locator('form[name=loginForm] button[type=submit]').click();
     await page.waitForURL((u) => !u.pathname.startsWith('/join'), { timeout: 60_000 });
+    // The shipped build goes on to Drive (helpers.ts, signedIn).
+    await signedIn(page);
 
     // The operator gives the organization its email domain (nothing in the web app proves who
     // owns a domain). The provider stays off until the organization's administrator links it.

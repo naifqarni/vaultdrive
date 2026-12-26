@@ -32,8 +32,9 @@ const signUpToRecovery = async (browser: Browser, lang: 'en' | 'ar', name: strin
     const domains = page.waitForResponse((r) => r.url().includes('/domains/available'));
     await page.goto(`${accountURL}/drive/signup`);
     await domains;
-    // The first choice on the form: a new address on this server (names differ by language).
-    await page.getByRole('button', { name: /^(Get a new encrypted email address|احصل على عنوان بريد إلكتروني جديد مشفر)$/ }).click();
+    // The first choice on the form: a username on this server rather than an outside address
+    // (web/scripts/minimal.mjs, section 7a, renames Proton's "Get a new encrypted email address").
+    await page.getByRole('button', { name: /^(Sign up with a username instead|التسجيل باسم مستخدم بدلًا من ذلك)$/ }).click();
     await page.frameLocator('iframe[src*="Name=email"]').locator('#username').fill(name);
     const password = `e2e sign-up ${name}`;
     await page.locator('#password').fill(password);

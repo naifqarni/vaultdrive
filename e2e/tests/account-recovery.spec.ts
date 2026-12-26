@@ -34,7 +34,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
-import { ApiRecorder, authenticator, handleOnboarding, handleOrgSetup, readDownload, row, selectOnly } from './helpers';
+import { ApiRecorder, authenticator, handleOnboarding, handleOrgSetup, readDownload, row, selectOnly, signedIn } from './helpers';
 
 const admin = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -109,7 +109,7 @@ const fillSignIn = async (page: Page, user: string, pass: string, app?: Authenti
 const signInAccount = async (page: Page, user: string, pass: string, app?: Authenticator) => {
     await page.goto(`${accountURL}/login`);
     await fillSignIn(page, user, pass, app);
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
 };
 
 const signInDrive = async (page: Page, user: string, pass: string, app?: Authenticator) => {
@@ -280,7 +280,7 @@ test('2. the member forgot the password and lost the phone: the recovery phrase 
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     expect((await reset).status()).toBe(200);
     // Signed in with the new password, in the apps.
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
     await shot(page, '02-signed-in-after-reset');
     // A phrase sign-in that kept refreshing a session the server did not know (fixed): the
     // reset finishes in a handful of calls.
@@ -344,7 +344,7 @@ test('4. a member who lost the phone signs in with a recovery code, which works 
 
     const first = await useCode(carolCodes[0]);
     expect(first.status).toBe(200);
-    await first.page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(first.page);
 
     const again = await useCode(carolCodes[0]);
     expect(again.status).toBeGreaterThanOrEqual(400);

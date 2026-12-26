@@ -37,7 +37,7 @@ import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { handleOnboarding, handleOrgSetup, row, selectOnly } from './helpers';
+import { handleOnboarding, handleOrgSetup, row, selectOnly, signedIn } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -348,7 +348,7 @@ const signIn = async (s: Session) => {
     }
     await page.locator('#password').fill(password);
     await page.keyboard.press('Enter');
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
 };
 
 /** The Account app's Language and time page, where the language is chosen. */

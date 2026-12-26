@@ -16,6 +16,8 @@
  */
 import { type Browser, type Page, expect, test } from '@playwright/test';
 
+import { signedIn } from './helpers';
+
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 const port = Number(process.env.PORT || 4173);
@@ -78,7 +80,7 @@ const open = async (browser: Browser, tamper: boolean): Promise<Watch> => {
     }
     await page.locator('#password').fill(password);
     await page.keyboard.press('Enter');
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
     // The Account app runs the self-audit of the user's own addresses.
     await page.goto(`${accountURL}/u/0/mail/encryption-keys`);
     await expect(page.getByRole('heading', { name: 'Encryption and keys', level: 1 })).toBeVisible({ timeout: 60_000 });

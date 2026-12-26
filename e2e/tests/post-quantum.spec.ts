@@ -17,7 +17,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-import { ApiRecorder, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { ApiRecorder, handleOnboarding, openFolder, readDownload, row, selectItem, signedIn } from './helpers';
 
 const username = process.env.E2E_PQ_USERNAME || '';
 const password = process.env.E2E_PQ_PASSWORD || '';
@@ -169,7 +169,7 @@ test('Drive gives a new account post-quantum keys at its first sign-in', async (
 
 test('the Account app shows post-quantum protection on', async ({ page }) => {
     await signIn(page, `${accountURL}/login`);
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
     await page.goto(`${accountURL}/u/0/mail/encryption-keys`);
     await expect(page.getByText('Support for post-quantum keys is enabled for your account.')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('postQuantumResumeKeyGeneration')).toHaveCount(0);

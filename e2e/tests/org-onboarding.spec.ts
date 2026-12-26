@@ -29,7 +29,7 @@
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { type Server as NetServer, createServer } from 'node:net';
 
-import { handleOnboarding, row } from './helpers';
+import { handleOnboarding, row, signedIn } from './helpers';
 
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
@@ -209,6 +209,8 @@ test('a. the operator creates the organization; its administrator joins from the
     await adminPage.locator('#password-repeat').fill(admin.password);
     await adminPage.locator('form[name=loginForm] button[type=submit]').click();
     await adminPage.waitForURL((u) => !u.pathname.startsWith('/join'), { timeout: 60_000 });
+    // The shipped build goes on to Drive (helpers.ts, signedIn).
+    await signedIn(adminPage);
 
     const orgs = await operator('GET', `/api/organizations?q=${encodeURIComponent(org)}`);
     expect(orgs.Organizations[0]).toMatchObject({ Name: org, Owner: admin.email, OwnerPending: false });

@@ -412,3 +412,30 @@ export const authenticator = (secret: string) => {
         },
     };
 };
+
+/**
+ * After the Account app's sign-in form is sent: waits until the sign-in has landed and stays put.
+ * The shipped build sends a sign-in on to Drive (web/scripts/minimal.mjs, "sign-in goes to
+ * Drive, not the app list"), through redirects: Drive without a session asks account/authorize,
+ * which hands it a forked session at drive/login#selector=..., and Drive opens /u/<n>/. Going to
+ * another page while those are under way is "interrupted by another navigation", or lands on a
+ * page that one of them then replaces. Settled is a page on /u/<n> or /apps whose address has not
+ * changed once the network is quiet.
+ */
+export const signedIn = async (page: Page, timeout = 60_000) => {
+    const deadline = Date.now() + timeout;
+    const landed = (u: URL) => /^\/(u\/\d+|apps)(\/|$)/.test(u.pathname) && !u.hash.includes('selector=');
+    for (;;) {
+        const left = Math.max(1_000, deadline - Date.now());
+        await page.waitForURL(landed, { timeout: left });
+        const at = page.url();
+        await page.waitForLoadState('networkidle', { timeout: Math.min(15_000, left) }).catch(() => {});
+        await page.waitForTimeout(1_500);
+        if (page.url() === at && landed(new URL(at))) {
+            return;
+        }
+        if (Date.now() > deadline) {
+            throw new Error(`signedIn: still moving after ${timeout} ms (last at ${page.url()})`);
+        }
+    }
+};

@@ -14,6 +14,8 @@
  */
 import { type Page, expect, test } from '@playwright/test';
 
+import { signedIn } from './helpers';
+
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 const port = Number(process.env.PORT || 4173);
@@ -41,7 +43,7 @@ test.beforeAll(async ({ browser }) => {
     }
     await page.locator('#password').fill(password);
     await page.keyboard.press('Enter');
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
 });
 
 test.afterEach(() => {

@@ -38,7 +38,7 @@ import { type Browser, type BrowserContext, type Page, type TestInfo, expect, te
 import { mkdirSync } from 'node:fs';
 import { type Server as NetServer, createServer } from 'node:net';
 
-import { handleOnboarding, openFolder, row, selectItem, skipRecoveryMethod } from './helpers';
+import { handleOnboarding, openFolder, row, selectItem, signedIn, skipRecoveryMethod } from './helpers';
 
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
@@ -244,7 +244,7 @@ const accountPage = async (p: Person) => {
         if (!/\/u\/\d|\/apps/.test(page.url())) {
             await page.getByText(p.email).first().click();
         }
-        await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+        await signedIn(page);
         return page;
     }
     await username.fill(p.name);
@@ -253,7 +253,7 @@ const accountPage = async (p: Person) => {
     }
     await page.locator('#password').fill(password);
     await page.keyboard.press('Enter');
-    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await signedIn(page);
     return page;
 };
 
