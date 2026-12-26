@@ -77,16 +77,22 @@ const (
 // store it is logged and never fails the request: what the email announces
 // already happened.
 func (s *Server) queueMail(kind, to, subject, body string) {
+	s.queueMailOK(kind, to, subject, body)
+}
+
+// queueMailOK is queueMail, reporting whether the message was queued.
+func (s *Server) queueMailOK(kind, to, subject, body string) bool {
 	id, err := s.enqueueMail(context.Background(), kind, to, subject, body)
 	if err != nil {
 		s.log.Error("mail not queued", "kind", kind, "err", err)
-		return
+		return false
 	}
 	go func() {
 		if _, err := s.deliverMail(context.Background(), id); err != nil {
 			s.log.Error("mail outbox", "id", id, "err", err)
 		}
 	}()
+	return true
 }
 
 // enqueueMail stores a message for the worker and returns its ID.

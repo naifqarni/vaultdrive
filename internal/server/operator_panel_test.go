@@ -36,6 +36,23 @@ type adminClient struct {
 	bearer string
 	// noHeader leaves out the X-Vaultdrive-Admin header.
 	noHeader bool
+	// name and secret are the operator signed in last, for confirm.
+	name, secret string
+}
+
+// confirm is the body of an action that asks the operator to confirm who
+// they are: their password and a code. The code of the current step was
+// spent at sign-in, so the operator's last used step is moved back first.
+func (a *adminClient) confirm(st *store.Store, extra J) J {
+	a.t.Helper()
+	if _, err := st.DB.Exec(`UPDATE operators SET totp_last_step=0 WHERE name=?`, a.name); err != nil {
+		a.t.Fatal(err)
+	}
+	body := J{"Password": operatorPassword, "Code": totpAt(a.t, a.secret, totpStep())}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return body
 }
 
 func newAdmin(t *testing.T, srv *server.Server) *adminClient {
@@ -112,6 +129,7 @@ func (a *adminClient) enroll(code string) (secret string, step int64) {
 // signIn signs in with name, the test password and the code of step.
 func (a *adminClient) signIn(name, secret string, step int64) J {
 	a.t.Helper()
+	a.name, a.secret = name, secret
 	return a.ok("POST", "/api/login", J{"Name": name, "Password": operatorPassword, "Code": totpAt(a.t, secret, step)})
 }
 
