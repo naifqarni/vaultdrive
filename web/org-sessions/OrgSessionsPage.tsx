@@ -52,6 +52,7 @@ type SignIn = {
     CreateTime: number;
     LastUsedTime: number;
     Held: number;
+    Waiting: number;
     ByAdmin: number;
     Current: boolean;
     Sessions: number;
@@ -100,15 +101,30 @@ const OrgSessionsPage = (_: { app: APP_NAMES }) => {
             (r) => setRules(r.MemberRules)
         );
 
+    // Every member, page by page (the server sends at most 500 at once).
+    const loadMembers = async () => {
+        const all: Member[] = [];
+        for (let page = 0; page < 100; page++) {
+            const r = await api<{ Members: Member[] }>({
+                url: 'core/v4/members',
+                method: 'get',
+                params: { Page: page, PageSize: 500 },
+            });
+            all.push(...(r.Members || []));
+            if ((r.Members || []).length < 500) {
+                break;
+            }
+        }
+        return all;
+    };
+
     useEffect(() => {
         void Promise.all([
             api<{ SessionPolicy: Policy }>({ url: 'core/v4/organizations/session-policy', method: 'get' }).then((r) =>
                 applyPolicy(r.SessionPolicy)
             ),
             loadRules(),
-            api<{ Members: Member[] }>({ url: 'core/v4/members', method: 'get', params: { PageSize: 150 } }).then((r) =>
-                setMembers(r.Members || [])
-            ),
+            loadMembers().then(setMembers),
         ]).catch(() => undefined);
     }, []);
 
@@ -242,7 +258,7 @@ const OrgSessionsPage = (_: { app: APP_NAMES }) => {
                 <h2 className="text-bold text-xl mb-2">{c('vd:Sessions').t`Browsers and devices at once`}</h2>
                 <SettingsParagraph>
                     {c('vd:Sessions')
-                        .t`The most browsers and devices (apps on a computer or phone) one person may be signed in on at the same time. Each browser counts once, however many apps it opens. Someone past the limit is asked to sign out of another one first. Leave empty for no limit.`}
+                        .t`The most browsers and devices (apps on a computer or phone) one person may be signed in on at the same time. Each browser counts once, however many apps it opens. Someone past the limit is asked to sign out of another one first. The limits count sign-ins as each app reports itself, so they keep people to an agreed number but do not stop someone who already holds a session. Leave empty for no limit.`}
                 </SettingsParagraph>
                 <div className="grid gap-4 md:grid-cols-2 mb-2" style={{ maxWidth: '40rem' }}>
                     <InputFieldTwo
@@ -282,7 +298,7 @@ const OrgSessionsPage = (_: { app: APP_NAMES }) => {
                         <span className="block">{c('vd:Sessions').t`Only a browser or device that is already signed in can sign others out`}</span>
                         <span className="block color-weak text-sm">
                             {c('vd:Sessions')
-                                .t`Safer: someone who learns a password cannot sign the owner out. A person at the limit then has to sign out from a device they already use, or ask you. Administrators can always choose which to sign out.`}
+                                .t`Safer: when a person is at the limit, a new sign-in cannot sign their other browsers or devices out, even with the password. They have to sign out from a device they already use, or ask you. Below the limit, a new sign-in works as usual. Administrators can always choose which to sign out.`}
                         </span>
                     </label>
                 </div>
@@ -463,6 +479,9 @@ const OrgSessionsPage = (_: { app: APP_NAMES }) => {
                                         {s.ClientName && <span className="block color-weak text-sm">{s.ClientName}</span>}
                                         {s.Held === 1 && (
                                             <Badge type="warning">{c('vd:Sessions').t`Waiting: at the limit`}</Badge>
+                                        )}
+                                        {s.Waiting === 1 && (
+                                            <Badge type="warning">{c('vd:Sessions').t`Not signed in yet: waiting for the second factor`}</Badge>
                                         )}
                                         {s.ByAdmin === 1 && (
                                             <Badge type="info">{c('vd:Sessions').t`Opened by an administrator`}</Badge>
