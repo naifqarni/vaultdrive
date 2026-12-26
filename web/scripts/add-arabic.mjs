@@ -94,6 +94,8 @@ const vdApps = {
     'vd:Apps': ['account', 'drive', 'calendar', 'docs'],
     // Ledger's theme names, lockup and host chip are in every app (web/ledger).
     'vd:Ledger': ['account', 'drive', 'calendar', 'docs'],
+    // The accent colour picker is on Account's Appearance page (web/ledger/accent).
+    'vd:Accent': ['account'],
     // The FSS parts (account menu, storage, sign-in, settings) are in every app (web/fss-parts).
     'vd:Parts': ['account', 'drive', 'calendar'],
     'vd:Watermark': ['account', 'drive'],
