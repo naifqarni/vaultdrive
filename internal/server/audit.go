@@ -57,6 +57,7 @@ var auditActions = map[string]string{
 	"PUT /core/v4/members/{id}/enable":       "member.enable",
 	"PUT /core/v4/members/{id}/name":         "member.rename",
 	"PUT /core/v4/members/{id}/2fa-grace":    "member.two_factor_grace",
+	"PUT /core/v4/members/{id}/2fa-reset":    "member.two_factor_reset",
 	"PUT /permissions/v1/members/{id}/roles": "member.roles_change",
 	"POST /core/v4/members/{id}/auth":        "member.admin_sign_in",
 	// Which addresses a member's security emails reach (auth_devices.go,

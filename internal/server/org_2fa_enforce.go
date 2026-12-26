@@ -88,9 +88,16 @@ var twoFactorSetupRoutes = map[string]bool{
 	"DELETE /core/v4/auth":       true,
 	"POST /auth/v4/cookies":      true,
 	"POST /core/v4/auth/cookies": true,
-	// The password proof that setting up a factor asks for.
-	"POST /auth/v4/info":      true,
-	"POST /core/v4/auth/info": true,
+	// The browser's key for its own saved session: without it the Account
+	// app can't keep the session past a reload, and the member is sent
+	// back to sign in before they can set anything up.
+	"PUT /auth/v4/sessions/local/key": true,
+	// The password proof that setting up a factor asks for, inline or, as
+	// the web apps do, beforehand as an unlock (account_password.go).
+	"POST /auth/v4/info":          true,
+	"POST /core/v4/auth/info":     true,
+	"PUT /core/v4/users/unlock":   true,
+	"PUT /core/v4/users/password": true, // the unlock, not a password change
 	// Setting up the factor.
 	"POST /core/v4/settings/2fa/totp":     true,
 	"POST /core/v4/settings/2fa/register": true,

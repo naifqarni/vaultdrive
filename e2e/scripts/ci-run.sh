@@ -84,6 +84,10 @@ scenario() {
     accessibility)
         # alice administers an organization, for the organization users page.
         users="alice bob carol"; org=1 ;;
+    member-2fa-reset)
+        # alice owns the organization, bob and carol are members.
+        users="alice bob carol"; org=1
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol) ;;
     watermark)
         users="alice bob carol"; org=1
         spec_env+=(E2E_WM_MEMBER=bob) ;;

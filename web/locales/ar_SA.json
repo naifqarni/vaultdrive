@@ -17739,6 +17739,26 @@
 "${ shares } عنصر مشترك"
 ]
 },
+"vd:MemberTwoFactor": {
+"Reset two-factor authentication?": [
+"إعادة تعيين المصادقة الثنائية؟"
+],
+"This removes the user's authenticator app, recovery codes and security keys, and signs them out on every device. Their password and files are not touched. Where your organization requires two-factor authentication, they must set up a new one as soon as they sign in. People pretending to be a locked-out colleague are a common attack: first check that it is really them asking, for example by calling them back on a number you already know.": [
+"يزيل ذلك تطبيق المصادقة ورموز الاسترداد ومفاتيح الأمان لدى المستخدم، ويسجّل خروجه من كل أجهزته. لا تُمس كلمة المرور ولا الملفات. وحيث تشترط مؤسستك المصادقة الثنائية، عليه إعداد واحدة جديدة فور تسجيل الدخول. انتحال شخصية زميل فقد الوصول هجوم شائع: تحقق أولًا أن الطلب منه فعلًا، كأن تعاود الاتصال به على رقم تعرفه مسبقًا."
+],
+"Reset": [
+"إعادة تعيين"
+],
+"Two-factor authentication was reset. The user was emailed about it.": [
+"أُعيد تعيين المصادقة الثنائية، وأُرسل بريد إلى المستخدم بذلك."
+],
+"Two-factor authentication was reset. No email could reach the user, so tell them yourself.": [
+"أُعيد تعيين المصادقة الثنائية. لم يصل أي بريد إلى المستخدم، فأبلغه بنفسك."
+],
+"Reset two-factor authentication": [
+"إعادة تعيين المصادقة الثنائية"
+]
+},
 "vd:OrgOverview": {
 "Overview": [
 "نظرة عامة"

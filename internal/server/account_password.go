@@ -28,6 +28,7 @@ func errNeedPassword() *apiError {
 }
 
 func (s *Server) accountPasswordRoutes() {
+	// Both only prove the password and grant scopes; neither changes it.
 	for _, p := range []string{"/core/v4/users/unlock", "/core/v4/users/password"} {
 		s.handle("PUT "+p, true, s.unlockScope)
 	}
@@ -131,7 +132,9 @@ func (s *Server) unlockScope(c *ctx) (J, error) {
 		ON CONFLICT(uid) DO UPDATE SET scope_until=excluded.scope_until`, c.uid, until); err != nil {
 		return nil, err
 	}
-	if full {
+	// An enroll-only session has no factor yet, so the factor scope would
+	// prove nothing, and it would outlive the factor it is about to add.
+	if full && c.limit != limitTwoFactorSetup {
 		if err := s.grantTwoFactorScope(c.uid, until); err != nil {
 			return nil, err
 		}

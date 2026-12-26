@@ -65,6 +65,7 @@ drive_patches() { # <checkout> [--kt-test]
     node "$repo/web/scripts/search-fresh.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/member-disable.mjs" "$src"
+    node "$repo/web/scripts/member-2fa-reset.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"

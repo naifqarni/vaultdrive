@@ -33,4 +33,6 @@
 
 <h2 id="reminders">Reminders and lost factors</h2>
 <p>The Users page shows who has an authenticator app or a security key. On the Overview, <strong>Send a reminder</strong> emails everyone without one. It can be sent once an hour, and needs email on the server.</p>
-<p>If a member loses their second factor, an administrator cannot remove it. The server operator can.</p>
+<p>If a member loses their phone or security key, an Owner or User Admin can reset it: on the Users page, open the member's menu and choose <strong>Reset two-factor authentication</strong>. It removes their authenticator app, recovery codes and security keys and signs them out on every device; their password and files are not touched. Where you require two-factor sign-in of them, the next time they sign in they can only set up a new factor (no grace period, and not locked out, for your grace period from the reset). They are emailed about it, and it is in the audit log.</p>
+<p>The app asks for your password and your own second factor first, and you need a second factor of your own to do it. You cannot reset yourself (use a recovery code or your recovery phrase) or an Owner, and only an Owner can reset another administrator. Single sign-on members are reset at your identity provider. If nobody can, the server operator can.</p>
+<p>People pretending to be a locked-out colleague are a common way in. Before you reset, check it is really them asking, through a channel you already trust: call them back on a number you know, or ask their manager.</p>

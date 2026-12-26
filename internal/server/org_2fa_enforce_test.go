@@ -142,6 +142,13 @@ func TestOrganizationTwoFactorRequirementEnforced(t *testing.T) {
 	carol.ok("GET", "/core/v4/settings", nil)
 	carol.ok("GET", "/core/v4/organizations", nil)
 	carol.ok("GET", "/core/v4/members/me", nil)
+	carol.ok("PUT", "/auth/v4/sessions/local/key", J{"Key": "browser-key"})
+	// The web apps prove the password with an unlock before setting up.
+	carol.ok("PUT", "/core/v4/users/unlock", carol.proof("correct horse"))
+	var n int
+	if st.DB.QueryRow(`SELECT COUNT(*) FROM session_scope_2fa WHERE uid=?`, carol.uid).Scan(&n); n != 0 {
+		t.Fatalf("an enroll-only unlock granted the factor scope: %d", n)
+	}
 
 	// A new password sign-in says so, and so does a refresh.
 	fresh := alice.as("", "")
