@@ -385,6 +385,19 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # tools/coverage starts a server to list its routes, which needs Postgres.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
