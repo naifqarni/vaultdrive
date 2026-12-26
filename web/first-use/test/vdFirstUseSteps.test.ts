@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { hasRecoveryPhrase, recoveryPhraseOutdated, personOf, saveStep, savedStep, stepsFor, wantsReplay } from '../vdFirstUse.ts';
+import { hasRecoveryPhrase, recoveryPhraseOutdated, personOf, saveStep, savedStep, stepsFor, wantsReplay } from '../vdFirstUseSteps.ts';
 
 const memory = () => {
     const m = new Map<string, string>();

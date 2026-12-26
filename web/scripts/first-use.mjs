@@ -4,7 +4,7 @@
 // the first sign-in (while UserSettings.WelcomeFlag is 0, internal/server/account_settings.go) and
 // again from "Take the tour again" in Drive's account menu, or any Drive address with ?tour.
 //
-//   - web/first-use/VdFirstUse.tsx, vdFirstUse.ts and VdFirstUse.scss go next to Drive's
+//   - web/first-use/VdFirstUse.tsx, vdFirstUseSteps.ts and VdFirstUse.scss go next to Drive's
 //     containers, and MainContainer renders the walkthrough inside the active-share context, so
 //     it is there on every Drive page and its first upload goes into the open folder.
 //   - Proton's own onboarding dialog no longer opens (DriveStartupModals).
@@ -52,7 +52,7 @@ const patch = (file, from, to, what) => {
     applied++;
 };
 
-for (const name of ['VdFirstUse.tsx', 'vdFirstUse.ts', 'VdFirstUse.scss']) {
+for (const name of ['VdFirstUse.tsx', 'vdFirstUseSteps.ts', 'VdFirstUse.scss']) {
     copyFileSync(join(src, name), join(app, 'containers', name));
 }
 
