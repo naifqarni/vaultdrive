@@ -235,14 +235,12 @@ func (s *Server) checkUserChanged(c *ctx) error {
 				return err
 			}
 		}
-		// '' is a snapshot from before settings and addresses were
-		// compared: that first look records nothing, like a new snapshot.
-		if oldSettings != "" && oldSettings != now.settings {
+		if oldSettings != now.settings {
 			if err := addUserEvent(tx, userID, userEventSettings); err != nil {
 				return err
 			}
 		}
-		if oldAddrs == "" || oldAddrs == string(addrs) {
+		if oldAddrs == string(addrs) {
 			return nil
 		}
 		old := map[string]string{}

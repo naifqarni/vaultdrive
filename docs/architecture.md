@@ -373,9 +373,9 @@ revisions and blocks, which carry most of the traffic.
 
 ## 6. Schema
 
-Schema changes are versioned migrations in `internal/store/migrations/` (`YYYYMMDDHHMMSS_name.sql` since 0008)
-(PR 52); nothing is added to `store.go` after that lands. Each migration is
-translated to Postgres by PR 28's translation.
+Schema changes are versioned migrations in `internal/store/migrations/`
+(`YYYYMMDDHHMMSS_name.sql`), in plain Postgres SQL. `20261227000000_schema.sql`
+holds the whole schema as it stood then.
 
 ### Indexes the hot paths need
 

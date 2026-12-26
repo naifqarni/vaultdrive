@@ -15,22 +15,20 @@ import (
 // Versioned schema migrations.
 //
 // The schema is the sum of the files in migrations/, applied in order of
-// their ID. The first eight are numbered (0001_baseline.sql to
-// 0008_tenants.sql); every later one is named by the UTC time it was written,
-// YYYYMMDDHHMMSS_name.sql, so two branches adding a migration at once do not
-// collide. Each one runs once, in a transaction that also records its ID in
-// schema_migrations, and a database is up to date when every ID is recorded
-// there: a migration merged after a newer one was applied still runs. A
-// database at schema version N from before timestamp IDs has the rows 1..N,
-// so it needs nothing re-run.
+// their ID: 20261227000000_schema.sql, the whole schema in one piece, then
+// each change since. Each file is named by the UTC time it was written,
+// YYYYMMDDHHMMSS_name.sql, so two branches adding one at once do not
+// collide, and holds plain Postgres SQL. Each one runs once, in a
+// transaction that also records its ID in schema_migrations, and a database
+// is up to date when every ID is recorded there: a migration merged after a
+// newer one was applied still runs.
 //
 // Rules for new migrations are in docs/storage.md ("Changing the schema").
 
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// Migration is one schema change. Version is its ID: 1 to 8 for the
-// numbered ones, YYYYMMDDHHMMSS for the rest.
+// Migration is one schema change. Version is its ID, YYYYMMDDHHMMSS.
 type Migration struct {
 	Version int64
 	Name    string
@@ -39,17 +37,10 @@ type Migration struct {
 
 // File is the migration's file name.
 func (m Migration) File() string {
-	if m.Version <= lastNumbered {
-		return fmt.Sprintf("%04d_%s.sql", m.Version, m.Name)
-	}
 	return fmt.Sprintf("%d_%s.sql", m.Version, m.Name)
 }
 
-// lastNumbered is the last migration named by a sequence number; later ones
-// are named by time.
-const lastNumbered = 8
-
-var reMigrationFile = regexp.MustCompile(`^(\d{4}|\d{14})_([a-z0-9_]+)\.sql$`)
+var reMigrationFile = regexp.MustCompile(`^(\d{14})_([a-z0-9_]+)\.sql$`)
 
 // Migrations returns every migration in order of ID.
 func Migrations() ([]Migration, error) {
@@ -69,13 +60,8 @@ func parseMigrations(fsys fs.FS, dir string) ([]Migration, error) {
 			return nil, fmt.Errorf("migrations/%s: name must be YYYYMMDDHHMMSS_lower_snake_case.sql (the UTC time, e.g. %s_add_things.sql)", e.Name(), time.Now().UTC().Format("20060102150405"))
 		}
 		v, _ := strconv.ParseInt(m[1], 10, 64)
-		if len(m[1]) == 4 && (v < 1 || v > lastNumbered) {
-			return nil, fmt.Errorf("migrations/%s: numbered migrations end at %04d; name new ones by time, e.g. %s_%s.sql", e.Name(), lastNumbered, time.Now().UTC().Format("20060102150405"), m[2])
-		}
-		if len(m[1]) == 14 {
-			if _, err := time.Parse("20060102150405", m[1]); err != nil {
-				return nil, fmt.Errorf("migrations/%s: %s is not a YYYYMMDDHHMMSS time", e.Name(), m[1])
-			}
+		if _, err := time.Parse("20060102150405", m[1]); err != nil {
+			return nil, fmt.Errorf("migrations/%s: %s is not a YYYYMMDDHHMMSS time", e.Name(), m[1])
 		}
 		if other, ok := seen[v]; ok {
 			return nil, fmt.Errorf("migrations/%s and %s have the same ID", e.Name(), other)
@@ -88,11 +74,6 @@ func parseMigrations(fsys fs.FS, dir string) ([]Migration, error) {
 		out = append(out, Migration{Version: v, Name: m[2], SQL: string(body)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
-	for i := range min(len(out), lastNumbered) {
-		if out[i].Version != int64(i+1) {
-			return nil, fmt.Errorf("migrations: %04d is missing", i+1)
-		}
-	}
 	return out, nil
 }
 
@@ -182,9 +163,9 @@ func (s *Store) Pending() ([]Migration, error) {
 }
 
 const migrationsTable = `CREATE TABLE IF NOT EXISTS schema_migrations(
-  version INTEGER PRIMARY KEY,
+  version BIGINT PRIMARY KEY,
   name TEXT NOT NULL,
-  applied INTEGER NOT NULL
+  applied BIGINT NOT NULL
 );`
 
 func (s *Store) migrate() error {
@@ -206,7 +187,7 @@ func (s *Store) migrate() error {
 func (s *Store) apply(m Migration) error {
 	return s.TxContext(System(context.Background(), "schema migration"), func(tx *sql.Tx) error {
 		run := func(sql string) error {
-			_, err := tx.Exec(pgSchema(sql))
+			_, err := tx.Exec(sql)
 			return err
 		}
 		if err := run(migrationsTable); err != nil {

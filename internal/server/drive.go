@@ -1524,7 +1524,7 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 // never a real index (those start at 1 and thumbnail types at 0): detaching
 // two blocks with the same kind and index, in one statement or while an
 // earlier detached block is still waiting for removal, must not collide.
-// Postgres tables have a rowid column too (see store.pgSchema).
+// Postgres tables have a rowid column too (see the schema, internal/store/migrations).
 const detachBlocks = `UPDATE blocks SET revision_id='', idx=-rowid WHERE `
 
 // removeOrphanBlocks deletes the stored data of blocks whose revision is gone.
