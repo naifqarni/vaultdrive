@@ -18,6 +18,13 @@
 #   E2E_SERVER_BIN   a built cmd/vaultdrive to use instead of building it here
 #   E2E_RETRIES      Playwright --retries (default 0)
 #   E2E_BROWSER      chromium (default), firefox, webkit or msedge (playwright.config.ts)
+#   E2E_DB           sqlite (default), postgres (each spec on an empty Postgres database), or
+#                    moved (the accounts are made on SQLite, then moved to Postgres the way
+#                    docs/storage.md does it: backup -database-only, restore, start on Postgres)
+#   E2E_POSTGRES_URL the server's address for postgres and moved, as an ordinary user that owns
+#                    its database (deploy/postgres-init). Each spec starts on an empty schema:
+#   E2E_POSTGRES_RESET  a command that empties it (drops and recreates schema public as the
+#                    superuser), run before each spec
 #
 # On GitHub Actions, Playwright's github reporter also turns each failed test into an
 # annotation (its title, file, line and error), readable without the job's log.
@@ -31,6 +38,16 @@ port=8080
 pass='correct horse battery'
 mkdir -p "$out" "$work"
 out="$(cd "$out" && pwd)"
+
+db_mode="${E2E_DB:-sqlite}"
+case "$db_mode" in
+sqlite) ;;
+postgres | moved)
+    [ -n "${E2E_POSTGRES_URL:-}" ] && [ -n "${E2E_POSTGRES_RESET:-}" ] ||
+        { echo "ci-run: E2E_DB=$db_mode needs E2E_POSTGRES_URL and E2E_POSTGRES_RESET" >&2; exit 1; } ;;
+*) echo "ci-run: E2E_DB is sqlite, postgres or moved, not $db_mode" >&2; exit 1 ;;
+esac
+unset VAULTDRIVE_DB
 
 bin="${E2E_SERVER_BIN:-$work/vaultdrive}"
 if [ -z "${E2E_SERVER_BIN:-}" ]; then
@@ -261,6 +278,18 @@ add_users() {
     fi
 }
 
+# move_to_postgres: the accounts made on SQLite go to Postgres as docs/storage.md moves a server
+# (the server is not running yet), and every later command and the server use Postgres.
+move_to_postgres() {
+    local b="$work/move-${item//+/-}"
+    rm -rf "$b"
+    "$bin" backup -data "$data" -out "$b" -database-only >>"$dir/server.log" 2>&1 &&
+        "$bin" verify-backup -from "$b" >>"$dir/server.log" 2>&1 &&
+        VAULTDRIVE_DB="$E2E_POSTGRES_URL" "$bin" restore -data "$data" -from "$b" >>"$dir/server.log" 2>&1 || return 1
+    export VAULTDRIVE_DB="$E2E_POSTGRES_URL"
+    server_env+=("VAULTDRIVE_DB=$E2E_POSTGRES_URL")
+}
+
 status=0
 summary="$out/summary.md"
 for item in "$@"; do
@@ -282,10 +311,21 @@ for item in "$@"; do
     users="$(echo "$all_users" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
     server_args=("${all_args[@]}") server_env=("${all_env[@]}") spec_env=("${all_spec[@]}") org=$all_org
     item_status=0
+    unset VAULTDRIVE_DB
+    if [ "$db_mode" != sqlite ]; then
+        bash -c "$E2E_POSTGRES_RESET" >>"$dir/server.log" 2>&1 || { echo "ci-run: E2E_POSTGRES_RESET failed"; item_status=1; }
+        if [ "$db_mode" = postgres ]; then
+            export VAULTDRIVE_DB="$E2E_POSTGRES_URL"
+            server_env+=("VAULTDRIVE_DB=$E2E_POSTGRES_URL")
+        fi
+    fi
+    move=":"; [ "$db_mode" = moved ] && move=move_to_postgres
     # Accounts first, while nothing else has the database open.
-    if [ "$all_kt" = 1 ] && ! start_pebble; then
+    if [ "$item_status" != 0 ]; then
+        :
+    elif [ "$all_kt" = 1 ] && ! start_pebble; then
         item_status=1
-    elif ! { add_users && start_server; }; then
+    elif ! { add_users && $move && start_server; }; then
         item_status=1
         echo "ci-run: setting up the accounts or the server failed; the end of its log:"
         tail -30 "$dir/server.log"
