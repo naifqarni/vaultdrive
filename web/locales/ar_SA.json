@@ -19280,6 +19280,17 @@
 "السبب"
 ]
 },
+"vd:Accent": {
+"Accent colour": ["لون التمييز"],
+"The colour of buttons, links and the current place in every app, in this browser.": ["لون الأزرار والروابط والموضع الحالي في كل التطبيقات، على هذا المتصفح."],
+"The high contrast themes keep teal.": ["تحتفظ سمات التباين العالي باللون الفيروزي."],
+"Teal": ["فيروزي"],
+"Graphite": ["رمادي فحمي"],
+"Plum": ["برقوقي"],
+"Clay": ["طيني"],
+"Rose": ["وردي"],
+"Preference saved": ["تم حفظ التفضيل"]
+},
 "vd:Ledger": {
 "Set up a recovery method": [
 "إعداد طريقة استرداد"
