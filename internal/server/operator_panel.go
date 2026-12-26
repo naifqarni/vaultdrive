@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -31,8 +30,8 @@ import (
 // code from an authenticator app (operator_accounts.go, operator_signin.go). The
 // browser then holds a session cookie; scripts send a personal API token.
 // Everything an operator does is written to the append-only operator log
-// (operator_audit.go). The old shared token (VAULTDRIVE_ADMIN_TOKEN) only
-// sets up the first operator account, and stops working once one is active.
+// (operator_audit.go). "vaultdrive operator add" on the server makes the
+// first operator account.
 
 //go:embed admin
 var adminFiles embed.FS
@@ -53,8 +52,6 @@ const (
 	// Failed sign-ins allowed per address, and in total, per loginFailWindow.
 	adminFailsPerIP = 10
 	adminFailsTotal = 100
-	// minAdminToken is the shortest token accepted, in bytes.
-	minAdminToken   = 24
 	adminPageSize   = 50
 	maxAdminQuota   = int64(1) << 50 // 1 PiB
 	maxAdminMembers = 1_000_000
@@ -79,22 +76,9 @@ func (e *adminError) Error() string { return e.msg }
 
 func adminErr(status int, msg string) error { return &adminError{status, msg} }
 
-// AdminHandler serves the admin panel and its API. token is the old shared
-// admin token, or empty: when set it must be at least 24 characters long,
-// and it can only set up the first operator account.
-func (s *Server) AdminHandler(token string) (http.Handler, error) {
-	if token != "" && len(token) < minAdminToken {
-		return nil, errors.New("the admin token (VAULTDRIVE_ADMIN_TOKEN) must be at least 24 characters long")
-	}
-	a := &adminAPI{s: s, legacy: token != ""}
-	a.tokenHash = sha256.Sum256([]byte(token))
-	if a.legacy {
-		if n, err := activeOperators(s.st.DB); err != nil {
-			return nil, err
-		} else if n > 0 {
-			s.log.Warn("admin: VAULTDRIVE_ADMIN_TOKEN is set but no longer signs in, because operator accounts exist; remove it")
-		}
-	}
+// AdminHandler serves the admin panel and its API.
+func (s *Server) AdminHandler() (http.Handler, error) {
+	a := &adminAPI{s: s}
 	if s.cfg.AdminPasswordOnly {
 		s.log.Warn("admin: VAULTDRIVE_ADMIN_PASSWORD_ONLY is on: operators sign in to the admin panel with a password alone, without an authenticator code. Use this only on a development server")
 	}
@@ -195,7 +179,7 @@ func (m *adminMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.
 // AdminRoutes lists the operator console's API routes, each prefixed with
 // AdminRoutePrefix. The static files of the console are left out.
 func (s *Server) AdminRoutes() ([]string, error) {
-	if _, err := s.AdminHandler(""); err != nil {
+	if _, err := s.AdminHandler(); err != nil {
 		return nil, err
 	}
 	var out []string
@@ -209,10 +193,6 @@ func (s *Server) AdminRoutes() ([]string, error) {
 
 type adminAPI struct {
 	s *Server
-	// legacy is set when the old shared token is configured; tokenHash is
-	// its hash.
-	legacy    bool
-	tokenHash [sha256.Size]byte
 }
 
 type adminHandler func(r *http.Request) (any, error)

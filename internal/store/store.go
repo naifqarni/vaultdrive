@@ -95,15 +95,11 @@ func (s *Store) Secret(name string) ([]byte, error) {
 	if _, err := rand.Read(v); err != nil {
 		return nil, err
 	}
-	stored := v
-	if s.secrets.Load() != nil {
-		sealed, err := s.Seal(SealMeta, name, v)
-		if err != nil {
-			return nil, err
-		}
-		stored = []byte(sealed)
+	sealed, err := s.Seal(SealMeta, name, v)
+	if err != nil {
+		return nil, err
 	}
-	if _, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?)`, name, stored); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?)`, name, []byte(sealed)); err != nil {
 		// Another server sharing the database may have made it first.
 		var theirs []byte
 		if rerr := s.DB.QueryRow(`SELECT v FROM meta WHERE k=?`, name).Scan(&theirs); rerr == nil {

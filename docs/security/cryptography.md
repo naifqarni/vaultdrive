@@ -134,7 +134,7 @@ for its own tokens. These are the primitives, and where their keys live.
 | Block upload and download URLs | HMAC-SHA256 over block ID, expiry and session; 1 h download, 2 h upload | `storage-token-key`, random, **stored in the database** | `server.go`, `files.go` |
 | Email verification, public-link email codes, recovery and WebAuthn challenges | HMAC-SHA256 | `storage-token-key` (the same server secret) | `email_verify.go`, `public_email.go`, `account_recovery.go`, `account_2fa_fido2.go` |
 | Docs and office relay connection tokens | HS256 JWT, 5-minute validity | `docs-rts-token-key`, `office-relay-token-key`, random, **stored in the database** | `internal/rts/token.go`, `internal/officerelay/token.go` |
-| Operator panel sign-in | Personal account: password (PBKDF2-SHA256, 600,000 iterations) and TOTP; browser session is a random cookie stored as SHA-256, 12-hour lifetime; personal API tokens (`vdop_`, stored as SHA-256, at most 365 days). `VAULTDRIVE_ADMIN_TOKEN` only bootstraps the first account | operator TOTP secret, sealed with the secrets key (section 5, "Server secrets at rest") | `operator_accounts.go`, `operator_signin.go` |
+| Operator panel sign-in | Personal account: password (PBKDF2-SHA256, 600,000 iterations) and TOTP; browser session is a random cookie stored as SHA-256, 12-hour lifetime; personal API tokens (`vdop_`, stored as SHA-256, at most 365 days). The first account comes from `vaultdrive operator add` on the server | operator TOTP secret, sealed with the secrets key (section 5, "Server secrets at rest") | `operator_accounts.go`, `operator_signin.go` |
 | Audit log integrity | SHA-256 hash chain per organization; heads signed with Ed25519; operator log hash-chained, append-only by trigger | `audit-signing.key`, a **file outside the database** (not in backups) | `audit_chain.go`, `audit_sign.go`, `operator_audit.go`, [../audit-integrity.md](../audit-integrity.md) |
 | Key transparency | VRF over addresses, sparse Merkle tree per epoch, epoch certificates over ACME | `kt-vrf-key`, `kt-acme-account-key`, **stored in the database** | `kt_epochs.go`, `kt_certs.go`, [../key-transparency.md](../key-transparency.md) |
 | TOTP second factor | RFC 6238, HMAC-SHA1, 30 s steps, replay blocked by `last_step` | per-user secret, sealed with the secrets key (below) | `account_2fa.go` |
@@ -175,11 +175,13 @@ tokens), SRP verifiers, the keys the clients lock (`private_key`, `token`,
   version and key ID let keys rotate while older values stay readable, as in
   Rails' ActiveRecord encryption and Vault's transit engine. The key ID is the
   first 4 bytes of a SHA-256 of the key, so it says nothing about the key.
-- **Migration**: on start the server seals every value still in clear. With
-  no key and no key file it makes one, unless the database already holds
-  sealed values: then it refuses to start and names the key it needs (a
-  restore without the key, or a second server not given the first one's).
-  Values without the prefix are read as they are.
+- **Start-up**: with no key and no key file the server makes one, unless the
+  database already holds sealed values: then it refuses to start and names
+  the key it needs (a restore without the key, or a second server not given
+  the first one's). A value without the prefix is refused when read, and the
+  server does not start while one is present, naming its table and column:
+  the server writes every value sealed, so one in clear was written by
+  someone else.
 - **Rotation**: `vaultdrive secrets rotate` puts a new key first in the key file
   and re-seals every value with it (with `VAULTDRIVE_SECRETS_KEY`, put a new key
   from `vaultdrive secrets new-key` first in the list, then run it). Older keys

@@ -43,7 +43,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
 | Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 147 | 147 (100%) | 0 |
-| Operator console API (admin port) | 59 | 59 (100%) | 0 |
+| Operator console API (admin port) | 58 | 58 (100%) | 0 |
 
 ## All routes
 
@@ -850,7 +850,6 @@ Routes the server implements that no client inventory lists.
 | Route | Contract-tested | Refused on purpose |
 |---|:-:|:-:|
 | `GET /api/audit` | yes | – |
-| `POST /api/bootstrap` | yes | – |
 | `GET /api/domains` | yes | – |
 | `POST /api/enroll/confirm` | yes | – |
 | `POST /api/enroll` | yes | – |

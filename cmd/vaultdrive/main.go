@@ -106,9 +106,7 @@ on a fresh server.
 The operator's admin panel is served only when -admin-addr is set, on that
 address. Each operator signs in with their own account (name, password and an
 authenticator app code); "operator add" prints the one-time setup code of a
-new account. A server that used the shared VAULTDRIVE_ADMIN_TOKEN can set up
-its first operator account with it from the panel; once one account is
-active the token no longer signs in. See docs/admin.md.
+new account, and is the only way to make the first one. See docs/admin.md.
 
 "domains list" prints every organization's web address and the hosts it
 needs a certificate for; -json prints what GET /api/domains answers. The
@@ -459,7 +457,7 @@ func serve(args []string) error {
 	}
 	var as *http.Server
 	if *adminAddr != "" {
-		h, err := srv.AdminHandler(os.Getenv("VAULTDRIVE_ADMIN_TOKEN"))
+		h, err := srv.AdminHandler()
 		if err != nil {
 			return err
 		}

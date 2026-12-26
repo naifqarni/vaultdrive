@@ -206,8 +206,8 @@ one.
 
 Every panel action is in the audit log under the named operator account that
 took it (#228/#244), each with two-factor sign-in and an append-only operator
-log. The old shared token only bootstraps the first account and signs nothing
-once one operator is active.
+log. The first account is made with `vaultdrive operator add` on the server;
+there is no shared token.
 The audit log is a table the operator's own server writes, so it records the
 honest operator, not a malicious one. Its hash chain and signed heads
 (docs/audit-integrity.md) make edits by anyone without the signing key

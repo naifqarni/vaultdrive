@@ -417,6 +417,9 @@ func (s *Server) checkTOTPOrRecoveryCode(userID, code string) (bool, error) {
 		if secret, err = s.st.OpenString(store.SealTOTP, userID, secret); err != nil {
 			return false, err
 		}
+		if secret == "" {
+			return false, nil // no seed: no code matches
+		}
 		step := matchTOTP(secret, code, last)
 		if step == 0 {
 			return false, nil

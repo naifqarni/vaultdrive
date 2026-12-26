@@ -92,7 +92,6 @@ exists in one part and not in the next.
 | The tenant boundary is enforced one handler at a time | `tenant_id` is on `users` and `volumes` only, used by the rate limit and the audit log |
 | No password reset by email, no admin reminder emails | Both refused, from before the mailer existed |
 | State that pins the server to one node | SRP challenges, failure counters, sign-up email codes, WebAuthn challenges, Docs rooms |
-| The operator has no identity | One shared token; the audit log cannot say which operator acted |
 
 ## Target design
 

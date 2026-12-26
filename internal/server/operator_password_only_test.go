@@ -24,7 +24,7 @@ func TestAdminPasswordOnly(t *testing.T) {
 	}
 
 	// An operator with an authenticator, set up while the setting is off.
-	root := newAdminNoToken(t, off)
+	root := newAdmin(t, off)
 	root.newOperator(st, "root")
 	if s := root.ok("GET", "/api/state", nil); s["PasswordOnly"] != false {
 		t.Fatalf("state off: %v", s)
@@ -32,14 +32,14 @@ func TestAdminPasswordOnly(t *testing.T) {
 	rootToken := root.ok("POST", "/api/tokens", root.confirm(st, J{"Label": "with code"}))["Token"].(string)
 	// Off, enrolling needs the code, and signing in needs it.
 	code := root.ok("POST", "/api/operators", root.confirm(st, J{"Name": "strict"}))["SetupCode"].(string)
-	strict := newAdminNoToken(t, off)
+	strict := newAdmin(t, off)
 	strict.ok("POST", "/api/enroll", J{"SetupCode": code, "Password": operatorPassword})
 	strict.want(401, "POST", "/api/enroll/confirm", J{"SetupCode": code, "Code": ""})
 	root.want(401, "POST", "/api/login", J{"Name": "root", "Password": operatorPassword})
 
 	// On: a new operator sets up with a password alone and signs in with it.
 	devCode := root.ok("POST", "/api/operators", root.confirm(st, J{"Name": "dev"}))["SetupCode"].(string)
-	dev := newAdminNoToken(t, on)
+	dev := newAdmin(t, on)
 	if s := dev.ok("GET", "/api/state", nil); s["PasswordOnly"] != true {
 		t.Fatalf("state on: %v", s)
 	}
@@ -56,13 +56,13 @@ func TestAdminPasswordOnly(t *testing.T) {
 
 	// On: an operator with an authenticator may leave the code out, but a
 	// code given must be right.
-	rootOn := newAdminNoToken(t, on)
+	rootOn := newAdmin(t, on)
 	rootOn.want(401, "POST", "/api/login", J{"Name": "root", "Password": operatorPassword, "Code": "000000"})
 	rootOn.ok("POST", "/api/login", J{"Name": "root", "Password": operatorPassword})
 	rootOn.ok("GET", "/api/me", nil)
 
 	// Off again: what was signed in without a code stops working.
-	devOff := newAdminNoToken(t, off)
+	devOff := newAdmin(t, off)
 	devOff.hc = dev.hc // the same browser (cookies are kept per host, not port)
 	devOff.want(401, "GET", "/api/me", nil)
 	devOff.want(401, "POST", "/api/login", J{"Name": "dev", "Password": operatorPassword})
@@ -71,7 +71,7 @@ func TestAdminPasswordOnly(t *testing.T) {
 	}
 	devOff.bearer = devToken
 	devOff.want(401, "GET", "/api/me", nil)
-	rootOff := newAdminNoToken(t, off)
+	rootOff := newAdmin(t, off)
 	rootOff.hc = rootOn.hc
 	rootOff.want(401, "GET", "/api/me", nil)
 	// What was signed in with a code still works.
@@ -88,19 +88,19 @@ func TestAdminPasswordOnly(t *testing.T) {
 	root.ok("POST", "/api/operators/"+devID+"/disable", root.confirm(st, nil))
 	root.ok("POST", "/api/operators/"+devID+"/enable", root.confirm(st, nil))
 	reset := root.ok("POST", "/api/operators/"+devID+"/reset", root.confirm(st, nil))["SetupCode"].(string)
-	fresh := newAdminNoToken(t, off)
+	fresh := newAdmin(t, off)
 	secret, step := fresh.enroll(reset)
 	fresh.signIn("dev", secret, step+1)
 
 	// A setup started but not finished, then disabled, cannot be enabled
 	// into an account without an authenticator.
 	halfCode := root.ok("POST", "/api/operators", root.confirm(st, J{"Name": "half"}))["SetupCode"].(string)
-	newAdminNoToken(t, on).ok("POST", "/api/enroll", J{"SetupCode": halfCode, "Password": operatorPassword})
+	newAdmin(t, on).ok("POST", "/api/enroll", J{"SetupCode": halfCode, "Password": operatorPassword})
 	var halfID string
 	st.DB.QueryRow(`SELECT id FROM operators WHERE name='half'`).Scan(&halfID)
 	root.ok("POST", "/api/operators/"+halfID+"/disable", root.confirm(st, nil))
 	root.want(409, "POST", "/api/operators/"+halfID+"/enable", root.confirm(st, nil))
-	newAdminNoToken(t, on).want(401, "POST", "/api/login", J{"Name": "half", "Password": operatorPassword})
+	newAdmin(t, on).want(401, "POST", "/api/login", J{"Name": "half", "Password": operatorPassword})
 
 	actions := logActions(t, st)
 	if !strings.Contains(actions, "dev operator.sign_in") {

@@ -60,18 +60,11 @@ an SSH tunnel and browse to `http://localhost:8081`:
 ssh -N -L 8081:127.0.0.1:8081 <you>@<server>
 ```
 
-**On `main` today**, the panel signs in with the shared `VAULTDRIVE_ADMIN_TOKEN`. Its audit
-log records every action as "operator", without a name.
-
-**In review (#244, named operator accounts).** After it merges, each of us gets our own
-account:
+Each of us has our own operator account:
 
 - **Sign-in** takes a name, a password and an authenticator code.
-- **The shared token** works only once more: to set up the first operator on a server
-  that has none. The setup page reads "Set up the first operator with the shared admin
-  token". You can also run `vaultdrive operator add -name <you>` on the server. Either way
-  you get a setup code, valid for 24 hours. Use it under "Set up an account with a setup
-  code".
+- **The first operator:** run `vaultdrive operator add -name <you>` on the server. It prints
+  a setup code, valid for 24 hours. Use it under "Set up an account with a setup code".
 - **More people:** under **Operators, Add operator**, the panel shows a setup code for
   the new person once. Pass it on privately.
 - **Scripts** use personal API tokens (`Authorization: Bearer vdop_...`) made under
@@ -81,8 +74,6 @@ account:
   somewhere outside the server from time to time.
 - **Locked out:** on the server, `vaultdrive operator reset -name <you>` gives a new setup
   code.
-- **After the deploy:** remove `VAULTDRIVE_ADMIN_TOKEN` from `vaultdrive.env` once the
-  first operator is active. The server warns at start while it is still set.
 
 ## 3. Onboarding a customer
 
