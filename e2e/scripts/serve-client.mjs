@@ -35,6 +35,15 @@
 // from there), and Drive's pages the frame-src policy (drive_frames), so the tests run under the
 // same policies as production. On 127.0.0.1 Drive frames the editor from its own origin.
 //
+// Every app page, and every answer of the server under test, gets the web apps' own headers
+// (app_headers in web/Caddyfile, read from there): their Content-Security-Policy,
+// Cross-Origin-Opener-Policy and the rest, so the apps run under the policy they have in
+// production. The policy carries a report-uri to this server (/__csp-report), which keeps every
+// violation in results/csp-violations.jsonl; scripts/csp-check.ts fails the run on any of them.
+// E2E_CSP=report sends the policy as Content-Security-Policy-Report-Only instead (nothing is
+// blocked, violations are only listed). A spec that makes the browser block something on
+// purpose names the origin it tried to reach with POST /__csp-expect first.
+//
 // The help pages (web/help) are at /help/ on Drive's hosts, with the headers web/Caddyfile gives
 // them (help_headers, read from there), built from web/help/pages when the server starts.
 //
@@ -43,13 +52,14 @@
 // to account.<domain> to sign in or sign up, and the Account app hands a forked session back to
 // drive.<domain>/login. Open http://drive.vaultdrive.localhost:4173. Any other host (localhost,
 // 127.0.0.1) gets the standalone build in CLIENT_DIST, with its own sign-in page.
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { build as buildHelp, helpHeaders, serveHelp } from '../../web/help/build.mjs';
+import { checkBuilds } from '../../web/scripts/csp-inline.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = resolve(process.env.CLIENT_DIST || join(here, '..', '.cache/WebClients/applications/drive/dist'));
@@ -85,6 +95,17 @@ if (!process.env.HELP_DIST) {
 }
 const helpHeaderValues = helpHeaders(join(here, '../../web/Caddyfile'));
 
+// Every inline script of the builds served here is one the apps' policy allows by its hash.
+{
+    const builds = [dist, driveSsoDist, accountDist, calendarDist].filter((d) => existsSync(join(d, 'index.html')));
+    const problems = checkBuilds(join(here, '../../web/Caddyfile'), builds);
+    for (const p of problems) console.error(`serve-client: ${p}`);
+    if (problems.length) {
+        console.error("serve-client: the apps' policy (app_headers in web/Caddyfile) would block these; see web/scripts/csp-inline.mjs");
+        process.exit(1);
+    }
+}
+
 // The headers web/Caddyfile sends: office_headers for the editor, drive_frames for Drive.
 const caddyfile = readFileSync(join(here, '../../web/Caddyfile'), 'utf8');
 const officeHeaderLines = (caddyfile.match(/\(office_headers\) \{\n\theader \{\n([\s\S]*?)\n\t\}/) || [])[1];
@@ -106,6 +127,75 @@ const driveBase = (host) => (host.startsWith('drive.') ? host.slice('drive.'.len
 const driveHeaders = (host) => {
     const base = driveBase(host);
     return base ? { 'content-security-policy': driveFrameSrc.replace(/\*\.\{re\.drivebase\.1\}\{re\.drivebase\.2\}/, `*.${base}`) } : {};
+};
+
+// The web apps' headers (app_headers in web/Caddyfile): the fixed ones, and the policy of a host
+// with app siblings (drive.<base>, ...) or without. On localhost Drive frames office.localhost
+// (web/office/drive/officeFiles.ts), so localhost gets the siblings' policy here with itself as
+// the base; Caddy serves no office.localhost, and gives localhost 'self' alone.
+const appHeadersBlock = (caddyfile.match(/\(app_headers\) \{\n([\s\S]*?)\n\}/) || [])[1] || '';
+const appFixedHeaders = Object.fromEntries(
+    ((appHeadersBlock.match(/^\theader \{\n([\s\S]*?)\n\t\}/m) || [])[1] || '')
+        .split('\n')
+        .map((line) => line.trim().match(/^(\S+) "(.*)"$/))
+        .filter(Boolean)
+        .map(([, name, value]) => [name.toLowerCase(), value])
+);
+const appSiblingHost = new RegExp((appHeadersBlock.match(/@appsibling header_regexp appbase Host (\S+)/) || [])[1] || '^$');
+const appSiblingPolicy = (appHeadersBlock.match(/header @appsibling \+Content-Security-Policy "([^"]*)"/) || [])[1];
+const appAlonePolicy = (appHeadersBlock.match(/header @appalone \+Content-Security-Policy "([^"]*)"/) || [])[1];
+if (!appSiblingPolicy || !appAlonePolicy || !appFixedHeaders['cross-origin-opener-policy']) {
+    console.error('serve-client: no (app_headers) snippet with both policies in web/Caddyfile');
+    process.exit(1);
+}
+const cspMode = process.env.E2E_CSP || 'enforce';
+if (!['enforce', 'report'].includes(cspMode)) {
+    console.error(`serve-client: E2E_CSP=${cspMode}: use enforce or report`);
+    process.exit(1);
+}
+const cspReports = resolve(process.env.E2E_CSP_REPORTS || join(here, '..', 'results', 'csp-violations.jsonl'));
+mkdirSync(dirname(cspReports), { recursive: true });
+writeFileSync(cspReports, '');
+const cspExpected = new Set();
+const appPolicy = (host) => {
+    const m = host.match(appSiblingHost);
+    const base = m ? m[1] + (m[2] || '') : /^localhost(:\d+)?$/.test(host) ? host : '';
+    const policy = base ? appSiblingPolicy.replaceAll('{re.appbase.1}{re.appbase.2}', base) : appAlonePolicy;
+    return `${policy}; report-uri /__csp-report`;
+};
+// The headers app_headers gives every answer on host; `extra` is another policy to send with it.
+const appHeaders = (host, extra) => {
+    const name = cspMode === 'report' ? 'content-security-policy-report-only' : 'content-security-policy';
+    const headers = { ...appFixedHeaders, [name]: appPolicy(host) };
+    delete headers['strict-transport-security']; // plain http here
+    if (extra) {
+        headers['content-security-policy'] = [headers['content-security-policy'], extra].filter(Boolean);
+    }
+    return headers;
+};
+
+// A violation report (report-uri's application/csp-report, or the Reporting API's list).
+const keepReport = (req, res) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+        if (body.length < 1 << 20) body += chunk;
+    });
+    req.on('end', () => {
+        let reports = [];
+        try {
+            const parsed = JSON.parse(body);
+            reports = Array.isArray(parsed) ? parsed.map((r) => r.body || r) : [parsed['csp-report'] || parsed];
+        } catch {
+            reports = [{ unparsed: body.slice(0, 500) }];
+        }
+        for (const r of reports) {
+            const blocked = String(r['blocked-uri'] || r.blockedURL || '');
+            const expected = [...cspExpected].some((origin) => blocked.startsWith(origin));
+            appendFileSync(cspReports, JSON.stringify({ host: req.headers.host, expected, ...r }) + '\n');
+        }
+        res.writeHead(204).end();
+    });
 };
 
 const types = {
@@ -154,9 +244,13 @@ const proxy = (req, res) => {
             headers: { ...req.headers, 'x-forwarded-host': req.headers.host },
         },
         (upstreamRes) => {
-            const headers = { ...upstreamRes.headers };
+            // The server's own policy (the challenge frame's) goes with the apps', as from Caddy.
+            // Not on docs-api.* and docs-rts.*: only Proton's old Docs app (docs.*, served here for
+            // docs-flows, a redirect to Drive in production) uses them, and frames docs-api.*.
+            const { 'content-security-policy': own, ...rest } = upstreamRes.headers;
+            const oldDocs = /^docs-(api|rts)\./.test(req.headers.host || '');
+            const headers = { ...rest, ...(oldDocs ? (own ? { 'content-security-policy': own } : {}) : appHeaders(req.headers.host || '', own)) };
             // Same as Proton's own dev proxy: the page is served over http on another host.
-            delete headers['content-security-policy'];
             delete headers['x-frame-options'];
             if (headers['set-cookie']) {
                 headers['set-cookie'] = headers['set-cookie'].map((cookie) =>
@@ -281,6 +375,21 @@ const serveOffice = (req, res, pathname) => {
 
 const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
+    if (pathname === '/__csp-report' && req.method === 'POST') {
+        keepReport(req, res);
+        return;
+    }
+    // A spec about to make the browser block a request on purpose: its origin, in the body.
+    if (pathname === '/__csp-expect' && req.method === 'POST') {
+        let origin = '';
+        req.setEncoding('utf8');
+        req.on('data', (chunk) => (origin += chunk));
+        req.on('end', () => {
+            cspExpected.add(origin.trim());
+            res.writeHead(204).end();
+        });
+        return;
+    }
     // The test build of the apps loads this before its code (KT_E2E_TEST in
     // web/scripts/key-transparency.mjs): the roots its key transparency trusts.
     if (pathname === '/kt-test-roots.js') {
@@ -327,7 +436,14 @@ const server = http.createServer((req, res) => {
     }
     const file = normalize(join(root, decodeURIComponent(pathname)));
     // The editor framed by Drive on Drive's own origin (no office host, as on 127.0.0.1).
-    const headers = pathname.startsWith('/assets/office/') ? officeHeaders("'self'") : driveHeaders(req.headers.host || '');
+    const host = req.headers.host || '';
+    // Proton Docs' old apps (docs.*, docs-editor.*) are not served in production: no headers.
+    const proton = root === docsDist || root === editorDist;
+    const headers = pathname.startsWith('/assets/office/')
+        ? officeHeaders("'self'")
+        : proton
+          ? {}
+          : appHeaders(host, driveHeaders(host)['content-security-policy']);
     if (pathname.endsWith('/document_editor_service_worker.js')) {
         res.writeHead(404, headers).end();
         return;

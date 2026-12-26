@@ -120,7 +120,7 @@ to weigh them.
 
 | Adversary | Goal | Mitigations in the code | Residual risk |
 |---|---|---|---|
-| A1. Outsider on the network | Read or change traffic | TLS by Caddy (`deploy/Caddyfile`); SRP means a captured login is useless; content is ciphertext anyway | HSTS for each app host, not its subdomains and not preloaded; no script-src policy on the main apps (gap G9) |
+| A1. Outsider on the network | Read or change traffic | TLS by Caddy (`deploy/Caddyfile`); SRP means a captured login is useless; content is ciphertext anyway | HSTS for each app host, not its subdomains and not preloaded |
 | A2. Outsider guessing passwords | Take over an account | SRP with bcrypt-hardened verifier; per-account, per-address and global failure counters (`limit_client.go`); fake SRP parameters for unknown names; 2FA (TOTP, FIDO2) | Weak passwords can be guessed offline from a database copy; the organization's 2FA requirement does not cover members who sign in through the identity provider (`org_2fa_enforce.go`) |
 | A3. Outsider guessing public links | Open a shared link | 50-bit token plus SRP-checked password; access limits counted at `/auth`; at most 90-day expiry; optional email codes (`public_email.go`) | Links without a custom password are as strong as the URL is secret |
 | A4. A user of another organization | Read or change another tenant's data | Per-handler access checks; cross-organization lookups answer "no account" (`org_links.go`, `org_guests.go`); ciphertext even if a check fails | The data-layer scope guard covers the Drive, Calendar and contacts tables only, and Postgres row-level security the Drive tables only; account, organization and audit tables rely on handler checks (gap G1) |

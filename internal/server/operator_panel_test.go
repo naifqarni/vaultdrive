@@ -148,6 +148,17 @@ func TestAdminSignIn(t *testing.T) {
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
 		t.Fatalf("admin page CSP: %q", csp)
 	}
+	for name, want := range map[string]string{
+		"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
+		"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+	} {
+		if got := resp.Header.Get(name); got != want {
+			t.Errorf("admin page %s: %q, want %q", name, got, want)
+		}
+	}
+	if pp := resp.Header.Get("Permissions-Policy"); !strings.Contains(pp, "camera=()") {
+		t.Errorf("admin page Permissions-Policy: %q", pp)
+	}
 	for _, f := range []string{"/app.js", "/app.css", "/ledger-themes.css", "/fonts/ibm-plex-sans-latin-400-normal.woff2", "/fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2", "/fonts/ibm-plex-mono-latin-400-normal.woff2"} {
 		if r, err := http.Get(a.base + f); err != nil || r.StatusCode != 200 {
 			t.Fatalf("GET %s: %v %v", f, err, r)

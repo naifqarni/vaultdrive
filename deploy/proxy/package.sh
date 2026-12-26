@@ -34,6 +34,8 @@ for app in "${!apps[@]}"; do
         exit 1
     fi
 done
+# Every inline script is one the apps' policy (app_headers in deploy/proxy/Caddyfile) allows.
+node "$repo/web/scripts/csp-inline.mjs" "$here/Caddyfile" "${apps[@]}"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT

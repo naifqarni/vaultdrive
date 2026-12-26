@@ -1,6 +1,8 @@
 package server_test
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"strings"
@@ -8,6 +10,42 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
+
+// frameAncestors is the frame-ancestors directive of a response's policy.
+func frameAncestors(res *http.Response) string {
+	for _, d := range strings.Split(res.Header.Get("Content-Security-Policy"), ";") {
+		if d = strings.TrimSpace(d); strings.HasPrefix(d, "frame-ancestors ") {
+			return d
+		}
+	}
+	return ""
+}
+
+// The frame runs its own script alone: the HTML its parent sends cannot add one.
+func TestChallengeFrameRunsOnlyItsScript(t *testing.T) {
+	c, _ := newServerCfg(t, server.Config{})
+	res, err := http.Get(c.base + "/api/challenge/v4/html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	page := string(body)
+	script := page[strings.Index(page, "<script>")+len("<script>") : strings.LastIndex(page, "</script>")]
+	sum := sha256.Sum256([]byte(script))
+	csp := res.Header.Get("Content-Security-Policy")
+	if want := "script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "';"; !strings.Contains(csp, want) {
+		t.Errorf("CSP %q lacks %q", csp, want)
+	}
+	for _, d := range []string{"object-src 'none'", "base-uri 'none'"} {
+		if !strings.Contains(csp, d) {
+			t.Errorf("CSP %q lacks %q", csp, d)
+		}
+	}
+	if strings.Count(page, "<script>") != 1 {
+		t.Errorf("the frame has %d scripts that run; the policy allows one", strings.Count(page, "<script>"))
+	}
+}
 
 // The challenge frame renders HTML its parent sends, in the API's origin,
 // which on drive.<domain>/api is Drive's own: only the web apps may embed
@@ -46,15 +84,15 @@ func TestChallengeFrameOnlyForTheApps(t *testing.T) {
 			if res.StatusCode == http.StatusBadRequest && strings.Contains(host, " ") {
 				continue // Go's client or server refuses the host itself
 			}
-			if got := res.Header.Get("Content-Security-Policy"); got != want {
+			if got := frameAncestors(res); got != want {
 				t.Errorf("%s %s: CSP %q, want %q", host, v, got, want)
 			}
 			if strings.HasPrefix(want, "frame-ancestors 'self' ") {
 				apps := strings.Fields(strings.TrimPrefix(want, "frame-ancestors 'self' "))
-				if !strings.Contains(string(body), `var apps = ["`+strings.Join(apps, `","`)+`"];`) {
+				if !strings.Contains(string(body), `<script type="application/json" id="apps">["`+strings.Join(apps, `","`)+`"]</script>`) {
 					t.Errorf("%s %s: the frame's own list of parents is not %v", host, v, apps)
 				}
-			} else if !strings.Contains(string(body), "var apps = null;") {
+			} else if !strings.Contains(string(body), `<script type="application/json" id="apps">null</script>`) {
 				t.Errorf("%s %s: the frame accepts parents other than its own origin", host, v)
 			}
 			if !strings.Contains(string(body), "if (!ours(parentOrigin)) return;") {
@@ -77,7 +115,7 @@ func TestChallengeFramePublicSuffixConfigured(t *testing.T) {
 	}
 	res.Body.Close()
 	want := "frame-ancestors 'self' drive.duckdns.org account.duckdns.org calendar.duckdns.org"
-	if got := res.Header.Get("Content-Security-Policy"); got != want {
+	if got := frameAncestors(res); got != want {
 		t.Fatalf("CSP %q, want %q", got, want)
 	}
 }
@@ -98,7 +136,7 @@ func TestChallengeFrameConfiguredDomain(t *testing.T) {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		if got := res.Header.Get("Content-Security-Policy"); got != want {
+		if got := frameAncestors(res); got != want {
 			t.Errorf("%s: CSP %q, want %q", host, got, want)
 		}
 	}

@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+// Checks a build of the web apps against the scripts the apps' Content-Security-Policy allows
+// (app_headers in web/Caddyfile, docs/security/web-headers.md): every inline script that runs
+// (a <script> without src whose type is JavaScript) must be listed there by its sha256 hash,
+// and no page may carry an inline event handler (onload="...") or a javascript: URL, which no
+// hash can allow. A build that fails would show a page whose script the browser refuses.
+//
+//   node web/scripts/csp-inline.mjs web/Caddyfile <dist directory>...
+//
+// web/build.sh runs it on every image build, and e2e/scripts/serve-client.mjs on the builds
+// the browser tests serve.
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// The script hashes the apps' policy allows ('sha256-...'), from a Caddyfile's app_headers.
+export const allowedHashes = (caddyfile) => {
+    const text = readFileSync(caddyfile, 'utf8');
+    const start = text.indexOf('(app_headers) {');
+    if (start < 0) {
+        throw new Error(`${caddyfile}: no (app_headers) snippet`);
+    }
+    const block = text.slice(start, text.indexOf('\n}', start));
+    const scriptSrc = block.match(/script-src ([^;"]*)/);
+    if (!scriptSrc) {
+        throw new Error(`${caddyfile}: (app_headers) has no script-src`);
+    }
+    return new Set([...scriptSrc[1].matchAll(/'(sha256-[A-Za-z0-9+/=]+)'/g)].map((m) => m[1]));
+};
+
+const runs = (attrs) => {
+    if (/\bsrc\s*=/i.test(attrs)) {
+        return false;
+    }
+    const type = attrs.match(/\btype\s*=\s*["']?([^"'\s>]+)/i);
+    return !type || /^(text\/javascript|application\/javascript|module)$/i.test(type[1]);
+};
+
+// The problems of one page: inline scripts not in `allowed`, inline handlers, javascript: URLs.
+export const checkPage = (html, allowed) => {
+    const problems = [];
+    for (const [, attrs, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+        if (!runs(attrs) || body.trim() === '') {
+            continue;
+        }
+        const hash = `sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}`;
+        if (!allowed.has(hash)) {
+            problems.push(`an inline script the policy does not allow: '${hash}' (${JSON.stringify(body.trim().slice(0, 60))}...)`);
+        }
+    }
+    // Tags only, outside scripts: an attribute that starts with "on", or a javascript: URL.
+    const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+    for (const [tag] of markup.matchAll(/<[a-z][^>]*>/gi)) {
+        const handler = tag.match(/\s(on[a-z]+)\s*=/i);
+        if (handler) {
+            problems.push(`an inline event handler (${handler[1]}): ${tag.slice(0, 80)}`);
+        }
+        if (/\s(?:href|src|action|formaction)\s*=\s*["']?\s*javascript:/i.test(tag)) {
+            problems.push(`a javascript: URL: ${tag.slice(0, 80)}`);
+        }
+    }
+    return problems;
+};
+
+const pages = (dir) => {
+    const out = [];
+    for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) {
+            // The office editor's pages have their own policy (office_headers).
+            if (name !== 'office' && name !== 'node_modules') {
+                out.push(...pages(path));
+            }
+        } else if (name.endsWith('.html')) {
+            out.push(path);
+        }
+    }
+    return out;
+};
+
+// The problems of every page under the given builds, as "file: problem".
+export const checkBuilds = (caddyfile, dirs) => {
+    const allowed = allowedHashes(caddyfile);
+    const problems = [];
+    for (const dir of dirs) {
+        for (const page of pages(dir)) {
+            for (const p of checkPage(readFileSync(page, 'utf8'), allowed)) {
+                problems.push(`${page}: ${p}`);
+            }
+        }
+    }
+    return problems;
+};
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+    const [caddyfile, ...dirs] = process.argv.slice(2);
+    if (!caddyfile || dirs.length === 0) {
+        console.error('usage: csp-inline.mjs <Caddyfile> <dist directory>...');
+        process.exit(2);
+    }
+    const problems = checkBuilds(caddyfile, dirs);
+    for (const p of problems) {
+        console.error(`csp-inline: ${p}`);
+    }
+    if (problems.length) {
+        console.error('csp-inline: add the hash to script-src in (app_headers) of web/Caddyfile, deploy/Caddyfile and deploy/proxy/Caddyfile, or move the script to a file');
+        process.exit(1);
+    }
+    console.log(`csp-inline: ${dirs.length} builds, every inline script allowed by the apps' policy`);
+}
