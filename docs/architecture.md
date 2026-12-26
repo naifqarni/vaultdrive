@@ -352,12 +352,16 @@ internal/store
   quota.go          Used space counters
 ```
 
-Rules:
+Rules (`internal/store/querier.go`; bookmarks are the first area moved):
 
-- Every method takes a `context.Context` first and uses `QueryContext`,
-  `ExecContext` and `BeginTx`.
-- Methods take a `Querier` (the DB or a transaction), so a handler can
-  compose several in one transaction with `Store.Tx(ctx, func(tx) error)`.
+- Every function takes a `context.Context` first and uses `QueryContext` and
+  `ExecContext`. Reads stop when the context is cancelled; writes run with
+  `context.WithoutCancel`, so a client that goes away never leaves half a
+  change.
+- Functions take a `store.Querier` (the request's `c.db()`, or a `*sql.Tx`),
+  so a handler can compose several in one transaction.
+- `noctx`, `errcheck` and `sqlclosecheck` are enforced on each file as its
+  area moves (`.golangci.yml`).
 - Methods return typed structs, not `map[string]any`; the JSON shape the
   clients expect stays in the handlers.
 - A not-found result is `store.ErrNotFound`, mapped to `2501` in one place.

@@ -771,6 +771,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
+	if errors.Is(err, store.ErrNotFound) && !errors.As(err, &ae) {
+		err = errNotFound // a store method's missing row: 2501, in one place
+	}
 	if !errors.As(err, &ae) {
 		s.log.Error("internal error", "request_id", requestID(r), "method", r.Method, "route", routeLabel(r), "path", redactPath(r.URL.Path), "err", err)
 		s.m.internalErrors.With(routeLabel(r)).Inc()

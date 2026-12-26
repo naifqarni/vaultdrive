@@ -102,9 +102,9 @@ test code. *Enforced* linters are at zero.
 | rowserrcheck | 0 (was 17) | **enforced** | Every `rows` loop now checks `rows.Err()`, so a failure mid-scan is an error instead of a silently short list |
 | errorlint | 0 (was 18) | **enforced** | Sentinel comparisons use `errors.Is`/`errors.As`. `errorf` is off: wrapping only our sentinel and printing the library error with `%v` is deliberate |
 | gocyclo (ceiling 50), gocognit (ceiling 115) | 0 over ceiling | **enforced** | See hotspots below |
-| sqlclosecheck | 23 | next | `rows.Close()` called after the loop instead of deferred; a panic or early return leaks a connection |
-| errcheck | 208 (139 in non-test code) | later | Mostly `rows.Close`, `Row.Scan` used for best-effort reads, `os.Remove` cleanup. About 20 unchecked `Row.Scan` calls hide real database errors |
-| noctx | 446 (425 non-test) | later | No request context reaches the database (`Exec`, not `ExecContext`), so a client that disconnects does not cancel its query. A mechanical but repo-wide change; to be done when fewer threads are active |
+| sqlclosecheck | 132 on main 66f26d6 | **enforced per area** | On in `internal/store` files as SQL moves there (`.golangci.yml`); the rest closes `rows` by hand, which leaks only on a panic |
+| errcheck | 148 non-test on main 66f26d6, 51 unchecked `Row.Scan` | **enforced per area** | On in `internal/store` files as SQL moves there |
+| noctx | 817 non-test on main 66f26d6 | **enforced per area** | On in `internal/store` files as SQL moves there. Reads take the request context; writes run without its cancellation (`context.WithoutCancel`) so a disconnect never cuts one off |
 | gosec | 53 (35 non-test) | review | Mostly integer conversions in the protobuf code (bounded by the wire format) and table names joined into SQL from constant lists. Cookies without `Secure` are deliberate for plain-HTTP local setups |
 | goconst, perfsprint, prealloc, unparam, usestdlibvars | ~880 | not planned | Style; mostly repeated route strings in tests |
 
