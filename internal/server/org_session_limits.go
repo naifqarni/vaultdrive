@@ -9,8 +9,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -189,7 +191,7 @@ type signIn struct {
 	id, kind, label, appVersion string
 	created, lastUsed           int64
 	uids                        []string
-	held, byAdmin               bool
+	held, byAdmin, waiting      bool
 }
 
 // active reports whether the sign-in is still within the rules: one past
@@ -202,14 +204,16 @@ func (g signIn) active(r userSessionRules, now time.Time) bool {
 func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error) {
 	rows, err := s.st.DB.QueryContext(ctx, `SELECT s.uid, s.created, s.last_seen, s.rotated_at, COALESCE(i.parent_uid,''),
 		COALESCE(i.sign_in_uid,''), COALESCE(i.sign_in_kind,''), COALESCE(i.app_version,''), COALESCE(i.limit_pending,0),
-		COALESCE(i.by_admin,0), COALESCE(i.device_label,'')
-		FROM sessions s LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? ORDER BY s.created, s.uid`, userID)
+		COALESCE(i.by_admin,0), COALESCE(i.device_label,''), COALESCE(l.kind,'')
+		FROM sessions s LEFT JOIN session_info i ON i.uid=s.uid LEFT JOIN session_limits l ON l.uid=s.uid
+		WHERE s.user_id=? ORDER BY s.created, s.uid`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	type row struct {
 		uid, parent, group, kind, appVersion, label string
+		limit                                       string
 		created, lastUsed                           int64
 		held, byAdmin                               bool
 	}
@@ -219,7 +223,7 @@ func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error)
 	for rows.Next() {
 		var r row
 		var seen, rotated int64
-		if err := rows.Scan(&r.uid, &r.created, &seen, &rotated, &r.parent, &r.group, &r.kind, &r.appVersion, &r.held, &r.byAdmin, &r.label); err != nil {
+		if err := rows.Scan(&r.uid, &r.created, &seen, &rotated, &r.parent, &r.group, &r.kind, &r.appVersion, &r.held, &r.byAdmin, &r.label, &r.limit); err != nil {
 			return nil, err
 		}
 		r.lastUsed = max(r.created, seen, rotated)
@@ -261,6 +265,9 @@ func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error)
 		g.lastUsed = max(g.lastUsed, r.lastUsed)
 		g.held = g.held || r.held
 		g.byAdmin = g.byAdmin || r.byAdmin
+		// Waiting for a second factor, or a recovery-phrase session: not
+		// signed in yet, so it must not take the owner's place.
+		g.waiting = g.waiting || r.limit == limitTwoFactor || r.limit == limitMnemonic
 		if r.uid == id || g.kind == "" {
 			if r.kind != "" {
 				g.kind = r.kind
@@ -285,12 +292,12 @@ func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error)
 }
 
 // countedSignIns are the sign-ins of kind that count towards the limit:
-// active, not held, not an administrator's session as the member, and not
-// the one named by except.
+// active, not held, not waiting for a second factor, not an
+// administrator's session as the member, and not the one named by except.
 func countedSignIns(all []signIn, kind, except string, r userSessionRules, now time.Time) []signIn {
 	var out []signIn
 	for _, g := range all {
-		if g.kind == kind && g.id != except && !g.held && !g.byAdmin && g.active(r, now) {
+		if g.kind == kind && g.id != except && !g.held && !g.byAdmin && !g.waiting && g.active(r, now) {
 			out = append(out, g)
 		}
 	}
@@ -372,8 +379,11 @@ func (s *Server) checkSessionLimitToken(token, uid, userID string) (string, bool
 }
 
 // newSignInDecision decides a new sign-in of userID: let it in, hold it
-// (browsers past the limit), or refuse it. kind is the sign-in's kind.
-func (s *Server) newSignInDecision(c *ctx, userID, kind string) (held bool, err error) {
+// (browsers past the limit, when hold allows), or refuse it. kind is the
+// sign-in's kind. The caller holds lockSignIns(userID) until the session
+// is stored and marked, so that two sign-ins at once cannot both take the
+// last place.
+func (s *Server) newSignInDecision(c *ctx, userID, kind string, hold bool) (held bool, err error) {
 	r, err := s.sessionRulesOf(c.Context(), userID)
 	if err != nil || !r.member {
 		return false, err
@@ -389,7 +399,7 @@ func (s *Server) newSignInDecision(c *ctx, userID, kind string) (held bool, err 
 	if int64(len(countedSignIns(all, kind, "", r, s.now()))) < limit {
 		return false, nil
 	}
-	refuse := kind == signInDevice || (r.endNeedsSession && !r.admin)
+	refuse := kind == signInDevice || !hold || (r.endNeedsSession && !r.admin)
 	c.userID = userID
 	if refuse {
 		s.auditEvent(c, r.tenant, "auth.session_limit_refused", "kind="+kind)
@@ -400,6 +410,19 @@ func (s *Server) newSignInDecision(c *ctx, userID, kind string) (held bool, err 
 	c.userID = ""
 	return true, nil
 }
+
+// signInLocks serialise, per account and on this node, deciding a sign-in
+// and storing it. Nodes behind a load balancer can still race; at worst a
+// person is one sign-in past the limit until the next sign-in.
+var signInLocks [64]sync.Mutex
+
+func lockSignIns(userID string) func() {
+	m := &signInLocks[maphash.String(signInLockSeed, userID)%uint64(len(signInLocks))]
+	m.Lock()
+	return m.Unlock
+}
+
+var signInLockSeed = maphash.MakeSeed()
 
 // markSignIn records a new sign-in's session as the first of its sign-in.
 func (s *Server) markSignIn(c *ctx, uid, kind string, held bool) error {
@@ -419,6 +442,7 @@ func (s *Server) heldSignInLimit(c *ctx, uid, userID string, created int64) (str
 		}
 		return "", errf(http.StatusUnauthorized, 401, "Invalid access token")
 	}
+	defer lockSignIns(userID)()
 	var kind string
 	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT sign_in_kind FROM session_info WHERE uid=?`, uid).Scan(&kind); err != nil {
 		return "", err
@@ -481,16 +505,38 @@ func sessionChoiceAllows(method, path string) bool {
 	return false
 }
 
-// checkForkLimit refuses a fork the limits do not allow: any fork of a held
-// sign-in (which is how the browser shows the "Session limit reached"
-// page), and an independent fork for a device (a desktop app signing in
-// through the browser) past the device limit.
+// checkHeldSignOut refuses a held sign-in's sign-out of other sessions
+// when the organization only lets sessions that were already signed in do
+// that (an administrator's held sign-in still may).
+func (s *Server) checkHeldSignOut(c *ctx) error {
+	if c.r.Method != http.MethodDelete || !strings.HasPrefix(c.r.URL.Path, "/auth/v4/sessions") {
+		return nil
+	}
+	r, err := s.sessionRulesOf(c.Context(), c.userID)
+	if err != nil {
+		return err
+	}
+	if r.endNeedsSession && !r.admin {
+		return errf(http.StatusForbidden, codeMissingScope,
+			"Your organization only lets a browser or device that is already signed in sign others out")
+	}
+	return nil
+}
+
+// checkForkLimit refuses a fork the limits do not allow when it is pushed:
+// any fork of a held sign-in (which is how the browser shows the "Session
+// limit reached" page), whatever else limits the session, and an
+// independent fork for a device (a desktop app signing in through the
+// browser) past the device limit, which gets the same page. pullFork checks
+// again, by the app that pulls (forkPullLimit).
 func (s *Server) checkForkLimit(c *ctx, independent bool, childClientID string) error {
-	if c.limit == limitSessionChoice {
-		var kind string
-		if err := s.st.DB.QueryRowContext(c.Context(), `SELECT sign_in_kind FROM session_info WHERE uid=?`, c.uid).Scan(&kind); err != nil {
-			return err
-		}
+	var held bool
+	var kind string
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT limit_pending, sign_in_kind FROM session_info WHERE uid=?`, c.uid).Scan(&held, &kind); err != nil &&
+		!errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if held {
 		r, err := s.sessionRulesOf(c.Context(), c.userID)
 		if err != nil {
 			return err
@@ -528,18 +574,51 @@ func (s *Server) checkForkLimit(c *ctx, independent bool, childClientID string) 
 	return s.sessionLimitChoice(c, signInDevice, limit)
 }
 
-// markFork records the sign-in a session pulled from a fork belongs to: its
-// parent's, or its own for an independent fork (a desktop app), whose kind
-// is its app's.
-func (s *Server) markFork(c *ctx, uid, parentUID string, independent bool) error {
-	if independent || parentUID == "" {
-		kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
-		_, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET sign_in_uid=?, sign_in_kind=?, device_label=? WHERE uid=?`,
-			uid, kind, userAgentLabel(c.r.UserAgent()), uid)
+// forkPullLimit decides a fork being pulled, before its session exists.
+// The app that pulls says what it is (x-pm-appversion), not the one that
+// pushed: a session that joins its parent's sign-in is a fork that is not
+// independent, of a parent still signed in and not held, pulled by the same
+// kind of app (a browser's apps). Anything else is a new sign-in of the
+// puller's kind and must fit the limit; it is never held, only refused.
+// It returns the sign-in to join ("" for a new one) and the new one's kind.
+// The caller holds lockSignIns(userID).
+func (s *Server) forkPullLimit(c *ctx, userID, parentUID string, independent, byAdmin bool) (join, kind string, err error) {
+	kind = signInKindOf(c.r.Header.Get("x-pm-appversion"))
+	if parentUID != "" {
+		all, err := s.signInsOf(c.Context(), userID)
+		if err != nil {
+			return "", "", err
+		}
+		for _, g := range all {
+			for _, u := range g.uids {
+				if u != parentUID {
+					continue
+				}
+				if g.held {
+					return "", "", errf(http.StatusUnprocessableEntity, codeSessionLimitReached, sessionChoiceText)
+				}
+				if !independent && (g.kind == kind || byAdmin) {
+					return g.id, kind, nil
+				}
+			}
+		}
+	}
+	if byAdmin {
+		return "", kind, nil // the administrator's, never counted
+	}
+	_, err = s.newSignInDecision(c, userID, kind, false)
+	return "", kind, err
+}
+
+// markFork records the sign-in a session pulled from a fork belongs to: the
+// one it joins, or its own.
+func (s *Server) markFork(c *ctx, uid, join, kind string) error {
+	if join != "" {
+		_, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET sign_in_uid=? WHERE uid=?`, join, uid)
 		return err
 	}
-	_, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET sign_in_uid=COALESCE(
-		(SELECT p.sign_in_uid FROM session_info p WHERE p.uid=?1), ?1) WHERE uid=?2`, parentUID, uid)
+	_, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET sign_in_uid=?, sign_in_kind=?, device_label=? WHERE uid=?`,
+		uid, kind, userAgentLabel(c.r.UserAgent()), uid)
 	return err
 }
 
@@ -561,6 +640,11 @@ func (s *Server) signOutOtherSignIns(c *ctx) (J, error) {
 	}
 	all, err := s.signInsOf(c.Context(), c.userID)
 	if err != nil {
+		return nil, err
+	}
+	// The caller's session stays, even if it was forked from one of the
+	// others (as in endOtherSessions).
+	if _, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
 		return nil, err
 	}
 	own := ""
@@ -657,12 +741,8 @@ func (s *Server) putSessionMemberRule(c *ctx) (J, error) {
 		return nil, err
 	}
 	memberID := c.r.PathValue("id")
-	var n int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, memberID, m.id).Scan(&n); err != nil {
+	if err := s.checkRuleMember(c, m, memberID); err != nil {
 		return nil, err
-	}
-	if n == 0 {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 	}
 	exempt, web, device := 0, int64(-1), int64(-1)
 	s.st.DB.QueryRowContext(c.Context(), `SELECT exempt, max_web_sessions, max_device_sessions FROM org_session_member_rules WHERE org_id=? AND member_id=?`,
@@ -700,10 +780,27 @@ func (s *Server) deleteSessionMemberRule(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkRuleMember(c, m, c.r.PathValue("id")); err != nil {
+		return nil, err
+	}
 	if _, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM org_session_member_rules WHERE org_id=? AND member_id=?`, m.id, c.r.PathValue("id")); err != nil {
 		return nil, err
 	}
 	return J{}, nil
+}
+
+// checkRuleMember refuses a member that is not in the administrator's
+// organization, or another administrator unless the caller is an Owner.
+func (s *Server) checkRuleMember(c *ctx, m orgMembership, memberID string) error {
+	var role int
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT role FROM org_members WHERE id=? AND org_id=?`, memberID, m.id).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
+	}
+	if err != nil {
+		return err
+	}
+	return c.manages(c.db(), m, memberID, role)
 }
 
 // listMemberSignIns lists a member's sign-ins, each browser or device once,

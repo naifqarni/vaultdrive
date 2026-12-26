@@ -240,10 +240,15 @@ func (s *Server) refreshLimits(ctx context.Context, tx *sql.Tx, table, uid strin
 	}
 	var tenant, userID string
 	var role int
+	var byAdmin int
 	err = tx.QueryRowContext(ctx, `SELECT u.tenant_id, u.id, s.last_seen,
-		COALESCE((SELECT m.role FROM org_members m WHERE m.user_id=u.id AND m.state=1 LIMIT 1),0)
+		COALESCE((SELECT m.role FROM org_members m WHERE m.user_id=u.id AND m.state=1 LIMIT 1),0),
+		COALESCE((SELECT i.by_admin FROM session_info i WHERE i.uid=s.uid),0)
 		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, uid).
-		Scan(&tenant, &userID, &lastSeen, &role)
+		Scan(&tenant, &userID, &lastSeen, &role, &byAdmin)
+	if byAdmin != 0 {
+		role = memberRoleAdmin // the administrator's session, as in authenticate
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return maxAge, idle, 0, nil
 	}

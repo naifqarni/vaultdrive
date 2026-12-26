@@ -253,6 +253,10 @@ func TestMemberSignIns(t *testing.T) {
 	drive := carol.as(pulled["UID"].(string), pulled["AccessToken"].(string))
 
 	carol.refused("GET", "/core/v4/members/m-carol/sign-ins", nil, 403, 2011)
+	carol.refused("GET", "/members/m-carol/sign-ins", nil, 403, 2011)
+	if n := len(alice.ok("GET", "/members/m-carol/sign-ins", nil)["SignIns"].([]any)); n != 2 {
+		t.Fatalf("sign-ins on the older path: %d", n)
+	}
 	res := alice.ok("GET", "/core/v4/members/m-carol/sign-ins", nil)
 	list := res["SignIns"].([]any)
 	if len(list) != 2 {
@@ -276,4 +280,75 @@ func TestMemberSignIns(t *testing.T) {
 	if n := len(alice.ok("GET", "/core/v4/members/m-carol/sign-ins", nil)["SignIns"].([]any)); n != 1 {
 		t.Fatalf("%d sign-ins left", n)
 	}
+}
+
+// Someone with only the password cannot fill the limit: sign-ins waiting
+// for their second factor do not count.
+func TestSessionLimitWaitingSignInsDoNotCount(t *testing.T) {
+	alice, _, carol, _, _, _ := newOrgWithMembers(t)
+	step := totpStep()
+	secret, _ := enableTOTP(t, carol, step-1)
+	// carol's setup session is one device already.
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxBrowserSessions": 1, "MaxDeviceSessions": 2, "OnlySignedInMayEndOthers": 1})
+	for _, ver := range []string{webVer, webVer, deviceVer, deviceVer} {
+		if _, status, res := signInWith(t, carol, "carol", ver); status != 200 || !hasScope(res, "twofactor") {
+			t.Fatalf("attacker sign-in %s: %d %v", ver, status, res)
+		}
+	}
+	web, status, _ := signInWith(t, carol, "carol", webVer)
+	if status != 200 {
+		t.Fatal("the owner's browser was refused")
+	}
+	web.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step)})
+	web.ok("GET", "/drive/shares", nil)
+	device, status, _ := signInWith(t, carol, "carol", deviceVer)
+	if status != 200 {
+		t.Fatal("the owner's device was refused")
+	}
+	device.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step+1)})
+	device.ok("GET", "/drive/shares", nil)
+}
+
+// A fork that starts a new sign-in, whatever its pusher said it was for,
+// must fit the limit of the app that pulls it.
+func TestSessionLimitForkPull(t *testing.T) {
+	alice, _, carol, _, _, _ := newOrgWithMembers(t)
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxBrowserSessions": 1, "MaxDeviceSessions": 1})
+	web, _, _ := signInWith(t, carol, "carol", webVer)
+	pull := func(body J, ver string) (int, J) {
+		sel := web.ok("POST", "/auth/v4/sessions/forks", body)["Selector"].(string)
+		return (&client{t: t, base: carol.base, ver: ver}).call("GET", "/auth/v4/sessions/forks/"+sel, nil)
+	}
+	for _, tc := range []struct {
+		body J
+		ver  string
+	}{
+		{J{"Payload": "", "ChildClientID": "web-account", "Independent": 1}, webVer},
+		{J{"Payload": "", "ChildClientID": "web-account", "Independent": 1}, deviceVer},
+		{J{"Payload": "", "ChildClientID": "web-drive", "Independent": 0}, deviceVer},
+	} {
+		if status, res := pull(tc.body, tc.ver); status != 422 || res["Code"] != 10406.0 {
+			t.Fatalf("fork %v pulled as %s: %d %v", tc.body, tc.ver, status, res)
+		}
+	}
+	// A browser's own app joins its sign-in.
+	if status, res := pull(J{"Payload": "", "ChildClientID": "web-drive", "Independent": 0}, "web-drive@5.0.0"); status != 200 {
+		t.Fatalf("the browser's app: %d %v", status, res)
+	}
+}
+
+// A held sign-in may not sign others out once the organization only lets
+// sessions that were already signed in do that.
+func TestSessionLimitHeldSignOutFollowsPolicy(t *testing.T) {
+	alice, _, carol, _, _, _ := newOrgWithMembers(t)
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxBrowserSessions": 1})
+	first, _, _ := signInWith(t, carol, "carol", webVer)
+	held, _, _ := signInWith(t, carol, "carol", webVer)
+	_, res := held.call("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "web-drive"})
+	token := limitToken(t, res)
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"OnlySignedInMayEndOthers": 1})
+	held.refused("DELETE", "/auth/v4/sessions/"+first.uid, nil, 403, 9101)
+	held.refused("DELETE", "/auth/v4/sessions", nil, 403, 9101)
+	held.refused("DELETE", "/auth/v4/sessions/external/"+token, nil, 403, 9101)
+	first.ok("GET", "/drive/shares", nil)
 }

@@ -124,7 +124,7 @@ func (s *Server) checkLimit(c *ctx, kind string) error {
 		msg = twoFactorLockedText
 	case limitSessionChoice:
 		if sessionChoiceAllows(c.r.Method, c.r.URL.Path) {
-			return nil
+			return s.checkHeldSignOut(c)
 		}
 		if c.r.Method == http.MethodPost && c.r.URL.Path == "/auth/v4/sessions/forks" {
 			return nil // pushFork answers with the "Session limit reached" page

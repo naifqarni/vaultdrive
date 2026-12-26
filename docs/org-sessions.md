@@ -135,12 +135,28 @@ native clients show it:
   make room. It is refused, browsers included, and only a browser or device
   that was already signed in (Security, Sessions), or an administrator, can
   sign one out. Someone who has the password, even with the second factor,
-  then cannot sign the owner out. **Administrators are never refused**:
-  they always get the held sign-in, so no setting can lock every
-  administrator out.
+  then cannot sign the owner out (once the person is at the limit: below
+  it, a new sign-in is a full session like any other). A sign-in held
+  before this was switched on can no longer sign others out either.
+  **Administrators' browsers are never refused**: they always get the held
+  sign-in, so no setting can lock every administrator out. Their devices
+  are refused like anyone's.
 
 A held sign-in is decided only after the second factor, so the session
-list is never shown to someone who only has the password. A refusal comes
+list is never shown to someone who only has the password. Sign-ins still
+waiting for their second factor (and recovery-phrase sessions) do not
+count, so someone who only has the password cannot fill the limit and
+keep the owner out.
+
+**Forks.** A web app opened from a browser's sign-in joins it. Any other
+fork is a new sign-in of the kind of the app that pulls it
+(`x-pm-appversion`), and must fit the limit when it is pulled, or the pull
+answers 10406; a held sign-in cannot push or hand on a fork at all. The
+invitation link's first sign-in follows the limits too.
+
+Deciding a sign-in and storing it is done under a per-account lock on each
+node. With several nodes, two sign-ins at the same moment on two nodes can
+still both get the last place. A refusal comes
 before the second factor, as Proton's does: it only says that the account
 is at its limit. Each hold and refusal is written to the audit log
 (`auth.session_limit_held`, `auth.session_limit_refused`, with `kind=web`
@@ -149,7 +165,8 @@ or `kind=device`), and so is the sign-out of the others
 
 **Company sign-in** (OpenID Connect) and **guests** of the organization get
 the same limits as password sign-ins. Sessions an administrator opened as a
-member ("access account") are the administrator's and never count.
+member ("access account") are the administrator's: they never count, and
+they get the administrators' lifetime and idle timeout.
 
 ### A member's own limits
 

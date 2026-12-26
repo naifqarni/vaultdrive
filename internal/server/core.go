@@ -96,18 +96,19 @@ func (s *Server) authenticate(c *ctx) error {
 	// One read: the session, its previous token pair, its limit, and what
 	// the organization's two-factor requirement needs (org_2fa_enforce.go).
 	var userID, tenantID, limit string
-	var suspended, memberState, held int64
+	var suspended, memberState, held, byAdmin int64
 	var t sessionTokens
 	var p twoFactorPolicyRow
 	var st sessionState
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
 		s.created, s.last_seen, COALESCE(l.kind,''), u.suspended, COALESCE((SELECT md.state FROM org_members md WHERE md.user_id=s.user_id AND md.state=? LIMIT 1), ?),
 		COALESCE((SELECT si.limit_pending FROM session_info si WHERE si.uid=s.uid), 0),
+		COALESCE((SELECT si.by_admin FROM session_info si WHERE si.uid=s.uid), 0),
 		`+twoFactorPolicyColumns+`
 		FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid
 		LEFT JOIN org_members m ON m.user_id=s.user_id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
 		WHERE s.uid=?`, memberStateDisabled, memberStateEnabled, uid).
-		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &st.created, &st.lastSeen, &limit, &suspended, &memberState, &held}, p.dest()...)...)
+		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &st.created, &st.lastSeen, &limit, &suspended, &memberState, &held, &byAdmin}, p.dest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -132,7 +133,13 @@ func (s *Server) authenticate(c *ctx) error {
 	}
 	// The organization's session rules (org_sessions.go).
 	st.rotatedAt = t.rotatedAt
-	if err := s.checkSessionPolicy(c, uid, userID, tenantID, p.role, st); err != nil {
+	// A session an administrator opened as a member is the
+	// administrator's, and gets an administrator's limits.
+	role := p.role
+	if byAdmin != 0 {
+		role = memberRoleAdmin
+	}
+	if err := s.checkSessionPolicy(c, uid, userID, tenantID, role, st); err != nil {
 		return err
 	}
 	if current {
@@ -382,15 +389,18 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 	// The organization's limit on browsers and devices signed in at once
 	// (org_session_limits.go).
 	kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
-	held, err := s.newSignInDecision(c, userID, kind)
+	unlock := lockSignIns(userID)
+	held, err := s.newSignInDecision(c, userID, kind, true)
 	if err != nil {
+		unlock()
 		return nil, "", err
 	}
 	uid, access, refresh, guestCookie, err := s.newSignInSession(c, userID)
-	if err != nil {
-		return nil, "", err
+	if err == nil {
+		err = s.markSignIn(c, uid, kind, held)
 	}
-	if err := s.markSignIn(c, uid, kind, held); err != nil {
+	unlock()
+	if err != nil {
 		return nil, "", err
 	}
 	localID, err := s.assignLocalID(c, uid, userID)

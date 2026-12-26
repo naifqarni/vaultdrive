@@ -212,6 +212,13 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 			return nil, errNotFound
 		}
 	}
+	// The organization's session limits, by the app that pulls
+	// (org_session_limits.go).
+	defer lockSignIns(userID.String)()
+	join, kind, err := s.forkPullLimit(c, userID.String, parentUID.String, independent != 0, byAdmin != 0)
+	if err != nil {
+		return nil, err
+	}
 	uid, access, refresh, err := s.newSession(userID.String)
 	if err != nil {
 		return nil, err
@@ -241,9 +248,10 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 		}
 	}
 	// Which sign-in it counts as (org_session_limits.go).
-	if err := s.markFork(c, uid, parentUID.String, independent != 0); err != nil {
+	if err := s.markFork(c, uid, join, kind); err != nil {
 		return nil, err
 	}
+
 	localID, err := s.assignLocalID(c, uid, userID.String)
 	if err != nil {
 		return nil, err
