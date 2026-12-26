@@ -441,8 +441,12 @@ func (s *Server) listMemberSessions(c *ctx) (J, error) {
 
 // revokeMemberSession signs a member out of one session.
 func (s *Server) revokeMemberSession(c *ctx) (J, error) {
-	_, r, err := c.memberOf(c.r.PathValue("id"), true)
+	org, r, err := c.memberOf(c.r.PathValue("id"), true)
 	if err != nil {
+		return nil, err
+	}
+	// Only an Owner signs another administrator out.
+	if err := c.managesMember(c.db(), org, c.r.PathValue("id")); err != nil {
 		return nil, err
 	}
 	uid := c.r.PathValue("uid")
@@ -450,16 +454,13 @@ func (s *Server) revokeMemberSession(c *ctx) (J, error) {
 	if !r.userID.Valid || uid == c.uid {
 		return nil, notFound
 	}
-	var n int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, uid, r.userID.String).Scan(&n); err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return nil, notFound
-	}
 	// The whole sign-in: the browser or device, with every app it opened.
-	if _, err := s.endSignInOf(c.Context(), r.userID.String, uid); err != nil {
+	// uid is one of its sessions, or the sign-in's ID from the sign-ins
+	// list (its first session, which may have ended before its apps).
+	if found, err := s.endSignInOf(c.Context(), r.userID.String, uid, c.uid); err != nil {
 		return nil, err
+	} else if !found {
+		return nil, notFound
 	}
 	s.m.sessionsEnded.With("revoked").Inc()
 	return J{}, nil

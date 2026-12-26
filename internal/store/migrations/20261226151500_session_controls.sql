@@ -20,6 +20,11 @@ ALTER TABLE session_info ADD COLUMN limit_pending INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE session_info ADD COLUMN device_label TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS session_info_sign_in ON session_info(sign_in_uid);
 
+-- session_forks.child_kind: the kind of app the fork was pushed for
+-- (ChildClientID). Only a browser's fork for another web app may join its
+-- sign-in; any other fork is a sign-in of its own.
+ALTER TABLE session_forks ADD COLUMN child_kind TEXT NOT NULL DEFAULT '';
+
 -- org_session_policies: how many browsers and devices one person may be
 -- signed in on at once (0: no limit), whether only sessions that are
 -- already signed in may end others (end_needs_session), and the

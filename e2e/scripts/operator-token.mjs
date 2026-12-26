@@ -62,5 +62,6 @@ while (Math.floor(Date.now() / 30000) <= step) {
 }
 step = Math.floor(Date.now() / 30000);
 await call('POST', 'api/login', { Name: name, Password: password, Code: totp(Secret, step) });
-const { Token } = await call('POST', 'api/tokens', { Label: 'e2e', Days: 1 });
+// Making a token asks for the password and an unused code again: the next step's works.
+const { Token } = await call('POST', 'api/tokens', { Label: 'e2e', Days: 1, Password: password, Code: totp(Secret, step + 1) });
 process.stdout.write(Token);

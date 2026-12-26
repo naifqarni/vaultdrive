@@ -123,6 +123,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "POST /api/users/{id}/unsuspend", a.unsuspend)
 	a.handle(mux, "PUT /api/users/{id}/quota", a.quota)
 	a.handle(mux, "DELETE /api/users/{id}", a.deleteUser)
+	a.handle(mux, "POST /api/users/{id}/2fa/reset", a.resetUserTwoFactor)
 	a.handle(mux, "GET /api/organizations", a.organizations)
 	a.handle(mux, "POST /api/organizations", a.createOrg)
 	a.handle(mux, "PUT /api/organizations/{id}/limits", a.orgLimits)
@@ -325,7 +326,8 @@ func (a *adminAPI) users(r *http.Request) (any, error) {
 		COALESCE((SELECT o.name FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id),''),
 		COALESCE((SELECT m.role FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id AND `+sharedOrg+`),0),
 		(SELECT COUNT(*) FROM sessions s WHERE s.user_id=u.id),
-		COALESCE((SELECT MAX(s.created) FROM sessions s WHERE s.user_id=u.id),0)
+		COALESCE((SELECT MAX(s.created) FROM sessions s WHERE s.user_id=u.id),0),
+		(SELECT COUNT(*) FROM totp t WHERE t.user_id=u.id AND t.secret IS NOT NULL), (SELECT COUNT(*) FROM fido2_keys k WHERE k.user_id=u.id), u.sso
 		FROM users u `+where+` ORDER BY u.created DESC, u.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
 		return nil, err
@@ -334,13 +336,15 @@ func (a *adminAPI) users(r *http.Request) (any, error) {
 	list := []J{}
 	for rows.Next() {
 		var id, name, email, orgID, orgName string
-		var maxSpace, created, suspended, used, role, sessions, lastLogin int64
-		if err := rows.Scan(&id, &name, &maxSpace, &created, &suspended, &email, &used, &orgID, &orgName, &role, &sessions, &lastLogin); err != nil {
+		var maxSpace, created, suspended, used, role, sessions, lastLogin, totp, keys int64
+		var sso bool
+		if err := rows.Scan(&id, &name, &maxSpace, &created, &suspended, &email, &used, &orgID, &orgName, &role, &sessions, &lastLogin, &totp, &keys, &sso); err != nil {
 			return nil, err
 		}
 		list = append(list, J{"ID": id, "Name": name, "Email": email, "MaxSpace": maxSpace, "UsedSpace": used,
 			"CreateTime": created, "Suspended": suspended, "OrganizationID": orgID, "Organization": orgName,
-			"OrgAdmin": role == 2, "Sessions": sessions, "LastSignIn": lastLogin})
+			"OrgAdmin": role == 2, "Sessions": sessions, "LastSignIn": lastLogin,
+			"Authenticator": totp > 0, "SecurityKeys": keys, "SSO": sso})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

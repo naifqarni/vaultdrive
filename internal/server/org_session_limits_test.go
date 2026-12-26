@@ -352,3 +352,105 @@ func TestSessionLimitHeldSignOutFollowsPolicy(t *testing.T) {
 	held.refused("DELETE", "/auth/v4/sessions/external/"+token, nil, 403, 9101)
 	first.ok("GET", "/drive/shares", nil)
 }
+
+// Sign-ins let in at the password step are counted again once their
+// second factor is in: two waiting at once cannot both take the last place.
+func TestSessionLimitCountedAgainAfterSecondFactor(t *testing.T) {
+	alice, _, carol, _, _, _ := newOrgWithMembers(t)
+	step := totpStep()
+	secret, _ := enableTOTP(t, carol, step-1)
+	// carol's own session (a device) is one.
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxDeviceSessions": 2, "MaxBrowserSessions": 1})
+	a, status, _ := signInWith(t, carol, "carol", deviceVer)
+	b, status2, _ := signInWith(t, carol, "carol", deviceVer)
+	if status != 200 || status2 != 200 {
+		t.Fatalf("password step: %d %d", status, status2)
+	}
+	a.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step)})
+	a.ok("GET", "/drive/shares", nil)
+	// The second device no longer fits: refused, and its session ended.
+	b.refused("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step+1)}, 422, 10406)
+	b.refused("GET", "/core/v4/users", nil, 401, 401)
+
+}
+
+// An administrator's browser past the limit is held after the second
+// factor, never refused.
+func TestSessionLimitAdminHeldAfterSecondFactor(t *testing.T) {
+	alice, bob, _, _, _, _ := newOrgWithMembers(t)
+	step := totpStep()
+	secret, _ := enableTOTP(t, bob, step-1)
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxBrowserSessions": 1})
+	w1, _, _ := signInWith(t, bob, "bob", webVer)
+	w2, _, _ := signInWith(t, bob, "bob", webVer)
+	if list := alice.ok("GET", "/core/v4/members/m-bob/sign-ins", nil)["SignIns"].([]any); len(list) < 2 || list[0].(J)["Waiting"] != 1.0 {
+		t.Fatalf("waiting sign-ins are not shown as such: %v", list)
+	}
+	w1.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step)})
+	w2.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step+1)})
+	w1.ok("GET", "/drive/shares", nil)
+	w2.refused("GET", "/drive/shares", nil, 403, 9101)
+}
+
+// Only a browser's forks for its own web apps join its sign-in: a device's
+// fork, or a fork for a device app, is a sign-in of its own.
+func TestSessionLimitForksJoinOnlyInBrowsers(t *testing.T) {
+	alice, _, carol, _, _, _ := newOrgWithMembers(t)
+	// carol's own session (a device) is one.
+	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxBrowserSessions": 1, "MaxDeviceSessions": 2})
+	web, _, _ := signInWith(t, carol, "carol", webVer)
+	pull := func(from *client, child, ver string) (int, J) {
+		sel := from.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": child, "Independent": 0})["Selector"].(string)
+		return (&client{t: t, base: carol.base, ver: ver}).call("GET", "/auth/v4/sessions/forks/"+sel, nil)
+	}
+	// The browser's fork for a device app, pulled as a web app: its own
+	// sign-in, past the browser limit.
+	if status, res := pull(web, "windows-drive", "web-drive@5.0.0"); status != 422 || res["Code"] != 10406.0 {
+		t.Fatalf("browser fork for a device app: %d %v", status, res)
+	}
+	web.ok("DELETE", "/auth/v4", nil)
+	dev, _, _ := signInWith(t, carol, "carol", deviceVer)
+	dev.ok("GET", "/drive/shares", nil)
+	if status, res := pull(dev, "windows-drive", deviceVer); status != 422 || res["Code"] != 10406.0 {
+		t.Fatalf("device fork: %d %v", status, res)
+	}
+	// Pulled by a web app, it is a browser sign-in of its own: the one
+	// browser allowed, then no more.
+	if status, res := pull(dev, "web-drive", "web-drive@5.0.0"); status != 200 {
+		t.Fatalf("device fork pulled by a web app: %d %v", status, res)
+	}
+	if status, res := pull(dev, "web-drive", "web-drive@5.0.0"); status != 422 || res["Code"] != 10406.0 {
+		t.Fatalf("second device fork pulled by a web app: %d %v", status, res)
+	}
+}
+
+// An administrator signs a member out from the sign-ins list by its ID,
+// even once the sign-in's first session has ended; only an Owner signs
+// another administrator out.
+func TestMemberSignOutBySignIn(t *testing.T) {
+	alice, bob, carol, _, st, _ := newOrgWithMembers(t)
+	web, _, _ := signInWith(t, carol, "carol", webVer)
+	sel := web.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "web-drive", "Independent": 0})["Selector"].(string)
+	pulled := (&client{t: t, base: carol.base, ver: "web-drive@5.0.0"}).ok("GET", "/auth/v4/sessions/forks/"+sel, nil)
+	drive := carol.as(pulled["UID"].(string), pulled["AccessToken"].(string))
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM sessions WHERE uid=?`, web.uid); err != nil {
+		t.Fatal(err)
+	}
+	drive.ok("GET", "/core/v4/users", nil)
+	alice.ok("DELETE", "/core/v4/members/m-carol/sessions/"+web.uid, nil)
+	drive.refused("GET", "/core/v4/users", nil, 401, 401)
+	alice.refused("DELETE", "/core/v4/members/m-carol/sessions/"+web.uid, nil, 422, 2501)
+
+	var aliceID string
+	if err := st.SystemQ("test").QueryRow(`SELECT id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&aliceID); err != nil {
+		t.Fatal(err)
+	}
+	// bob, a User Admin, is not an Owner.
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_role_assignments(member_id,role_id,created) VALUES('m-bob','predefined-user-admin',1)`); err != nil {
+		t.Fatal(err)
+	}
+	bob.refused("DELETE", "/core/v4/members/"+aliceID+"/sessions/"+alice.uid, nil, 403, 2011)
+	bob.refused("DELETE", "/members/"+aliceID+"/sessions", nil, 403, 2011)
+	alice.ok("GET", "/core/v4/users", nil)
+	alice.ok("DELETE", "/members/m-bob/sessions", nil)
+}

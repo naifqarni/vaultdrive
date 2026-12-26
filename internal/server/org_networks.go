@@ -320,16 +320,59 @@ func (a *adminAPI) orgNetworks(r *http.Request) (any, error) {
 	return J{"Enabled": enabled, "IncludeGuests": guests, "Networks": list}, nil
 }
 
+// disableOrgNetworks turns an organization's list off, keeping it, for
+// an organization that locked itself out: DELETE with the operator's
+// Password and Code (confirmOperator). Its administrators are emailed.
 func (a *adminAPI) disableOrgNetworks(r *http.Request) (any, error) {
+	var req operatorConfirm
+	if err := decodeConfirm(r, &req); err != nil {
+		return nil, err
+	}
+	if err := a.confirmOperator(r, req); err != nil {
+		return nil, err
+	}
 	id := r.PathValue("id")
-	res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_network_policies SET enabled=0, updated=? WHERE org_id=?`, store.Now(), id)
+	res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_network_policies SET enabled=0, updated=?, updated_by=? WHERE org_id=? AND enabled=1`,
+		store.Now(), "operator", id)
 	if err != nil {
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, &adminError{http.StatusNotFound, "This organization has no network list"}
+		return nil, &adminError{http.StatusNotFound, "This organization's network list is not on"}
 	}
 	a.s.forgetNetworkPolicy(id)
 	a.record(r, id, "operator.org_networks_off", "")
+	a.s.notifyNetworksOff(context.WithoutCancel(r.Context()), id)
 	return J{"Enabled": 0}, nil
+}
+
+// notifyNetworksOff emails an organization's administrators that the
+// operator turned its list off.
+func (s *Server) notifyNetworksOff(ctx context.Context, orgID string) {
+	if s.cfg.Mailer == nil {
+		return
+	}
+	admins, err := queryStrings(ctx, s.st.DB, `SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id
+		WHERE m.org_id=? AND m.role=? AND m.state=? AND a.ord=(SELECT MIN(ord) FROM addresses b WHERE b.user_id=m.user_id)`,
+		orgID, memberRoleAdmin, memberStateEnabled)
+	if err != nil {
+		s.log.Error("network list: administrator addresses", "org", orgID, "err", err)
+		return
+	}
+	var name string
+	s.st.DB.QueryRowContext(ctx, `SELECT name FROM organizations WHERE id=?`, orgID).Scan(&name)
+	if name == "" {
+		name = orgID
+	}
+	base := s.orgSiteURLOrServer(ctx, orgID)
+	link := appURLFrom(base, "account")
+	now := s.now()
+	for _, addr := range admins {
+		addr = publicEmail(addr)
+		if !s.outsideAddress(addr, base) {
+			continue
+		}
+		subject, body := orgNetworksOffMail(s.mailLang(s.st.DB, addr, ""), s.brand(), name, now, link)
+		s.queueMail(mailNetworksOff, addr, subject, body)
+	}
 }

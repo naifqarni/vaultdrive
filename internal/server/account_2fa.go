@@ -214,6 +214,14 @@ func (s *Server) authSecondFactor(c *ctx) (J, error) {
 		if err := s.setSessionLimit(c.uid, ""); err != nil {
 			return nil, err
 		}
+		// The organization's session limit, counted again now that this
+		// sign-in is complete (org_session_limits.go): past it, the
+		// sign-in is held or refused here, not on its next request.
+		if limit, err := s.settleSignIn(c, c.uid, c.userID); err != nil {
+			return nil, err
+		} else if limit == limitSessionChoice {
+			c.limit = limit
+		}
 		// When, for reactivating the recovery phrase right after sign-in
 		// (setMnemonic). It does not unlock the "password" scope.
 		if _, err := c.db().Exec(`INSERT INTO session_info(uid,second_factor_at) VALUES(?,?)
@@ -471,6 +479,9 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 		if _, err := tx.Exec(`UPDATE totp SET secret=pending, pending=NULL, last_step=? WHERE user_id=?`, step, c.userID); err != nil {
 			return err
 		}
+		if err := clearTwoFactorReset(tx, c.userID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM totp_recovery_codes WHERE user_id=?`, c.userID); err != nil {
 			return err
 		}
@@ -584,16 +595,7 @@ func DisableTwoFactor(st *store.Store, userName string) error {
 		return err
 	}
 	err := st.Tx(func(tx *sql.Tx) error {
-		for _, q := range []string{
-			`DELETE FROM totp WHERE user_id=?`,
-			`DELETE FROM totp_recovery_codes WHERE user_id=?`,
-			`DELETE FROM fido2_keys WHERE user_id=?`,
-		} {
-			if _, err := tx.Exec(q, userID); err != nil {
-				return err
-			}
-		}
-		if err := endUserSessionsTx(tx, userID); err != nil {
+		if err := resetSecondFactorsTx(tx, userID, time.Now().Unix()); err != nil {
 			return err
 		}
 		// In the account's audit log with the change, so its

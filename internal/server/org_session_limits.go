@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -67,7 +68,14 @@ const (
 	codeSessionLimitReached = 10406
 	maxSessionLimit         = 100
 	heldSignInTTL           = 30 * time.Minute
-	sessionLimitTokenTTL    = heldSignInTTL
+
+	// session_info.limit_pending: a held sign-in, and one let in at the
+	// password step that is counted again once its second factor is in
+	// (two sign-ins waiting for their second factor at once must not both
+	// take the last place).
+	signInHeld           = 1
+	signInRecheck        = 2
+	sessionLimitTokenTTL = heldSignInTTL
 
 	sessionChoiceText = "You are signed in on as many browsers as your organization allows. Sign out of one in Account settings, Security, Sessions to continue here"
 )
@@ -215,7 +223,8 @@ func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error)
 		uid, parent, group, kind, appVersion, label string
 		limit                                       string
 		created, lastUsed                           int64
-		held, byAdmin                               bool
+		pending                                     int64
+		byAdmin                                     bool
 	}
 	var all []row
 	parent := map[string]string{}
@@ -223,7 +232,7 @@ func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error)
 	for rows.Next() {
 		var r row
 		var seen, rotated int64
-		if err := rows.Scan(&r.uid, &r.created, &seen, &rotated, &r.parent, &r.group, &r.kind, &r.appVersion, &r.held, &r.byAdmin, &r.label, &r.limit); err != nil {
+		if err := rows.Scan(&r.uid, &r.created, &seen, &rotated, &r.parent, &r.group, &r.kind, &r.appVersion, &r.pending, &r.byAdmin, &r.label, &r.limit); err != nil {
 			return nil, err
 		}
 		r.lastUsed = max(r.created, seen, rotated)
@@ -263,10 +272,11 @@ func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error)
 		g.uids = append(g.uids, r.uid)
 		g.created = min(g.created, r.created)
 		g.lastUsed = max(g.lastUsed, r.lastUsed)
-		g.held = g.held || r.held
+		g.held = g.held || r.pending == signInHeld
 		g.byAdmin = g.byAdmin || r.byAdmin
 		// Waiting for a second factor, or a recovery-phrase session: not
-		// signed in yet, so it must not take the owner's place.
+		// signed in yet, so it must not take the owner's place. It is
+		// counted again once it is (signInRecheck, settleSignIn).
 		g.waiting = g.waiting || r.limit == limitTwoFactor || r.limit == limitMnemonic
 		if r.uid == id || g.kind == "" {
 			if r.kind != "" {
@@ -383,32 +393,46 @@ func (s *Server) checkSessionLimitToken(token, uid, userID string) (string, bool
 // sign-in's kind. The caller holds lockSignIns(userID) until the session
 // is stored and marked, so that two sign-ins at once cannot both take the
 // last place.
-func (s *Server) newSignInDecision(c *ctx, userID, kind string, hold bool) (held bool, err error) {
+//
+// It returns the sign-in's limit_pending: 0 when no limit applies,
+// signInHeld, or signInRecheck when it was under the limit: such a sign-in
+// is counted again on its first request past its second factor
+// (settleSignIn), because sign-ins waiting for one are not counted here.
+func (s *Server) newSignInDecision(c *ctx, userID, kind string, hold bool) (state int, err error) {
 	r, err := s.sessionRulesOf(c.Context(), userID)
 	if err != nil || !r.member {
-		return false, err
+		return 0, err
 	}
 	limit := r.limitFor(kind)
 	if limit <= 0 {
-		return false, nil
+		return 0, nil
 	}
 	all, err := s.signInsOf(c.Context(), userID)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	if int64(len(countedSignIns(all, kind, "", r, s.now()))) < limit {
-		return false, nil
+		return signInRecheck, nil
 	}
+	if err := s.limitReached(c, userID, r, kind, limit, hold); err != nil {
+		return 0, err
+	}
+	return signInHeld, nil
+}
+
+// limitReached decides a sign-in of userID past its limit: refused (an
+// error), or held (nil, when hold allows and the rules do).
+func (s *Server) limitReached(c *ctx, userID string, r userSessionRules, kind string, limit int64, hold bool) error {
 	refuse := kind == signInDevice || !hold || (r.endNeedsSession && !r.admin)
+	saved := c.userID
 	c.userID = userID
+	defer func() { c.userID = saved }()
 	if refuse {
 		s.auditEvent(c, r.tenant, "auth.session_limit_refused", "kind="+kind)
-		c.userID = ""
-		return false, sessionLimitRefusal(kind, limit, r.endNeedsSession && !r.admin)
+		return sessionLimitRefusal(kind, limit, r.endNeedsSession && !r.admin)
 	}
 	s.auditEvent(c, r.tenant, "auth.session_limit_held", "kind="+kind)
-	c.userID = ""
-	return true, nil
+	return nil
 }
 
 // signInLocks serialise, per account and on this node, deciding a sign-in
@@ -425,27 +449,35 @@ func lockSignIns(userID string) func() {
 var signInLockSeed = maphash.MakeSeed()
 
 // markSignIn records a new sign-in's session as the first of its sign-in.
-func (s *Server) markSignIn(c *ctx, uid, kind string, held bool) error {
+func (s *Server) markSignIn(c *ctx, uid, kind string, state int) error {
 	_, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET sign_in_uid=?, sign_in_kind=?, limit_pending=?, device_label=? WHERE uid=?`,
-		uid, kind, boolInt(held), userAgentLabel(c.r.UserAgent()), uid)
+		uid, kind, state, userAgentLabel(c.r.UserAgent()), uid)
 	return err
 }
 
-// heldSignInLimit is the limit of a held sign-in on its next request: the
-// held one while the person is still at the limit, none once they are
-// under it again (or the limit went away). A held sign-in left too long
-// ends.
-func (s *Server) heldSignInLimit(c *ctx, uid, userID string, created int64) (string, error) {
-	if time.Unix(created, 0).Add(heldSignInTTL).Before(s.now()) {
+// settleSignIn is the limit of a sign-in whose limit_pending is set, on
+// its next request past its second factor (and right after the second
+// factor): the held one while the person is still at the limit, none once
+// they are under it again (or the limit went away). A sign-in let in at
+// the password step that no longer fits is held or refused now (and then
+// ended), like a new one. A held sign-in left too long ends.
+func (s *Server) settleSignIn(c *ctx, uid, userID string) (string, error) {
+	defer lockSignIns(userID)()
+	var kind string
+	var state int
+	var created int64
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT i.sign_in_kind, i.limit_pending, s.created FROM session_info i JOIN sessions s ON s.uid=i.uid
+		WHERE i.uid=?`, uid).Scan(&kind, &state, &created); err != nil {
+		return "", err
+	}
+	if state == 0 {
+		return "", nil
+	}
+	if state == signInHeld && time.Unix(created, 0).Add(heldSignInTTL).Before(s.now()) {
 		if err := s.endSession(c, uid, true); err != nil {
 			return "", err
 		}
 		return "", errf(http.StatusUnauthorized, 401, "Invalid access token")
-	}
-	defer lockSignIns(userID)()
-	var kind string
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT sign_in_kind FROM session_info WHERE uid=?`, uid).Scan(&kind); err != nil {
-		return "", err
 	}
 	r, err := s.sessionRulesOf(c.Context(), userID)
 	if err != nil {
@@ -457,6 +489,18 @@ func (s *Server) heldSignInLimit(c *ctx, uid, userID string, created int64) (str
 			return "", err
 		}
 		if int64(len(countedSignIns(all, kind, uid, r, s.now()))) >= limit {
+			if state == signInHeld {
+				return limitSessionChoice, nil
+			}
+			if err := s.limitReached(c, userID, r, kind, limit, true); err != nil {
+				if e := s.endSession(c, uid, true); e != nil {
+					return "", e
+				}
+				return "", err
+			}
+			if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE session_info SET limit_pending=? WHERE uid=?`, signInHeld, uid); err != nil {
+				return "", err
+			}
 			return limitSessionChoice, nil
 		}
 	}
@@ -530,13 +574,13 @@ func (s *Server) checkHeldSignOut(c *ctx) error {
 // browser) past the device limit, which gets the same page. pullFork checks
 // again, by the app that pulls (forkPullLimit).
 func (s *Server) checkForkLimit(c *ctx, independent bool, childClientID string) error {
-	var held bool
+	var state int
 	var kind string
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT limit_pending, sign_in_kind FROM session_info WHERE uid=?`, c.uid).Scan(&held, &kind); err != nil &&
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT limit_pending, sign_in_kind FROM session_info WHERE uid=?`, c.uid).Scan(&state, &kind); err != nil &&
 		!errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if held {
+	if state != 0 {
 		r, err := s.sessionRulesOf(c.Context(), c.userID)
 		if err != nil {
 			return err
@@ -575,14 +619,16 @@ func (s *Server) checkForkLimit(c *ctx, independent bool, childClientID string) 
 }
 
 // forkPullLimit decides a fork being pulled, before its session exists.
-// The app that pulls says what it is (x-pm-appversion), not the one that
-// pushed: a session that joins its parent's sign-in is a fork that is not
-// independent, of a parent still signed in and not held, pulled by the same
-// kind of app (a browser's apps). Anything else is a new sign-in of the
-// puller's kind and must fit the limit; it is never held, only refused.
+// Only a browser's apps share a sign-in: a session joins its parent's
+// sign-in when the fork is not independent, its parent is a browser
+// sign-in still signed in and not held, and both the app it was pushed
+// for (childKind) and the app that pulls (x-pm-appversion) are web apps.
+// Anything else is a new sign-in of the puller's kind and must fit the
+// limit; it is never held, only refused. A device's forks never join, so
+// that one device's session cannot open others elsewhere uncounted.
 // It returns the sign-in to join ("" for a new one) and the new one's kind.
 // The caller holds lockSignIns(userID).
-func (s *Server) forkPullLimit(c *ctx, userID, parentUID string, independent, byAdmin bool) (join, kind string, err error) {
+func (s *Server) forkPullLimit(c *ctx, userID, parentUID, childKind string, independent, byAdmin bool) (join, kind string, err error) {
 	kind = signInKindOf(c.r.Header.Get("x-pm-appversion"))
 	if parentUID != "" {
 		all, err := s.signInsOf(c.Context(), userID)
@@ -597,7 +643,7 @@ func (s *Server) forkPullLimit(c *ctx, userID, parentUID string, independent, by
 				if g.held {
 					return "", "", errf(http.StatusUnprocessableEntity, codeSessionLimitReached, sessionChoiceText)
 				}
-				if !independent && (g.kind == kind || byAdmin) {
+				if !independent && (byAdmin || (g.kind == signInWeb && kind == signInWeb && childKind == signInWeb)) {
 					return g.id, kind, nil
 				}
 			}
@@ -669,25 +715,27 @@ func (s *Server) signOutOtherSignIns(c *ctx) (J, error) {
 	return J{}, nil
 }
 
-// endSignInOf ends the whole sign-in that session uid of userID belongs to.
-// It reports false when userID has no such session.
-func (s *Server) endSignInOf(ctx context.Context, userID, uid string) (bool, error) {
+// endSignInOf ends the whole sign-in of userID that uid names: one of its
+// sessions, or its ID. keep (the caller's own session) is never ended. It
+// reports false when userID has no such sign-in.
+func (s *Server) endSignInOf(ctx context.Context, userID, uid, keep string) (bool, error) {
 	all, err := s.signInsOf(ctx, userID)
 	if err != nil {
 		return false, err
 	}
 	for _, g := range all {
-		for _, u := range g.uids {
-			if u != uid {
+		if g.id != uid && !slices.Contains(g.uids, uid) {
+			continue
+		}
+		for _, e := range g.uids {
+			if e == keep {
 				continue
 			}
-			for _, e := range g.uids {
-				if err := s.endSession(nil, e, true); err != nil {
-					return true, err
-				}
+			if err := s.endSession(nil, e, true); err != nil {
+				return true, err
 			}
-			return true, nil
 		}
+		return true, nil
 	}
 	return false, nil
 }
@@ -841,6 +889,9 @@ func (s *Server) listMemberSignIns(c *ctx) (J, error) {
 			"ID": g.id, "Kind": kind, "ClientName": name, "DeviceName": g.label,
 			"CreateTime": g.created, "LastUsedTime": g.lastUsed, "Held": boolInt(g.held),
 			"ByAdmin": boolInt(g.byAdmin), "Current": current, "Sessions": len(g.uids),
+			// Not signed in yet: waiting for its second factor (it may be
+			// someone who only has the password).
+			"Waiting": boolInt(g.waiting),
 		})
 	}
 	return J{"SignIns": out, "Limits": J{"MaxBrowserSessions": rules.maxWeb, "MaxDeviceSessions": rules.maxDevice}}, nil

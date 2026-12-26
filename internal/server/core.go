@@ -156,12 +156,18 @@ func (s *Server) authenticate(c *ctx) error {
 			return err
 		}
 	}
-	// A browser sign-in held at the organization's session limit, once
-	// its second factor is in (org_session_limits.go).
-	if limit == "" && held != 0 {
-		if limit, err = s.heldSignInLimit(c, uid, userID, st.created); err != nil {
+	// The organization's session limit, once the second factor is in
+	// (org_session_limits.go): a held sign-in, or one counted again. A
+	// member who must set up a second factor keeps that limit, but is
+	// counted too.
+	if held != 0 && (limit == "" || limit == limitTwoFactorSetup) {
+		settled, err := s.settleSignIn(c, uid, userID)
+		if err != nil {
 			c.userID, c.uid, c.tenantID = "", "", ""
 			return err
+		}
+		if limit == "" {
+			limit = settled
 		}
 	}
 	c.limit = limit
@@ -390,14 +396,14 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 	// (org_session_limits.go).
 	kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
 	unlock := lockSignIns(userID)
-	held, err := s.newSignInDecision(c, userID, kind, true)
+	state, err := s.newSignInDecision(c, userID, kind, true)
 	if err != nil {
 		unlock()
 		return nil, "", err
 	}
 	uid, access, refresh, guestCookie, err := s.newSignInSession(c, userID)
 	if err == nil {
-		err = s.markSignIn(c, uid, kind, held)
+		err = s.markSignIn(c, uid, kind, state)
 	}
 	unlock()
 	if err != nil {
