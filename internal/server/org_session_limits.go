@@ -344,7 +344,7 @@ func sessionLimitRefusal(kind string, limit int64, endNeedsSession bool) error {
 func (s *Server) sessionLimitChoice(c *ctx, kind string, limit int64) error {
 	token := s.sessionLimitToken(c.uid, c.userID, kind, s.now().Add(sessionLimitTokenTTL))
 	msg := "You are signed in on " + kindWords(kind, limit) + ", the most your organization allows. " +
-		"Sign out of the others to continue here, or choose which one in Account settings, Security, Sessions. " +
+		"Sign out of one of them, or of all of them, to continue here. " +
 		"<a href='/lite?action=sign-out#token=" + token + "'>Sign out of the others</a>"
 	return errf(http.StatusUnprocessableEntity, codeSessionLimitReached, msg)
 }
@@ -672,47 +672,117 @@ func (s *Server) markFork(c *ctx, uid, join, kind string) error {
 // other devices": it ends every other sign-in of the kind the token names,
 // keeping the caller's.
 func (s *Server) signOutOtherSignIns(c *ctx) (J, error) {
-	kind, ok := s.checkSessionLimitToken(c.r.PathValue("token"), c.uid, c.userID)
-	if !ok {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This link has expired. Sign in again")
-	}
-	r, err := s.sessionRulesOf(c.Context(), c.userID)
+	kind, all, own, err := s.sessionChoiceOf(c)
 	if err != nil {
 		return nil, err
-	}
-	if r.endNeedsSession && !r.admin && c.limit == limitSessionChoice {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
-			"Your organization only lets a browser or device that is already signed in sign others out")
-	}
-	all, err := s.signInsOf(c.Context(), c.userID)
-	if err != nil {
-		return nil, err
-	}
-	// The caller's session stays, even if it was forked from one of the
-	// others (as in endOtherSessions).
-	if _, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
-		return nil, err
-	}
-	own := ""
-	for _, g := range all {
-		for _, u := range g.uids {
-			if u == c.uid {
-				own = g.id
-			}
-		}
 	}
 	for _, g := range all {
 		if g.kind != kind || g.id == own || g.byAdmin || g.held {
 			continue
 		}
-		for _, u := range g.uids {
-			s.m.sessionsEnded.With("revoked").Inc()
-			if err := s.endSession(nil, u, true); err != nil {
-				return nil, err
-			}
+		if err := s.endSignInSessions(c, g); err != nil {
+			return nil, err
 		}
 	}
 	return J{}, nil
+}
+
+// sessionChoiceOf checks a "Session limit reached" token for the caller and
+// the organization's rules, and returns the token's kind, the caller's
+// sign-ins and the ID of the caller's own one.
+func (s *Server) sessionChoiceOf(c *ctx) (kind string, all []signIn, own string, err error) {
+	kind, ok := s.checkSessionLimitToken(c.r.PathValue("token"), c.uid, c.userID)
+	if !ok {
+		return "", nil, "", errf(http.StatusUnprocessableEntity, codeNotAllowed, "This link has expired. Sign in again")
+	}
+	r, err := s.sessionRulesOf(c.Context(), c.userID)
+	if err != nil {
+		return "", nil, "", err
+	}
+	if r.endNeedsSession && !r.admin && c.limit == limitSessionChoice {
+		return "", nil, "", errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"Your organization only lets a browser or device that is already signed in sign others out")
+	}
+	if all, err = s.signInsOf(c.Context(), c.userID); err != nil {
+		return "", nil, "", err
+	}
+	for _, g := range all {
+		if slices.Contains(g.uids, c.uid) {
+			own = g.id
+		}
+	}
+	return kind, all, own, nil
+}
+
+// endSignInSessions ends every session of sign-in g, keeping the caller's
+// own session even if it was forked from one of them (as in
+// endOtherSessions).
+func (s *Server) endSignInSessions(c *ctx, g signIn) error {
+	if _, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
+		return err
+	}
+	for _, u := range g.uids {
+		if u == c.uid {
+			continue
+		}
+		s.m.sessionsEnded.With("revoked").Inc()
+		if err := s.endSession(nil, u, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// listChoiceSignIns is the "Session limit reached" page's list: the other
+// sign-ins of the token's kind that take a place, so that the person can
+// sign out just one (signOutChoiceSignIn). Only names and times are
+// shown, never addresses or raw User-Agents (ClientName is what the app
+// says it is).
+func (s *Server) listChoiceSignIns(c *ctx) (J, error) {
+	kind, all, own, err := s.sessionChoiceOf(c)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.sessionRulesOf(c.Context(), c.userID)
+	if err != nil {
+		return nil, err
+	}
+	out := []J{}
+	for _, g := range countedSignIns(all, kind, own, r, s.now()) {
+		_, name := clientName(s.brand(), g.appVersion)
+		out = append(out, J{"ID": g.id, "ClientName": name, "DeviceName": g.label, "CreateTime": g.created, "LastUsedTime": g.lastUsed})
+	}
+	k := "Browser"
+	if kind == signInDevice {
+		k = "Device"
+	}
+	return J{"Kind": k, "Limit": r.limitFor(kind), "SignIns": out}, nil
+}
+
+// signOutChoiceSignIn signs out one of the sign-ins listChoiceSignIns
+// lists.
+func (s *Server) signOutChoiceSignIn(c *ctx) (J, error) {
+	kind, all, own, err := s.sessionChoiceOf(c)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.sessionRulesOf(c.Context(), c.userID)
+	if err != nil {
+		return nil, err
+	}
+	// Only one listChoiceSignIns lists: not one still waiting for its
+	// second factor (it may be the owner signing in).
+	id := c.r.PathValue("id")
+	for _, g := range countedSignIns(all, kind, own, r, s.now()) {
+		if g.id != id {
+			continue
+		}
+		if err := s.endSignInSessions(c, g); err != nil {
+			return nil, err
+		}
+		return J{}, nil
+	}
+	return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Session not found")
 }
 
 // endSignInOf ends the whole sign-in of userID that uid names: one of its
@@ -742,6 +812,8 @@ func (s *Server) endSignInOf(ctx context.Context, userID, uid, keep string) (boo
 
 func (s *Server) orgSessionLimitRoutes() {
 	s.handle("DELETE /auth/v4/sessions/external/{token}", true, s.signOutOtherSignIns)
+	s.handle("GET /auth/v4/sessions/external/{token}", true, s.listChoiceSignIns)
+	s.handle("DELETE /auth/v4/sessions/external/{token}/{id}", true, s.signOutChoiceSignIn)
 	s.handle("GET /core/v4/organizations/session-policy/members", true, s.listSessionMemberRules)
 	s.handle("PUT /core/v4/organizations/session-policy/members/{id}", true, s.putSessionMemberRule)
 	s.handle("DELETE /core/v4/organizations/session-policy/members/{id}", true, s.deleteSessionMemberRule)
@@ -793,8 +865,12 @@ func (s *Server) putSessionMemberRule(c *ctx) (J, error) {
 		return nil, err
 	}
 	exempt, web, device := 0, int64(-1), int64(-1)
-	s.st.DB.QueryRowContext(c.Context(), `SELECT exempt, max_web_sessions, max_device_sessions FROM org_session_member_rules WHERE org_id=? AND member_id=?`,
-		m.id, memberID).Scan(&exempt, &web, &device)
+	// The fields the request leaves out keep their stored values; a read
+	// that fails must not reset them.
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT exempt, max_web_sessions, max_device_sessions FROM org_session_member_rules WHERE org_id=? AND member_id=?`,
+		m.id, memberID).Scan(&exempt, &web, &device); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	if req.Exempt != nil {
 		if *req.Exempt != 0 && *req.Exempt != 1 {
 			return nil, errBadInput

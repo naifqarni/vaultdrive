@@ -10,7 +10,8 @@ const web = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const ours = JSON.parse(readFileSync(join(web, 'locales/ar_SA.json'), 'utf8')).contexts;
 
 // ttag looks a message up by its template with each ${...} written as "${ expr }".
-const norm = (s: string) => s.replace(/\$\{\s*([^}]*?)\s*\}/g, '${ $1 }');
+// A patch script holds the message in a template literal, so ${ is written \${ there.
+const norm = (s: string) => s.replace(/\\\$\{/g, '${').replace(/\$\{\s*([^}]*?)\s*\}/g, '${ $1 }');
 const placeholders = (s: string) => (s.match(/\$\{ [^}]* \}/g) || []).sort();
 
 // Every message of vaultdrive's own pages and patches: c('vd:...').t`...`, .jt`...` and
