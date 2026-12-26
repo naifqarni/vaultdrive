@@ -20,6 +20,19 @@ const webVer, deviceVer = "web-account@5.0.300", "windows-drive@1.10.0"
 var limitTokenRE = regexp.MustCompile(`#token=([A-Za-z0-9_-]+)`)
 
 // limitToken is the sign-out token of a "Session limit reached" answer.
+// tamperToken changes one character in the middle of a base64url token.
+// (Overwriting the end with "AA" left the token as it was whenever it already
+// ended in "AA", and the last character carries padding bits a decoder may
+// ignore.)
+func tamperToken(token string) string {
+	i := len(token) / 2
+	c := byte('A')
+	if token[i] == 'A' {
+		c = 'B'
+	}
+	return token[:i] + string(c) + token[i+1:]
+}
+
 func limitToken(t *testing.T, res J) string {
 	t.Helper()
 	m := limitTokenRE.FindStringSubmatch(res["Error"].(string))
@@ -77,7 +90,7 @@ func TestSessionLimitBrowsers(t *testing.T) {
 
 	// The token only works from the session it was given to.
 	first.refused("DELETE", "/auth/v4/sessions/external/"+token, nil, 422, 2011)
-	second.refused("DELETE", "/auth/v4/sessions/external/"+token[:len(token)-2]+"AA", nil, 422, 2011)
+	second.refused("DELETE", "/auth/v4/sessions/external/"+tamperToken(token), nil, 422, 2011)
 
 	// "Sign out of all other devices": the first browser and its app end,
 	// the device session stays, and the held one is a full session now.
