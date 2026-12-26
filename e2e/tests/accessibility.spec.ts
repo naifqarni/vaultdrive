@@ -599,7 +599,9 @@ test.describe.serial('pages', () => {
     // ---- tests ----------------------------------------------------------------------------------
 
     test('set up: sign in, a folder with files, a public link and a password-protected link', async () => {
-        test.setTimeout(240_000);
+        // Two sign-ins (the Account app's goes on to Drive in the shipped build) and the
+        // organization's setup.
+        test.setTimeout(360_000);
         await signInDrive(drive);
         await drive.getByTestId('toolbar-new-folder').click();
         await drive.getByTestId('input-new-folder-name').fill(folderName);
@@ -637,7 +639,16 @@ test.describe.serial('pages', () => {
             await account.goto(`${accountURL}/u/0/drive/users-addresses`);
             const start = account.getByTestId('vd-org-setup:start');
             if (await start.waitFor({ timeout: 15_000 }).then(() => true, () => false)) {
-                await account.getByRole('heading', { level: 1 }).first().hover();
+                const t0 = Date.now();
+                await account
+                    .getByRole('heading', { level: 1 })
+                    .first()
+                    .hover({ timeout: 120_000 })
+                    .catch(async (e) => {
+                        // Say where the setup stopped: the page's address and any dialog shown.
+                        const dialogs = await account.getByRole('dialog').allInnerTexts().catch(() => []);
+                        throw new Error(`organization setup stuck after ${Date.now() - t0} ms at ${account.url()}; dialogs: ${JSON.stringify(dialogs).slice(0, 600)}\n${String(e)}`);
+                    });
                 await expect(start).toBeHidden({ timeout: 60_000 });
             }
         }
