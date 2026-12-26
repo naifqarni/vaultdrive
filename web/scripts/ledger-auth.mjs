@@ -352,7 +352,7 @@ patch(
 // 7. Sign-up follows the person's light or dark choice, like sign-in. Proton pins sign-up (and
 // some other public paths) to its fixed "Storefront" theme, which our palettes don't cover, and
 // its sign-up header has no light/dark switch. Here no path pins a theme, so every signed-out
-// page uses the saved choice or the device's, and sign-up gets the same switch as sign-in.
+// page uses the saved choice (light until one is made), and sign-up gets the same switch as sign-in.
 patch(
     `${account}/public-app/theme/getThemeFromLocation.ts`,
     `): Partial<ThemeSetting> | null => {
@@ -364,6 +364,17 @@ patch(
     }
     const { pathname }`,
     'sign-up follows light/dark'
+);
+// Someone who has not chosen yet (no ?theme=, no saved switch choice, no theme cookie from the
+// apps) gets Light, even on a device set to dark. Proton falls back to the device's mode here.
+// A saved choice still wins, "Auto" (sync with system) included.
+patch(
+    `${account}/public-app/theme/getPublicAppThemeSetting.ts`,
+    `    // 5. System preference
+    return { ...defaultThemeSetting, ...getThemeSettingFromMode(ThemeModeSetting.Auto) };`,
+    `    // 5. vaultdrive: light until the person chooses (web/scripts/ledger-auth.mjs §7).
+    return { ...defaultThemeSetting, ...getThemeSettingFromMode(ThemeModeSetting.Light) };`,
+    'signed-out pages light by default'
 );
 const signupHeader = `${account}/public-app/single-signup-v2/LayoutHeader.tsx`;
 patch(

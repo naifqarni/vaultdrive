@@ -18,7 +18,8 @@
  *   - no page errors, console errors or 5xx from the server;
  *   - <html lang> and dir follow the language (rtl in Arabic, inside dialogs and previews too);
  *   - the theme is the one chosen (html[data-theme-mode], set by Proton's ThemeProvider), also
- *     after a reload;
+ *     after a reload; the public link page, where the visitor chose none, is light even in a
+ *     browser set to dark;
  *   - on a phone, the page does not scroll sideways (scrollWidth <= innerWidth);
  *   - the primary actions (New, upload, share, app switcher, account menu, sign out, new event)
  *     are on screen and not covered (elementFromPoint at their centre);
@@ -198,7 +199,9 @@ const englishOn = async (page: Page | Locator) => {
 };
 
 /** The checks every page gets; problems are noted (soft), so one page does not stop the walk. */
-const check = async (cell: Cell, s: Session, app: string, where: string, opts: { root?: Locator } = {}) => {
+const check = async (cell: Cell, s: Session, app: string, where: string, opts: { root?: Locator; theme?: Theme } = {}) => {
+    // The theme the page must show: the cell's, or opts.theme where nobody chose one (light).
+    const theme = opts.theme ?? cell.theme;
     const { page } = s;
     const html = page.locator('html');
     const lang = (await html.getAttribute('lang')) || '';
@@ -218,8 +221,8 @@ const check = async (cell: Cell, s: Session, app: string, where: string, opts: {
         }
     }
     const mode = await html.getAttribute('data-theme-mode');
-    if (mode !== null && mode !== cell.theme) {
-        note(cell, s, where, `theme mode is ${mode}, not ${cell.theme}`);
+    if (mode !== null && mode !== theme) {
+        note(cell, s, where, `theme mode is ${mode}, not ${theme}`);
     } else if (mode === null) {
         // Pages without Proton's ThemeProvider: the background tells.
         const dark = await page.evaluate(() => {
@@ -235,7 +238,7 @@ const check = async (cell: Cell, s: Session, app: string, where: string, opts: {
             const [r, g, b] = (bg(document.elementFromPoint(innerWidth / 2, innerHeight / 2)).match(/\d+/g) || []).map(Number);
             return 0.2126 * r + 0.7152 * g + 0.0722 * b < 110;
         });
-        if (dark !== (cell.theme === 'dark')) {
+        if (dark !== (theme === 'dark')) {
             note(cell, s, where, `no theme mode on the page, and it looks ${dark ? 'dark' : 'light'}`);
         }
     }
@@ -376,7 +379,8 @@ const setTheme = async (s: Session, theme: Theme, lang: Lang) => {
     await page.goto(`${accountURL}/u/0/drive/appearance`);
     const label = msg(lang, 'vd:Ledger', themeLabel[theme]);
     const name = lang === 'en' ? `Use ${label} theme` : msg(lang, 'Action', 'Use ${ label } theme').replace('${ label }', label);
-    // A theme of its own, not the device's (sync with system is the default for a new account).
+    // A theme of its own, not the device's: a new account is light (not synced with the system),
+    // but an earlier run may have left sync with system on.
     const sync = page.locator('#themeSyncToggle');
     await sync.waitFor({ timeout: 60_000 });
     if (await sync.isChecked()) {
@@ -563,12 +567,13 @@ const walkDrive = async (cell: Cell, s: Session) => {
 
 /** The public link, opened by someone who is not signed in, in a browser set to the language. */
 const walkPublicLink = async (cell: Cell, browser: Browser, device: Device) => {
-    // The visitor's browser is set to the cell's language and light or dark mode.
+    // The visitor's browser is set to the cell's language and light or dark mode. The visitor has
+    // chosen no theme, so the page is light even on a dark device (FSS's default).
     const s = await newSession(browser, device, cell.lang === 'ar' ? 'ar-SA' : 'en-US', cell.theme);
     try {
         await s.page.goto(publicURL);
         await expect(s.page.getByText(pdfName).first()).toBeVisible({ timeout: 60_000 });
-        await check(cell, s, 'Public link', 'public link page');
+        await check(cell, s, 'Public link', 'public link page', { theme: 'light' });
         await tappable(cell, s, 'public link page', 'Download', s.page.getByTestId('download-button').or(s.page.getByRole('button', { name: new RegExp(escape(msg(cell.lang, 'Action', 'Download'))) })));
     } finally {
         await s.context.close();

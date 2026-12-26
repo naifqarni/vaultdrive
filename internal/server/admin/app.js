@@ -389,7 +389,8 @@ const AR = {
 
 const prefs = {
   get lang() { return localStorage.getItem("vd-op-lang") || (navigator.language || "").startsWith("ar") && "ar" || "en"; },
-  get theme() { return localStorage.getItem("vd-op-theme") || "auto"; },
+  // Light until the operator picks a theme; a saved "auto" (Automatic) still follows the system.
+  get theme() { return localStorage.getItem("vd-op-theme") || "light"; },
 };
 
 function t(s, vars) {

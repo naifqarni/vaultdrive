@@ -1,5 +1,5 @@
 // FSS landing page: language (English and Arabic), menu, the Sign in and Help links, and the demo request.
-// The page is fully readable without this script. Light and dark follow the system (landing.css).
+// The page is fully readable without this script. It is light by default (landing.css).
 (() => {
   'use strict';
 

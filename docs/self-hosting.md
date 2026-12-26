@@ -293,8 +293,8 @@ What to know:
 `web/landing` is a one-page site for organizations evaluating vaultdrive: security and data
 sovereignty, administration (single sign-on, SCIM, sharing policy, watermarks, audit log),
 the workspace apps, deployment options, what is available and what is coming, and a demo
-request. It has English and Arabic (with right-to-left layout) and follows the light or dark
-setting, with toggles for both. It loads nothing from other hosts and sends nothing: the
+request. It has English and Arabic (with right-to-left layout, and a language toggle) and is
+light, whatever the visitor's device prefers. It loads nothing from other hosts and sends nothing: the
 demo request opens an email in the visitor's own mail app.
 
 The vaultdrive-web image serves it from `/srv/apps/landing` on the hosts in
