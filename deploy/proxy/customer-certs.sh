@@ -81,7 +81,7 @@ if [ -n "$token" ]; then
     code="${json##*$'\n'}"
     json="${json%$'\n'*}"
     if [ "$code" != 200 ]; then
-        fail "the operator API refused the list of web addresses (HTTP $code): $(head -c 300 <<< "$json"). Use an operator API token (Operators, API tokens): the shared admin token stops working once an operator account exists. Or leave the token out to use VAULTDRIVE_DOMAINS_CMD."
+        fail "the operator API refused the list of web addresses (HTTP $code): $(head -c 300 <<< "$json"). Use an operator API token (Operators, API tokens) in VAULTDRIVE_OPERATOR_TOKEN_FILE, or leave the token out to use VAULTDRIVE_DOMAINS_CMD."
     fi
 else
     domains_cmd="${VAULTDRIVE_DOMAINS_CMD:-vaultdrive domains list -json}"
