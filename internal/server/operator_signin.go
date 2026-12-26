@@ -626,13 +626,19 @@ func operatorErr(err error) error {
 
 // createOperator makes a pending account and returns its setup code, for
 // the person it is for.
+//
+// It takes the caller's Password and Code (confirmOperator): a new
+// operator is a way into the panel for whoever gets the setup code.
 func (a *adminAPI) createOperator(r *http.Request) (any, error) {
-	if err := needSession(r); err != nil {
+	var req struct {
+		operatorConfirm
+		Name string
+	}
+	if err := decodeConfirm(r, &req); err != nil {
 		return nil, err
 	}
-	var req struct{ Name string }
-	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil {
-		return nil, adminErr(http.StatusBadRequest, "Bad request")
+	if err := a.confirmOperator(r, req.operatorConfirm); err != nil {
+		return nil, err
 	}
 	name, err := normOperatorName(req.Name)
 	if err != nil {
@@ -698,7 +704,14 @@ func (a *adminAPI) resetOperator(r *http.Request) (any, error) {
 
 func (a *adminAPI) disableOperator(disabled bool) adminHandler {
 	return func(r *http.Request) (any, error) {
-		if err := needSession(r); err != nil {
+		// Both ask for the caller's Password and Code: disabling the
+		// others would keep them out of a stolen session's way, and
+		// enabling gives an account its way in back.
+		var req operatorConfirm
+		if err := decodeConfirm(r, &req); err != nil {
+			return nil, err
+		}
+		if err := a.confirmOperator(r, req); err != nil {
 			return nil, err
 		}
 		id, name, err := a.targetOperator(r)

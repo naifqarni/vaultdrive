@@ -102,10 +102,19 @@ func TestOperatorResetsTwoFactor(t *testing.T) {
 	if !strings.Contains(m.body, "operator") || !strings.Contains(m.body, "https://account.vault.test") {
 		t.Fatalf("email: %s", m.body)
 	}
-	var target string
+	// The organization's log names the user; the reason, which may hold a
+	// phone number, stays in the operator log.
+	var target, opTarget string
 	st.DB.QueryRow(`SELECT target FROM audit_events WHERE tenant_id=? AND action='operator.user_2fa_reset'`, acme).Scan(&target)
-	if !strings.Contains(target, "user="+bobID) || !strings.Contains(target, "reason=lost phone called back") || strings.Contains(target, "ticket=") {
+	if target != "user="+bobID {
 		t.Fatalf("audit target: %q", target)
+	}
+	st.DB.QueryRow(`SELECT target FROM operator_audit WHERE action='operator.user_2fa_reset'`).Scan(&opTarget)
+	if !strings.Contains(opTarget, "user="+bobID) || !strings.Contains(opTarget, "reason=lost phone called back") || strings.Contains(opTarget, "ticket=") {
+		t.Fatalf("operator log target: %q", opTarget)
+	}
+	if res["Emailed"] != true {
+		t.Fatalf("reset: %v", res)
 	}
 	if log := logActions(t, st); !strings.Contains(log, "operator.user_2fa_reset") || !strings.Contains(log, "operator.confirm_failed") {
 		t.Fatalf("operator log: %s", log)
@@ -152,4 +161,44 @@ func TestOperatorNetworksOffEmailsAdmins(t *testing.T) {
 	if !strings.Contains(m.body, `"Acme"`) {
 		t.Fatalf("email: %s", m.body)
 	}
+}
+
+// The "set up a new factor now" rule after a reset lasts the grace period
+// and only counts for resets made while the requirement was on: it is no
+// lasting way around the organization's lock-out.
+func TestTwoFactorResetMarkerIsBounded(t *testing.T) {
+	mails := make(fakeMailer, 64)
+	_, bob, st, a, acme, _ := acmeLockedOut(t, mails)
+	var bobID string
+	st.DB.QueryRow(`SELECT id FROM users WHERE name='bob'`).Scan(&bobID)
+	a.ok("POST", "/api/users/"+bobID+"/2fa/reset", a.confirm(st, J{"Reason": "lost phone"}))
+	bob2 := bob.as("", "")
+	bob2.login("bob", "correct horse")
+	enrollOnly(t, "bob just after the reset", bob2)
+
+	// A month later, without a new factor: locked out like anyone else.
+	st.DB.Exec(`UPDATE org_members SET two_factor_reset=two_factor_reset-? WHERE user_id=?`, 30*24*3600, bobID)
+	if status, res := bob.as("", "").login("bob", "correct horse"); status != 422 || res["Code"] != 2011.0 {
+		t.Fatalf("bob's sign-in a month after the reset: %d %v", status, res)
+	}
+
+	// A reset from before the requirement was switched on counts for
+	// nothing either.
+	since := int64(orgSettingsJSON(t, st, acme)["_TwoFactorRequiredSince"].(float64))
+	st.DB.Exec(`UPDATE org_members SET two_factor_reset=? WHERE user_id=?`, since-60, bobID)
+	if status, res := bob.as("", "").login("bob", "correct horse"); status != 422 || res["Code"] != 2011.0 {
+		t.Fatalf("a reset from before the requirement still counts: %d %v", status, res)
+	}
+}
+
+// The command line's reset is the same reset.
+func TestCLITwoFactorResetMarks(t *testing.T) {
+	mails := make(fakeMailer, 64)
+	_, bob, st, _, _, _ := acmeLockedOut(t, mails)
+	if err := server.DisableTwoFactor(st, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	bob2 := bob.as("", "")
+	bob2.login("bob", "correct horse")
+	enrollOnly(t, "bob after the command line's reset", bob2)
 }

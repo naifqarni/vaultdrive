@@ -24,16 +24,16 @@ import (
 //     and a fresh authenticator code, and a reason, which goes in the logs.
 //     Operators reset each other with "Reset password and app"
 //     (operator_accounts.go), which asks for the same.
-//   - An organization's administrator, for a member who has joined
-//     (org_2fa_reset.go).
 //   - "vaultdrive user disable-2fa" on the server (DisableTwoFactor).
 //
 // A reset removes the authenticator app, its recovery codes and every
 // security key, and signs the account out everywhere, with the sessions it
 // opened as a member. Where the organization requires two-factor sign-in of
 // the account, its next session is enroll-only at once, with no grace
-// period and never locked out, until a new factor is set up
-// (twoFactorLimit). It is written to the organization's audit log (and the
+// period and never locked out, until a new factor is set up or the
+// organization's grace period (at least a day) has passed since the reset
+// (twoFactorLimit). A reset from before the requirement was switched on
+// counts for nothing. It is written to the organization's audit log (and the
 // operator log, for the operator), and the account is emailed at its first
 // address and its verified recovery email, so that someone who did not ask
 // for it hears of it at once.
@@ -101,9 +101,11 @@ func (s *Server) twoFactorRequiredOf(ctx context.Context, userID string) bool {
 // notifyTwoFactorReset emails userID that their factors were removed, at
 // their first address and their verified recovery email. orgName names the
 // organization whose administrator did it, "" for the operator.
-func (s *Server) notifyTwoFactorReset(ctx context.Context, userID, tenant, orgName string, at time.Time) {
+// It returns how many emails it queued: none when the server has no mail,
+// or the person has no address mail reaches.
+func (s *Server) notifyTwoFactorReset(ctx context.Context, userID, tenant, orgName string, at time.Time) int {
 	if s.cfg.Mailer == nil {
-		return
+		return 0
 	}
 	base := s.orgSiteURLOrServer(ctx, tenant)
 	link := appURLFrom(base, "account")
@@ -122,6 +124,7 @@ func (s *Server) notifyTwoFactorReset(ctx context.Context, userID, tenant, orgNa
 		subject, body := twoFactorResetMail(s.userMailLang(s.st.DB, userID), s.brand(), orgName, at, link)
 		s.queueMail(mailTwoFactorReset, addr, subject, body)
 	}
+	return len(seen)
 }
 
 // logText makes free text, such as a reason, safe for a log target: one
@@ -131,7 +134,7 @@ func logText(s string, n int) string {
 		switch {
 		case r == ',' || r == '=':
 			return ' '
-		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029':
 			return ' '
 		}
 		return r
@@ -159,7 +162,9 @@ type operatorConfirm struct {
 // fresh authenticator code, each code once, before an action that takes a
 // protection off someone (a second factor, a network list, another
 // operator's sign-in): a panel left open, or a stolen session cookie, is
-// then not enough. API tokens cannot do these. With AdminPasswordOnly
+// then not enough. API tokens cannot do these. (Other routes that change
+// an organization's sign-in, such as its identity provider, do not ask for
+// it yet.) With AdminPasswordOnly
 // (development servers) the password alone is enough when no code is
 // given. Failures count towards the sign-in limits and go to the operator
 // log.
@@ -263,7 +268,10 @@ func (a *adminAPI) resetUserTwoFactor(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.record(r, tenant, "operator.user_2fa_reset", "user="+id+",reason="+reason)
-	a.s.notifyTwoFactorReset(context.WithoutCancel(r.Context()), id, tenant, "", now)
-	return J{"MustSetUp": a.s.twoFactorRequiredOf(r.Context(), id), "Emailed": a.s.cfg.Mailer != nil}, nil
+	// The reason may hold a phone number or a ticket: it goes in the
+	// operator log only, and the organization's audit log names the user.
+	a.logOperator(r, nil, tenant, "operator.user_2fa_reset", "user="+id+",reason="+reason)
+	a.s.appendAudit(context.WithoutCancel(r.Context()), auditRecord{tenant: tenant, user: "operator", action: "operator.user_2fa_reset", target: "user=" + id, ip: a.clientIP(r)})
+	sent := a.s.notifyTwoFactorReset(context.WithoutCancel(r.Context()), id, tenant, "", now)
+	return J{"MustSetUp": a.s.twoFactorRequiredOf(r.Context(), id), "Emailed": sent > 0}, nil
 }

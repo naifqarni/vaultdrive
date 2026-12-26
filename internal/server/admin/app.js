@@ -411,10 +411,15 @@ const AR = {
   "Reset two-factor": "إعادة تعيين المصادقة الثنائية",
   "Reset two-factor for {name}": "إعادة تعيين المصادقة الثنائية لـ {name}",
   "For someone who lost their phone or security key. This removes their authenticator app, recovery codes and security keys, and signs them out everywhere. Their password and files are not touched. People posing as a locked-out user are a common attack: check who is asking through a channel you already trust, such as a call back on a known number.": "لمن فقد هاتفه أو مفتاح الأمان. يزيل ذلك تطبيق المصادقة ورموز الاسترداد ومفاتيح الأمان، ويسجّل خروجه من كل مكان. لا تُمس كلمة المرور ولا الملفات. انتحال شخصية مستخدم فقد الوصول هجوم شائع: تحقق ممن يطلب ذلك عبر قناة تثق بها مسبقًا، كأن تعاود الاتصال برقم معروف.",
-  "They are emailed about it.": "سيصله بريد بذلك.",
+  "They were emailed about it.": "أُرسل إليه بريد بذلك.",
+  "No email could reach them, so tell them yourself.": "لم يصل إليه أي بريد، فأبلغه بنفسك.",
   "Two-factor was removed from {name}. Their organization requires it, so their next sign-in can only set up a new one.": "أُزيلت المصادقة الثنائية من {name}. تشترطها مؤسسته، لذا لا يتيح تسجيل دخوله التالي إلا إعداد واحدة جديدة.",
   "Two-factor was removed from {name}. They can sign in with their password and set up a new one.": "أُزيلت المصادقة الثنائية من {name}. يمكنه الدخول بكلمة المرور وإعداد واحدة جديدة.",
   "Allowed networks": "الشبكات المسموح بها",
+  "Enable {name}": "تفعيل {name}",
+  "Disable {name}": "تعطيل {name}",
+  "They can sign in again with their password and app.": "يمكنه تسجيل الدخول مجددًا بكلمة المرور والتطبيق.",
+  "{name} can then do everything you can here. Their setup code is shown once.": "سيستطيع {name} بعدها فعل كل ما تفعله هنا. يظهر رمز الإعداد الخاص به مرة واحدة.",
   "On: its people can only reach the server from these networks.": "مفعّلة: لا يصل أفراد المؤسسة إلى الخادم إلا من هذه الشبكات.",
   "Off. The organization's administrators manage the list in their security settings.": "متوقفة. يدير مسؤولو المؤسسة القائمة من إعدادات الأمان لديهم.",
   "Guests too": "والضيوف أيضًا",
@@ -1427,15 +1432,15 @@ function userDetail(u, reload) {
         : action(t("Suspend"), async () => { await api("POST", "api/users/" + id + "/suspend"); await reload(); }, "danger"),
       !u.SSO && (u.Authenticator || u.SecurityKeys) ? action(t("Reset two-factor"), () => confirmDialog({
         title: t("Reset two-factor for {name}", { name: u.Name }),
-        text: t("For someone who lost their phone or security key. This removes their authenticator app, recovery codes and security keys, and signs them out everywhere. Their password and files are not touched. People posing as a locked-out user are a common attack: check who is asking through a channel you already trust, such as a call back on a known number.")
-          + " " + (state.overview && state.overview.MailConfigured ? t("They are emailed about it.") : ""),
+        text: t("For someone who lost their phone or security key. This removes their authenticator app, recovery codes and security keys, and signs them out everywhere. Their password and files are not touched. People posing as a locked-out user are a common attack: check who is asking through a channel you already trust, such as a call back on a known number."),
         button: t("Reset two-factor"),
         reason: true,
         run: async (body) => {
           const r = await api("POST", "api/users/" + id + "/2fa/reset", body);
           await reload();
-          return r.MustSetUp ? t("Two-factor was removed from {name}. Their organization requires it, so their next sign-in can only set up a new one.", { name: u.Name })
-            : t("Two-factor was removed from {name}. They can sign in with their password and set up a new one.", { name: u.Name });
+          return (r.MustSetUp ? t("Two-factor was removed from {name}. Their organization requires it, so their next sign-in can only set up a new one.", { name: u.Name })
+            : t("Two-factor was removed from {name}. They can sign in with their password and set up a new one.", { name: u.Name }))
+            + " " + (r.Emailed ? t("They were emailed about it.") : t("No email could reach them, so tell them yourself."));
         },
       }), "danger") : null),
     el("div", { class: "row" }, confirm, del))));
@@ -1584,15 +1589,18 @@ async function operatorsPage(page, shown) {
     let acts;
     if (o.ID === me.ID) acts = el("span", { class: "sub" }, t("you"));
     else {
-      const act = (label, path, confirmText, cls) => action(label, async () => {
-        if (confirmText && !window.confirm(confirmText)) return;
-        const r = await api("POST", "api/operators/" + encodeURIComponent(o.ID) + "/" + path);
-        await reload();
-        if (r.SetupCode) showOnce(codeBox, t("New setup code for {name}:", { name: o.Name }), r.SetupCode,
-          t("It works once, until {when}. Their old password, app, sessions and tokens no longer work.", { when: when(r.Expires) }));
-      }, cls || "ghost small");
+      const act = (label, path, title, text, cls) => action(label, () => confirmDialog({
+        title, text, button: label,
+        run: async (body) => {
+          await api("POST", "api/operators/" + encodeURIComponent(o.ID) + "/" + path, body);
+          $("dialog").close();
+          await reload();
+        },
+      }), cls || "ghost small");
       acts = el("div", { class: "row" },
-        o.Status === "disabled" ? act(t("Enable"), "enable") : act(t("Disable"), "disable", t("Disable {name}? They are signed out and their tokens stop working.", { name: o.Name }), "danger small"),
+        o.Status === "disabled"
+          ? act(t("Enable"), "enable", t("Enable {name}", { name: o.Name }), t("They can sign in again with their password and app."))
+          : act(t("Disable"), "disable", t("Disable {name}", { name: o.Name }), t("Disable {name}? They are signed out and their tokens stop working.", { name: o.Name }), "danger small"),
         action(t("Reset password and app"), () => confirmDialog({
           title: t("Reset password and app for {name}", { name: o.Name }),
           text: t("Their password, authenticator app, sessions and tokens stop working, and they get a new setup code. Only do this once you know it is really them asking."),
@@ -1613,11 +1621,17 @@ async function operatorsPage(page, shown) {
       el("td", {}, acts));
   });
   const newName = el("input", { placeholder: t("name, such as alice"), autocapitalize: "none", spellcheck: "false", required: true, "aria-label": t("Operator name") });
-  const addForm = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-    const r = await api("POST", "api/operators", { Name: newName.value });
-    await reload({ box: "code", title: t("Setup code for {name}:", { name: r.Name }), secret: r.SetupCode,
-      note: t("Give it to them. It works once, until {when}: they open this panel, choose Set up an account, and add an authenticator app.", { when: when(r.Expires) }) });
-  }); } }, newName, el("button", { type: "submit", class: "primary" }, t("Add operator")));
+  const addForm = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); if (!newName.reportValidity()) return; run(() => confirmDialog({
+    title: t("Add operator"),
+    text: t("{name} can then do everything you can here. Their setup code is shown once.", { name: newName.value.trim().toLowerCase() }),
+    button: t("Add operator"),
+    run: async (body) => {
+      const r = await api("POST", "api/operators", { ...body, Name: newName.value });
+      $("dialog").close();
+      await reload({ box: "code", title: t("Setup code for {name}:", { name: r.Name }), secret: r.SetupCode,
+        note: t("Give it to them. It works once, until {when}: they open this panel, choose Set up an account, and add an authenticator app.", { when: when(r.Expires) }) });
+    },
+  })); } }, newName, el("button", { type: "submit", class: "primary" }, t("Add operator")));
 
   const tokens = await api("GET", "api/tokens");
   const tokenRows = tokens.Tokens.map((tk) => el("tr", {},

@@ -96,10 +96,10 @@ func TestAdminOperators(t *testing.T) {
 	}
 
 	// An operator adds another; the new one sets up their own account.
-	res := root.ok("POST", "/api/operators", J{"Name": "Bob"})
+	res := root.ok("POST", "/api/operators", root.confirm(st, J{"Name": "Bob"}))
 	bobID, code := res["ID"].(string), res["SetupCode"].(string)
-	root.want(409, "POST", "/api/operators", J{"Name": "bob"})
-	root.want(400, "POST", "/api/operators", J{"Name": "bob smith"})
+	root.want(409, "POST", "/api/operators", root.confirm(st, J{"Name": "bob"}))
+	root.want(400, "POST", "/api/operators", root.confirm(st, J{"Name": "bob smith"}))
 	bob := newAdminNoToken(t, srv)
 	bobSecret, step := bob.enroll(code)
 	bob.signIn("bob", bobSecret, step+1)
@@ -111,16 +111,16 @@ func TestAdminOperators(t *testing.T) {
 	// Nobody changes their own account here.
 	var rootID string
 	st.DB.QueryRow(`SELECT id FROM operators WHERE name='root'`).Scan(&rootID)
-	root.want(409, "POST", "/api/operators/"+rootID+"/disable", nil)
+	root.want(409, "POST", "/api/operators/"+rootID+"/disable", root.confirm(st, nil))
 	root.want(409, "POST", "/api/operators/"+rootID+"/reset", root.confirm(st, nil))
-	root.want(404, "POST", "/api/operators/op_nobody/disable", nil)
+	root.want(404, "POST", "/api/operators/op_nobody/disable", root.confirm(st, nil))
 
 	// Disabling signs them out at once; enabling lets them sign in again.
-	root.ok("POST", "/api/operators/"+bobID+"/disable", nil)
+	root.ok("POST", "/api/operators/"+bobID+"/disable", root.confirm(st, nil))
 	bob.want(401, "GET", "/api/overview", nil)
-	root.want(409, "POST", "/api/operators/"+bobID+"/disable", nil)
-	root.ok("POST", "/api/operators/"+bobID+"/enable", nil)
-	root.want(409, "POST", "/api/operators/"+bobID+"/enable", nil)
+	root.want(409, "POST", "/api/operators/"+bobID+"/disable", root.confirm(st, nil))
+	root.ok("POST", "/api/operators/"+bobID+"/enable", root.confirm(st, nil))
+	root.want(409, "POST", "/api/operators/"+bobID+"/enable", root.confirm(st, nil))
 
 	// A reset voids the password, the app and the tokens, with a new code.
 	// It needs the caller's password and a fresh code, and an API token
@@ -141,7 +141,7 @@ func TestAdminOperators(t *testing.T) {
 
 	// Bob cannot leave the server with no operator: root is the other one,
 	// and with root disabled bob is the last.
-	bob2.ok("POST", "/api/operators/"+rootID+"/disable", nil)
+	bob2.ok("POST", "/api/operators/"+rootID+"/disable", bob2.confirm(st, nil))
 	root.want(401, "GET", "/api/overview", nil)
 	if err := server.SetOperatorDisabled(st, "bob", "tester", true); err != nil {
 		t.Fatal(err) // the command line may: it is the way back in

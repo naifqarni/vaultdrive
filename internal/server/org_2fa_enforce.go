@@ -250,7 +250,11 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 	// A member whose factors someone else removed must set up a new one
 	// before anything else, grace period or not: whoever signs in with the
 	// password alone gets no more than that.
-	afterReset := covered && p.reset > 0
+	// It holds for the organization's grace period from the reset (at
+	// least a day), and only for a reset made while the requirement was
+	// on: after that, or for an older reset, the usual rules apply.
+	afterReset := covered && p.reset > 0 && p.reset >= o.since &&
+		s.now().Unix() < p.reset+int64(max(s.orgGrace(o), minTwoFactorRegrace)/time.Second)
 	if !covered || (!afterReset && s.now().Unix() < deadline) {
 		return "", nil
 	}
