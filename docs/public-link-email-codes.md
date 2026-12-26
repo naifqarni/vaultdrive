@@ -99,8 +99,8 @@ While a link is restricted and the caller has no grant, `GET /drive/urls/{token}
 | Wrong codes per client address | 30 per 15 minutes |
 | Codes mailed per link and address | 10 per 24 hours (more are answered as sent, and not mailed) |
 | Wrong codes per link and address | 15 per 24 hours, across its codes |
-| Code requests per link | 200 per 24 hours |
-| Wrong codes per link | 50 per 24 hours, then the link takes no code; the owner is mailed once |
+| Codes mailed per link | 200 per 24 hours, then every request is refused (only codes mailed count) |
+| Wrong codes per link | 50 per 24 hours, then the link takes no code; the owner is mailed once (only codes compared with a waiting code count) |
 | Addresses per link | 50 |
 
 The 15-minute counters are in memory, per node. The 24-hour counters
@@ -121,7 +121,12 @@ address, which is the 24-hour count per link. NIST allows a 6-digit out-of-band 
 limit (at most 100 failures). We keep 6 digits so that the code can be read off a phone and
 typed easily, and lock at 50; mailing the owner follows what Google and Microsoft do when an
 account is being guessed at. A lock is also something a person with the link can cause on
-purpose, to keep the listed people out for a day; the owner can lift it by saving the list.
+purpose, to keep the listed people out for a day; the owner can lift it by saving the list. To
+make that harder, only wrong codes typed while a code is waiting for a listed address count
+towards the link's 50 (a request without one cannot open the link, so it counts only against the
+client address), and only codes actually mailed count towards its 200: a person with the link
+who knows no listed address cannot spend either. Locking a link takes wrong codes for several
+listed addresses (15 each), each of which mails its owner codes they did not ask for.
 
 ## Audit log
 
