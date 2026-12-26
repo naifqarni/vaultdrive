@@ -403,8 +403,8 @@ jobs:
         run: |
           docker tag vaultdrive:ci vaultdrive:local
           echo "127.0.0.1 drive.vaultdrive.localhost" | sudo tee -a /etc/hosts
-          # The drill's Caddy needs host ports 80 and 443. It has failed now and then with
-          # "bind 0.0.0.0:443: address already in use": show who holds them, to find out why.
+          # The drill's Caddy binds 127.0.0.1:80 and :443 (the runner's outbound proxy holds
+          # 127.0.0.2:443, so 0.0.0.0:443 fails). Show the listeners, in case that changes.
           sudo ss -ltnup | grep -E ':(80|443)\b' || echo "ports 80 and 443 are free"
           docker ps -a
           tools/drill/compose-drill.sh
