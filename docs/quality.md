@@ -16,7 +16,7 @@ failed or was cancelled, and counts a skipped job as a pass.
 | Check | Command | What it guards |
 |---|---|---|
 | go vet, gofmt | `go vet ./...` | Suspicious constructs, formatting |
-| Tests | `make test` | Contract tests (one or more per route) and the behaviour tests |
+| Tests | `make test` | Contract tests (one or more per route) and the behaviour tests, on Postgres (`VAULTDRIVE_TEST_POSTGRES`; `make test-db` starts one) |
 | Route coverage | `make coverage` | The README coverage tables match the tests |
 | Lint | `make lint` | `golangci-lint` with `.golangci.yml`; zero findings allowed |
 | Race detector | `make race-pr` | Data races in every package, and in the server's concurrency tests |
