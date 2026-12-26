@@ -10,7 +10,13 @@
 # again.
 set -eu
 : "${PGPASSWORD:?set PGPASSWORD in deploy/postgres.env}"
-psql -v ON_ERROR_STOP=1 --no-psqlrc --username postgres --dbname vaultdrive -v pw="$PGPASSWORD" <<'SQL'
+# psql reads the password from its environment (\getenv), never from its command line, which
+# any process in the container could see while it runs.
+psql -v ON_ERROR_STOP=1 --no-psqlrc --username postgres --dbname vaultdrive <<'SQL'
+\getenv pw PGPASSWORD
+-- Never write a statement holding the password to the log, even when it fails.
+SET log_statement = 'none';
+SET log_min_error_statement = panic;
 CREATE ROLE vaultdrive LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'pw';
 ALTER DATABASE vaultdrive OWNER TO vaultdrive;
 ALTER SCHEMA public OWNER TO vaultdrive;
