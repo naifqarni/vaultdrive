@@ -113,6 +113,10 @@ var orgEventNames = map[string]struct {
 	"member.revoke_session":               {"User signed out of one session", 0},
 	"organization.session_policy":         {"Session rules changed", 0},
 	"auth.session_policy_end":             {"Session ended by the session rules", 0},
+	"auth.session_limit_held":             {"Sign-in held at the session limit", 0},
+	"auth.session_limit_refused":          {"Sign-in refused at the session limit", 0},
+	"session.limit_sign_out_others":       {"Other sessions signed out at the session limit", 0},
+	"organization.session_member_rule":    {"A user's session limits changed", 0},
 	"organization.report_export":          {"Report downloaded", 0},
 
 	"drive.org_volume_create":     {"Shared drive created", 0},

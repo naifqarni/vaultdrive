@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -42,6 +43,14 @@ const (
 	// The organization default (NIST SP 800-63B-4, AAL2 reauthentication).
 	defaultOrgSessionMaxAge = 24 * time.Hour
 	defaultOrgSessionIdle   = time.Hour
+
+	// The default for an organization's administrators, whose sessions
+	// can change everyone's access: the AAL3 reauthentication timeouts of
+	// NIST SP 800-63B-4 (12 hours, 15 minutes of inactivity), which OWASP's
+	// session guidance also gives for high-value accounts. Never longer
+	// than the members' rule.
+	defaultOrgAdminSessionMaxAge = 12 * time.Hour
+	defaultOrgAdminSessionIdle   = 15 * time.Minute
 )
 
 // orgSessionDefaults are the lifetime and idle timeout of an organization's
@@ -70,6 +79,12 @@ type orgSessionPolicy struct {
 	idleMinutes int64
 	updated     int64
 	updatedBy   string
+
+	// Device and session controls (org_session_limits.go).
+	maxWeb, maxDevice int64 // sign-ins at once; 0: no limit
+	endNeedsSession   bool  // only signed-in sessions may end others
+	adminMaxAgeHours  int64 // 0: the default
+	adminIdleMinutes  int64
 }
 
 type sessionPolicyCache struct {
@@ -117,8 +132,9 @@ type rowQuerier interface {
 
 func loadSessionPolicy(ctx context.Context, q rowQuerier, tenant string) (orgSessionPolicy, error) {
 	var p orgSessionPolicy
-	err := q.QueryRowContext(ctx, `SELECT max_age_hours, idle_minutes, updated, updated_by FROM org_session_policies WHERE org_id=?`, tenant).
-		Scan(&p.maxAgeHours, &p.idleMinutes, &p.updated, &p.updatedBy)
+	err := q.QueryRowContext(ctx, `SELECT max_age_hours, idle_minutes, updated, updated_by, max_web_sessions, max_device_sessions,
+		end_needs_session, admin_max_age_hours, admin_idle_minutes FROM org_session_policies WHERE org_id=?`, tenant).
+		Scan(&p.maxAgeHours, &p.idleMinutes, &p.updated, &p.updatedBy, &p.maxWeb, &p.maxDevice, &p.endNeedsSession, &p.adminMaxAgeHours, &p.adminIdleMinutes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return orgSessionPolicy{}, nil
 	}
@@ -127,14 +143,47 @@ func loadSessionPolicy(ctx context.Context, q rowQuerier, tenant string) (orgSes
 
 // sessionLimits are the lifetime and idle timeout that apply to a session
 // of an organization's member: the organization's choice, or the default
-// when it has made none, never past the server's.
-func (s *Server) sessionLimits(p orgSessionPolicy) (maxAge, idle time.Duration) {
+// when it has made none, never past the server's. An administrator's
+// (Member.Role 2) are their own rule, or its default, and never longer
+// than the members'.
+func (s *Server) sessionLimits(p orgSessionPolicy, admin bool) (maxAge, idle time.Duration) {
 	maxAge, idle = s.orgSessionDefaults()
 	if d := time.Duration(p.maxAgeHours) * time.Hour; d > 0 {
 		maxAge = min(d, s.sessionMaxAge())
 	}
 	if d := time.Duration(p.idleMinutes) * time.Minute; d > 0 {
 		idle = min(d, s.sessionIdle())
+	}
+	if admin {
+		adminMaxAge, adminIdle := s.orgAdminSessionDefaults()
+		if d := time.Duration(p.adminMaxAgeHours) * time.Hour; d > 0 {
+			adminMaxAge = d
+		}
+		if d := time.Duration(p.adminIdleMinutes) * time.Minute; d > 0 {
+			adminIdle = d
+		}
+		if adminMaxAge > 0 {
+			maxAge = min(maxAge, adminMaxAge)
+		}
+		if adminIdle > 0 {
+			idle = min(idle, adminIdle)
+		}
+	}
+	return maxAge, idle
+}
+
+// orgAdminSessionDefaults are the lifetime and idle timeout of an
+// organization's administrators while it has not chosen its own:
+// Config.OrgAdminMaxAge and Config.OrgAdminIdleTimeout, 12
+// hours and 15 minutes when zero. A negative value, returned as 0, leaves
+// the members' rule.
+func (s *Server) orgAdminSessionDefaults() (maxAge, idle time.Duration) {
+	maxAge, idle = defaultOrgAdminSessionMaxAge, defaultOrgAdminSessionIdle
+	if d := s.cfg.OrgAdminMaxAge; d != 0 {
+		maxAge = max(d, 0)
+	}
+	if d := s.cfg.OrgAdminIdleTimeout; d != 0 {
+		idle = max(d, 0)
 	}
 	return maxAge, idle
 }
@@ -147,14 +196,14 @@ type sessionState struct {
 // checkSessionPolicy ends a session that the organization's rules have
 // expired, and writes when it was last used. It returns the error the
 // request gets, if any.
-func (s *Server) checkSessionPolicy(c *ctx, uid, userID, tenant string, st sessionState) error {
+func (s *Server) checkSessionPolicy(c *ctx, uid, userID, tenant string, role int, st sessionState) error {
 	now := s.now()
 	if tenant != "" && tenant != userID {
 		p, err := s.sessionPolicyOf(c.Context(), tenant)
 		if err != nil {
 			return err
 		}
-		if maxAge, idle := s.sessionLimits(p); maxAge < s.sessionMaxAge() || idle < s.sessionIdle() {
+		if maxAge, idle := s.sessionLimits(p, role == memberRoleAdmin); maxAge < s.sessionMaxAge() || idle < s.sessionIdle() {
 			var reason string
 			switch {
 			case time.Unix(st.created, 0).Add(maxAge).Before(now):
@@ -190,8 +239,11 @@ func (s *Server) refreshLimits(ctx context.Context, tx *sql.Tx, table, uid strin
 		return maxAge, idle, 0, nil
 	}
 	var tenant, userID string
-	err = tx.QueryRowContext(ctx, `SELECT u.tenant_id, u.id, s.last_seen FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, uid).
-		Scan(&tenant, &userID, &lastSeen)
+	var role int
+	err = tx.QueryRowContext(ctx, `SELECT u.tenant_id, u.id, s.last_seen,
+		COALESCE((SELECT m.role FROM org_members m WHERE m.user_id=u.id AND m.state=1 LIMIT 1),0)
+		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, uid).
+		Scan(&tenant, &userID, &lastSeen, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return maxAge, idle, 0, nil
 	}
@@ -202,7 +254,7 @@ func (s *Server) refreshLimits(ctx context.Context, tx *sql.Tx, table, uid strin
 	if err != nil {
 		return maxAge, idle, lastSeen, err
 	}
-	maxAge, idle = s.sessionLimits(p)
+	maxAge, idle = s.sessionLimits(p, role == memberRoleAdmin)
 	return maxAge, idle, lastSeen, nil
 }
 
@@ -218,7 +270,9 @@ func (s *Server) orgSessionRoutes() {
 func sessionPolicyJSON(p orgSessionPolicy, s *Server) J {
 	maxAge, idle := s.sessionMaxAge(), s.sessionIdle()
 	defMaxAge, defIdle := s.orgSessionDefaults()
-	effMaxAge, effIdle := s.sessionLimits(p)
+	effMaxAge, effIdle := s.sessionLimits(p, false)
+	defAdminMaxAge, defAdminIdle := s.orgAdminSessionDefaults()
+	effAdminMaxAge, effAdminIdle := s.sessionLimits(p, true)
 	return J{
 		"MaxSessionHours":             p.maxAgeHours,
 		"IdleTimeoutMinutes":          p.idleMinutes,
@@ -229,6 +283,20 @@ func sessionPolicyJSON(p orgSessionPolicy, s *Server) J {
 		"ServerMaxSessionHours":       int64(maxAge / time.Hour),
 		"ServerIdleTimeoutMinutes":    int64(idle / time.Minute), // the unit of IdleTimeoutMinutes
 		"UpdateTime":                  p.updated,
+
+		// Administrators (Member.Role 2): never longer than the above.
+		"AdminMaxSessionHours":             p.adminMaxAgeHours,
+		"AdminIdleTimeoutMinutes":          p.adminIdleMinutes,
+		"DefaultAdminMaxSessionHours":      int64(defAdminMaxAge / time.Hour),
+		"DefaultAdminIdleTimeoutMinutes":   int64(defAdminIdle / time.Minute),
+		"EffectiveAdminMaxSessionHours":    int64(effAdminMaxAge / time.Hour),
+		"EffectiveAdminIdleTimeoutMinutes": int64(effAdminIdle / time.Minute),
+
+		// How many browsers and devices one person may be signed in on at
+		// once (org_session_limits.go); 0 for no limit.
+		"MaxBrowserSessions":       p.maxWeb,
+		"MaxDeviceSessions":        p.maxDevice,
+		"OnlySignedInMayEndOthers": boolInt(p.endNeedsSession),
 	}
 }
 
@@ -245,11 +313,17 @@ func (s *Server) getSessionPolicy(c *ctx) (J, error) {
 }
 
 func (s *Server) putSessionPolicy(c *ctx) (J, error) {
-	var req struct{ MaxSessionHours, IdleTimeoutMinutes *int64 }
+	var req struct {
+		MaxSessionHours, IdleTimeoutMinutes           *int64
+		AdminMaxSessionHours, AdminIdleTimeoutMinutes *int64
+		MaxBrowserSessions, MaxDeviceSessions         *int64
+		OnlySignedInMayEndOthers                      *int
+	}
 	if err := c.body(&req); err != nil {
 		return nil, errBadInput
 	}
-	if req.MaxSessionHours == nil && req.IdleTimeoutMinutes == nil {
+	if req.MaxSessionHours == nil && req.IdleTimeoutMinutes == nil && req.AdminMaxSessionHours == nil && req.AdminIdleTimeoutMinutes == nil &&
+		req.MaxBrowserSessions == nil && req.MaxDeviceSessions == nil && req.OnlySignedInMayEndOthers == nil {
 		return nil, errBadInput
 	}
 	m, err := c.requireOrgAdminFor("account.security_policy.update")
@@ -260,22 +334,63 @@ func (s *Server) putSessionPolicy(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v := req.MaxSessionHours; v != nil {
+	hours := func(v *int64, dst *int64, what string) error {
+		if v == nil {
+			return nil
+		}
 		if *v != 0 && (*v < minSessionPolicyHours || *v > maxSessionPolicyHours) {
-			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Session lifetime must be between 1 hour and 180 days, or 0 for the default")
+			return errf(http.StatusUnprocessableEntity, codeInvalidValue, what+" must be between 1 hour and 180 days, or 0 for the default")
 		}
-		p.maxAgeHours = *v
+		*dst = *v
+		return nil
 	}
-	if v := req.IdleTimeoutMinutes; v != nil {
-		if *v != 0 && (*v < minSessionIdleMinutes || *v > maxSessionIdleMinutes) {
-			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Idle timeout must be between 5 minutes and 90 days, or 0 for the default")
+	minutes := func(v *int64, dst *int64, what string) error {
+		if v == nil {
+			return nil
 		}
-		p.idleMinutes = *v
+		if *v != 0 && (*v < minSessionIdleMinutes || *v > maxSessionIdleMinutes) {
+			return errf(http.StatusUnprocessableEntity, codeInvalidValue, what+" must be between 5 minutes and 90 days, or 0 for the default")
+		}
+		*dst = *v
+		return nil
+	}
+	count := func(v *int64, dst *int64) error {
+		if v == nil {
+			return nil
+		}
+		if *v < 0 || *v > maxSessionLimit {
+			return errf(http.StatusUnprocessableEntity, codeInvalidValue, fmt.Sprintf("A limit must be between 1 and %d, or 0 for none", maxSessionLimit))
+		}
+		*dst = *v
+		return nil
+	}
+	for _, err := range []error{
+		hours(req.MaxSessionHours, &p.maxAgeHours, "Session lifetime"),
+		minutes(req.IdleTimeoutMinutes, &p.idleMinutes, "Idle timeout"),
+		hours(req.AdminMaxSessionHours, &p.adminMaxAgeHours, "Administrators' session lifetime"),
+		minutes(req.AdminIdleTimeoutMinutes, &p.adminIdleMinutes, "Administrators' idle timeout"),
+		count(req.MaxBrowserSessions, &p.maxWeb),
+		count(req.MaxDeviceSessions, &p.maxDevice),
+	} {
+		if err != nil {
+			return nil, err
+		}
+	}
+	if v := req.OnlySignedInMayEndOthers; v != nil {
+		if *v != 0 && *v != 1 {
+			return nil, errBadInput
+		}
+		p.endNeedsSession = *v == 1
 	}
 	p.updated, p.updatedBy = store.Now(), c.userID
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO org_session_policies(org_id, max_age_hours, idle_minutes, updated, updated_by) VALUES(?,?,?,?,?)
+	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO org_session_policies(org_id, max_age_hours, idle_minutes, updated, updated_by,
+		max_web_sessions, max_device_sessions, end_needs_session, admin_max_age_hours, admin_idle_minutes) VALUES(?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(org_id) DO UPDATE SET max_age_hours=excluded.max_age_hours, idle_minutes=excluded.idle_minutes,
-		updated=excluded.updated, updated_by=excluded.updated_by`, m.id, p.maxAgeHours, p.idleMinutes, p.updated, p.updatedBy); err != nil {
+		updated=excluded.updated, updated_by=excluded.updated_by, max_web_sessions=excluded.max_web_sessions,
+		max_device_sessions=excluded.max_device_sessions, end_needs_session=excluded.end_needs_session,
+		admin_max_age_hours=excluded.admin_max_age_hours, admin_idle_minutes=excluded.admin_idle_minutes`,
+		m.id, p.maxAgeHours, p.idleMinutes, p.updated, p.updatedBy, p.maxWeb, p.maxDevice, boolInt(p.endNeedsSession),
+		p.adminMaxAgeHours, p.adminIdleMinutes); err != nil {
 		return nil, err
 	}
 	s.forgetSessionPolicy(m.id)
@@ -337,7 +452,8 @@ func (s *Server) revokeMemberSession(c *ctx) (J, error) {
 	if n == 0 {
 		return nil, notFound
 	}
-	if err := s.endSession(c, uid, true); err != nil {
+	// The whole sign-in: the browser or device, with every app it opened.
+	if _, err := s.endSignInOf(c.Context(), r.userID.String, uid); err != nil {
 		return nil, err
 	}
 	s.m.sessionsEnded.With("revoked").Inc()

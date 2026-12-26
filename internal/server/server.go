@@ -185,6 +185,12 @@ type Config struct {
 	// hour; negative leaves the server's limits.
 	OrgSessionMaxAge      time.Duration
 	OrgSessionIdleTimeout time.Duration
+	// OrgAdminMaxAge and OrgAdminIdleTimeout are the same for
+	// organizations' administrators. Zero means 12 hours and 15 minutes;
+	// negative leaves the members' rule. An administrator's rule is never
+	// longer than the members'.
+	OrgAdminMaxAge      time.Duration
+	OrgAdminIdleTimeout time.Duration
 	// MaxLinks caps the files and folders (trashed and draft included) on
 	// one user's volumes. Zero means 1,000,000.
 	MaxLinks int
@@ -1040,6 +1046,7 @@ func (s *Server) registerRoutes() {
 	s.orgHoldRoutes()
 	s.orgNetworkRoutes()
 	s.orgSessionRoutes()
+	s.orgSessionLimitRoutes()
 	s.orgReportRoutes()
 	s.orgSSORoutes()
 	s.scimRoutes()

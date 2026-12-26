@@ -78,6 +78,10 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 	if len(req.Payload) > 64<<10 {
 		return nil, errBadInput
 	}
+	// The organization's session limits (org_session_limits.go).
+	if err := s.checkForkLimit(c, req.Independent == 1, req.ChildClientID); err != nil {
+		return nil, err
+	}
 	s.pruneForks()
 	// A fork of a session an admin opened as a member stays the admin's.
 	byAdmin, adminUserID, err := s.sessionByAdmin(c)
@@ -235,6 +239,10 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 		if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, parentUID.String, uid); err != nil {
 			return nil, err
 		}
+	}
+	// Which sign-in it counts as (org_session_limits.go).
+	if err := s.markFork(c, uid, parentUID.String, independent != 0); err != nil {
+		return nil, err
 	}
 	localID, err := s.assignLocalID(c, uid, userID.String)
 	if err != nil {
