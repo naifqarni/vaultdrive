@@ -86,6 +86,9 @@
 #     web/nextcloud, docs/nextcloud-migration.md).
 #   - Outside sharing: an Account app page for organization admins, with the sharing policy,
 #     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
+#   - Sessions and devices: an Account app page for organization admins, with session length,
+#     browser and device limits and each member's sign-ins (web/scripts/org-sessions.mjs,
+#     web/org-sessions, docs/org-sessions.md).
 #   - Organization overview: the first Account app page for organization admins, with seats,
 #     storage, two-factor and recovery coverage and the setup steps left
 #     (web/scripts/org-overview.mjs, web/org-overview, internal/server/org_overview.go).
