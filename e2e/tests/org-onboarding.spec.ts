@@ -198,6 +198,10 @@ test('a. the operator creates the organization; its administrator joins from the
     const created = await operator('POST', '/api/organizations', { Name: org, AdminEmail: admin.email, AdminName: admin.name, MaxMembers: 10 });
     expect(created.Invited, JSON.stringify(created)).toBe(true);
     expect(created.TemporaryPassword).toBeUndefined();
+    // Nothing is emailed at creation: the operator sends the invitation
+    // once the organization's setup looks right.
+    expect(created.InviteSent).toBe(false);
+    await operator('POST', `/api/organizations/${created.ID}/invite`);
 
     const token = await waitForJoinToken(admin.email);
     adminContext = await browser.newContext({ viewport: { width: 1400, height: 900 } });

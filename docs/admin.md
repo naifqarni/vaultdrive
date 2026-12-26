@@ -136,10 +136,19 @@ everyone needs two-factor. The web address is set before the invitation goes out
 already uses `account.<address>` (`POST /api/organizations` takes it as `"Domain"`).
 
 With email set up (SMTP and `VAULTDRIVE_PUBLIC_URL`), the administrator is **invited**: they
-get an email with a link that works for 7 days, open it, and choose their own password. Their
-browser makes their keys then, and you never hold a password of theirs. Until they do, the
-organization's row offers **Send the administrator's invitation again**, which emails a new
-link and stops the old one (`POST /api/organizations/{id}/invite`).
+get an email with a link, open it, and choose their own password. Their browser makes their
+keys then, and you never hold a password of theirs.
+
+**Nothing is emailed when you create the organization.** Its web address needs a minute or two
+for its certificate, and you may still be setting up its sign-in, so a link sent at once could
+open on a certificate warning. The organization's page shows **Administrator's invitation:
+Not sent**. Once the web address shows **Working** and the sign-in looks right, press **Send
+invitation** (`POST /api/organizations/{id}/invite`). If the address does not work yet, a
+warning shows above the button, which then says **Send anyway**; it does not stop you. An
+invitation you have not sent waits however long you take. The link works for 7 days
+from when it is sent. After that the page shows when it was sent and to whom, and **Send
+again** emails a new link and stops the old one. A script that has set everything up can pass
+`"SendInvite": true` to `POST /api/organizations` to send it at once.
 
 Without email, for an address on the server's own domain (which receives no mail), or when
 you untick the invitation, the administrator gets an account with a **one-time password**
