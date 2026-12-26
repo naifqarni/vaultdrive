@@ -10,7 +10,7 @@
 //   sharing       who can open a file, how links keep their key, and how to take access back
 //   done          what is now protecting them, and "Move from old cloud"
 //
-// Every claim is true of this server (see vdFirstUse.ts for what decides the wording). The words
+// Every claim is true of this server (see vdFirstUseSteps.ts for what decides the wording). The words
 // "zero trust", "military-grade" and padlocks on everything stay out: the protection is shown in
 // what happens, not in adjectives.
 //
@@ -56,7 +56,7 @@ import {
     savedStep,
     stepsFor,
     wantsReplay,
-} from './vdFirstUse';
+} from './vdFirstUseSteps';
 import './VdFirstUse.scss';
 
 const session = () => (typeof window === 'undefined' ? undefined : window.sessionStorage);
