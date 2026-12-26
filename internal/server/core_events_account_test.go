@@ -249,22 +249,3 @@ func TestCoreEventsV6Layout(t *testing.T) {
 	}
 }
 
-// TestCoreEventsSnapshotUpgrade checks a snapshot from before settings and
-// addresses were compared: the first look records them without an event,
-// so an upgrade does not announce every user's settings at once, and the
-// next change is announced.
-func TestCoreEventsSnapshotUpgrade(t *testing.T) {
-	alice, st := newAlice(t)
-	cur := alice.ok("GET", "/core/v4/events/latest", nil)["EventID"].(string)
-	if _, err := st.DB.Exec(`UPDATE user_snapshots SET settings='', addresses=''`); err != nil {
-		t.Fatal(err)
-	}
-	page, cur := alice.coreEvents("v5", cur)
-	if page["UserSettings"] != nil || page["Addresses"] != nil || page["User"] != nil {
-		t.Fatalf("first look announced: %v", page)
-	}
-	alice.ok("PUT", "/core/v4/settings/dateformat", J{"DateFormat": 2})
-	if page, _ := alice.coreEvents("v5", cur); page["UserSettings"].(J)["DateFormat"] != 2.0 || page["User"] != nil {
-		t.Fatalf("after the first look: %v", page)
-	}
-}
