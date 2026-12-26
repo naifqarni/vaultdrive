@@ -372,13 +372,15 @@ func TestHelpPagesAreServedEverywhere(t *testing.T) {
 	}
 }
 
-// The web apps' own headers (docs/security/README.md, G9) are the same in every Caddyfile and
-// reach every app: HSTS, no sniffing, and a frame-ancestors list of the apps themselves.
+// The web apps' own headers (docs/security/README.md, G9; docs/security/web-headers.md) are the
+// same in every Caddyfile and reach every app: HSTS, no sniffing, a browsing context group of
+// their own, and a script policy (TestAppPolicy).
 func TestAppHeadersEverywhere(t *testing.T) {
 	want := snippet(t, "../web/Caddyfile", "app_headers")
 	for _, s := range []string{`Strict-Transport-Security "max-age=31536000"`, `X-Content-Type-Options "nosniff"`,
-		"frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2};",
-		"frame-ancestors 'self';", "+Content-Security-Policy"} {
+		`Referrer-Policy "strict-origin-when-cross-origin"`, `Cross-Origin-Opener-Policy "same-origin"`,
+		`Cross-Origin-Resource-Policy "same-site"`, `Permissions-Policy "camera=(), microphone=(), geolocation=()`,
+		"header @appsibling +Content-Security-Policy", "header @appalone +Content-Security-Policy"} {
 		if !strings.Contains(want, s) {
 			t.Errorf("(app_headers) lacks %q", s)
 		}
@@ -509,5 +511,125 @@ func TestCaddyPassesOneClientAddressToVaultdrive(t *testing.T) {
 	}
 	if !strings.Contains(string(proxy), "\t\ttrusted_proxies_strict\n") {
 		t.Error("proxy/Caddyfile: trusted_proxies without trusted_proxies_strict lets a client choose its address with its own X-Forwarded-For")
+	}
+}
+
+// appPolicies are the apps' two policies in web/Caddyfile: for a host with app siblings, and for one alone.
+func appPolicies(t *testing.T) (sibling, alone map[string][]string) {
+	t.Helper()
+	text := snippet(t, "../web/Caddyfile", "app_headers")
+	parse := func(prefix string) map[string][]string {
+		i := strings.Index(text, prefix)
+		if i < 0 {
+			t.Fatalf("(app_headers) has no %q", prefix)
+		}
+		line := text[i+len(prefix):]
+		line = line[:strings.Index(line, `"`)]
+		out := map[string][]string{}
+		for _, d := range strings.Split(line, ";") {
+			f := strings.Fields(d)
+			if len(f) == 0 {
+				continue
+			}
+			if _, dup := out[f[0]]; dup {
+				t.Errorf("%s names %s twice", prefix, f[0])
+			}
+			out[f[0]] = f[1:]
+		}
+		return out
+	}
+	return parse(`header @appsibling +Content-Security-Policy "`), parse(`header @appalone +Content-Security-Policy "`)
+}
+
+// The apps' Content-Security-Policy: their own scripts and WebAssembly only, inline scripts by
+// hash alone, <object> for blob: alone, no other host to send data to, and the same policy on every host but
+// for the app hosts it may frame and be framed by.
+func TestAppPolicy(t *testing.T) {
+	sibling, alone := appPolicies(t)
+	exact := map[string]string{
+		"default-src": "'self'",
+		"style-src":   "'self' 'unsafe-inline'",
+		"img-src":     "'self' blob: data:",
+		"media-src":   "'self' blob: data:",
+		"connect-src": "'self' blob: data:",
+		"worker-src":  "'self' blob:",
+		"object-src":  "blob:",
+		"base-uri":    "'self'",
+		"form-action": "'self'",
+	}
+	for name, p := range map[string]map[string][]string{"@appsibling": sibling, "@appalone": alone} {
+		for d, want := range exact {
+			if got := strings.Join(p[d], " "); got != want {
+				t.Errorf("%s: %s is %q, want %q", name, d, got, want)
+			}
+		}
+		script := p["script-src"]
+		if len(script) < 2 || script[0] != "'self'" || script[1] != "'wasm-unsafe-eval'" {
+			t.Errorf("%s: script-src %v does not start with 'self' 'wasm-unsafe-eval'", name, script)
+		}
+		for _, s := range script[2:] {
+			if !strings.HasPrefix(s, "'sha256-") {
+				t.Errorf("%s: script-src allows %s; only hashes may be added", name, s)
+			}
+		}
+		for d, sources := range p {
+			for _, s := range sources {
+				if s == "*" || s == "'unsafe-eval'" || s == "https:" || s == "http:" || strings.Contains(s, "://") ||
+					(s == "'unsafe-inline'" && d != "style-src") || (strings.HasPrefix(s, "*") && d != "frame-src") {
+					t.Errorf("%s: %s allows %s", name, d, s)
+				}
+			}
+		}
+		if strings.Join(p["frame-src"], " ") != strings.Join(p["child-src"], " ") {
+			t.Errorf("%s: child-src (older browsers' frame-src) differs from frame-src", name)
+		}
+		if p["frame-src"][0] != "'self'" || p["frame-ancestors"][0] != "'self'" {
+			t.Errorf("%s: frame-src or frame-ancestors does not start with 'self'", name)
+		}
+	}
+	// The same policy on both, but for the apps' own hosts.
+	for d := range sibling {
+		if d == "frame-src" || d == "child-src" || d == "frame-ancestors" || d == "font-src" {
+			continue
+		}
+		if strings.Join(sibling[d], " ") != strings.Join(alone[d], " ") {
+			t.Errorf("%s differs between @appsibling and @appalone", d)
+		}
+	}
+	if len(sibling) != len(alone) {
+		t.Errorf("@appsibling has %d directives, @appalone %d", len(sibling), len(alone))
+	}
+	b := "{re.appbase.1}{re.appbase.2}"
+	if got := strings.Join(alone["frame-ancestors"], " "); got != "'self'" {
+		t.Errorf("@appalone: frame-ancestors %q, want 'self' alone", got)
+	}
+	if got := strings.Join(alone["font-src"], " "); got != "'self' data:" {
+		t.Errorf("@appalone: font-src %q, want 'self' data:", got)
+	}
+	if got, want := strings.Join(sibling["font-src"], " "), "'self' data: drive."+b+" account."+b+" calendar."+b; got != want {
+		t.Errorf("@appsibling: font-src %q, want %q", got, want)
+	}
+	if got := strings.Join(alone["frame-src"], " "); got != "'self' blob: data:" {
+		t.Errorf("@appalone: frame-src %q, want 'self' blob: data:", got)
+	}
+	if got, want := strings.Join(sibling["frame-ancestors"], " "), "'self' drive."+b+" account."+b+" calendar."+b; got != want {
+		t.Errorf("@appsibling: frame-ancestors %q, want %q", got, want)
+	}
+	for _, s := range sibling["frame-src"][3:] {
+		if !strings.HasSuffix(s, "."+b) || strings.HasPrefix(s, "*") {
+			t.Errorf("@appsibling: frame-src allows %s, not one of the apps' own hosts", s)
+		}
+	}
+}
+
+// The pages with a policy of their own replace the apps' (Caddy's header without +), so the two
+// do not add up to a looser or a broken one.
+func TestOwnPoliciesReplaceTheApps(t *testing.T) {
+	for _, file := range []string{"../web/Caddyfile", "Caddyfile", "proxy/Caddyfile"} {
+		for _, name := range []string{"office_headers", "help_headers"} {
+			if !strings.Contains(snippet(t, file, name), "\t\tContent-Security-Policy \"") {
+				t.Errorf("%s: (%s) adds to the apps' policy instead of replacing it", file, name)
+			}
+		}
 	}
 }

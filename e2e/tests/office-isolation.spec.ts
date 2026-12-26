@@ -131,6 +131,9 @@ for (const setup of [
 
         test.beforeAll(async ({ browser }) => {
             canary = await startCanary();
+            // What the browser blocks on its way to the canary is the test passing, not a
+            // violation of the apps' policy to report (scripts/csp-check.ts).
+            await fetch(`http://127.0.0.1:${port}/__csp-expect`, { method: 'POST', body: canary.url });
             context = await browser.newContext({ baseURL: setup.drive, viewport: { width: 1280, height: 800 } });
             context.on('request', (req) => {
                 let frame = '';

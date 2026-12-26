@@ -81,6 +81,18 @@ WORKDIR /src
 COPY web/help web/help
 RUN node web/help/build.mjs --strict
 
+# Every inline script of the apps is one their Content-Security-Policy allows by its hash
+# (app_headers in web/Caddyfile, web/scripts/csp-inline.mjs): otherwise the image fails to build
+# rather than serve a page whose script the browser refuses. The image keeps the stamp only.
+FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS csp
+WORKDIR /src
+COPY web/scripts/csp-inline.mjs web/scripts/
+COPY web/Caddyfile web/
+COPY --from=drive /out/drive /out/drive
+COPY --from=drive /out/account /out/account
+COPY --from=drive /out/calendar /out/calendar
+RUN node web/scripts/csp-inline.mjs web/Caddyfile /out/drive /out/account /out/calendar > /csp-checked
+
 FROM caddy:2.11@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
 COPY --from=drive /out/drive /srv/apps/drive
 COPY --from=drive /out/account /srv/apps/account
@@ -89,3 +101,4 @@ COPY --from=drive /out/verify /srv/apps/verify
 COPY web/landing /srv/apps/landing
 COPY --from=help /src/web/help/dist /srv/apps/help
 COPY web/Caddyfile /etc/caddy/Caddyfile
+COPY --from=csp /csp-checked /etc/caddy/csp-checked

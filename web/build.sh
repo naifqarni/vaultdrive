@@ -47,6 +47,8 @@
 #     look, English and Arabic (web/scripts/recovery-kit.mjs, web/recovery-kit).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
+#   - No zod `new Function` probe, which the apps' Content-Security-Policy refuses and reports
+#     (web/scripts/csp-fixes.mjs, docs/security/web-headers.md).
 #   - Offboarding: the Users page offers "Disable user" for every member who joined, not only
 #     Proton's sub-users (web/scripts/member-disable.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
@@ -197,6 +199,7 @@ build_drive() {
     node "$repo/web/scripts/pqc-default.mjs" "$src"
     node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/csp-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/a11y.mjs" "$src"
     node "$repo/web/scripts/search-fresh.mjs" "$src"

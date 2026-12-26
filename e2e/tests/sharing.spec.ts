@@ -164,7 +164,9 @@ const exactRow = (page: Page, name: string) =>
     page.getByTestId('drive-explorer-row').filter({ has: page.getByText(name, { exact: true }) });
 
 const goHome = async (page: Page) => {
-    await page.goto('/');
+    // Wait for the toolbar, not the "load" event: in Firefox a load once never came (a
+    // request the page keeps open), and the toolbar is what the test needs.
+    await page.goto('/', { waitUntil: 'commit' });
     await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
 };
 
@@ -234,7 +236,21 @@ const accept = async (page: Page, name: string) => {
     await expect(item).toBeVisible({ timeout: 30_000 });
     const button = item.getByTestId('share-accept-button');
     if (await button.isVisible().catch(() => false)) {
-        await button.click();
+        // A click while "Shared with me" is still redrawing its rows can be lost (seen in
+        // WebKit). Wait for the accept call the click sends; if none went out, click again.
+        const sent = () => page.waitForRequest((r) => /\/invitations\/[^/]+\/accept/.test(r.url()), { timeout: 10_000 });
+        let accepted = false;
+        for (let i = 0; i < 3 && !accepted; i++) {
+            if (!(await button.isVisible().catch(() => false))) {
+                break;
+            }
+            const request = sent();
+            await button.click();
+            accepted = await request.then(() => true, () => false);
+        }
+        if (!accepted) {
+            console.log(`::warning::sharing accept(${name}): no accept call went out after 3 clicks`);
+        }
         await expect(button).toBeHidden({ timeout: 30_000 });
     }
 };
@@ -458,8 +474,14 @@ test('editor moves and trashes inside the share, and copies to their own drive',
     if (!(await destination.isVisible().catch(() => false))) {
         await dialog.getByRole('button', { name: `Toggle subfolders of ${folder}` }).click();
     }
-    await destination.click();
-    await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+    // The folder is chosen once Move turns on (a click while the tree is still loading its
+    // children does not choose it; seen in WebKit).
+    const move = dialog.getByRole('button', { name: 'Move', exact: true });
+    await expect(async () => {
+        await destination.click();
+        await expect(move).toBeEnabled({ timeout: 3_000 });
+    }).toPass({ timeout: 30_000 });
+    await move.click();
     await expect(row(page, `from-bob-${run}.txt`)).toBeHidden();
 
     // Trash the live file.
