@@ -40,6 +40,7 @@ a branch, to run the full suite before merging) run everything.
 | Job | On a pull request |
 |---|---|
 | `make test` (with vet and gofmt), `make coverage` | Go code changed (see the next line). A web-only change (`web/`, `sdk/`, `e2e/packages/`) skips them: its quick check is the Node tests, a few seconds |
+| Postgres quick check (store, backup and `cmd/vaultdrive` tests on Postgres) | Go code changed |
 | Docker image | Go code, `web/Caddyfile` or the Dockerfile changed |
 | Lint, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
 | Monitoring config | `deploy/monitoring` |
@@ -49,7 +50,9 @@ a branch, to run the full suite before merging) run everything.
 | Race detector, statement coverage, one database connection, Postgres and S3 backends, upgrade from the previous release, against a real Keycloak, source tree and server image scans | Never: `main`, nightly and manual runs only |
 | Browser tests (`e2e.yml`), load test (`load.yml`), web apps image (`web.yml`) | Never. They run on `main` every three hours when `main` changed since their last finished run (each workflow's `fresh` job), and on demand. Then the browser tests run every shard |
 
-Main and the nightly run every shard and every backend. When one of those
+Main and the nightly run every shard and every backend. The whole server
+suite on Postgres takes about 25 minutes in one job, so on `main` each block
+store variant runs it in three shards side by side (`.github/ci/backend-shard.sh`). When one of those
 runs fails, `.github/workflows/main-red.yml` opens an issue titled "main is
 red" (or comments on the open one): fix main before merging more, then close
 it. On a pull request, a change to `.github/workflows/` or `.github/ci/` turns on every quick job. A new

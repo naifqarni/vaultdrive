@@ -144,21 +144,53 @@ jobs:
         if: always()
         run: go run ./tools/covercheck -profile cover.out >> "$GITHUB_STEP_SUMMARY" || true
 
-  # The contract suite on the other storage backends (docs/storage.md), three
-  # variants side by side. Pull requests run them when the storage layer
-  # changes; main, release branches and the nightly run them always, so a
-  # Postgres-only bug in a handler's SQL shows up on main within the hour
-  # and opens a "main is red" issue (main-red.yml).
-  backends:
-    name: Postgres backend (${{ matrix.blocks }} blocks)
+  # The quick Postgres check on pull requests: the storage layer, backups and
+  # the command (migrate, the SQLite-left-behind refusal) on Postgres, a few
+  # minutes. The whole server suite on Postgres is too long for the check
+  # before merging (about 25 minutes), so it runs on main, sharded (backends).
+  postgres-quick:
+    name: Postgres quick check
     needs: changes
-    if: github.event_name != 'pull_request' && needs.changes.outputs.store == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 -timeout 15m ./internal/store/ ./internal/backup/ ./cmd/vaultdrive/
+
+  # The contract suite on Postgres with each block store (docs/storage.md):
+  # main, release branches and the nightly, never before merging. Each
+  # variant is split into three shards (.github/ci/backend-shard.sh) that run
+  # side by side, so a Postgres-only bug in a handler's SQL shows up on main
+  # within about ten minutes and opens a "main is red" issue (main-red.yml).
+  backends:
+    name: Postgres backend (${{ matrix.blocks }} blocks, ${{ matrix.shard }}/3)
+    needs: changes
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         blocks: ["fake S3", "SeaweedFS S3", "mirrored"]
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:16
@@ -187,9 +219,10 @@ jobs:
         run: |
           docker run -d --name s3 -p 127.0.0.1:8333:8333 chrislusf/seaweedfs:latest server -s3
           for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8333/ && break; sleep 1; done
-      - name: make test-backends
+      - name: make test-backends (this shard)
         env:
           BLOCKS: ${{ matrix.blocks }}
+          SHARD: ${{ matrix.shard }}
         run: |
           case "$BLOCKS" in
           "fake S3") s3=fake ;;
@@ -197,7 +230,7 @@ jobs:
           mirrored) s3=mirror ;;
           *) echo "unknown blocks: $BLOCKS"; exit 1 ;;
           esac
-          make test-backends VAULTDRIVE_TEST_S3="$s3"
+          VAULTDRIVE_TEST_S3="$s3" .github/ci/backend-shard.sh "$SHARD" 3
       - name: S3 server log
         if: failure() && matrix.blocks == 'SeaweedFS S3'
         run: docker logs s3 2>&1 | tail -50
@@ -487,7 +520,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, test, one-conn, lint, race, cover, backends, upgrade, keycloak, coverage, node, docker, monitoring]
+    needs: [changes, test, one-conn, lint, race, cover, postgres-quick, backends, upgrade, keycloak, coverage, node, docker, monitoring]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
