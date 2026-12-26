@@ -59,7 +59,7 @@ func TestRecoveryPhraseResetRemovesFactors(t *testing.T) {
 	phrase := setPhrase(t, c, "/core/v4/settings/mnemonic", c.proof("correct horse"))
 	enableTOTP(t, c, totpStep())
 	if _, err := st.DB.Exec(`INSERT INTO fido2_keys(id,user_id,public_key,name,format,sign_count,created)
-		SELECT 'key1', id, x'00', 'Key', 'none', 0, ? FROM users WHERE name='alice'`, time.Now().Unix()); err != nil {
+		SELECT 'key1', id, ?, 'Key', 'none', 0, ? FROM users WHERE name='alice'`, []byte{0}, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if totp, codes, keys := factorCounts(t, st, "alice"); totp != 1 || codes == 0 || keys != 1 {
