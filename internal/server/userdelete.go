@@ -62,6 +62,14 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 		if others > 0 {
 			return errInOrganization
 		}
+		// The account's data goes first, while it still has the
+		// organization's tenant: removing its membership moves the account
+		// and its volumes to a tenant of their own (org_members_tenant_delete),
+		// which a request scoped to the organization (an administrator
+		// removing a guest) no longer sees under row-level security.
+		if err := deleteUserData(tx, userID, true); err != nil {
+			return err
+		}
 		for _, q := range []struct{ sql, arg string }{
 			{`DELETE FROM org_role_assignments WHERE member_id=?`, memberID},
 			{`DELETE FROM org_invited_members WHERE member_id=?`, memberID},
@@ -82,6 +90,8 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 				return err
 			}
 		}
+		_, err := tx.Exec(`DELETE FROM users WHERE id=?`, userID)
+		return err
 	}
 	return deleteUserTx(tx, userID)
 }
@@ -321,6 +331,13 @@ func deleteUserTx(tx *sql.Tx, userID string) error {
 	if orgs > 0 {
 		return errors.New("the user is in an organization; remove them from it first")
 	}
+	return deleteUserData(tx, userID, false)
+}
+
+// deleteUserData deletes everything the account owns and, unless keepUser,
+// its users row too. With keepUser the caller deletes that row once it has
+// removed what still refers to it (its organization membership).
+func deleteUserData(tx *sql.Tx, userID string, keepUser bool) error {
 	if err := deleteUserCalendars(tx, userID); err != nil {
 		return fmt.Errorf("calendars: %w", err)
 	}
@@ -328,7 +345,11 @@ func deleteUserTx(tx *sql.Tx, userID string) error {
 	if err := collectOwnedIDs(tx, userOwned, userID, sets); err != nil {
 		return err
 	}
-	return deleteOwnedRows(tx, sets, nil)
+	var skip func(string) bool
+	if keepUser {
+		skip = func(tc string) bool { return tc == "users.id" }
+	}
+	return deleteOwnedRows(tx, sets, skip)
 }
 
 // collectOwnedIDs adds to sets the ids each query of owned lists for id.

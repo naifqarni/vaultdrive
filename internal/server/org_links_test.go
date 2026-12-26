@@ -313,8 +313,23 @@ func TestGuestAccounts(t *testing.T) {
 	if g := mallory.ok("GET", "/core/v4/organizations/guests", nil)["Guests"].([]any); len(g) != 0 {
 		t.Fatalf("Rival sees guests: %v", g)
 	}
+	// The web client makes a photos volume the first time a guest opens
+	// Drive: removing the guest takes it too.
+	for _, q := range []string{
+		`INSERT INTO volumes(id,user_id,state,share_id,created,modified,tenant_id) SELECT 'gina-photos', id, 1, '', 0, 0, tenant_id FROM users WHERE id=?`,
+		`INSERT INTO photo_volumes(volume_id,user_id) VALUES('gina-photos', ?)`,
+	} {
+		if _, err := st.SystemQ("test").Exec(q, gUser["ID"]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mallory.refused("DELETE", "/core/v4/organizations/guests/"+gUser["ID"].(string), nil, 422, 2501)
 	alice.ok("DELETE", "/core/v4/organizations/guests/"+gUser["ID"].(string), nil)
+	var left int
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=?`, gUser["ID"]).Scan(&left)
+	if left != 0 {
+		t.Fatalf("the removed guest's volumes are still there: %d", left)
+	}
 	if status, _ := gina.call("GET", "/core/v4/users", nil); status != 401 {
 		t.Fatalf("a removed guest still signed in: %d", status)
 	}
