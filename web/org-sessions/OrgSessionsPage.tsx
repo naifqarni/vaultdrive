@@ -248,6 +248,7 @@ const OrgSessionsPage = (_: { app: APP_NAMES }) => {
                             c('vd:Sessions').t`Session length saved`
                         )
                     }
+                    className="mb-8"
                     data-testid="sessions-save-length"
                 >
                     {c('vd:Sessions').t`Save`}
@@ -284,6 +285,7 @@ const OrgSessionsPage = (_: { app: APP_NAMES }) => {
                 </div>
                 <div className="flex flex-nowrap gap-2 items-start mb-4" style={{ maxWidth: '40rem' }}>
                     <Toggle
+                        className="shrink-0"
                         id="sessions-only-signed-in"
                         checked={policy.OnlySignedInMayEndOthers === 1}
                         loading={busy}
@@ -294,7 +296,7 @@ const OrgSessionsPage = (_: { app: APP_NAMES }) => {
                             )
                         }
                     />
-                    <label htmlFor="sessions-only-signed-in">
+                    <label htmlFor="sessions-only-signed-in" className="flex-1 min-w-0">
                         <span className="block">{c('vd:Sessions').t`Only a browser or device that is already signed in can sign others out`}</span>
                         <span className="block color-weak text-sm">
                             {c('vd:Sessions')
@@ -311,6 +313,7 @@ const OrgSessionsPage = (_: { app: APP_NAMES }) => {
                             c('vd:Sessions').t`Limits saved`
                         )
                     }
+                    className="mb-8"
                     data-testid="sessions-save-limits"
                 >
                     {c('vd:Sessions').t`Save`}

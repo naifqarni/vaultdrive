@@ -126,7 +126,7 @@ while IFS= read -r f; do
 	web/apps/*) add_shards apps account ;;
 	web/activity/*) add_shards drive ;;
 	web/account-settings/* | web/pqc/*) add_shards account ;;
-	web/org-overview/* | web/org-setup/* | web/outside-sharing/*) add_shards organizations ;;
+	web/org-overview/* | web/org-setup/* | web/outside-sharing/* | web/org-sessions/*) add_shards organizations ;;
 	web/org-sso/*) add_shards operator organizations ;;
 	web/shared-drives/*) add_shards sharing offboarding ;;
 	web/nextcloud/*) add_shards nextcloud ;;
