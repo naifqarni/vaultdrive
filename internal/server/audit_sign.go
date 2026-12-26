@@ -351,21 +351,18 @@ func OpenAuditWitness(path string, write bool) (*AuditWitness, error) {
 		return nil, err
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		// "tenant seq hash time"; lines written before the time was kept
-		// have three fields.
+		// "tenant seq hash time"
 		f := strings.Split(line, " ")
-		if len(f) != 3 && len(f) != 4 || !isSHA256Hex(f[2]) || !auditchain.Plain(f[0]) {
+		if len(f) != 4 || !isSHA256Hex(f[2]) || !auditchain.Plain(f[0]) {
 			continue // a torn line
 		}
 		seq, err := strconv.ParseInt(f[1], 10, 64)
 		if err != nil || seq <= 0 {
 			continue
 		}
-		var at int64
-		if len(f) == 4 {
-			if at, err = strconv.ParseInt(f[3], 10, 64); err != nil {
-				continue
-			}
+		at, err := strconv.ParseInt(f[3], 10, 64)
+		if err != nil {
+			continue
 		}
 		if seq >= w.heads[f[0]].seq {
 			w.heads[f[0]] = auditHead{seq, f[2], at}
@@ -460,7 +457,7 @@ func (w *AuditWitness) Tenants() []string {
 }
 
 // headAt is the newest head this server saw signed for tenant, with when
-// it was signed (0 when that was not noted).
+// it was signed.
 func (w *AuditWitness) headAt(tenant string) (h auditHead, ok bool) {
 	if w == nil {
 		return h, false

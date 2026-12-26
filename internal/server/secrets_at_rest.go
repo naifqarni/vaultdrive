@@ -55,12 +55,5 @@ func openSecrets(cfg Config, st *store.Store) error {
 			cfg.Logger.Warn("secrets key: others can read the key file; it should be mode 0600", "path", path, "mode", fi.Mode().Perm().String())
 		}
 	}
-	n, err := st.SealSecrets(ctx)
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		cfg.Logger.Info("secrets key: sealed secrets that were in clear", "values", n, "key", st.SecretsKeys().CurrentID())
-	}
-	return nil
+	return st.CheckSecrets(ctx)
 }

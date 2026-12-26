@@ -851,7 +851,7 @@ func TestAuditIntegrityRefusedChain(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "w.log")
-	os.WriteFile(path, []byte("t 3 "+strings.Repeat("a", 64)+"\nt 9 ab\nu -1 "+strings.Repeat("b", 64)+"\nt x "+strings.Repeat("c", 64)+"\n"), 0o600)
+	os.WriteFile(path, []byte("t 3 "+strings.Repeat("a", 64)+" 5\nt 4 "+strings.Repeat("d", 64)+"\nt 9 ab 5\nu -1 "+strings.Repeat("b", 64)+"\nt x "+strings.Repeat("c", 64)+"\n"), 0o600)
 	w, err := server.OpenAuditWitness(path, true)
 	if err != nil {
 		t.Fatal(err)

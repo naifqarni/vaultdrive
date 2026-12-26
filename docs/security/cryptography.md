@@ -175,11 +175,13 @@ tokens), SRP verifiers, the keys the clients lock (`private_key`, `token`,
   version and key ID let keys rotate while older values stay readable, as in
   Rails' ActiveRecord encryption and Vault's transit engine. The key ID is the
   first 4 bytes of a SHA-256 of the key, so it says nothing about the key.
-- **Migration**: on start the server seals every value still in clear. With
-  no key and no key file it makes one, unless the database already holds
-  sealed values: then it refuses to start and names the key it needs (a
-  restore without the key, or a second server not given the first one's).
-  Values without the prefix are read as they are.
+- **Start-up**: with no key and no key file the server makes one, unless the
+  database already holds sealed values: then it refuses to start and names
+  the key it needs (a restore without the key, or a second server not given
+  the first one's). A value without the prefix is refused when read, and the
+  server does not start while one is present, naming its table and column:
+  the server writes every value sealed, so one in clear was written by
+  someone else.
 - **Rotation**: `vaultdrive secrets rotate` puts a new key first in the key file
   and re-seals every value with it (with `VAULTDRIVE_SECRETS_KEY`, put a new key
   from `vaultdrive secrets new-key` first in the list, then run it). Older keys

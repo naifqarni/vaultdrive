@@ -71,17 +71,22 @@ func TestSecretsSealedAtRest(t *testing.T) {
 		t.Fatalf("2FA: %v", r)
 	}
 
-	// A row in clear, as an older server wrote it: sealed on the next start.
+	// A row in clear, written into the database by someone else: the next
+	// start refuses, naming where, and starts once it is gone.
 	if _, err := q.Exec(`INSERT INTO operators(id, name, totp_secret) VALUES('o1', 'op', 'JBSWY3DPEHPK3PXP')`); err != nil {
 		t.Fatal(err)
 	}
 	cfg := testConfig(t, server.Config{DataDir: filepath.Dir(srv.SecretsKeyPath())})
 	st.SetSecretsKeys(nil)
-	if _, err := server.New(cfg, st); err != nil {
+	if _, err := server.New(cfg, st); err == nil || !strings.Contains(err.Error(), "operators.totp_secret (1)") {
+		t.Fatalf("started with a secret in clear: %v", err)
+	}
+	if _, err := q.Exec(`DELETE FROM operators WHERE id='o1'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.QueryRow(`SELECT totp_secret FROM operators WHERE id='o1'`).Scan(&stored); err != nil || !store.IsSealed(stored) {
-		t.Fatalf("operator seed after restart: %q %v", stored, err)
+	st.SetSecretsKeys(nil)
+	if _, err := server.New(cfg, st); err != nil {
+		t.Fatal(err)
 	}
 
 	// Another data directory without the key file: refused, and no key made.
