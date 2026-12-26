@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Exercises remote-golive.sh and remote-rollback.sh in a scratch directory with a stub docker:
 # success and rollback, an unhealthy new server, a failure after the server went live, and the
-# database restore. Touches nothing outside the scratch directory. Needs Linux (flock, GNU sed).
+# database restore, first on SQLite, then on a throwaway Postgres when its programs are found
+# (initdb, pg_ctl, postgres, psql, pg_dump, pg_restore on PATH, or in PG_BIN). Touches nothing
+# outside the scratch directory. Needs flock, GNU coreutils and GNU-style sed -i.
 #
 #   deploy/direct/test-remote.sh
 set -euo pipefail
 src="$(cd "$(dirname "$0")" && pwd)"
-t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+t="$(mktemp -d)"
+pg_stop() { [ ! -d "$t/pgdata" ] || pg_ctl -D "$t/pgdata" -m immediate stop >/dev/null 2>&1 || true; }
+trap 'pg_stop; rm -rf "$t"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 q() { "$@" >"$t/out" 2>&1 || { cat "$t/out"; return 1; }; } # quiet unless it fails
 
@@ -16,7 +20,15 @@ cat >"$t/bin/docker" <<'EOF'
 s="$STUB"; echo "docker $*" >>"$s/log"
 img() { sed -n 's/^VAULTDRIVE_IMAGE=//p' "$R/.env"; }
 case "$1 ${2:-}" in
-"compose up") img >"$s/running"; [ "$(img)" = vaultdrive:prev ] || echo db-migrated >"$VD_VOL/drive.db" ;;
+"compose up")
+    img >"$s/running"
+    if [ "$(img)" != vaultdrive:prev ]; then
+        if [ -e "$s/pg" ]; then psql -X -q -v ON_ERROR_STOP=1 -U vaultdrive -d vaultdrive \
+            -c "UPDATE things SET note = 'migrated'; CREATE TABLE added_by_new (x int);" >/dev/null
+        else echo db-migrated >"$VD_VOL/drive.db"; fi
+    fi ;;
+"compose ps") [ -e "$s/pg_down" ] || echo pg-container-id ;;
+"compose exec") shift 3; [ "$1" = "$PG_SERVICE_WANT" ] || exit 99; shift; exec "$@" ;;
 "compose stop") echo stopped >"$s/running" ;;
 "compose restart") [ ! -e "$s/fail_web" ] || exit 1 ;;
 "inspect -f")
@@ -37,7 +49,7 @@ setup() { # fresh live install: image vaultdrive:prev, web apps "old"
     echo old >"$R/web/drive/index.html"; echo new >"$R/web-next/drive/index.html"
     echo db-before >"$t/vol/drive.db"; echo vaultdrive:prev >"$t/stub/running"
     rel="$t/root/vd-dev-abc-1"; mkdir -p "$rel/image"
-    cp "$src/remote-golive.sh" "$rel/golive.sh"; cp "$src/remote-rollback.sh" "$rel/rollback.sh"
+    cp "$src/remote-golive.sh" "$rel/golive.sh"; cp "$src/remote-rollback.sh" "$rel/rollback.sh"; cp "$src/remote-db.sh" "$rel/db.sh"
     printf 'ID=%q PREV_IMAGE=%q NEW_IMAGE=%q R=%q DO_SERVER=1 DO_WEB=1 SCHEMA_CHANGED=%q KEEP=1\n' \
         dev-abc-1 vaultdrive:prev vaultdrive:dev-abc-1 "$R" "$1" >"$rel/release.env"
 }
@@ -93,4 +105,99 @@ rm "$t/stub/bad_image"
 q "$rel/rollback.sh" || fail "resumed rollback"
 [ "$(image)" = vaultdrive:prev ] && [ "$(cat "$R/web/drive/index.html")" = old ] || fail "not back after resumed rollback"
 echo "ok   resumed rollback"
+
+# --- Postgres -------------------------------------------------------------------------------
+[ -z "${PG_BIN:-}" ] || export PATH="$PG_BIN:$PATH"
+for p in initdb pg_ctl postgres psql pg_dump pg_restore; do
+    command -v "$p" >/dev/null || { echo "skip Postgres: $p not found (set PG_BIN)"; echo PASS; exit 0; }
+done
+export PGHOST="$t/pgsock" PGPORT=55432 PG_SERVICE_WANT=postgres
+mkdir -p "$PGHOST"
+q initdb -D "$t/pgdata" -U postgres --auth=trust --encoding=UTF8 --locale=C
+q pg_ctl -D "$t/pgdata" -w -o "-k $PGHOST -c listen_addresses= -p $PGPORT" -l "$t/pg.log" start
+sup() { psql -X -q -At -v ON_ERROR_STOP=1 -U postgres "$@"; }
+q sup -d postgres -c "CREATE ROLE vaultdrive LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    CREATE ROLE vaultdrive_rls NOLOGIN NOBYPASSRLS NOINHERIT; GRANT vaultdrive_rls TO vaultdrive;"
+q sup -d postgres -c "CREATE DATABASE vaultdrive OWNER vaultdrive;"
+q sup -d vaultdrive -c "ALTER SCHEMA public OWNER TO vaultdrive;"
+vq() { psql -X -q -At -v ON_ERROR_STOP=1 -U vaultdrive -d vaultdrive "$@"; }
+pw=pw-must-never-show-9f3c
+pg_setup() { # <schema_changed>: the SQLite setup, then the server on Postgres with test data
+    setup "$1"; rm -f "$t/vol/drive.db"; touch "$t/stub/pg"
+    echo "VAULTDRIVE_DB=postgres://vaultdrive:$pw@postgres:5432/vaultdrive?sslmode=disable" >>"$R/vaultdrive.env"
+    q sup -d vaultdrive -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION vaultdrive;"
+    q vq -c "CREATE TABLE things (id int PRIMARY KEY, org int, note text);
+        INSERT INTO things VALUES (1, 1, 'before');
+        ALTER TABLE things ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY by_org ON things TO vaultdrive_rls USING (org = 1);
+        GRANT SELECT ON things TO vaultdrive_rls;"
+}
+note() { vq -c "SELECT note FROM things WHERE id = 1"; }
+has_added() { [ "$(vq -c "SELECT count(*) FROM pg_tables WHERE tablename = 'added_by_new'")" = 1 ]; }
+rls_kept() { # owner, row-level security, the policy and the grant all came back
+    [ "$(vq -c "SELECT tableowner FROM pg_tables WHERE tablename = 'things'")" = vaultdrive ] &&
+    [ "$(vq -c "SELECT relrowsecurity FROM pg_class WHERE relname = 'things'")" = t ] &&
+    [ "$(vq -c "SELECT count(*) FROM pg_policies WHERE policyname = 'by_org'")" = 1 ] &&
+    [ "$(vq -c "SELECT has_table_privilege('vaultdrive_rls', 'things', 'SELECT')")" = t ]
+}
+# The password may only be where it already was: vaultdrive.env, and golive's root-only copy of it.
+where_pw() { grep -rlF "$pw" "$t/root" "$t/vol" "$t/stub" "$t/out" 2>/dev/null | grep -v '/vaultdrive\.env$'; }
+no_pw() { ! where_pw >/dev/null; }
+
+# P1. success and rollback without a schema change: a readable dump, the database left alone
+pg_setup 0
+q "$rel/golive.sh" || fail "pg golive"
+c="$(ls "$t"/vol/migration-backups/drive-pre-*-dev-abc-1.pgdump)" || fail "pg: no dump"
+pg_restore -l "$c" | grep -q "TABLE DATA public things" || fail "pg: dump has no data"
+[ "$(note)" = migrated ] || fail "pg: test migration did not run"
+q vq -c "UPDATE things SET note = 'after'"
+q "$rel/rollback.sh" || fail "pg rollback"
+[ "$(image)" = vaultdrive:prev ] && [ "$(note)" = after ] || fail "pg: rollback touched the database without a schema change"
+no_pw || { where_pw; fail "pg: the database password was written somewhere"; }
+echo "ok   postgres: success and rollback"
+
+# P2. a failure after the server went live, with a schema change: the dump comes back
+pg_setup 1; touch "$t/stub/fail_web"
+! "$rel/golive.sh" >"$t/out" 2>&1 || fail "pg golive with failing web succeeded"
+[ "$(image)" = vaultdrive:prev ] && [ "$(note)" = before ] && ! has_added || { cat "$t/out"; fail "pg: database not restored after a failed go-live"; }
+rls_kept || fail "pg: owner, row-level security or grants lost in the restore"
+pg_restore -l "$t/vol/migration-backups/drive-failed-dev-abc-1.pgdump" | grep -q added_by_new || fail "pg: failed version's database not kept"
+no_pw || { where_pw; fail "pg: the database password was written somewhere"; }
+echo "ok   postgres: failure after the server went live"
+
+# P3. an unhealthy new server after it migrated: the dump comes back
+pg_setup 1; echo vaultdrive:dev-abc-1 >"$t/stub/bad_image"
+! "$rel/golive.sh" >/dev/null 2>&1 || fail "pg unhealthy golive succeeded"
+[ "$(image)" = vaultdrive:prev ] && [ "$(note)" = before ] && ! has_added || fail "pg: database not restored for an unhealthy server"
+echo "ok   postgres: unhealthy new server"
+
+# P4. schema change: rollback refuses without RESTORE_DB, restores with it, keeps the replaced one
+pg_setup 1
+q "$rel/golive.sh" || fail "pg golive"
+q vq -c "UPDATE things SET note = 'after'"
+! "$rel/rollback.sh" >/dev/null 2>&1 || fail "pg rollback restored without RESTORE_DB"
+[ "$(note)" = after ] || fail "pg: refused rollback changed the database"
+RESTORE_DB=1 q "$rel/rollback.sh" || fail "pg rollback with RESTORE_DB"
+[ "$(image)" = vaultdrive:prev ] && [ "$(note)" = before ] && ! has_added || fail "pg: database not restored on rollback"
+rls_kept || fail "pg: owner, row-level security or grants lost on rollback"
+k="$(ls "$t"/vol/migration-backups/drive-rolledback-dev-abc-1-*.pgdump)" || fail "pg: replaced database not kept"
+pg_restore -f - "$k" | grep -q "after" || fail "pg: kept database is not the replaced one"
+no_pw || { where_pw; fail "pg: the database password was written somewhere"; }
+echo "ok   postgres: database restore on rollback"
+
+# P5. Postgres not running: nothing changes
+pg_setup 1; touch "$t/stub/pg_down"
+! "$rel/golive.sh" >"$t/out" 2>&1 || fail "pg golive without Postgres succeeded"
+grep -q "is not running" "$t/out" && [ "$(image)" = vaultdrive:prev ] && [ "$(cat "$R/web/drive/index.html")" = old ] || fail "pg: something changed without Postgres"
+! grep -q "compose stop" "$t/stub/log" || fail "pg: the server was stopped without Postgres"
+echo "ok   postgres: refuses when Postgres is down"
+
+# P6. a damaged copy: the restore fails as a whole and the database stays as it was
+pg_setup 1
+q "$rel/golive.sh" || fail "pg golive"
+q vq -c "UPDATE things SET note = 'after'"
+c="$(ls "$t"/vol/migration-backups/drive-pre-*-dev-abc-1.pgdump)"; head -c 600 "$c" >"$c.cut"; mv "$c.cut" "$c"
+! RESTORE_DB=1 "$rel/rollback.sh" >/dev/null 2>&1 || fail "pg rollback from a damaged copy succeeded"
+[ "$(note)" = after ] && has_added && rls_kept || fail "pg: a failed restore changed the database"
+echo "ok   postgres: a damaged copy changes nothing"
 echo PASS

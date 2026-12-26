@@ -10,6 +10,8 @@ source "$here/release.env" # ID PREV_IMAGE NEW_IMAGE R DO_SERVER DO_WEB SCHEMA_C
 VOL="${VD_VOL:-/var/lib/docker/volumes/vaultdrive_vaultdrive-data/_data}" ROOT="${VD_ROOT:-/root}" # overridable for tests
 WEB_OWNER="${VD_WEB_OWNER-1000:1000}" DB_OWNER="${VD_DB_OWNER-65532:65532}" # empty: no chown (tests)
 LAST="$ROOT/vaultdrive-last-deploy"
+# shellcheck disable=SC1091
+source "$here/db.sh" # db_detect db_check db_size_kib db_copy db_restore (SQLite or Postgres)
 compose() { docker compose "$@" </dev/null; }
 stage() { echo "$1" >"$here/STAGE"; }
 healthy() { # wait up to 120 s
@@ -25,6 +27,7 @@ exec 9>"$ROOT/vaultdrive-deploy.lock"
 flock -n 9 || { echo "another deploy or rollback is running"; exit 1; }
 cd "$R"
 grep -Fqx "VAULTDRIVE_IMAGE=$PREV_IMAGE" .env || { echo "live version is not $PREV_IMAGE: stopping"; exit 1; }
+db_detect || exit 1
 prev_last="$(cat "$LAST" 2>/dev/null || true)"
 if [ -n "$prev_last" ] && [ -s "$ROOT/vd-$prev_last/ROLLBACK_DONE_STEPS" ]; then
     echo "a rollback of $prev_last stopped partway: finish it (deploy.sh rollback) before deploying"; exit 1
@@ -34,7 +37,8 @@ T=$(date +%Y%m%d%H%M%S)
 
 # --- checks before anything live changes --------------------------------------------------
 if [ "$DO_SERVER" = 1 ]; then
-    need=$(( $(du -sk "$VOL/drive.db" | cut -f1) * 3 + 512 * 1024 )) # db copy, image, headroom (KiB)
+    db_check || exit 1
+    need=$(( $(db_size_kib) * 3 + 512 * 1024 )) # db copy, image, headroom (KiB)
     free=$(df -Pk "$VOL" | awk 'NR==2 {print $4}')
     [ "$free" -gt "$need" ] || { echo "not enough free disk: ${free} KiB free, ${need} KiB needed"; exit 1; }
     docker build -q -t "$NEW_IMAGE" "$here/image"
@@ -64,11 +68,9 @@ undo() {
         C="$(cat "$here/DBCOPY")"
         if [ "$started_new" = 1 ] && [ "$SCHEMA_CHANGED" = 1 ] && [ -n "$C" ]; then
             # The new server may have migrated the database: back to the copy made just before it.
-            for e in "" -wal -shm; do
-                [ ! -e "$VOL/drive.db$e" ] || mv "$VOL/drive.db$e" "$VOL/migration-backups/drive-failed-$ID.db$e"
-                [ ! -e "$VOL/$C$e" ] || cp --preserve=mode,ownership "$VOL/$C$e" "$VOL/drive.db$e"
-            done
-            echo "database restored from $C (the database as the failed version left it: migration-backups/drive-failed-$ID.db)"
+            db_restore "$C" "migration-backups/drive-failed-$ID" &&
+                echo "database restored from $C (the database as the failed version left it: migration-backups/drive-failed-$ID.${C##*.})" ||
+                echo "WARNING: the database could not be restored from $C"
         fi
         set_image "$PREV_IMAGE"
         compose up -d --no-deps --pull never vaultdrive
@@ -85,9 +87,8 @@ if [ "$DO_SERVER" = 1 ]; then
     mkdir -p "$VOL/migration-backups"; [ -z "$DB_OWNER" ] || chown "$DB_OWNER" "$VOL/migration-backups"; chmod 700 "$VOL/migration-backups"
     stopped=1; compose stop vaultdrive; stage server-stopped
     # The time in the name orders the copies; --preserve without timestamps gives each its own time.
-    C=migration-backups/drive-pre-$T-$ID.db
-    for e in "" -wal -shm; do [ ! -e "$VOL/drive.db$e" ] || cp --preserve=mode,ownership "$VOL/drive.db$e" "$VOL/$C$e"; done
-    echo "$C" >"$here/DBCOPY"
+    db_copy "migration-backups/drive-pre-$T-$ID"
+    echo "migration-backups/drive-pre-$T-$ID.$(db_ext)" >"$here/DBCOPY"
     set_image "$NEW_IMAGE"
     started_new=1
     compose up -d --no-deps --pull never vaultdrive
@@ -124,10 +125,16 @@ prune "$KEEP" web-prev/*/
 prune 2 "$ROOT"/vd-dev-*/
 prune 2 "$ROOT"/backup-vaultdrive-*-dev-*/
 prune 2 "$VOL"/migration-backups/drive-pre-2*-dev-*.db
+prune 2 "$VOL"/migration-backups/drive-pre-2*-dev-*.pgdump
 prune 2 "$VOL"/migration-backups/drive-failed-dev-*.db "$VOL"/migration-backups/drive-rolledback-dev-*.db
+prune 2 "$VOL"/migration-backups/drive-failed-dev-*.pgdump "$VOL"/migration-backups/drive-rolledback-dev-*.pgdump
 if [ "$DO_SERVER" = 1 ]; then
+    # Keep the new image, the previous one and the newest other one (newest first in the list).
+    extra=1
     docker images --format '{{.Repository}}:{{.Tag}}' vaultdrive | while read -r i; do
-        case "$i" in "$NEW_IMAGE" | "$PREV_IMAGE") ;; *) echo "removing old image $i"; docker rmi "$i" >/dev/null || true ;; esac
+        case "$i" in "$NEW_IMAGE" | "$PREV_IMAGE") continue ;; esac
+        if [ "$extra" -gt 0 ]; then extra=$((extra - 1)); continue; fi
+        echo "removing old image $i"; docker rmi "$i" >/dev/null || true
     done
 fi
 echo "GOLIVE_OK id=$ID image=$NEW_IMAGE backup=$B web-prev=$(cat "$here/WEBPREV") dbcopy=$(cat "$here/DBCOPY")"

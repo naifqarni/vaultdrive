@@ -31,8 +31,8 @@ GNU-only commands web/build.sh uses onto the system's own.
    upload nor disk.
 5. Goes live with `remote-golive.sh`, the way CI-built releases are put live on ranlab.dev, and all
    or nothing: checks free disk and builds the image first, backs up `.env`, `vaultdrive.env`,
-   `compose.yaml` and `Caddyfile` (mode 700), stops the server, copies the SQLite database with
-   its -wal and -shm into the data volume's `migration-backups/`, switches the image and waits up
+   `compose.yaml` and `Caddyfile` (mode 700), stops the server, copies the database into the data
+   volume's `migration-backups/` (see "The database" below), switches the image and waits up
    to 120 s for it to be healthy, then swaps the web apps (the old ones move to `web-prev/`). If
    any step fails, it puts the previous image, web apps and (when the schema may have changed and
    the new server ran) the database copy back, keeping the database the failed version left.
@@ -48,7 +48,29 @@ can't be compared), the previous server may not read the database, so the copy f
 go-live has to come back and everything written since is lost. It does that only with
 `--restore-db`, and keeps the database it replaces in `migration-backups/`.
 
+### The database
+
+`remote-db.sh` (sent as `db.sh`) does the database steps for both kinds, chosen by
+`VAULTDRIVE_DB` in `vaultdrive.env`:
+
+- **SQLite** (`VAULTDRIVE_DB` empty): `drive.db` with its -wal and -shm is copied as files to
+  `drive-pre-<time>-<id>.db`, and put back as files.
+- **Postgres** (`VAULTDRIVE_DB=postgres://<user>@<host>/<database>`): the copy is a `pg_dump -Fc`
+  to `drive-pre-<time>-<id>.pgdump` (mode 600), read back with `pg_restore -l` before it counts.
+  Putting it back first keeps the current database as a dump, then turns the copy into SQL and
+  runs it in one transaction after dropping and recreating the `public` schema (owned by the
+  user in `VAULTDRIVE_DB`), so a damaged copy or a failed restore leaves the database as it
+  was. The free-disk check is sized from `pg_database_size`. Everything runs inside the stack's
+  Postgres service (`VD_PG_SERVICE`, default `postgres`) as its superuser over the container's
+  own socket, so no password is needed, passed on a command line or written to a log; the
+  address in `VAULTDRIVE_DB` is read only for its user and database names and never printed.
+  Go-live stops before changing anything if that service is not running or cannot be reached.
+
+A rollback refuses a copy of the other kind (a server moved between SQLite and Postgres since).
+
 Only the `vaultdrive` and `web` services are restarted (`--no-deps --pull never`). Chat, Keycloak
 and the other services are never touched, nor is `vaultdrive.env` beyond its backup copy.
 `deploy/direct/test-remote.sh` (run by `go test ./deploy/` on Linux) exercises the go-live and
-rollback scripts against a stub docker.
+rollback scripts against a stub docker, on SQLite and, when Postgres's programs are found (`PG_BIN`
+or PATH), on a throwaway Postgres: deploy, failed deploys, rollback with and without a schema
+change, Postgres down, a damaged copy, and that the database password is written nowhere new.

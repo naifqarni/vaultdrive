@@ -13,6 +13,8 @@ source "$here/release.env" # ID PREV_IMAGE NEW_IMAGE R DO_SERVER DO_WEB SCHEMA_C
 VOL="${VD_VOL:-/var/lib/docker/volumes/vaultdrive_vaultdrive-data/_data}" ROOT="${VD_ROOT:-/root}" # overridable for tests
 WEB_OWNER="${VD_WEB_OWNER-1000:1000}" DB_OWNER="${VD_DB_OWNER-65532:65532}" # empty: no chown (tests)
 LAST="$ROOT/vaultdrive-last-deploy"
+# shellcheck disable=SC1091
+source "$here/db.sh" # db_detect db_check db_size_kib db_restore (SQLite or Postgres)
 compose() { docker compose "$@" </dev/null; }
 healthy() {
     for _ in $(seq 60); do
@@ -28,6 +30,7 @@ cd "$R"
 [ "$(cat "$LAST" 2>/dev/null)" = "$ID" ] || { echo "$ID is not the last release that went live: stopping"; exit 1; }
 [ "$(cat "$here/STAGE")" = live ] || { echo "$ID did not finish going live: stopping"; exit 1; }
 P="$(cat "$here/WEBPREV")" C="$(cat "$here/DBCOPY")"
+db_detect || exit 1
 
 # A rollback that stopped partway can be run again: it records each step in ROLLBACK_DONE_STEPS
 # and skips the ones already done.
@@ -50,7 +53,14 @@ if [ "$DO_SERVER" = 1 ] && ! did server; then
             echo "beside it). Run again with --restore-db to do that. Nothing was changed."
             exit 1
         fi
-        need=$(( $(du -sk "$VOL/$C" | cut -f1) + 64 * 1024 )) free=$(df -Pk "$VOL" | awk 'NR==2 {print $4}')
+        case "$C" in *.pgdump) [ "$DB_KIND" = postgres ] ;; *) [ "$DB_KIND" = sqlite ] ;; esac ||
+            { echo "the database copy $C is not of the kind this server now uses: stopping"; exit 1; }
+        db_check || exit 1
+        # SQLite: room for the copy put back. Postgres: room for a copy of the current database
+        # (kept) and for the restored one, while the old one is still there.
+        if [ "$DB_KIND" = postgres ]; then need=$(( $(db_size_kib) * 2 + 64 * 1024 ))
+        else need=$(( $(du -sk "$VOL/$C" | cut -f1) + 64 * 1024 )); fi
+        free=$(df -Pk "$VOL" | awk 'NR==2 {print $4}')
         [ "$free" -gt "$need" ] || { echo "not enough free disk to restore the database: stopping"; exit 1; }
         restore_db=1
     fi
@@ -67,12 +77,9 @@ T=$(date +%Y%m%d%H%M%S)
 if [ "$DO_SERVER" = 1 ] && ! did server; then
     compose stop vaultdrive
     if [ "$restore_db" = 1 ]; then
-        for e in "" -wal -shm; do
-            [ ! -e "$VOL/drive.db$e" ] || mv "$VOL/drive.db$e" "$VOL/migration-backups/drive-rolledback-$ID-$T.db$e"
-            [ ! -e "$VOL/$C$e" ] || cp --preserve=mode,ownership "$VOL/$C$e" "$VOL/drive.db$e"
-        done
+        db_restore "$C" "migration-backups/drive-rolledback-$ID-$T"
         mark db
-        echo "database restored from $C; the one it replaced is migration-backups/drive-rolledback-$ID-$T.db"
+        echo "database restored from $C; the one it replaced is migration-backups/drive-rolledback-$ID-$T.${C##*.}"
     fi
     sed -i "s/^VAULTDRIVE_IMAGE=.*/VAULTDRIVE_IMAGE=$PREV_IMAGE/" .env; mark image
     compose up -d --no-deps --pull never vaultdrive

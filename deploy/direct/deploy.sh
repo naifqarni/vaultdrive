@@ -104,7 +104,7 @@ if [ "$do_server" = 1 ]; then
     echo "deploy: building the server (linux/amd64)"
     mkdir -p "$BUILD_DIR/image/data" "$BUILD_DIR/image/backups"
     (cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false \
-        -ldflags="-s -w -buildid= -X github.com/naifqarni/vaultdrive/internal/server.Version=$id" \
+        -ldflags="-s -w -buildid= -X github.com/naifqarni/vaultdrive/internal/server.Version=$id -X github.com/naifqarni/vaultdrive/internal/server.Commit=$(git -C "$repo" rev-parse HEAD)" \
         -o "$BUILD_DIR/image/vaultdrive" ./cmd/vaultdrive)
     # The final stage of the repository's Dockerfile, built on the server from the same base.
     base="$(sed -n 's/^FROM \(gcr.io\/distroless\/static[^ ]*\).*/\1/p' "$repo/Dockerfile")"
@@ -128,8 +128,9 @@ if [ "$do_web" = 1 ]; then
     echo "deploy: building the web apps"
     (cd "$repo" && BRAND_DOMAIN="${BRAND_DOMAIN:-}" BRAND_NAME="${BRAND_NAME:-}" \
         BRAND_TERMS_URL="${BRAND_TERMS_URL:-}" BRAND_PRIVACY_URL="${BRAND_PRIVACY_URL:-}" \
-        web/build.sh "$BUILD_DIR/web" drive)
+        web/build.sh "$BUILD_DIR/web" all)
     cp -R "$repo/web/landing" "$BUILD_DIR/web/landing"
+    (cd "$repo" && node web/help/build.mjs --strict) && cp -R "$repo/web/help/dist" "$BUILD_DIR/web/help"
     for d in "$BUILD_DIR"/web/*/; do
         a="$(basename "$d")"
         [ -f "$d/index.html" ] || { echo "deploy: $a has no index.html" >&2; exit 1; }
@@ -159,11 +160,11 @@ fi
 printf 'ID=%q PREV_IMAGE=%q NEW_IMAGE=%q R=%q DO_SERVER=%q DO_WEB=%q SCHEMA_CHANGED=%q KEEP=%q\n' \
     "$id" "$live_image" "$new_image" "$REMOTE_DIR" "$do_server" "$do_web" "$schema_changed" "$KEEP_PREVIOUS" \
     >"$BUILD_DIR/release.env"
-cp "$here/remote-golive.sh" "$BUILD_DIR/golive.sh"; cp "$here/remote-rollback.sh" "$BUILD_DIR/rollback.sh"
+cp "$here/remote-golive.sh" "$BUILD_DIR/golive.sh"; cp "$here/remote-rollback.sh" "$BUILD_DIR/rollback.sh"; cp "$here/remote-db.sh" "$BUILD_DIR/db.sh"
 chmod 755 "$BUILD_DIR/golive.sh" "$BUILD_DIR/rollback.sh"
 chmod 600 "$BUILD_DIR/release.env"
 rsync -rlp -e "ssh ${ssh_opts[*]}" "$BUILD_DIR/release.env" "$DEPLOY_SSH:$rdir/"
-rsync -rlp -e "ssh ${ssh_opts[*]}" "$BUILD_DIR/golive.sh" "$BUILD_DIR/rollback.sh" "$DEPLOY_SSH:$rdir/"
+rsync -rlp -e "ssh ${ssh_opts[*]}" "$BUILD_DIR/golive.sh" "$BUILD_DIR/rollback.sh" "$BUILD_DIR/db.sh" "$DEPLOY_SSH:$rdir/"
 
 if [ "${DRY_RUN:-0}" = 1 ]; then
     echo "deploy: DRY_RUN=1: everything is on the server in $rdir, nothing switched. Go live with: ssh $DEPLOY_SSH $rdir/golive.sh"
