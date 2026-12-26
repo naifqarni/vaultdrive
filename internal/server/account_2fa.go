@@ -121,7 +121,10 @@ func (s *Server) checkLimit(c *ctx, kind string) error {
 		if twoFactorSetupAllows(c.r.Method, c.r.URL.Path) {
 			return nil
 		}
-		msg = twoFactorSetupText
+		// The web apps send the member to their two-factor settings when
+		// they see this (web/scripts/twofactor-setup-redirect.mjs).
+		return &apiError{Status: http.StatusForbidden, Code: codeMissingScope, Message: twoFactorSetupText,
+			Details: J{"TwoFactorSetup": 1}}
 	case limitTwoFactorLocked:
 		msg = twoFactorLockedText
 	case limitSessionChoice:
