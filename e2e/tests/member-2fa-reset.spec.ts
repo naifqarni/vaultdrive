@@ -4,8 +4,8 @@
  *   - the owner, with two-factor on, requires two-factor for everyone;
  *   - a member turns on an authenticator app;
  *   - the owner resets it from the users list, confirming with password and code;
- *   - the member's open session ends, the next sign-in asks for no code, and the member has
- *     to set up a new authenticator before anything else;
+ *   - the member's open session ends, the next sign-in asks for no code, and Drive sends the
+ *     member to set up a new authenticator before anything else;
  *   - an admin who is not the owner gets no reset on the owner's row, and the server refuses
  *     them while they have no second factor of their own.
  *
@@ -25,6 +25,7 @@ const member = process.env.E2E_SHARE_MEMBER || 'bob';
 const other = process.env.E2E_SHARE_OTHER || 'carol';
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
+const driveURL = process.env.E2E_DRIVE_URL || `http://drive.vaultdrive.localhost:${port}`;
 
 if (process.env.E2E_ALLOW_REMOTE !== '1') {
     const host = new URL(accountURL).hostname;
@@ -261,13 +262,18 @@ test('d. the member is signed out, and has to set up a new authenticator', async
     const refusal = await limited;
     expect(await refusal.text()).toMatch(/two-factor/i);
     expect(await twoFA).toBe(false);
-    await fresh.waitForTimeout(3000);
+    // Drive, where the sign-in goes, sends them to their two-factor settings
+    // (web/scripts/twofactor-setup-redirect.mjs) instead of its error page.
+    await fresh.waitForURL((u) => u.hostname.startsWith('account.') && u.pathname.endsWith('/drive/account-password'), {
+        timeout: 60_000,
+    });
+    await fresh.locator('label[for=twoFactorToggle]').first().waitFor({ timeout: 60_000 });
     await shot(fresh, 'member-after-reset');
 
-    // Setting up a new one lifts it.
-    await fresh.goto(`${accountURL}/u/0/drive/account-password`);
-    await fresh.locator('label[for=twoFactorToggle]').first().waitFor({ timeout: 60_000 });
+    // Setting up a new one lifts it: Drive opens as usual.
     memberSecret = await turnOnTwoFactor(fresh, password);
+    await fresh.goto(`${driveURL}/`);
+    await expect(fresh.getByText(/^(My files|All files)$/).first()).toBeVisible({ timeout: 60_000 });
     await openUsers(ownerPage);
     await expect(userRow(ownerPage, member)).toBeVisible();
 });

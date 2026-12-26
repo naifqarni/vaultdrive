@@ -53,6 +53,8 @@
 #     Proton's sub-users (web/scripts/member-disable.mjs).
 #   - Lost second factor: the Users page offers "Reset two-factor authentication"
 #     (web/scripts/member-2fa-reset.mjs).
+#   - A member who must set up two-factor authentication is sent from Drive to their two-factor
+#     settings, not Drive's error page (web/scripts/twofactor-setup-redirect.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
 #   - Separate apps: Drive, Docs, Calendar and Contacts are apps of their own on the same

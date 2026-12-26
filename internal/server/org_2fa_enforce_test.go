@@ -72,6 +72,10 @@ func enrollOnly(t *testing.T, who string, c *client) {
 	if st != 403 || res["Code"] != 9101.0 || res["Error"] == "" {
 		t.Fatalf("%s reaches their files without a second factor: %d %v", who, st, res)
 	}
+	// The web apps send them to their two-factor settings on seeing this.
+	if d, _ := res["Details"].(J); d["TwoFactorSetup"] != 1.0 {
+		t.Fatalf("%s's refusal doesn't say to set up two-factor: %v", who, res)
+	}
 	if s := c.ok("GET", "/auth/v4/scopes", nil); !hasScope(s, "twofactor_setup") || len(scopesOf(s)) != 1 {
 		t.Fatalf("%s's scopes: %v", who, s)
 	}
