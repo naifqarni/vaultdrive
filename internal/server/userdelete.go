@@ -67,6 +67,16 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 		// and its volumes to a tenant of their own (org_members_tenant_delete),
 		// which a request scoped to the organization (an administrator
 		// removing a guest) no longer sees under row-level security.
+		// Its keys' organization copies are found through its key rows, so
+		// they go before deleteUserData deletes those.
+		for _, q := range []string{
+			`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
+			`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,
+		} {
+			if _, err := tx.Exec(q, userID); err != nil {
+				return err
+			}
+		}
 		if err := deleteUserData(tx, userID, true); err != nil {
 			return err
 		}
@@ -75,8 +85,6 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 			{`DELETE FROM org_invited_members WHERE member_id=?`, memberID},
 			{`DELETE FROM org_unprivatizations WHERE member_id=?`, memberID},
 			{`DELETE FROM org_join_tokens WHERE member_id=?`, memberID},
-			{`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`, userID},
-			{`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`, userID},
 			{`DELETE FROM sso_logins WHERE org_id=?`, orgID},
 			{`DELETE FROM sso_providers WHERE org_id=?`, orgID},
 			{`DELETE FROM sso_subjects WHERE org_id=?`, orgID},
