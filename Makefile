@@ -20,7 +20,7 @@ test:
 # 10 minutes on Postgres, so the limit is raised here.
 VAULTDRIVE_TEST_S3 ?= fake
 test-backends:
-	VAULTDRIVE_TEST_S3='$(VAULTDRIVE_TEST_S3)' go test -count=1 -timeout 30m ./internal/store/ ./internal/blobstore/... ./internal/backup/ ./internal/server/
+	VAULTDRIVE_TEST_S3='$(VAULTDRIVE_TEST_S3)' go test -count=1 -timeout 30m ./internal/store/ ./internal/blobstore/... ./internal/backup/ ./internal/server/ ./cmd/vaultdrive/
 
 # Re-run the contract tests while recording which routes answered, then
 # regenerate docs/inventory/coverage.md and the table in README.md.

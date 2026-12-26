@@ -168,6 +168,14 @@ manual step).
 
 ### Changed
 
+- Postgres is now the standard database: `deploy/compose.yaml` runs a
+  `postgres` service (it replaces `deploy/compose.postgres.yaml`) on a
+  network only the server joins, with an ordinary database user and the
+  superuser's password sign-in off, and the
+  docs size every install on Postgres. SQLite is deprecated: a server on
+  SQLite logs a warning on every start, and a coming release stops
+  starting on it. See docs/storage.md, "Moving from SQLite to Postgres".
+
 - Drive's web app has a new, simpler look (FSS v7): one top bar with search,
   "New" at the top of the sidebar, a shorter sidebar (My files, Recent,
   Starred, Shared, then Photos, Computers and Trash), and a file list with
@@ -271,6 +279,27 @@ manual step).
   locks out new visitors or slows every request.
 
 ### Upgrade notes
+
+- **Compose installs**: `deploy/compose.yaml` now starts Postgres, and the
+  server waits for it. Before `docker compose up`, create
+  `deploy/postgres.env` with `PGPASSWORD=<a long random value>`
+  (`(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)`):
+  the server and Postgres read it, Caddy does not. Remove
+  `compose.postgres.yaml` from `COMPOSE_FILE` in `deploy/.env`: the file is
+  gone. A server that stays on SQLite for now keeps `VAULTDRIVE_DB` empty
+  in `vaultdrive.env`; move it with docs/storage.md, "Moving from SQLite to
+  Postgres". With your own Postgres, turn the stack's off as
+  docs/runbook.md, 1.3 shows, and put its password in `postgres.env`. An
+  install that used `compose.postgres.yaml` keeps its database volume, whose
+  server user is still a superuser: move its password from
+  `VAULTDRIVE_DB` to `PGPASSWORD` in `postgres.env`, and demote the user
+  (docs/storage.md, "An ordinary database user"); the server warns on start
+  until then.
+- A server set to Postgres refuses to start while `DATA/drive.db` holds
+  more accounts than Postgres, or cannot be read: move the data first, or
+  rename the file if the server is meant to start without it. Once the
+  accounts are in Postgres it renames the file to
+  `drive.db.before-postgres`.
 
 - Organization administrators are now signed out after 15 minutes without
   use and 12 hours after sign-in, unless the organization sets its own

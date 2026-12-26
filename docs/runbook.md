@@ -106,27 +106,44 @@ Set at least `VAULTDRIVE_HOST`, `VAULTDRIVE_PUBLIC_URL` (`https://` plus the hos
 `VAULTDRIVE_DOMAIN`. For email (invitations, alerts) the `VAULTDRIVE_SMTP_*` settings, and check
 them later with `docker compose exec vaultdrive vaultdrive mail-test -to you@example.gov`.
 
-Choose the database:
+The database is Postgres ([storage.md](storage.md)):
 
-- **SQLite** (default): nothing to set. Good for one machine and up to a few hundred users.
-- **Postgres in the stack**: add to `vaultdrive.env`, with the same long random password twice
-  (`openssl rand -hex 24`):
+- **Postgres in the stack** (standard): `vaultdrive.env` already points at it
+  (`VAULTDRIVE_DB=postgres://vaultdrive@postgres:5432/vaultdrive?sslmode=disable`). Give it a
+  password in `postgres.env`, which only the server and Postgres read (not Caddy):
 
   ```sh
-  POSTGRES_PASSWORD=<password>
-  VAULTDRIVE_DB=postgres://vaultdrive:<password>@postgres:5432/vaultdrive?sslmode=disable
+  (umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)
   ```
 
-- **Your own Postgres**: only `VAULTDRIVE_DB`, pointing at it, with `sslmode=verify-full`.
+  Keep `postgres.env` with `vaultdrive.env` in the install record. On its first start Postgres
+  makes the server's database user (not a superuser) with that password and switches off
+  password sign-in for its superuser; `docker compose exec postgres psql -U postgres` still works
+  on the machine.
+
+- **Your own Postgres**: `VAULTDRIVE_DB` pointing at it, with `sslmode=verify-full`, a database
+  user that is not a superuser and owns the database, its password as `PGPASSWORD` in
+  `postgres.env`, and the stack's own `postgres` service turned off in `compose.override.yaml`:
+
+  ```yaml
+  services:
+    postgres:
+      profiles: [off]
+    vaultdrive:
+      depends_on: !reset {}
+  ```
+
+SQLite (`VAULTDRIVE_DB` empty) is being retired: do not use it for a new install. An existing
+SQLite server moves with [storage.md, "Moving from SQLite to Postgres"](storage.md#moving-from-sqlite-to-postgres).
 
 List the compose files in `deploy/.env`, so that every `docker compose` command below uses the
 same set (leave out what you do not use):
 
 ```sh
-echo 'COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.admin.yaml' > .env
+echo 'COMPOSE_FILE=compose.yaml:compose.admin.yaml' > .env
 ```
 
-`compose.postgres.yaml` adds Postgres, `compose.admin.yaml` the operator panel on
+`compose.yaml` runs the server, Postgres and Caddy; `compose.admin.yaml` adds the operator panel on
 `127.0.0.1:8081` (no other container can reach it, [admin.md](admin.md#turning-it-on)), `compose.web.yaml` the web apps (build them first:
 [self-hosting.md](self-hosting.md#protons-web-apps), 10 to 40 minutes and about 8 GB RAM).
 
@@ -318,7 +335,7 @@ The acceptance is recorded in each organization's own audit log, so its administ
 
    ```sh
    cd /opt/vaultdrive/deploy
-   docker compose up -d --wait postgres                   # only with compose.postgres.yaml
+   docker compose up -d --wait postgres                   # not with your own Postgres
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
    ```

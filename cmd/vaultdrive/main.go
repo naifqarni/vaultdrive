@@ -326,6 +326,21 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
+	if err := refuseSQLiteLeftBehind(*data, st); err != nil {
+		return err
+	}
+	if st.Dialect != "postgres" {
+		slog.Warn("this server keeps its database in SQLite, which a coming release stops supporting: move it to Postgres (docs/storage.md, \"Moving from SQLite to Postgres\")")
+	}
+	if st.Dialect == "postgres" {
+		var super bool
+		if err := st.DB.QueryRow(`SELECT rolsuper FROM pg_roles WHERE rolname = session_user`).Scan(&super); err != nil {
+			return fmt.Errorf("check the database user: %w", err)
+		}
+		if super {
+			slog.Warn("the server signs in to Postgres as a superuser, which can step around row-level security and run programs on the database machine: give it an ordinary user (docs/storage.md, \"An ordinary database user\")")
+		}
+	}
 	if on, why := st.RLS(); st.Dialect == "postgres" && !on {
 		slog.Warn("Postgres row-level security is off; organizations are kept apart by the scope check alone", "reason", why)
 	}

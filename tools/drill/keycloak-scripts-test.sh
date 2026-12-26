@@ -11,7 +11,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/kc-scripts.XXXXXX")
 db=kc-scripts-test-$$
 cleanup() { docker rm -f "$db" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
-pg_image=$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' "$root/deploy/compose.postgres.yaml")
+pg_image=$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' "$root/deploy/compose.yaml")
 docker run -d --name "$db" -e POSTGRES_USER=keycloak -e POSTGRES_PASSWORD=scratch -e POSTGRES_DB=keycloak "$pg_image" >/dev/null
 for _ in $(seq 60); do docker exec "$db" pg_isready -U keycloak -d keycloak >/dev/null 2>&1 && break; sleep 1; done
 sleep 1

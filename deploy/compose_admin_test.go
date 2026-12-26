@@ -98,7 +98,7 @@ func TestAdminPanelIsReachableOnlyFromTheHostLoopback(t *testing.T) {
 	}
 
 	// No other compose file publishes the panel or joins its network.
-	for _, file := range []string{"compose.yaml", "compose.web.yaml", "compose.postgres.yaml", "proxy/compose.yaml"} {
+	for _, file := range []string{"compose.yaml", "compose.web.yaml", "proxy/compose.yaml"} {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

@@ -3,8 +3,8 @@
 How big a machine vaultdrive needs, from the load tests in [performance.md](performance.md)
 and the on-premises bundle's own footprint. vaultdrive runs as **one server process**
 (docs/architecture.md, "Stateless API nodes": sign-in challenges, rate limits and Docs rooms
-are kept in memory), so it grows by giving that machine more CPU, memory and disk, and by
-moving metadata to PostgreSQL and blocks to S3-compatible storage.
+are kept in memory), so it grows by giving that machine more CPU, memory and disk, by giving
+PostgreSQL a machine of its own, and by moving blocks to S3-compatible storage.
 
 ## What uses what
 
@@ -13,7 +13,8 @@ moving metadata to PostgreSQL and blocks to S3-compatible storage.
   little CPU: they are disk and network bound.
 - **Memory**: the server idles at about 30 to 60 MB and stays under 500 MB in the load
   tests; Caddy with the web apps takes 30 to 100 MB. The rest of the machine's memory is
-  the page cache that keeps SQLite and recent blocks fast.
+  Postgres in the stack (its shared buffers and the page cache that keeps its tables and
+  recent blocks fast); plan at least 1 GB for it.
 - **Disk** holds the encrypted blocks (about the size of the files people store, plus 1 to
   2% for encryption and thumbnails), the metadata database (typically under 1% of the
   blocks), versions (Drive keeps old revisions until they are deleted), the trash, and
@@ -44,9 +45,9 @@ the most important number to get right: measure it on the system you are replaci
 
 | Users | CPU | Memory | Metadata | Blocks | Disk | Notes |
 |---|---|---|---|---|---|---|
-| up to 50 (pilot) | 2 vCPU | 4 GB | SQLite | local disk, SSD | SSD | the minimum `install.sh` accepts is 2 GB of memory and 10 GB of disk |
-| 50 to 500, e.g. **300** | **4 vCPU** | **8 GB** | **SQLite** | local SSD | SSD, 1,000 IOPS and 50 MB/s sustained or more | the default bundle. 300 people at their busiest use a tenth of one core; the rest is headroom for sign-in rushes, backups and the web build |
-| 500 to 2,000, e.g. **1,000** | **8 vCPU** | **16 GB** | **PostgreSQL** (`--postgres`, or your own), 4 GB of the 16 | local SSD or S3-compatible | SSD, 3,000 IOPS and 125 MB/s or more (a cloud volume's baseline) | 1,000 people need a third of a core. The rest is headroom; SQLite also carries this load on one machine, but Postgres gives online backups, replicas and a second node later |
+| up to 50 (pilot) | 2 vCPU | 4 GB | PostgreSQL in the stack | local disk, SSD | SSD | the minimum `install.sh` accepts is 2 GB of memory and 10 GB of disk |
+| 50 to 500, e.g. **300** | **4 vCPU** | **8 GB** | **PostgreSQL in the stack**, 2 GB of the 8 | local SSD | SSD, 1,000 IOPS and 50 MB/s sustained or more | the default bundle. 300 people at their busiest use a tenth of one core; the rest is headroom for sign-in rushes, backups and the web build |
+| 500 to 2,000, e.g. **1,000** | **8 vCPU** | **16 GB** | **PostgreSQL** (in the stack, or your own), 4 GB of the 16 | local SSD or S3-compatible | SSD, 3,000 IOPS and 125 MB/s or more (a cloud volume's baseline) | 1,000 people need a third of a core. The rest is headroom for sign-in rushes, backups and the web build |
 | 2,000 to 10,000 | 16 vCPU | 32 GB | PostgreSQL on its own machine (4 vCPU, 16 GB, SSD) | S3-compatible (MinIO, Ceph) | | separate the database first; put PgBouncer in transaction mode in front of it. Above 3,000 people in one organization, raise `VAULTDRIVE_TENANT_RATE_LIMIT` (below) |
 | over 10,000 | | | | | | talk to us: this needs the horizontal scaling steps in architecture.md |
 

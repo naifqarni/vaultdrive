@@ -24,14 +24,16 @@ git clone https://github.com/naifqarni/vaultdrive.git
 cd vaultdrive/deploy
 cp vaultdrive.env.example vaultdrive.env
 $EDITOR vaultdrive.env          # set VAULTDRIVE_HOST and VAULTDRIVE_PUBLIC_URL
+(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)   # the database password
 docker compose up -d --build
 ```
 
-The stack in [`deploy/compose.yaml`](../deploy/compose.yaml) has two containers:
+The stack in [`deploy/compose.yaml`](../deploy/compose.yaml) has three containers:
 
 | Service | What it does | Storage |
 |---|---|---|
-| `vaultdrive` | The API server, listening on port 8080 inside the compose network only. Runs as a non-root user in a distroless image. | volume `vaultdrive-data` at `/data` (database and encrypted blocks), volume `vaultdrive-backups` at `/backups` (the daily backup set) |
+| `vaultdrive` | The API server, listening on port 8080 inside the compose network only. Runs as a non-root user in a distroless image. | volume `vaultdrive-data` at `/data` (encrypted blocks and the keys), volume `vaultdrive-backups` at `/backups` (the daily backup set) |
+| `postgres` | The database (accounts, folders, sharing, events), on a network only `vaultdrive` joins. The server signs in as an ordinary database user with the password in `postgres.env`. | volume `postgres-data` |
 | `caddy` | TLS, http to https redirect, compression, the reverse proxy, and the web client if you add one. Publishes ports 80 and 443. | volumes `caddy-data` (certificates) and `caddy-config`, plus `./web` for the web client |
 
 Check it is up:

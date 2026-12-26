@@ -68,7 +68,7 @@ func TestLoadConfigRejectsUnknownKeys(t *testing.T) {
 
 // The example config shipped for docker compose must load cleanly.
 func TestExampleConfigLoads(t *testing.T) {
-	for _, k := range []string{"VAULTDRIVE_DATA", "VAULTDRIVE_LISTEN", "VAULTDRIVE_PUBLIC_URL", "VAULTDRIVE_HOST", "VAULTDRIVE_ALLOW_SIGNUP", "VAULTDRIVE_DOMAIN", "VAULTDRIVE_SIGNUP_QUOTA_GB", "VAULTDRIVE_QUOTA_GB"} {
+	for _, k := range []string{"VAULTDRIVE_DATA", "VAULTDRIVE_LISTEN", "VAULTDRIVE_PUBLIC_URL", "VAULTDRIVE_HOST", "VAULTDRIVE_ALLOW_SIGNUP", "VAULTDRIVE_DOMAIN", "VAULTDRIVE_SIGNUP_QUOTA_GB", "VAULTDRIVE_QUOTA_GB", "VAULTDRIVE_DB"} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
 	}

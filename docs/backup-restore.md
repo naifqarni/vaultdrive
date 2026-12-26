@@ -189,11 +189,12 @@ first if you might want it back.
    are gone, and clients that kept a newer copy may show sync errors for them.
 
 With Postgres or S3, set `VAULTDRIVE_DB` and `VAULTDRIVE_BLOCKS` in `vaultdrive.env` first
-(with `deploy/compose.postgres.yaml`, start the empty database with `docker compose up -d --wait
+(with the stack's own Postgres, start the empty database with `docker compose up -d --wait
 postgres` before the restore);
 restore writes into an empty Postgres database (it creates the schema) and an empty bucket.
 This is also how to move an existing SQLite server to Postgres or to S3: back it up, point the
-config at the new backends, restore, and start the server.
+config at the new backends, restore, and start the server (step by step for Postgres:
+[storage.md, "Moving from SQLite to Postgres"](storage.md#moving-from-sqlite-to-postgres)).
 
 ### Audit logs after a restore
 

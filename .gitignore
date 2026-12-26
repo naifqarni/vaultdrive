@@ -4,6 +4,7 @@
 *.db-*
 node_modules/
 /deploy/vaultdrive.env
+/deploy/postgres.env
 /deploy/web/*
 !/deploy/web/.gitkeep
 /cover.out
