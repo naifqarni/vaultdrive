@@ -137,14 +137,11 @@ var driveSettings = map[string]func(json.RawMessage) (any, bool){
 	},
 }
 
-func loadDriveSettings(q querier, userID string) (J, error) {
-	var raw string
-	err := q.QueryRow(`SELECT settings FROM drive_settings WHERE user_id=?`, userID).Scan(&raw)
+func loadDriveSettings(ctx context.Context, q store.Querier, userID string) (J, error) {
+	raw, err := store.DriveSettings(ctx, q, userID)
 	stored := J{}
-	if err == nil {
+	if err == nil && raw != "" {
 		err = json.Unmarshal([]byte(raw), &stored)
-	} else if errors.Is(err, sql.ErrNoRows) {
-		err = nil
 	}
 	return stored, err
 }
@@ -167,7 +164,7 @@ func driveSettingsJSON(stored J) J {
 }
 
 func (s *Server) getDriveSettings(c *ctx) (J, error) {
-	stored, err := loadDriveSettings(c.db(), c.userID)
+	stored, err := loadDriveSettings(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +181,7 @@ func (s *Server) putDriveSettings(c *ctx) (J, error) {
 	var stored J
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
-		if stored, err = loadDriveSettings(tx, c.userID); err != nil {
+		if stored, err = loadDriveSettings(c.Context(), tx, c.userID); err != nil {
 			return err
 		}
 		for name, check := range driveSettings {
@@ -206,9 +203,7 @@ func (s *Server) putDriveSettings(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO drive_settings(user_id,settings) VALUES(?,?)
-			ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings`, c.userID, string(b))
-		return err
+		return store.SetDriveSettings(c.Context(), tx, c.userID, string(b))
 	})
 	if err != nil {
 		return nil, err
@@ -729,13 +724,14 @@ func decodeBase64(v string) ([]byte, bool) {
 }
 
 func (s *Server) getSearchKey(c *ctx) (J, error) {
-	var key string
-	var version int
-	err := c.db().QueryRow(`SELECT encrypted_key, version FROM search_keys WHERE user_id=?`, c.userID).Scan(&key, &version)
-	if errors.Is(err, sql.ErrNoRows) {
+	k, err := store.GetSearchKey(c.Context(), c.db(), c.userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return J{"EncryptedSearchKey": nil, "Version": nil}, nil
 	}
-	return J{"EncryptedSearchKey": key, "Version": version}, err
+	if err != nil {
+		return nil, err
+	}
+	return J{"EncryptedSearchKey": k.EncryptedKey, "Version": k.Version}, nil
 }
 
 // setSearchKey stores the user's search key, encrypted by the client. A key
@@ -753,10 +749,10 @@ func (s *Server) setSearchKey(c *ctx) (J, error) {
 		return nil, unprocessable(codeInvalidValue, "Invalid search key")
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var version int
-		err := tx.QueryRow(`SELECT version FROM search_keys WHERE user_id=?`, c.userID).Scan(&version)
+		cur, err := store.GetSearchKey(c.Context(), tx, c.userID)
+		version := cur.Version
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
+		case errors.Is(err, store.ErrNotFound):
 			if req.PreviousVersion != nil {
 				return unprocessable(codeInvalidRequirements, "Invalid previous version for updating the search key")
 			}
@@ -767,10 +763,7 @@ func (s *Server) setSearchKey(c *ctx) (J, error) {
 		case *req.PreviousVersion != version:
 			return unprocessable(codeInvalidRequirements, "Invalid previous version for updating the search key")
 		}
-		_, err = tx.Exec(`INSERT INTO search_keys(user_id,encrypted_key,version) VALUES(?,?,?)
-			ON CONFLICT(user_id) DO UPDATE SET encrypted_key=excluded.encrypted_key, version=excluded.version`,
-			c.userID, req.EncryptedSearchKey, version+1)
-		return err
+		return store.PutSearchKey(c.Context(), tx, c.userID, store.SearchKey{EncryptedKey: req.EncryptedSearchKey, Version: version + 1})
 	})
 }
 
@@ -972,12 +965,10 @@ func (s *Server) submitExtractedData(c *ctx) (J, error) {
 			return nil, errf(http.StatusBadRequest, codeInvalidValue, "Invalid base64 data")
 		}
 	}
-	var n int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM search_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
-		return nil, err
-	}
-	if n == 0 {
+	if _, err := store.GetSearchKey(c.Context(), c.db(), c.userID); errors.Is(err, store.ErrNotFound) {
 		return nil, unprocessable(codeInvalidRequirements, "Search must be initialized before submitting extracted data")
+	} else if err != nil {
+		return nil, err
 	}
 	if len(req.ClientUID) > clientUIDMax {
 		return nil, unprocessable(codeTooLarge, "ClientUID is too long")
