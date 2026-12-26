@@ -1,6 +1,7 @@
 <!-- title: Allowed networks | summary: Limit access to your organization to the networks you list. | order: 70 -->
 <p>You can limit where your people reach FSS from, for example to your office networks and your VPN. Owners and Security Admins can set it.</p>
-<p>API only: <code>GET</code> and <code>PUT /core/v4/organizations/networks</code>, with <code>Enabled</code> (0 or 1), <code>IncludeGuests</code> (0 or 1) and <code>Networks</code>, a list of entries with a <code>CIDR</code> and an optional <code>Label</code>. The answer to <code>GET</code> includes <code>YourIP</code>, the address the server sees you on.</p>
+<p>It is on the <strong>Security</strong> page of your organization's settings, under <strong>Allowed networks</strong>. Add each network with an optional label, or <strong>Add my address</strong> for the one you are on, switch on <strong>Only allow these networks</strong> and choose <strong>Save</strong>. Before an enabled list is saved, FSS shows the address it sees you on and asks you to confirm with <strong>Save and apply</strong>; if that address is not in the list the server refuses the change, so you cannot lock yourself out by mistake. If you later lose access from every listed network, only your server operator can turn the list off.</p>
+<p>Through the API: <code>GET</code> and <code>PUT /core/v4/organizations/networks</code>, with <code>Enabled</code> (0 or 1), <code>IncludeGuests</code> (0 or 1) and <code>Networks</code>, a list of entries with a <code>CIDR</code> and an optional <code>Label</code>. The answer to <code>GET</code> includes <code>YourIP</code>, the address the server sees you on.</p>
 
 <h2 id="list">The list</h2>
 <ul>

@@ -41,9 +41,7 @@ func (s *Server) accountPasswordRoutes() {
 	for _, p := range []string{"/core/v4/auth/scopes", "/auth/v4/scopes"} {
 		s.handle("GET "+p, true, s.getScopes)
 	}
-	s.handle("GET /auth/v4/password-policies", false, func(c *ctx) (J, error) {
-		return J{"PasswordPolicies": []any{}}, nil
-	})
+	s.passwordPolicyRoutes()
 	s.handle("PUT /core/v4/keys/private", true, s.updatePrivateKeys)
 	s.handle("PUT /core/v4/settings/password", true, s.updateLoginPassword)
 }

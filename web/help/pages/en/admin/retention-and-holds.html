@@ -2,7 +2,7 @@
 <p>FSS keeps your files until people delete them. There is no rule that deletes files after a set time. What you can control is how long the audit log is kept, and legal holds that stop permanent deletion.</p>
 
 <h2 id="audit-retention">Audit log retention</h2>
-<p>By default the audit log is kept for the server's retention, a year unless the operator changed it. You can set your own. API only: <code>PUT /core/v4/organizations/settings/audit-retention</code> with <code>Days</code>; Owners and Security Admins.</p>
+<p>By default the audit log is kept for the server's retention, a year unless the operator changed it. You can set your own on the <strong>Records and reports</strong> page, under <strong>Audit log retention</strong>: the server's, <strong>Keep forever</strong>, or a number of days. Owners and Security Admins can change it (API: <code>PUT /core/v4/organizations/settings/audit-retention</code> with <code>Days</code>).</p>
 <ul>
 <li>90 to 36,500 days, -1 to keep it forever, or 0 for the server's retention. A time shorter or longer than the server's applies.</li>
 <li>Making it shorter, or going from forever to a number of days, asks for your password.</li>
@@ -15,7 +15,7 @@
 <p>The Drive activity feed is kept for a year. The server also trims old sync history, sessions that can no longer be used, and expired codes and invitation links. None of this touches files. Files in the trash stay there until someone empties it, and earlier versions of files are kept.</p>
 
 <h2 id="holds">Legal holds</h2>
-<p>A legal hold stops files from being deleted for good, for example during an investigation. API only: <code>GET</code> and <code>POST /core/v4/organizations/legal-holds</code>, and <code>DELETE /core/v4/organizations/legal-holds/{id}</code>. Only an Owner can place and release a hold; Security Admins can list them.</p>
+<p>A legal hold stops files from being deleted for good, for example during an investigation. On the <strong>Records and reports</strong> page, under <strong>Legal holds</strong>, give it a name, choose whether it covers the whole organization or one member, and <strong>Place hold</strong>; <strong>Release</strong> ends it. API: <code>GET</code> and <code>POST /core/v4/organizations/legal-holds</code>, and <code>DELETE /core/v4/organizations/legal-holds/{id}</code>. Only an Owner can place and release a hold; Security Admins can list them.</p>
 <ul>
 <li>A hold has a name (up to 200 characters) and covers <strong>one member</strong> or the <strong>whole organization</strong>. Up to 100 holds can be active at once.</li>
 <li>While a hold is active, the files it covers <strong>cannot be deleted permanently</strong>: emptying the trash, deleting from the trash, deleting old versions, removing a device, a photo library or a shared drive are refused with "This is under a legal hold of your organization and cannot be deleted permanently". Moving to the trash and restoring still work.</li>

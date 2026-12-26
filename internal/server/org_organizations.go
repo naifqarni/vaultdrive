@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
@@ -480,7 +481,7 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 	json.Unmarshal([]byte(raw), &stored)
 	out := J{
 		"LogoID": nil, "AllowedProducts": []string{"All"}, "InvoiceEmail": nil, "InvoiceEmailState": 0,
-		"PasswordPolicies": []J{}, "HighSecurity": 0,
+		"PasswordPolicies": []passwordPolicySetting{}, "HighSecurity": 0,
 		// The audit log is always kept (org_events.go): the Activity monitor
 		// shows it without asking to be switched on.
 		"LogAuth": 1, "OrganizationPolicy": J{"Enforced": 1},
@@ -502,6 +503,19 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 		return nil, err
 	}
 	out["PasswordResetByCodeDisabled"] = resetByCodeDisabled(stored, withOthers)
+	// Read by the Security page (web/org-policies): whether this server
+	// offers reset by email or text message at all, and the grace period
+	// for two-factor set up, the organization's own in days (-1 for the
+	// server's) and the server's.
+	out["VDResetByCodeAvailable"] = s.emailResetEnabled() || s.smsResetEnabled()
+	out["TwoFactorGraceDays"] = int64(-1)
+	if d, ok := stored["_TwoFactorGraceDays"].(float64); ok && d >= 0 {
+		out["TwoFactorGraceDays"] = int64(d)
+	}
+	out["ServerTwoFactorGraceDays"] = int64(s.twoFactorGrace() / (24 * time.Hour))
+	if p := storedPasswordPolicies(stored); p != nil {
+		out["PasswordPolicies"] = p
+	}
 	return out, nil
 }
 
@@ -550,9 +564,23 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	m, err := c.requireOrgAdmin()
+	// The password rules and check-ins are security policy, which a Security
+	// Admin may change too; every other setting is the Owner's.
+	perm := "account.security_policy.update"
+	for k := range req {
+		if k != orgPasswordPoliciesKey && k != "PasswordReminderEnforced" {
+			perm = permOwner
+		}
+	}
+	m, err := c.requireOrgAdminFor(perm)
 	if err != nil {
 		return nil, err
+	}
+	var policies []passwordPolicySetting
+	if v, ok := req[orgPasswordPoliciesKey]; ok {
+		if policies, err = parsePasswordPolicies(v); err != nil {
+			return nil, err
+		}
 	}
 	// Read before the transaction, as it reads through s.st.DB.
 	passwordScope := s.hasPasswordScope(c)
@@ -568,6 +596,12 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 		}
 		stored := J{}
 		json.Unmarshal([]byte(raw), &stored)
+		if policies != nil {
+			if weakerPasswordPolicies(storedPasswordPolicies(stored), policies) && !passwordScope {
+				return errNeedPassword()
+			}
+			stored[orgPasswordPoliciesKey] = policies
+		}
 		for k, v := range req {
 			if _, known := orgSettingDefaults[k]; !known {
 				continue
@@ -578,6 +612,10 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 			}
 			// Turning a protection off asks for the password again.
 			if (k == "SelfOutsideAddressesDisabled" || k == "PasswordResetByCodeDisabled") && !b && !passwordScope {
+				return errNeedPassword()
+			}
+			// So does no longer enforcing password check-ins.
+			if was, _ := stored[k].(bool); k == "PasswordReminderEnforced" && was && !b && !passwordScope {
 				return errNeedPassword()
 			}
 			stored[k] = b

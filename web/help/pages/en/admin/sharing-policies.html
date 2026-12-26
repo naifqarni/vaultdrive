@@ -29,7 +29,7 @@
 <h2 id="public-links">Public links</h2>
 <p>The person who makes a link chooses, for that link: an expiry date (at most 90 days ahead), a password, and whether only listed email addresses may open it, with a code sent to them.</p>
 <p>There is no organization-wide rule for link expiry or passwords: each person decides for their own links. The <a href="admin/reports-and-storage#reports">sharing report</a> lists every public link with its expiry, opens and whether it has a custom password, so you can check.</p>
-<p>You can turn public links off for the whole organization. API only: <code>PublicLinks</code> 0 or 1 in <code>PUT /core/v4/organizations/sharing-policy</code> (Owner or Security Admin). Off refuses new links, in Drive and Calendar ("Your organization does not allow public links"), and stops existing ones from opening until links are turned on again.</p>
+<p>You can turn public links off for the whole organization, on the <strong>Outside sharing</strong> page under <strong>Public links</strong> (Owner or Security Admin). FSS asks you to confirm before turning them off. API: <code>PublicLinks</code> 0 or 1 in <code>PUT /core/v4/organizations/sharing-policy</code>. Off refuses new links, in Drive and Calendar ("Your organization does not allow public links"), and stops existing ones from opening until links are turned on again.</p>
 <aside class="note">Recommended for government organizations: turn public links off unless a team needs them. Where they stay on, ask people to set an expiry and limit links to named email addresses, and review the sharing report regularly.</aside>
 
 <h2 id="watermark">Watermark</h2>

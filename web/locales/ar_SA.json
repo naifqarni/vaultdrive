@@ -17001,6 +17001,30 @@
 ]
 },
 "vd:OrgSSO": {
+"Administrators can approve members' new devices": [
+"يستطيع المسؤولون الموافقة على الأجهزة الجديدة للأعضاء"
+],
+"Only members themselves can approve their new devices": [
+"لا يوافق على الأجهزة الجديدة إلا الأعضاء أنفسهم"
+],
+"New devices": [
+"الأجهزة الجديدة"
+],
+"A member who signs in on a new browser needs it approved before it can open their files: by one of their own signed-in browsers, their backup password, or an administrator who holds the organization key. Turn off administrator approval so that whoever controls your identity provider cannot let their own browser into a member's files. Members who lose every device and their backup password then cannot get their files back.": [
+"يحتاج العضو الذي يسجّل الدخول من متصفح جديد إلى الموافقة عليه قبل أن يفتح ملفاته: من أحد متصفحاته المسجّلة، أو بكلمة مروره الاحتياطية، أو من مسؤول يحمل مفتاح المؤسسة. أوقف موافقة المسؤولين حتى لا يستطيع من يسيطر على مزوّد الهوية إدخال متصفحه إلى ملفات عضو. وحينها لا يستعيد العضو ملفاته إن فقد كل أجهزته وكلمة مروره الاحتياطية."
+],
+"Administrators can approve": [
+"يستطيع المسؤولون الموافقة"
+],
+"Turn off administrator approval?": [
+"إيقاف موافقة المسؤولين؟"
+],
+"Devices waiting for an administrator go back to waiting for the member. A member who has no other signed-in browser and forgot their backup password will not be able to open their files.": [
+"تعود الأجهزة المنتظرة لموافقة مسؤول إلى انتظار العضو. ولن يستطيع العضو الذي ليس لديه متصفح آخر مسجّل ونسي كلمة مروره الاحتياطية فتح ملفاته."
+],
+"Only an Owner chosen here (not one made by a group in your identity provider) can change this. Turning it back on needs the organization key.": [
+"لا يغيّر هذا إلا مالك عُيّن هنا (لا من عيّنته مجموعة في مزوّد الهوية). وإعادة تفعيله تتطلب مفتاح المؤسسة."
+],
 "User provisioning is on": [
 "تم تشغيل تزويد المستخدمين"
 ],
@@ -17524,6 +17548,33 @@
 "Sessions and devices": ["الجلسات والأجهزة"]
 },
 "vd:OutsideSharing": {
+"Public links are allowed again": [
+"عادت الروابط العامة مسموحًا بها"
+],
+"Public links are turned off for the organization": [
+"أُوقفت الروابط العامة للمؤسسة"
+],
+"Public links": [
+"الروابط العامة"
+],
+"A public link opens a file or folder for anyone who has it, with no account. Turned off, members cannot create new links in Drive or Calendar, and the links they made stop opening until you turn them on again. Nothing is deleted.": [
+"يفتح الرابط العام ملفًا أو مجلدًا لكل من لديه الرابط، دون حساب. وعند إيقافها لا يستطيع الأعضاء إنشاء روابط جديدة في Drive أو التقويم، وتتوقف الروابط التي أنشؤوها عن الفتح حتى تعيد تفعيلها. ولا يُحذف شيء."
+],
+"Turn off public links?": [
+"إيقاف الروابط العامة؟"
+],
+"Every public link your members made stops opening at once, and no new ones can be made. Turning links on again makes the existing ones work as before.": [
+"يتوقف كل رابط عام أنشأه أعضاؤك عن الفتح فورًا، ولا يمكن إنشاء روابط جديدة. وإعادة تفعيلها تعيد الروابط الموجودة إلى العمل كما كانت."
+],
+"Turn off": [
+"أوقف"
+],
+"Members can share public links": [
+"يستطيع الأعضاء مشاركة روابط عامة"
+],
+"Public links are off": [
+"الروابط العامة متوقفة"
+],
 "Sharing policy saved. Access removed: ${ n }": [
 "حُفظت سياسة المشاركة. أُزيل الوصول: ${ n }"
 ],
@@ -20094,6 +20145,410 @@
 "vd:OrgOverview storage": {
 "${ usedSpace } of ${ maxSpace }": [
 "${ usedSpace } من ${ maxSpace }"
+]
+},
+"vd:OrgPolicies": {
+"On": [
+"مفعّل"
+],
+"Off": [
+"متوقف"
+],
+"Audit log retention saved": [
+"حُفظت مدة الاحتفاظ بسجل التدقيق"
+],
+"Audit log retention": [
+"مدة الاحتفاظ بسجل التدقيق"
+],
+"How long the audit log is kept. Files are never deleted by time: they stay until people delete them. While any legal hold is active, the whole audit log is kept.": [
+"المدة التي يُحتفظ فيها بسجل التدقيق. لا تُحذف الملفات بمرور الوقت أبدًا، بل تبقى حتى يحذفها أصحابها. وما دام أي حجز قانوني ساريًا يُحتفظ بسجل التدقيق كاملًا."
+],
+"The server's: forever": [
+"مدة الخادم: إلى الأبد"
+],
+"The server's: ${ server } days": [
+"مدة الخادم: ${ server } يومًا"
+],
+"Keep forever": [
+"الاحتفاظ إلى الأبد"
+],
+"A number of days": [
+"عدد من الأيام"
+],
+"Days, from 90 to 36,500": [
+"الأيام، من 90 إلى 36,500"
+],
+"Enter a number of days from 90 to 36,500": [
+"أدخل عدد أيام من 90 إلى 36,500"
+],
+"Save": [
+"احفظ"
+],
+"Keeping it for less time than now asks for your password: the next clean-up removes the older events, and that is recorded too.": [
+"تقصير المدة عمّا هي عليه الآن يتطلب كلمة مرورك: فالتنظيف التالي يحذف الأحداث الأقدم، ويُسجَّل ذلك أيضًا."
+],
+"A former member": [
+"عضو سابق"
+],
+"Legal hold placed": [
+"وُضع الحجز القانوني"
+],
+"Release legal hold": [
+"رفع الحجز القانوني"
+],
+"Files covered by \"${ holdName }\" can be deleted for good again, unless another hold covers them. The hold stays in the list as released. You will be asked for your password.": [
+"يصبح حذف الملفات المشمولة بـ\"${ holdName }\" نهائيًا ممكنًا من جديد، ما لم يشملها حجز آخر. ويبقى الحجز في القائمة مرفوعًا. وستُطلب منك كلمة مرورك."
+],
+"Release": [
+"رفع الحجز"
+],
+"Legal hold released": [
+"رُفع الحجز القانوني"
+],
+"Legal holds": [
+"الحجوزات القانونية"
+],
+"A legal hold stops files from being deleted for good, for example during an investigation. Moving to the trash and restoring still work. A held member cannot be removed, leave the organization, or delete their account. A hold does not let administrators read the files: they stay encrypted, and only the people they are shared with can open them.": [
+"يمنع الحجز القانوني حذف الملفات نهائيًا، أثناء تحقيق مثلًا. ويظل النقل إلى سلة المهملات والاستعادة متاحين. ولا يمكن إزالة العضو المحجوز أو مغادرته المؤسسة أو حذف حسابه. ولا يتيح الحجز للمسؤولين قراءة الملفات: فهي تبقى مشفّرة، ولا يفتحها إلا من شوركت معهم."
+],
+"Name": [
+"الاسم"
+],
+"Case 2027-014": [
+"القضية 2027-014"
+],
+"Covers": [
+"يشمل"
+],
+"The whole organization": [
+"المؤسسة كلها"
+],
+"Place hold": [
+"ضع الحجز"
+],
+"Only an Owner can place and release a hold. Up to 100 can be active at once.": [
+"لا يضع الحجز ويرفعه إلا المالك. ويمكن أن يسري حتى 100 حجز في وقت واحد."
+],
+"No legal holds.": [
+"لا توجد حجوزات قانونية."
+],
+"Status": [
+"الحالة"
+],
+"Actions": [
+"الإجراءات"
+],
+"Active since ${ placed }": [
+"ساري منذ ${ placed }"
+],
+"Released ${ released }": [
+"رُفع في ${ released }"
+],
+"Audit log downloaded": [
+"نُزّل سجل التدقيق"
+],
+"Audit log integrity": [
+"سلامة سجل التدقيق"
+],
+"Every event is sealed into a chain of hashes that the server signs, so an event that was changed, removed or put out of order shows up. Check the whole chain here, or download it, with its signed head, to keep in your own log store and check it there. To browse and filter events, or download them as a spreadsheet, use the Activity monitor.": [
+"يُختم كل حدث في سلسلة من البصمات يوقّعها الخادم، فيظهر أي حدث غُيّر أو حُذف أو تبدّل ترتيبه. تحقّق من السلسلة كاملة هنا، أو نزّلها مع رأسها الموقَّع لتحفظها في مخزن سجلاتكم وتتحقق منها هناك. ولتصفح الأحداث وتصفيتها أو تنزيلها جدولًا، استخدم مراقب النشاط."
+],
+"Check the audit log": [
+"تحقّق من سجل التدقيق"
+],
+"Download for your log store (JSON lines)": [
+"نزّل لمخزن سجلاتكم (أسطر JSON)"
+],
+"Result": [
+"النتيجة"
+],
+"Intact": [
+"سليم"
+],
+"Problems found": [
+"وُجدت مشكلات"
+],
+"Problems": [
+"المشكلات"
+],
+"Tell your server operator and keep a download of the log as it is now.": [
+"أبلغ مشغّل الخادم، واحتفظ بنسخة منزّلة من السجل كما هو الآن."
+],
+"Notes": [
+"ملاحظات"
+],
+"Report downloaded": [
+"نُزّل التقرير"
+],
+"Reports": [
+"التقارير"
+],
+"Spreadsheets (CSV) for reviews and audits, up to 50,000 rows each. Items appear as IDs and owners, because their names are encrypted. Every download is recorded in the audit log.": [
+"جداول (CSV) للمراجعة والتدقيق، حتى 50,000 صف لكل منها. تظهر العناصر بمعرّفاتها وأصحابها، لأن أسماءها مشفّرة. ويُسجَّل كل تنزيل في سجل التدقيق."
+],
+"Members": [
+"الأعضاء"
+],
+"Download members report": [
+"نزّل تقرير الأعضاء"
+],
+"Each member and pending invitation: address, role, storage, last active, sessions, and how they sign in. Owners and User Admins.": [
+"كل عضو ودعوة معلّقة: العنوان والدور والتخزين وآخر نشاط والجلسات وطريقة تسجيل الدخول. للمالكين ومسؤولي المستخدمين."
+],
+"Sharing outside": [
+"المشاركة خارج المؤسسة"
+],
+"Download sharing report": [
+"نزّل تقرير المشاركة"
+],
+"Everything shared outside the organization: public links, email invitations, guests and linked organizations, who shared it and when. Owners and Security Admins.": [
+"كل ما شورك خارج المؤسسة: الروابط العامة ودعوات البريد والضيوف والمؤسسات المرتبطة، ومن شاركه ومتى. للمالكين ومسؤولي الأمان."
+],
+"${ active } active hold": [
+"لا توجد حجوزات سارية",
+"حجز واحد ساري",
+"حجزان ساريان",
+"${ active } حجوزات سارية",
+"${ active } حجزًا ساريًا",
+"${ active } حجز ساري"
+],
+"${ events } event checked on ${ when }": [
+"لم يُتحقق من أي حدث في ${ when }",
+"تُحقق من حدث واحد في ${ when }",
+"تُحقق من حدثين في ${ when }",
+"تُحقق من ${ events } أحداث في ${ when }",
+"تُحقق من ${ events } حدثًا في ${ when }",
+"تُحقق من ${ events } حدث في ${ when }"
+],
+"Grace period saved": [
+"حُفظت فترة السماح"
+],
+"Members without a second factor are locked out after the grace period": [
+"يُمنع الأعضاء الذين ليس لديهم عامل تحقق ثانٍ من الدخول بعد فترة السماح"
+],
+"Members without a second factor can still set one up after the grace period": [
+"يستطيع الأعضاء الذين ليس لديهم عامل تحقق ثانٍ إعداده بعد فترة السماح"
+],
+"When two-factor authentication is required, members get a grace period to set it up. After it, they can only reach the page that sets it up, or, with lock-out on, nothing at all until an administrator gives them a new grace period.": [
+"عند اشتراط المصادقة الثنائية يحصل الأعضاء على فترة سماح لإعدادها. وبعدها لا يصلون إلا إلى صفحة إعدادها، أو، مع تفعيل المنع، لا يصلون إلى شيء حتى يمنحهم مسؤول فترة سماح جديدة."
+],
+"Require two-factor authentication above to set a grace period.": [
+"اشترط المصادقة الثنائية أعلاه لتحديد فترة سماح."
+],
+"Grace period": [
+"فترة السماح"
+],
+"The server's: ${ serverDays } days": [
+"مدة الخادم: ${ serverDays } يومًا"
+],
+"Our own": [
+"مدة خاصة بنا"
+],
+"Days, from 0 to 90": [
+"الأيام، من 0 إلى 90"
+],
+"Enter a number of days from 0 to 90": [
+"أدخل عدد أيام من 0 إلى 90"
+],
+"Lock out after the grace period": [
+"المنع بعد فترة السماح"
+],
+"Lock out members without a second factor?": [
+"منع الأعضاء الذين ليس لديهم عامل تحقق ثانٍ؟"
+],
+"Once their grace period is over, members who still have no second factor cannot use their account at all, not even to set one up. To let one back in, give them a new grace period on the Users page. You need a second factor on your own account first.": [
+"بانتهاء فترة السماح لا يستطيع الأعضاء الذين ليس لديهم عامل تحقق ثانٍ استخدام حساباتهم إطلاقًا، ولا حتى لإعداده. ولإعادة أحدهم امنحه فترة سماح جديدة من صفحة المستخدمين. ويلزمك أولًا عامل تحقق ثانٍ في حسابك."
+],
+"Turn on": [
+"فعّل"
+],
+"Only an Owner can change this.": [
+"لا يغيّر هذا إلا المالك."
+],
+"Members can now reset a forgotten password with a code": [
+"يستطيع الأعضاء الآن إعادة تعيين كلمة المرور المنسية برمز"
+],
+"Password reset by code is off": [
+"إعادة التعيين برمز متوقفة"
+],
+"A member who forgot their password can always use their recovery phrase or recovery file. You can also let them reset it with a code sent to their recovery email address or phone. Then whoever controls that mailbox or phone number can take over the account, so it is off unless you turn it on. Files encrypted with the old password stay locked until the member unlocks them with their recovery phrase, recovery file or a recovery contact.": [
+"يستطيع العضو الذي نسي كلمة مروره دائمًا استخدام عبارة الاسترداد أو ملف الاسترداد. ويمكنك أيضًا السماح له بإعادة تعيينها برمز يُرسل إلى بريده أو هاتفه المخصص للاسترداد. وحينها يستطيع من يسيطر على ذلك البريد أو الرقم الاستيلاء على الحساب، ولذا فهي متوقفة ما لم تفعّلها. وتبقى الملفات المشفّرة بكلمة المرور القديمة مقفلة حتى يفتحها العضو بعبارة الاسترداد أو ملف الاسترداد أو جهة اتصال للاسترداد."
+],
+"This server does not send reset codes, so this setting has no effect until your server operator turns them on.": [
+"لا يرسل هذا الخادم رموز إعادة التعيين، فلا أثر لهذا الإعداد حتى يفعّلها مشغّل الخادم."
+],
+"Allow reset by email or text code": [
+"السماح بإعادة التعيين برمز عبر البريد أو الرسائل النصية"
+],
+"Allow password reset by code?": [
+"السماح بإعادة تعيين كلمة المرور برمز؟"
+],
+"Members can then turn on reset by email or text message in their own settings. Anyone who gets into a member's recovery mailbox or phone could then reset their password. You will be asked for your password.": [
+"يستطيع الأعضاء حينها تفعيل إعادة التعيين عبر البريد أو الرسائل النصية من إعداداتهم. وقد يعيد أيُّ من يصل إلى بريد العضو أو هاتفه المخصص للاسترداد تعيينَ كلمة مروره. وستُطلب منك كلمة مرورك."
+],
+"Allow": [
+"اسمح"
+],
+"Only an Owner can change this. Turning it off stops every code already sent.": [
+"لا يغيّر هذا إلا المالك. وإيقافه يُبطل كل رمز أُرسل."
+],
+"Allowed networks saved": [
+"حُفظت الشبكات المسموح بها"
+],
+"Only allow these networks?": [
+"السماح بهذه الشبكات فقط؟"
+],
+"Everyone in the organization, you included, will only reach it from these networks. Open sessions elsewhere stop working within seconds. You are on ${ yourIP }, which is in the list. If you lose access from every network on it, only your server operator can turn the list off.": [
+"لن يصل أحد في المؤسسة، وأنت منهم، إليها إلا من هذه الشبكات. وتتوقف الجلسات المفتوحة من غيرها خلال ثوانٍ. أنت على ${ yourIP }، وهو في القائمة. وإن فقدت الوصول من كل شبكات القائمة فلا يوقفها إلا مشغّل الخادم."
+],
+"Everyone in the organization, you included, will only reach it from these networks. You are on ${ yourIP }, which does not look like it is in the list: the server will refuse the change if it isn't.": [
+"لن يصل أحد في المؤسسة، وأنت منهم، إليها إلا من هذه الشبكات. أنت على ${ yourIP }، ولا يبدو أنه في القائمة: وسيرفض الخادم التغيير إن لم يكن فيها."
+],
+"Save and apply": [
+"احفظ وطبّق"
+],
+"Limit where your people reach the organization from, for example your office networks and your VPN. It covers every app, file uploads and downloads, and the password step of sign-in, for administrators and the owner too. Public links are not covered: turn them off under Outside sharing if you need to.": [
+"حدّد المواقع التي يصل منها منسوبوكم إلى المؤسسة، كشبكات المكاتب والشبكة الافتراضية الخاصة (VPN). ويشمل ذلك كل التطبيقات، ورفع الملفات وتنزيلها، وخطوة كلمة المرور في تسجيل الدخول، للمسؤولين والمالك أيضًا. ولا يشمل الروابط العامة: أوقفها من المشاركة الخارجية إن لزم."
+],
+"The server sees you on ${ yourIP }.": [
+"يراك الخادم على ${ yourIP }."
+],
+"My address": [
+"عنواني"
+],
+"Add my address": [
+"أضف عنواني"
+],
+"Network": [
+"الشبكة"
+],
+"Label": [
+"الوصف"
+],
+"Remove": [
+"إزالة"
+],
+"Address or range": [
+"عنوان أو نطاق"
+],
+"Label (optional)": [
+"الوصف (اختياري)"
+],
+"Head office": [
+"المقر الرئيسي"
+],
+"Add": [
+"أضف"
+],
+"Only allow these networks": [
+"السماح بهذه الشبكات فقط"
+],
+"Your address ${ yourIP } does not look like it is in the list. Add it, or you would lose access yourself.": [
+"لا يبدو أن عنوانك ${ yourIP } في القائمة. أضفه، وإلا فقدت الوصول بنفسك."
+],
+"Include guests": [
+"شمول الضيوف"
+],
+"People outside the organization that members shared with.": [
+"أشخاص من خارج المؤسسة شاركهم الأعضاء."
+],
+"Storage tier added": [
+"أُضيفت فئة التخزين"
+],
+"Storage tier saved": [
+"حُفظت فئة التخزين"
+],
+"Remove storage tier": [
+"إزالة فئة التخزين"
+],
+"\"${ tierName }\" is removed. Only a tier nobody is on, and that is not the default, can be removed.": [
+"ستُزال \"${ tierName }\". ولا تُزال إلا فئة ليس عليها أحد وليست الافتراضية."
+],
+"A tier is a named size, such as \"Standard\" at 50 GB, that sets the storage of everyone on it. Your identity provider decides who is on which tier (the storageTier attribute in SCIM, or the operator's storage groups); you decide what each tier means. The default tier applies to single sign-on members the provider puts on none. Making a tier smaller never deletes files.": [
+"الفئة حجم مسمّى، مثل \"قياسية\" بسعة 50 غيغابايت، يحدد تخزين كل من عليها. ويقرر مزوّد الهوية لديكم من على أي فئة (السمة storageTier في SCIM، أو مجموعات التخزين لدى المشغّل)، وتقررون أنتم ما تعنيه كل فئة. وتسري الفئة الافتراضية على أعضاء الدخول الموحّد الذين لم يضعهم المزوّد على فئة. وتصغير الفئة لا يحذف أي ملف."
+],
+"Tier": [
+"الفئة"
+],
+"Storage": [
+"التخزين"
+],
+"Default": [
+"افتراضية"
+],
+"${ g } GB": [
+"${ g } غيغابايت"
+],
+"Cancel": [
+"إلغاء"
+],
+"Change size": [
+"غيّر الحجم"
+],
+"Make default": [
+"اجعلها الافتراضية"
+],
+"Tier name": [
+"اسم الفئة"
+],
+"Standard": [
+"قياسية"
+],
+"Storage (GB)": [
+"التخزين (غيغابايت)"
+],
+"Default tier": [
+"الفئة الافتراضية"
+],
+"Add tier": [
+"أضف فئة"
+],
+"Only an Owner can add, change and remove tiers. GB here means 1,024 MB.": [
+"لا يضيف الفئات ويغيّرها ويزيلها إلا المالك. والغيغابايت هنا 1,024 ميغابايت."
+],
+"Invitation sent": [
+"أُرسلت الدعوة"
+],
+"Someone who already has an account on this server, and is in no other organization, can join yours with their account and files. Nothing is emailed: they accept or decline in their own settings, and the invitation takes a seat until then.": [
+"يستطيع من لديه حساب على هذا الخادم، وليس في مؤسسة أخرى، الانضمام إلى مؤسستك بحسابه وملفاته. ولا يُرسل أي بريد: فهو يقبل أو يرفض من إعداداته، وتشغل الدعوة مقعدًا حتى ذلك الحين."
+],
+"Their email address": [
+"عنوان بريده"
+],
+"Invite": [
+"ادعُ"
+],
+"${ n } member": [
+"لا أعضاء",
+"عضو واحد",
+"عضوان",
+"${ n } أعضاء",
+"${ n } عضوًا",
+"${ n } عضو"
+],
+"Two-factor grace period": [
+"فترة السماح للمصادقة الثنائية"
+],
+"Password reset by code": [
+"إعادة تعيين كلمة المرور برمز"
+],
+"Allowed networks": [
+"الشبكات المسموح بها"
+],
+"IP address": [
+"عنوان IP"
+],
+"Storage tiers": [
+"فئات التخزين"
+],
+"Invite an existing account": [
+"دعوة حساب موجود"
+],
+"Records and reports": [
+"السجلات والتقارير"
+],
+"Members' apps check a new password against these rules when it is created, changed or reset. Passwords never reach the server, so it cannot check them itself. Length counts most: NIST recommends at least 15 characters, or 8 with a second factor, and blocking common passwords, rather than requiring symbols.": [
+"تتحقق تطبيقات الأعضاء من كلمة المرور الجديدة وفق هذه القواعد عند إنشائها أو تغييرها أو إعادة تعيينها. لا تصل كلمات المرور إلى الخادم أبدًا، لذا لا يستطيع التحقق منها بنفسه. الطول هو الأهم: يوصي المعهد الوطني للمعايير والتقنية (NIST) بخمسة عشر حرفًا على الأقل، أو ثمانية مع عامل تحقق ثانٍ، وبحظر كلمات المرور الشائعة، بدلًا من اشتراط الرموز."
 ]
 }
 },

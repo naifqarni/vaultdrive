@@ -514,9 +514,15 @@ func (s *Server) validateResetCode(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The organization's password rules, which the reset page checks the new
+	// password against (account_password_policies.go).
+	policies, err := s.passwordPoliciesForUser(c.db(), userID, c.r.Header.Get("x-pm-locale"))
+	if err != nil {
+		return nil, err
+	}
 	return J{
 		"UserID": userID, "UserKeys": keys, "Addresses": addresses, "ToMigrate": 0,
-		"SupportPgpV6Keys": boolInt(v6), "PasswordPolicies": []any{}, "PasswordMode": 1,
+		"SupportPgpV6Keys": boolInt(v6), "PasswordPolicies": policies, "PasswordMode": 1,
 		"DelegatedAccesses": accesses, "Sessions": sessions, "2FA": J{"Enabled": tf["Enabled"]},
 		"Methods": []string{channel},
 	}, nil

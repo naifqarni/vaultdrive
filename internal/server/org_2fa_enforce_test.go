@@ -483,7 +483,7 @@ func TestOrganizationTwoFactorGracePeriodDays(t *testing.T) {
 	alice, bob, st, acme := acmeWith(t, server.Config{}, true)
 	day := int64(24 * 3600)
 
-	for _, bad := range []any{-1, 91, "seven"} {
+	for _, bad := range []any{-2, 91, "seven"} {
 		if status, res := alice.call("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": bad}); status != 422 {
 			t.Fatalf("GracePeriodDays %v: %d %v", bad, status, res)
 		}
@@ -517,6 +517,24 @@ func TestOrganizationTwoFactorGracePeriodDays(t *testing.T) {
 		t.Fatalf("grace left of 30 days after 4: %v", g)
 	}
 	fullAccess(t, "bob in 30 days", bob)
+
+	// The Security page reads the organization's own and the server's.
+	set := alice.ok("GET", "/core/v4/organizations/settings", nil)
+	if set["TwoFactorGraceDays"] != 30.0 || set["ServerTwoFactorGraceDays"] != 14.0 {
+		t.Fatalf("grace days in settings: %v %v", set["TwoFactorGraceDays"], set["ServerTwoFactorGraceDays"])
+	}
+	if set["VDResetByCodeAvailable"] != false {
+		t.Fatalf("reset by code without a mailer: %v", set["VDResetByCodeAvailable"])
+	}
+	// -1 goes back to the server's, from the same start.
+	o = alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": -1})["Organization"].(J)
+	if g := gracePeriodLeft(t, o); g > twoFactorGraceSeconds-float64(4*day) || g < twoFactorGraceSeconds-float64(4*day)-60 {
+		t.Fatalf("grace left with the server's after 4 days: %v", g)
+	}
+	if set := alice.ok("GET", "/core/v4/organizations/settings", nil); set["TwoFactorGraceDays"] != -1.0 {
+		t.Fatalf("grace days after -1: %v", set["TwoFactorGraceDays"])
+	}
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 30})
 
 	// None at all: an administrator's new grace period for a member is
 	// still a day.

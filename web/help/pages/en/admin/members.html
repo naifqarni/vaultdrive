@@ -3,13 +3,13 @@
 <figure data-shot="admin-users-list"><figcaption>The Users page, with a member's actions menu open.</figcaption></figure>
 
 <h2 id="invite">Add someone</h2>
-<p>Click <strong>Add user</strong>. The <strong>Add new user</strong> dialog offers the first two of these three ways; the third is API only. Each one takes a seat, and <strong>pending invitations count against the user limit</strong>.</p>
+<p>Click <strong>Add user</strong>. The <strong>Add new user</strong> dialog offers the first two of these three ways; the third is <strong>Invite an existing account</strong>, lower on the same page. Each one takes a seat, and <strong>pending invitations count against the user limit</strong>.</p>
 <table>
 <thead><tr><th>Way</th><th>What happens</th></tr></thead>
 <tbody>
 <tr><td>Invite by email (the dialog's default)</td><td>The server makes the account and emails a link that works for <strong>7 days</strong>. The person chooses their own password. This needs the organization key and email on the server. <strong>Resend invite link</strong>, then <strong>Send new invite</strong>, sends a new link and stops the old one.</td></tr>
 <tr><td><strong>Create password instead</strong></td><td>The account is made at once with a password you choose, and is managed by the organization by default. Use it when the server has no email set up.</td></tr>
-<tr><td>Invite an existing account on the server (API only: <code>POST /core/v4/members/invitations</code>)</td><td>Nothing is emailed. The person accepts or declines in their own account settings, and the invitation does not expire. Only an account that is not in another organization can be invited.</td></tr>
+<tr><td><strong>Invite an existing account</strong> on the server: its email address and a storage quota, then <strong>Invite</strong> (API: <code>POST /core/v4/members/invitations</code>)</td><td>Nothing is emailed. The person accepts or declines in their own account settings, and the invitation does not expire. Only an account that is not in another organization can be invited.</td></tr>
 </tbody>
 </table>
 <p>Adding someone asks for your password. You give each person a storage quota, which comes out of the organization's pool. When the organization is full you see "The organization has no users left" or "Not enough storage left in the organization".</p>
