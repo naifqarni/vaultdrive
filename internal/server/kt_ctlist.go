@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -326,7 +328,22 @@ func (s *Server) warnKTCTList() {
 }
 
 func (s *Server) ktCTListRoutes() {
-	s.handle("GET /kt/ct-log-list", false, s.getKTCTList)
+	serve := s.wrap("GET /kt/ct-log-list", false, s.getKTCTList)
+	s.mux.HandleFunc("GET /kt/ct-log-list", func(w http.ResponseWriter, r *http.Request) {
+		// Every page load asks for the list (about 140 KB). A browser that
+		// already holds the current one gets an empty 304 instead.
+		if etag := s.ktCTETag(); etag != "" && etagMatches(r.Header.Get("If-None-Match"), etag) {
+			if err := s.allowAnon(r); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Cache-Control", ktCTCacheControl)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		serve(w, r)
+	})
 }
 
 // getKTCTList serves the stored list and Google's signature, both as
@@ -339,11 +356,51 @@ func (s *Server) getKTCTList(c *ctx) (J, error) {
 	if !s.ktCTListOn() || cur == nil {
 		return nil, errf(http.StatusNotFound, codeNotExists, "No CT log list")
 	}
-	c.w.Header().Set("Cache-Control", "no-cache")
+	c.w.Header().Set("Cache-Control", ktCTCacheControl)
+	c.w.Header().Set("ETag", cur.etag())
 	return J{
 		"LogList":          base64.StdEncoding.EncodeToString(cur.list),
 		"Signature":        base64.StdEncoding.EncodeToString(cur.sig),
 		"LogListTimestamp": cur.info.Timestamp.Format(time.RFC3339),
 		"Version":          cur.info.Version,
 	}, nil
+}
+
+// ktCTCacheControl lets browsers keep the list for an hour and then ask
+// again with If-None-Match. The list is public and signed by Google, so a
+// shared cache may keep it too; the client checks the signature whatever
+// it gets.
+const ktCTCacheControl = "public, max-age=3600, must-revalidate"
+
+// etag names this list and signature: a new list from Google, or an
+// import, changes it.
+func (l *ktCTList) etag() string {
+	h := sha256.New()
+	h.Write(l.list)
+	h.Write([]byte{0})
+	h.Write(l.sig)
+	return `"` + hex.EncodeToString(h.Sum(nil)[:16]) + `"`
+}
+
+// ktCTETag is the current list's ETag, "" when none is served.
+func (s *Server) ktCTETag() string {
+	s.ktCT.mu.Lock()
+	cur := s.ktCT.cur
+	s.ktCT.mu.Unlock()
+	if !s.ktCTListOn() || cur == nil {
+		return ""
+	}
+	return cur.etag()
+}
+
+// etagMatches reports whether an If-None-Match header names etag
+// (RFC 9110 13.1.2: weak comparison, a list, or "*").
+func etagMatches(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		t = strings.TrimPrefix(strings.TrimSpace(t), "W/")
+		if t == "*" || t == etag {
+			return true
+		}
+	}
+	return false
 }

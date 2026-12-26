@@ -304,7 +304,7 @@ const vaultdriveValidLogList = (list: any): boolean =>
             )
     );
 const vaultdriveFetchCtLogs = async (): Promise<typeof ctLogs> => {
-    const res = await fetch('/api/kt/ct-log-list', { credentials: 'omit', cache: 'no-cache' });
+    const res = await fetch('/api/kt/ct-log-list', { credentials: 'omit' });
     if (!res.ok) {
         return ctLogs;
     }

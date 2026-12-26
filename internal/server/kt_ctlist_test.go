@@ -113,6 +113,21 @@ func TestKeyTransparencyCTLogList(t *testing.T) {
 		t.Fatalf("signed out: %d", status)
 	}
 
+	// A browser holding this list gets an empty 304, and a new list
+	// gets a new ETag.
+	anon := &client{t: t, base: c.base}
+	_, hdr, _ := anon.callRaw("GET", "/kt/ct-log-list", nil, nil)
+	etag := hdr.Get("ETag")
+	if etag == "" || !strings.HasPrefix(hdr.Get("Cache-Control"), "public, max-age=") {
+		t.Fatalf("caching headers: %v", hdr)
+	}
+	if status, h2, body := anon.callRaw("GET", "/kt/ct-log-list", nil, map[string]string{"If-None-Match": "W/" + etag}); status != 304 || len(body) != 0 || h2.Get("ETag") != etag {
+		t.Fatalf("revalidate: %d %v %q", status, h2, body)
+	}
+	if status, _, _ := anon.callRaw("GET", "/kt/ct-log-list", nil, map[string]string{"If-None-Match": `"other"`}); status != 200 {
+		t.Fatalf("other etag: %d", status)
+	}
+
 	// The metric the alerts read.
 	rec := httptest.NewRecorder()
 	srv.MetricsHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
@@ -160,6 +175,9 @@ func TestKeyTransparencyCTLogList(t *testing.T) {
 	}
 	if res := c.ok("GET", "/kt/ct-log-list", nil); res["Version"] != "1.1" {
 		t.Fatalf("newer list: %v", res)
+	}
+	if status, _, _ := anon.callRaw("GET", "/kt/ct-log-list", nil, map[string]string{"If-None-Match": etag}); status != 200 {
+		t.Fatalf("old etag after a new list: %d", status)
 	}
 
 	// The import command, for a server that cannot reach Google.

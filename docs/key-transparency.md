@@ -341,6 +341,12 @@ updates the clients' list without a rebuild:
    `GET /api/kt/ct-log-list` answers `LogList` and `Signature` (base64 of the
    exact bytes), `LogListTimestamp` and `Version`, or 404 (code 2501) without
    one.
+   The answer (about 140 KB) carries an `ETag` and
+   `Cache-Control: public, max-age=3600, must-revalidate`, so a browser asks
+   at most once an hour and then gets an empty 304 while the list is
+   unchanged. Each request still counts against the per-address limit for
+   requests without a session; for an office behind one address, set
+   `VAULTDRIVE_SHARED_ADDRESSES` (docs/configuration.md).
 4. The patched clients (`web/scripts/key-transparency.mjs`) fetch it once
    per page, verify Google's signature with Web Crypto against the key
    compiled into them, check the shape, and use it, for both the 70-day check
