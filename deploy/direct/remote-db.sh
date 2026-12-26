@@ -3,19 +3,23 @@
 #
 #   SQLite    VAULTDRIVE_DB empty in vaultdrive.env: DATA/drive.db with its -wal and -shm files,
 #             copied as files.
-#   Postgres  VAULTDRIVE_DB=postgres://<owner>@<host>/<database>: the stack's postgres service
-#             (VD_PG_SERVICE, default postgres). Copied with pg_dump -Fc and put back with
-#             pg_restore, inside that container, as its superuser over the container's own socket,
-#             so no password is ever needed, passed or written. The address itself is never printed.
+#   Postgres  VAULTDRIVE_DB=postgres://<owner>@<service>:5432/<database>: the stack's postgres
+#             service (VD_PG_SERVICE, default postgres); any other host is refused, since the copy
+#             is taken inside that container. Copied with pg_dump -Fc as its superuser and put back
+#             as the database's owner, both over the container's own socket, so no password is
+#             ever needed, passed or written. The address itself is never printed.
 #
-# A copy's kind is its file name: migration-backups/<name>.db for SQLite, <name>.pgdump for
-# Postgres. Needs VOL, R and DB_OWNER from the script that sources it.
+# Where copies go: SQLite copies are <name>.db in the data volume ($VOL/migration-backups/).
+# Postgres copies are <name>.pgdump in $PG_COPIES, a root-only folder outside every volume the
+# server mounts, so the server can neither read a copy nor change one before it is restored.
+# A copy's kind is its file ending. Needs VOL, ROOT, R and DB_OWNER from the script that sources it.
 PG_SERVICE="${VD_PG_SERVICE:-postgres}" PG_SUPER="${VD_PG_SUPERUSER:-postgres}"
+PG_COPIES="${VD_PG_COPIES:-$ROOT/vaultdrive-db-copies}"
 pgx() { docker compose exec -T "$PG_SERVICE" "$@"; } # stdin passes through, unlike compose()
 
 # db_detect: sets DB_KIND (sqlite or postgres) and, for Postgres, PG_DB and PG_OWNER.
 db_detect() {
-    local url rest auth hostpath path
+    local url rest auth hostpath hostport path
     url="$(sed -n 's/^[[:space:]]*VAULTDRIVE_DB=//p' "$R/vaultdrive.env" | tail -n 1)"
     url="${url%\"}" url="${url#\"}"; url="${url%\'}" url="${url#\'}"
     case "$url" in
@@ -26,6 +30,11 @@ db_detect() {
     rest="${url#*://}" auth="" hostpath="$rest"
     case "$rest" in *@*) auth="${rest%%@*}" hostpath="${rest#*@}" ;; esac
     path=""; case "$hostpath" in */*) path="${hostpath#*/}" ;; esac
+    hostport="${hostpath%%/*}"
+    case "$hostport" in "$PG_SERVICE" | "$PG_SERVICE:5432") ;; *)
+        echo "VAULTDRIVE_DB must point at the stack's own Postgres (host $PG_SERVICE, port 5432), where the copies are taken: stopping"
+        return 1 ;;
+    esac
     DB_KIND=postgres PG_OWNER="${auth%%:*}" PG_DB="${path%%\?*}"
     local re='^[a-z_][a-z0-9_]{0,62}$'
     [[ "$PG_OWNER" =~ $re ]] && [[ "$PG_DB" =~ $re ]] || {
@@ -60,40 +69,57 @@ db_size_kib() {
     fi
 }
 
-# db_copy <name>: copies the live database to $VOL/<name>.<db_ext>. The server must be stopped.
-# A Postgres copy is checked readable before it counts: a half-written dump is never left as one.
+# db_path <name>: where the copy <name> of this kind of database is (or goes).
+db_path() { if [ "$DB_KIND" = postgres ]; then echo "$PG_COPIES/$1.pgdump"; else echo "$VOL/$1.db"; fi; }
+
+# db_copy <name>: copies the live database to $(db_path <name>). The server must be stopped.
+# A Postgres copy is read back in full before it counts: a half-written dump is never left as one.
 db_copy() {
-    local f="$VOL/$1.$(db_ext)" e
+    local f e
+    f="$(db_path "$1")"
     if [ "$DB_KIND" = postgres ]; then
-        (umask 077; pgx pg_dump -U "$PG_SUPER" -d "$PG_DB" -Fc </dev/null >"$f.part")
-        pgx pg_restore -l <"$f.part" >/dev/null || { echo "the database copy $f.part cannot be read back"; return 1; }
+        mkdir -p -m 700 "$PG_COPIES" "${f%/*}" && chmod 700 "$PG_COPIES" "${f%/*}" || return 1
+        (umask 077; pgx pg_dump -U "$PG_SUPER" -d "$PG_DB" -Fc </dev/null >"$f.part") ||
+            { rm -f "$f.part"; echo "pg_dump of database $PG_DB failed"; return 1; }
+        pgx pg_restore -f /dev/null <"$f.part" ||
+            { rm -f "$f.part"; echo "the database copy $f.part cannot be read back"; return 1; }
         mv "$f.part" "$f"
     else
-        for e in "" -wal -shm; do [ ! -e "$VOL/drive.db$e" ] || cp --preserve=mode,ownership "$VOL/drive.db$e" "$f$e"; done
+        for e in "" -wal -shm; do
+            [ ! -e "$VOL/drive.db$e" ] || cp --preserve=mode,ownership "$VOL/drive.db$e" "$f$e" ||
+                { echo "copying drive.db$e failed"; return 1; }
+        done
     fi
 }
 
-# db_restore <copy> <keep>: puts the copy (a path under $VOL, with its ending) back as the live
-# database and keeps the database it replaces as $VOL/<keep>.<ending>. The server must be stopped.
-# Postgres: the schema is dropped and the copy restored in one transaction, so a restore that
-# fails leaves the database as it was.
+# db_restore <copy> <keep>: puts the copy (its full path, with its ending) back as the live
+# database and keeps the database it replaces as <keep> (a name for db_path). The server must be
+# stopped. Postgres: the copy is checked, then turned into SQL, then the schema is dropped and the
+# SQL run in one transaction as the database's owner (never the superuser), so a restore that
+# fails leaves the database as it was. The SQL is written to the container's /tmp: room for it
+# is counted in the free-space checks. Returns non-zero if any step fails.
 db_restore() {
     local c="$1" keep="$2" e
     case "$c" in
     *.pgdump)
         [ "$DB_KIND" = postgres ] || { echo "$c is a Postgres copy but this server is on SQLite: stopping"; return 1; }
-        db_copy "$keep"
-        # The copy is turned into SQL first, so a damaged one fails before anything is dropped.
+        [ -f "$c" ] || { echo "the database copy $c is gone: stopping"; return 1; }
+        pgx pg_restore -f /dev/null <"$c" || { echo "the database copy $c cannot be read: stopping"; return 1; }
+        db_copy "$keep" || { echo "could not keep the current database before the restore: stopping"; return 1; }
         pgx sh -ec 'f=$(mktemp); trap "rm -f \"\$f\"" EXIT; pg_restore -f "$f"
-            psql -X -q -1 -v ON_ERROR_STOP=1 -U "$2" -d "$3" \
+            psql -X -q -1 -v ON_ERROR_STOP=1 -U "$1" -d "$2" \
                 -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION \"$1\";" -f "$f" >/dev/null' \
-            sh "$PG_OWNER" "$PG_SUPER" "$PG_DB" <"$VOL/$c"
+            sh "$PG_OWNER" "$PG_DB" <"$c"
         ;;
     *.db)
         [ "$DB_KIND" = sqlite ] || { echo "$c is a SQLite copy but this server is on Postgres: stopping"; return 1; }
+        [ -f "$c" ] || { echo "the database copy $c is gone: stopping"; return 1; }
+        local k; k="$(db_path "$keep")"
         for e in "" -wal -shm; do
-            [ ! -e "$VOL/drive.db$e" ] || mv "$VOL/drive.db$e" "$VOL/$keep.db$e"
-            [ ! -e "$VOL/$c$e" ] || cp --preserve=mode,ownership "$VOL/$c$e" "$VOL/drive.db$e"
+            [ ! -e "$VOL/drive.db$e" ] || mv "$VOL/drive.db$e" "$k$e" || return 1
+        done
+        for e in "" -wal -shm; do
+            [ ! -e "$c$e" ] || cp --preserve=mode,ownership "$c$e" "$VOL/drive.db$e" || return 1
         done
         ;;
     *) echo "$c is not a database copy: stopping"; return 1 ;;

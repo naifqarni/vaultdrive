@@ -28,7 +28,9 @@ case "$1 ${2:-}" in
         else echo db-migrated >"$VD_VOL/drive.db"; fi
     fi ;;
 "compose ps") [ -e "$s/pg_down" ] || echo pg-container-id ;;
-"compose exec") shift 3; [ "$1" = "$PG_SERVICE_WANT" ] || exit 99; shift; exec "$@" ;;
+"compose exec") shift 3; [ "$1" = "$PG_SERVICE_WANT" ] || exit 99; shift
+    [ "$1" != sh ] || [ ! -e "$s/restore_fails" ] || exit 1
+    exec "$@" ;;
 "compose stop") echo stopped >"$s/running" ;;
 "compose restart") [ ! -e "$s/fail_web" ] || exit 1 ;;
 "inspect -f")
@@ -147,7 +149,7 @@ no_pw() { ! where_pw >/dev/null; }
 # P1. success and rollback without a schema change: a readable dump, the database left alone
 pg_setup 0
 q "$rel/golive.sh" || fail "pg golive"
-c="$(ls "$t"/vol/migration-backups/drive-pre-*-dev-abc-1.pgdump)" || fail "pg: no dump"
+c="$(ls "$t"/root/vaultdrive-db-copies/migration-backups/drive-pre-*-dev-abc-1.pgdump)" || fail "pg: no dump"
 pg_restore -l "$c" | grep -q "TABLE DATA public things" || fail "pg: dump has no data"
 [ "$(note)" = migrated ] || fail "pg: test migration did not run"
 q vq -c "UPDATE things SET note = 'after'"
@@ -161,7 +163,7 @@ pg_setup 1; touch "$t/stub/fail_web"
 ! "$rel/golive.sh" >"$t/out" 2>&1 || fail "pg golive with failing web succeeded"
 [ "$(image)" = vaultdrive:prev ] && [ "$(note)" = before ] && ! has_added || { cat "$t/out"; fail "pg: database not restored after a failed go-live"; }
 rls_kept || fail "pg: owner, row-level security or grants lost in the restore"
-pg_restore -l "$t/vol/migration-backups/drive-failed-dev-abc-1.pgdump" | grep -q added_by_new || fail "pg: failed version's database not kept"
+pg_restore -l "$t/root/vaultdrive-db-copies/migration-backups/drive-failed-dev-abc-1.pgdump" | grep -q added_by_new || fail "pg: failed version's database not kept"
 no_pw || { where_pw; fail "pg: the database password was written somewhere"; }
 echo "ok   postgres: failure after the server went live"
 
@@ -180,7 +182,7 @@ q vq -c "UPDATE things SET note = 'after'"
 RESTORE_DB=1 q "$rel/rollback.sh" || fail "pg rollback with RESTORE_DB"
 [ "$(image)" = vaultdrive:prev ] && [ "$(note)" = before ] && ! has_added || fail "pg: database not restored on rollback"
 rls_kept || fail "pg: owner, row-level security or grants lost on rollback"
-k="$(ls "$t"/vol/migration-backups/drive-rolledback-dev-abc-1-*.pgdump)" || fail "pg: replaced database not kept"
+k="$(ls "$t"/root/vaultdrive-db-copies/migration-backups/drive-rolledback-dev-abc-1-*.pgdump)" || fail "pg: replaced database not kept"
 pg_restore -f - "$k" | grep -q "after" || fail "pg: kept database is not the replaced one"
 no_pw || { where_pw; fail "pg: the database password was written somewhere"; }
 echo "ok   postgres: database restore on rollback"
@@ -196,8 +198,42 @@ echo "ok   postgres: refuses when Postgres is down"
 pg_setup 1
 q "$rel/golive.sh" || fail "pg golive"
 q vq -c "UPDATE things SET note = 'after'"
-c="$(ls "$t"/vol/migration-backups/drive-pre-*-dev-abc-1.pgdump)"; head -c 600 "$c" >"$c.cut"; mv "$c.cut" "$c"
+c="$(ls "$t"/root/vaultdrive-db-copies/migration-backups/drive-pre-*-dev-abc-1.pgdump)"; head -c 600 "$c" >"$c.cut"; mv "$c.cut" "$c"
 ! RESTORE_DB=1 "$rel/rollback.sh" >/dev/null 2>&1 || fail "pg rollback from a damaged copy succeeded"
 [ "$(note)" = after ] && has_added && rls_kept || fail "pg: a failed restore changed the database"
 echo "ok   postgres: a damaged copy changes nothing"
+
+# P7. copies are root-only and outside the data volume the server mounts
+pg_setup 0
+q "$rel/golive.sh" || fail "pg golive"
+! ls "$t"/vol/migration-backups/*.pgdump >/dev/null 2>&1 || fail "pg: a copy is in the data volume"
+for d in "$t/root/vaultdrive-db-copies" "$t/root/vaultdrive-db-copies/migration-backups"; do
+    [ "$(stat -c %a "$d")" = 700 ] || fail "pg: $d is not root-only"
+done
+c="$(ls "$t"/root/vaultdrive-db-copies/migration-backups/drive-pre-*-dev-abc-1.pgdump)"
+[ "$(stat -c %a "$c")" = 600 ] || fail "pg: the copy is readable by others"
+grep -qx "$c" "$rel/DBCOPY" || fail "pg: DBCOPY does not hold the copy's full path"
+echo "ok   postgres: copies are root-only, outside the data volume"
+
+# P8. an address that is not the stack's own Postgres: nothing changes
+pg_setup 0; sed -i 's/@postgres:5432/@db.example.net:5432/' "$R/vaultdrive.env"
+! "$rel/golive.sh" >"$t/out" 2>&1 || fail "pg golive with another host succeeded"
+grep -q "stack's own Postgres" "$t/out" && [ "$(image)" = vaultdrive:prev ] || fail "pg: another host was not refused"
+! grep -qs "compose stop" "$t/stub/log" || fail "pg: the server was stopped for another host"
+echo "ok   postgres: refuses a database outside the stack"
+
+# P9. the undo cannot restore the database: the server is left stopped, not started on it
+pg_setup 1; touch "$t/stub/fail_web" "$t/stub/restore_fails"
+! "$rel/golive.sh" >"$t/out" 2>&1 || fail "pg golive with failing web succeeded"
+grep -q "left stopped" "$t/out" && [ "$(cat "$t/stub/running")" = stopped ] || { cat "$t/out"; fail "pg: a server was started on a database that was not restored"; }
+[ "$(cat "$rel/STAGE")" = failed-db-not-restored ] || fail "pg: stage not recorded"
+echo "ok   postgres: an undo that cannot restore leaves the server stopped"
+
+# P10. a rollback whose restore fails stops, with the server stopped
+pg_setup 1
+q "$rel/golive.sh" || fail "pg golive"
+touch "$t/stub/restore_fails"
+! RESTORE_DB=1 "$rel/rollback.sh" >"$t/out" 2>&1 || fail "pg rollback with a failing restore succeeded"
+grep -q "left stopped" "$t/out" && [ "$(cat "$t/stub/running")" = stopped ] && [ "$(image)" = vaultdrive:dev-abc-1 ] || { cat "$t/out"; fail "pg: rollback went on after a failed restore"; }
+echo "ok   postgres: a rollback whose restore fails stops"
 echo PASS

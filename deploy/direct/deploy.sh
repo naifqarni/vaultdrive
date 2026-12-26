@@ -15,7 +15,8 @@
 #
 # What it touches on the server: the vaultdrive image and container, the web/ folder served by
 # vaultdrive-web, and copies it makes itself (/root/vd-<id>/, web-prev/, a database copy in the
-# data volume's migration-backups/). Never vaultdrive.env, Chat or Keycloak. The database is only
+# data volume's migration-backups/ for SQLite or /root/vaultdrive-db-copies/ for Postgres).
+# Never vaultdrive.env, Chat or Keycloak. The database is only
 # copied, except by "rollback --restore-db" (see remote-rollback.sh).
 set -euo pipefail
 

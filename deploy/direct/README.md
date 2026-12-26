@@ -31,8 +31,8 @@ GNU-only commands web/build.sh uses onto the system's own.
    upload nor disk.
 5. Goes live with `remote-golive.sh`, the way CI-built releases are put live on ranlab.dev, and all
    or nothing: checks free disk and builds the image first, backs up `.env`, `vaultdrive.env`,
-   `compose.yaml` and `Caddyfile` (mode 700), stops the server, copies the database into the data
-   volume's `migration-backups/` (see "The database" below), switches the image and waits up
+   `compose.yaml` and `Caddyfile` (mode 700), stops the server, copies the database (see "The
+   database" below), switches the image and waits up
    to 120 s for it to be healthy, then swaps the web apps (the old ones move to `web-prev/`). If
    any step fails, it puts the previous image, web apps and (when the schema may have changed and
    the new server ran) the database copy back, keeping the database the failed version left.
@@ -46,7 +46,9 @@ copy) and changes nothing if not. When the release may have changed the schema (
 `internal/store` differs from the live version, untracked files included, or the live version
 can't be compared), the previous server may not read the database, so the copy from before
 go-live has to come back and everything written since is lost. It does that only with
-`--restore-db`, and keeps the database it replaces in `migration-backups/`.
+`--restore-db`, and keeps the database it replaces beside the copies. If the restore fails, the
+rollback stops with the server stopped rather than start the previous version on a database it
+may not read; the same goes for a failed go-live whose undo cannot put the database back.
 
 ### The database
 
@@ -54,17 +56,23 @@ go-live has to come back and everything written since is lost. It does that only
 `VAULTDRIVE_DB` in `vaultdrive.env`:
 
 - **SQLite** (`VAULTDRIVE_DB` empty): `drive.db` with its -wal and -shm is copied as files to
-  `drive-pre-<time>-<id>.db`, and put back as files.
-- **Postgres** (`VAULTDRIVE_DB=postgres://<user>@<host>/<database>`): the copy is a `pg_dump -Fc`
-  to `drive-pre-<time>-<id>.pgdump` (mode 600), read back with `pg_restore -l` before it counts.
-  Putting it back first keeps the current database as a dump, then turns the copy into SQL and
-  runs it in one transaction after dropping and recreating the `public` schema (owned by the
-  user in `VAULTDRIVE_DB`), so a damaged copy or a failed restore leaves the database as it
-  was. The free-disk check is sized from `pg_database_size`. Everything runs inside the stack's
-  Postgres service (`VD_PG_SERVICE`, default `postgres`) as its superuser over the container's
-  own socket, so no password is needed, passed on a command line or written to a log; the
-  address in `VAULTDRIVE_DB` is read only for its user and database names and never printed.
-  Go-live stops before changing anything if that service is not running or cannot be reached.
+  the data volume's `migration-backups/drive-pre-<time>-<id>.db`, and put back as files.
+- **Postgres** (`VAULTDRIVE_DB=postgres://<user>@postgres:5432/<database>`): the copy is a
+  `pg_dump -Fc` to `/root/vaultdrive-db-copies/migration-backups/drive-pre-<time>-<id>.pgdump`
+  (folders mode 700, file mode 600, `VD_PG_COPIES` to move it), read back in full with
+  `pg_restore -f /dev/null` before it counts. The copies are outside every volume the server
+  mounts, so the server can neither read one nor change one before it is restored. Putting a copy
+  back checks it again, keeps the current database as a dump, turns the copy into SQL (in the
+  Postgres container's `/tmp`) and runs it in one transaction after dropping and recreating the
+  `public` schema, as the user in `VAULTDRIVE_DB`, never the superuser. So a damaged copy or a
+  failed restore leaves the database as it was, and a copy can do no more than that user can.
+  The free-disk checks are sized from `pg_database_size` and count the undo's copies and SQL.
+  Everything runs inside the stack's Postgres service (`VD_PG_SERVICE`, default `postgres`) over
+  the container's own socket: the dump as its superuser, the restore as the owner, so no
+  password is needed, passed on a command line or written to a log. `VAULTDRIVE_DB` must point at
+  that service on port 5432 (anything else is refused, since the copy would be of another
+  database); it is read only for its user and database names and never printed. Go-live stops
+  before changing anything if that service is not running or cannot be reached.
 
 A rollback refuses a copy of the other kind (a server moved between SQLite and Postgres since).
 

@@ -11,7 +11,7 @@ VOL="${VD_VOL:-/var/lib/docker/volumes/vaultdrive_vaultdrive-data/_data}" ROOT="
 WEB_OWNER="${VD_WEB_OWNER-1000:1000}" DB_OWNER="${VD_DB_OWNER-65532:65532}" # empty: no chown (tests)
 LAST="$ROOT/vaultdrive-last-deploy"
 # shellcheck disable=SC1091
-source "$here/db.sh" # db_detect db_check db_size_kib db_copy db_restore (SQLite or Postgres)
+source "$here/db.sh" # db_detect db_check db_size_kib db_path db_copy db_restore (SQLite or Postgres)
 compose() { docker compose "$@" </dev/null; }
 stage() { echo "$1" >"$here/STAGE"; }
 healthy() { # wait up to 120 s
@@ -38,7 +38,10 @@ T=$(date +%Y%m%d%H%M%S)
 # --- checks before anything live changes --------------------------------------------------
 if [ "$DO_SERVER" = 1 ]; then
     db_check || exit 1
-    need=$(( $(db_size_kib) * 3 + 512 * 1024 )) # db copy, image, headroom (KiB)
+    # KiB: the copy, the image and headroom; for Postgres also what a failed go-live's undo needs
+    # (a copy of the failed database and the restore's SQL in the container's /tmp).
+    if [ "$DB_KIND" = postgres ]; then need=$(( $(db_size_kib) * 5 + 512 * 1024 ))
+    else need=$(( $(db_size_kib) * 3 + 512 * 1024 )); fi
     free=$(df -Pk "$VOL" | awk 'NR==2 {print $4}')
     [ "$free" -gt "$need" ] || { echo "not enough free disk: ${free} KiB free, ${need} KiB needed"; exit 1; }
     docker build -q -t "$NEW_IMAGE" "$here/image"
@@ -68,9 +71,17 @@ undo() {
         C="$(cat "$here/DBCOPY")"
         if [ "$started_new" = 1 ] && [ "$SCHEMA_CHANGED" = 1 ] && [ -n "$C" ]; then
             # The new server may have migrated the database: back to the copy made just before it.
-            db_restore "$C" "migration-backups/drive-failed-$ID" &&
-                echo "database restored from $C (the database as the failed version left it: migration-backups/drive-failed-$ID.${C##*.})" ||
-                echo "WARNING: the database could not be restored from $C"
+            if db_restore "$C" "migration-backups/drive-failed-$ID"; then
+                echo "database restored from $C (the database as the failed version left it: $(db_path "migration-backups/drive-failed-$ID"))"
+            else
+                # The previous server may not read the database the failed one migrated: leave it stopped.
+                echo "WARNING: the database could not be restored from $C. The server is left stopped, on $NEW_IMAGE's"
+                echo "database; restore $C by hand before starting $PREV_IMAGE."
+                set_image "$PREV_IMAGE"
+                if [ -n "$prev_last" ]; then echo "$prev_last" >"$LAST"; else rm -f "$LAST"; fi
+                stage failed-db-not-restored
+                exit 1
+            fi
         fi
         set_image "$PREV_IMAGE"
         compose up -d --no-deps --pull never vaultdrive
@@ -88,7 +99,7 @@ if [ "$DO_SERVER" = 1 ]; then
     stopped=1; compose stop vaultdrive; stage server-stopped
     # The time in the name orders the copies; --preserve without timestamps gives each its own time.
     db_copy "migration-backups/drive-pre-$T-$ID"
-    echo "migration-backups/drive-pre-$T-$ID.$(db_ext)" >"$here/DBCOPY"
+    db_path "migration-backups/drive-pre-$T-$ID" >"$here/DBCOPY"
     set_image "$NEW_IMAGE"
     started_new=1
     compose up -d --no-deps --pull never vaultdrive
@@ -125,9 +136,9 @@ prune "$KEEP" web-prev/*/
 prune 2 "$ROOT"/vd-dev-*/
 prune 2 "$ROOT"/backup-vaultdrive-*-dev-*/
 prune 2 "$VOL"/migration-backups/drive-pre-2*-dev-*.db
-prune 2 "$VOL"/migration-backups/drive-pre-2*-dev-*.pgdump
+prune 2 "$PG_COPIES"/migration-backups/drive-pre-2*-dev-*.pgdump
 prune 2 "$VOL"/migration-backups/drive-failed-dev-*.db "$VOL"/migration-backups/drive-rolledback-dev-*.db
-prune 2 "$VOL"/migration-backups/drive-failed-dev-*.pgdump "$VOL"/migration-backups/drive-rolledback-dev-*.pgdump
+prune 2 "$PG_COPIES"/migration-backups/drive-failed-dev-*.pgdump "$PG_COPIES"/migration-backups/drive-rolledback-dev-*.pgdump
 if [ "$DO_SERVER" = 1 ]; then
     # Keep the new image, the previous one and the newest other one (newest first in the list).
     extra=1

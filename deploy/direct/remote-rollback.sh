@@ -30,6 +30,7 @@ cd "$R"
 [ "$(cat "$LAST" 2>/dev/null)" = "$ID" ] || { echo "$ID is not the last release that went live: stopping"; exit 1; }
 [ "$(cat "$here/STAGE")" = live ] || { echo "$ID did not finish going live: stopping"; exit 1; }
 P="$(cat "$here/WEBPREV")" C="$(cat "$here/DBCOPY")"
+case "$C" in /* | "") ;; *) C="$VOL/$C" ;; esac # releases before copies were recorded by full path
 db_detect || exit 1
 
 # A rollback that stopped partway can be run again: it records each step in ROLLBACK_DONE_STEPS
@@ -46,10 +47,10 @@ if [ "$DO_SERVER" = 1 ] && ! did server; then
     fi
     docker image inspect "$PREV_IMAGE" >/dev/null || { echo "$PREV_IMAGE is no longer on the server: stopping"; exit 1; }
     if [ "$SCHEMA_CHANGED" = 1 ] && ! did db; then
-        [ -n "$C" ] && [ -f "$VOL/$C" ] || { echo "the database copy $C is gone: stopping"; exit 1; }
+        [ -n "$C" ] && [ -f "$C" ] || { echo "the database copy $C is gone: stopping"; exit 1; }
         if [ "${RESTORE_DB:-0}" != 1 ]; then
             echo "$ID may have changed the database schema. Rolling back restores the database copy from"
-            echo "$(date -r "$VOL/$C" '+%Y-%m-%d %H:%M'), and everything written since is lost (the current database is kept"
+            echo "$(date -r "$C" '+%Y-%m-%d %H:%M'), and everything written since is lost (the current database is kept"
             echo "beside it). Run again with --restore-db to do that. Nothing was changed."
             exit 1
         fi
@@ -57,9 +58,10 @@ if [ "$DO_SERVER" = 1 ] && ! did server; then
             { echo "the database copy $C is not of the kind this server now uses: stopping"; exit 1; }
         db_check || exit 1
         # SQLite: room for the copy put back. Postgres: room for a copy of the current database
-        # (kept) and for the restored one, while the old one is still there.
-        if [ "$DB_KIND" = postgres ]; then need=$(( $(db_size_kib) * 2 + 64 * 1024 ))
-        else need=$(( $(du -sk "$VOL/$C" | cut -f1) + 64 * 1024 )); fi
+        # (kept), the restore's SQL in the container's /tmp, and the restored database while the
+        # old one is still there.
+        if [ "$DB_KIND" = postgres ]; then need=$(( $(db_size_kib) * 3 + 64 * 1024 ))
+        else need=$(( $(du -sk "$C" | cut -f1) + 64 * 1024 )); fi
         free=$(df -Pk "$VOL" | awk 'NR==2 {print $4}')
         [ "$free" -gt "$need" ] || { echo "not enough free disk to restore the database: stopping"; exit 1; }
         restore_db=1
@@ -77,9 +79,10 @@ T=$(date +%Y%m%d%H%M%S)
 if [ "$DO_SERVER" = 1 ] && ! did server; then
     compose stop vaultdrive
     if [ "$restore_db" = 1 ]; then
-        db_restore "$C" "migration-backups/drive-rolledback-$ID-$T"
+        db_restore "$C" "migration-backups/drive-rolledback-$ID-$T" ||
+            { echo "ROLLBACK: the database could not be restored from $C; the server is left stopped. Nothing else was changed."; exit 1; }
         mark db
-        echo "database restored from $C; the one it replaced is migration-backups/drive-rolledback-$ID-$T.${C##*.}"
+        echo "database restored from $C; the one it replaced is $(db_path "migration-backups/drive-rolledback-$ID-$T")"
     fi
     sed -i "s/^VAULTDRIVE_IMAGE=.*/VAULTDRIVE_IMAGE=$PREV_IMAGE/" .env; mark image
     compose up -d --no-deps --pull never vaultdrive
