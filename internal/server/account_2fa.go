@@ -122,6 +122,14 @@ func (s *Server) checkLimit(c *ctx, kind string) error {
 		msg = twoFactorSetupText
 	case limitTwoFactorLocked:
 		msg = twoFactorLockedText
+	case limitSessionChoice:
+		if sessionChoiceAllows(c.r.Method, c.r.URL.Path) {
+			return s.checkHeldSignOut(c)
+		}
+		if c.r.Method == http.MethodPost && c.r.URL.Path == "/auth/v4/sessions/forks" {
+			return nil // pushFork answers with the "Session limit reached" page
+		}
+		msg = sessionChoiceText
 	}
 	return errf(http.StatusForbidden, codeMissingScope, msg)
 }
@@ -205,6 +213,14 @@ func (s *Server) authSecondFactor(c *ctx) (J, error) {
 		}
 		if err := s.setSessionLimit(c.uid, ""); err != nil {
 			return nil, err
+		}
+		// The organization's session limit, counted again now that this
+		// sign-in is complete (org_session_limits.go): past it, the
+		// sign-in is held or refused here, not on its next request.
+		if limit, err := s.settleSignIn(c, c.uid, c.userID); err != nil {
+			return nil, err
+		} else if limit == limitSessionChoice {
+			c.limit = limit
 		}
 		// When, for reactivating the recovery phrase right after sign-in
 		// (setMnemonic). It does not unlock the "password" scope.

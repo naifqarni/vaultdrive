@@ -271,6 +271,9 @@ var userColumns = map[string]string{
 // userColumnsIgnored are columns with a checked name that never hold an id
 // of the deleted account's (or hold ids that are not the account's to delete).
 var userColumnsIgnored = map[string]bool{
+	// A session's sign-in (org_session_limits.go): another session of the
+	// same account, whose session_info row goes with session_info.uid.
+	"session_info.sign_in_uid": true,
 	// The ids of the keys that sign the audit log (audit_sign.go).
 	"audit_chain_heads.key_id":        true,
 	"audit_chain_heads.anchor_key_id": true,
