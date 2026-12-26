@@ -111,7 +111,7 @@ func parsePasswordPolicies(v any) ([]passwordPolicySetting, error) {
 // the rules asks for the password again, as turning other protections off
 // does.
 func weakerPasswordPolicies(cur, next []passwordPolicySetting) bool {
-	min := func(p passwordPolicySetting) int {
+	minChars := func(p passwordPolicySetting) int {
 		if p.Parameters != nil {
 			return p.Parameters.MinimumCharacters
 		}
@@ -129,7 +129,7 @@ func weakerPasswordPolicies(cur, next []passwordPolicySetting) bool {
 		if old.State == passwordPolicyEnabled && p.State != passwordPolicyEnabled {
 			return true
 		}
-		if p.PolicyName == "AtLeastXCharacters" && min(p) < min(old) {
+		if p.PolicyName == "AtLeastXCharacters" && minChars(p) < minChars(old) {
 			return true
 		}
 	}
@@ -304,11 +304,13 @@ func (s *Server) passwordPolicyRoutes() {
 		if c.r.Header.Get("x-pm-uid") == "" {
 			return empty, nil
 		}
+		// A session that does not check out gets no rules, the same answer
+		// as a visitor, so that the route says nothing about the session.
 		if err := s.authenticate(c); err != nil {
-			return empty, nil
+			return empty, nil //nolint:nilerr // no rules is the answer for a bad session, not a failure
 		}
 		if err := s.allowSession(c); err != nil {
-			return empty, nil
+			return empty, nil //nolint:nilerr // as above: a session that may not be used gets no rules
 		}
 		p, err := s.passwordPoliciesForUser(s.st.SystemQ("password rules of the signed-in user's organization"), c.userID, c.r.Header.Get("x-pm-locale"))
 		if err != nil {

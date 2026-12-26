@@ -14,8 +14,8 @@ import (
 
 // policies is what Proton's Security page sends: every rule, the minimum
 // length a parameter.
-func policies(min int, enabled ...string) []J {
-	out := []J{{"PolicyName": "AtLeastXCharacters", "State": 1, "Parameters": J{"MinimumCharacters": min}}}
+func policies(minChars int, enabled ...string) []J {
+	out := []J{{"PolicyName": "AtLeastXCharacters", "State": 1, "Parameters": J{"MinimumCharacters": minChars}}}
 	for _, n := range []string{"AtLeastOneNumber", "AtLeastOneSpecialCharacter", "AtLeastOneUpperCaseAndOneLowercase", "DisallowSequences", "DisallowCommonPasswords"} {
 		state := 2
 		for _, e := range enabled {
