@@ -552,11 +552,32 @@ three steps:
 2. **Security certificate.** A wildcard certificate for `*.ranlab.dev` does not cover
    `drive.acme.ranlab.dev`, so each organization needs its own, for all 11 hosts. With Caddy
    this happens on demand. With nginx, `deploy/proxy/customer-certs.sh` (run every minute by
-   `deploy/proxy/systemd/vaultdrive-customer-certs.timer`) reads `GET /api/domains`, gets a
-   certificate with certbot for each verified address that has none, writes a server block from
+   `deploy/proxy/systemd/vaultdrive-customer-certs.timer`) reads the list of addresses with
+   `vaultdrive domains list -json` on the server, gets a certificate with certbot for each
+   verified address that has none, writes a server block from
    `deploy/proxy/customer-host.conf.template`, tests and reloads nginx, and removes the block and
    certificate of an address that is gone. The panel shows the certificate's state, checked over
    TLS from the server, and when it expires.
+
+   The script needs no operator account or token: the command reads the database, which root on
+   the server can read anyway, and prints only names. With Docker, put this in
+   `/etc/vaultdrive/customer-certs.env`:
+
+   ```
+   VAULTDRIVE_DOMAINS_CMD=docker exec vaultdrive vaultdrive domains list -json
+   ```
+
+   Installed without Docker, run it as the server's user with its config:
+   `VAULTDRIVE_DOMAINS_CMD=runuser -u vaultdrive -- vaultdrive domains list -json -config /etc/vaultdrive.env`.
+   The command only reads: it refuses to run where there is no database, or when the database is
+   behind its binary, rather than list nothing.
+
+   To run the script on another machine, give it an `https://` `VAULTDRIVE_ADMIN_URL` and
+   `VAULTDRIVE_ADMIN_TOKEN_FILE` with an operator **API token** instead (Operators, API tokens).
+   The shared `VAULTDRIVE_ADMIN_TOKEN` does not work for this once an operator account exists,
+   and an API token expires (365 days at most), so the local command is the better choice. When
+   the script cannot read the list it stops with a message saying why (`journalctl -u
+   vaultdrive-customer-certs`) and changes nothing.
 3. **Sign-in follows.** The organization's realm in our single sign-on sends people back to the
    new address.
 

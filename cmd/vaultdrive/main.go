@@ -53,6 +53,7 @@ const usage = `Usage:
   vaultdrive audit pubkey [-config FILE] [-data DIR] [-audit-signing-key FILE]
   vaultdrive operator add|reset|disable|enable [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive operator list|verify-log [-config FILE] [-data DIR] [-db URL]
+  vaultdrive domains list [-config FILE] [-data DIR] [-db URL] [-json]
   vaultdrive kt ct-log-list status [-config FILE] [-data DIR] [-db URL]
   vaultdrive kt ct-log-list import [-config FILE] [-data DIR] [-db URL] -list log_list.json -sig log_list.sig
   vaultdrive secrets status|rotate [-config FILE] [-data DIR] [-db URL]
@@ -110,6 +111,11 @@ new account. A server that used the shared VAULTDRIVE_ADMIN_TOKEN can set up
 its first operator account with it from the panel; once one account is
 active the token no longer signs in. See docs/admin.md.
 
+"domains list" prints every organization's web address and the hosts it
+needs a certificate for; -json prints what GET /api/domains answers. The
+certificate script (deploy/proxy/customer-certs.sh) runs it on the server,
+so it needs no operator credential.
+
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
 
@@ -161,6 +167,8 @@ func main() {
 		err = ktCTLogListCmd(os.Args[3:], os.Stdout)
 	case os.Args[1] == "operator":
 		err = operatorCmd(os.Args[2:], os.Stdout)
+	case os.Args[1] == "domains" && len(os.Args) > 2 && os.Args[2] == "list":
+		err = domainsList(os.Args[3:], os.Stdout)
 	case os.Args[1] == "blocks" && len(os.Args) > 2 && os.Args[2] == "sync":
 		err = blocksSync(os.Args[3:])
 	case os.Args[1] == "backup":

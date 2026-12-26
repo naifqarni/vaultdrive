@@ -4,8 +4,8 @@
 # ours (drive.acme.example.com), which a *.example.com certificate does not
 # cover, so each customer gets one certificate for its hosts.
 #
-# It asks the operator API (GET /api/domains) for the verified domains, and
-# for each one without a server block yet: issues a Let's Encrypt
+# It reads the list of domains with "vaultdrive domains list -json" on the
+# server itself, and for each verified one without a server block yet: issues a Let's Encrypt
 # certificate for its hosts (HTTP-01, webroot), writes a server block from
 # customer-host.conf.template, tests nginx and reloads it. The block and
 # certificate of a domain no organization has any more are removed. Run it every
@@ -15,9 +15,21 @@
 #   customer-certs.sh            issue what is missing
 #   customer-certs.sh --remove acme.example.com
 #
+# Reading the list needs no operator account or token: the command reads the
+# database, which whoever runs this can read anyway, and prints names only.
+# A token would be one more secret on disk that stops working when it
+# expires or when its operator is disabled.
+#
 # Settings (environment):
-#   VAULTDRIVE_ADMIN_URL         operator API, default http://127.0.0.1:8081
-#   VAULTDRIVE_ADMIN_TOKEN_FILE  file holding the operator token (or VAULTDRIVE_ADMIN_TOKEN)
+#   VAULTDRIVE_DOMAINS_CMD       prints the list, default "vaultdrive domains list -json";
+#                                with Docker: "docker exec vaultdrive vaultdrive domains list -json";
+#                                installed natively: "runuser -u vaultdrive -- vaultdrive domains
+#                                list -json -config /etc/vaultdrive.env". Keep secrets
+#                                (a database password) in that config, not in this command.
+#   VAULTDRIVE_ADMIN_URL         instead, read GET /api/domains here (https, or loopback), with
+#   VAULTDRIVE_ADMIN_TOKEN_FILE  a file holding an operator API token (Operators, API tokens),
+#                                or VAULTDRIVE_ADMIN_TOKEN. The shared admin token does not work
+#                                once an operator account exists.
 #   CERTBOT                      default certbot
 #   ACME_WEBROOT                 webroot nginx serves /.well-known/acme-challenge from, default /var/www/acme
 #   NGINX_CONF_DIR               where server blocks go, default /etc/nginx/conf.d
@@ -47,24 +59,52 @@ if [ "${1:-}" = "--remove" ]; then
     exit 0
 fi
 
+fail() { echo "customer-certs: $*" >&2; exit 1; }
+
+# The list as JSON: from the server's own command, or from the operator API
+# when a token is given.
 token="${VAULTDRIVE_ADMIN_TOKEN:-}"
 if [ -z "$token" ] && [ -n "${VAULTDRIVE_ADMIN_TOKEN_FILE:-}" ]; then
+    [ -r "$VAULTDRIVE_ADMIN_TOKEN_FILE" ] || fail "cannot read VAULTDRIVE_ADMIN_TOKEN_FILE ($VAULTDRIVE_ADMIN_TOKEN_FILE)"
     token="$(tr -d '[:space:]' < "$VAULTDRIVE_ADMIN_TOKEN_FILE")"
 fi
-[ -n "$token" ] || { echo "customer-certs: set VAULTDRIVE_ADMIN_TOKEN_FILE" >&2; exit 1; }
+err="$(mktemp)"
+trap 'rm -f "$err"' EXIT
+if [ -n "$token" ]; then
+    # Never send the token in the clear over a network.
+    case "$api" in
+        https://*|http://127.0.0.1[:/]*|http://127.0.0.1|http://localhost[:/]*|http://localhost|http://\[::1\]*) ;;
+        *) fail "VAULTDRIVE_ADMIN_URL must be https:// (or a loopback address) to carry the token: $api" ;;
+    esac
+    # The token goes to curl on stdin, not on its command line (ps).
+    json="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -sS --config - -w '\n%{http_code}' "$api/api/domains" 2>"$err")" ||
+        fail "cannot reach the operator API at $api: $(cat "$err")"
+    code="${json##*$'\n'}"
+    json="${json%$'\n'*}"
+    if [ "$code" != 200 ]; then
+        fail "the operator API refused the list of web addresses (HTTP $code): $(head -c 300 <<< "$json"). Use an operator API token (Operators, API tokens): the shared admin token stops working once an operator account exists. Or leave the token out to use VAULTDRIVE_DOMAINS_CMD."
+    fi
+else
+    domains_cmd="${VAULTDRIVE_DOMAINS_CMD:-vaultdrive domains list -json}"
+    # Only the command's first word is logged: the rest may hold settings.
+    json="$($domains_cmd 2>"$err")" || fail "${domains_cmd%% *} (VAULTDRIVE_DOMAINS_CMD) failed: $(tail -n 5 "$err")"
+fi
 
 # First line: every domain an organization has. Then one line per verified
 # domain: the domain, then its hosts.
-# The token goes to curl on stdin, not on its command line (ps).
-list="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -fsS --config - "$api/api/domains" | python3 -c '
+list="$(python3 -c '
 import json, re, sys
-ok = re.compile(r"[a-z0-9.-]+")
-ds = [d for d in json.load(sys.stdin)["Domains"] if all(ok.fullmatch(n) for n in [d["Domain"]] + d["Hosts"])]
+try:
+    ds = json.loads(sys.stdin.read())["Domains"]
+    ok = re.compile(r"[a-z0-9.-]+")
+    ds = [d for d in ds if all(ok.fullmatch(n) for n in [d["Domain"]] + d["Hosts"])]
+except Exception as e:
+    sys.exit("not a list of web addresses: %s" % e)
 print(" ".join(d["Domain"] for d in ds))
 for d in ds:
     if d["Verified"]:
         print(" ".join([d["Domain"]] + d["Hosts"]))
-')"
+' <<< "$json" 2>"$err")" || fail "could not read the list of web addresses: $(cat "$err")"
 all="$(head -n1 <<< "$list")"
 domains="$(tail -n +2 <<< "$list")"
 

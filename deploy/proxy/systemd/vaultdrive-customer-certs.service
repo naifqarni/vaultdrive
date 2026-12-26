@@ -4,5 +4,8 @@ After=network-online.target docker.service
 
 [Service]
 Type=oneshot
+# /etc/vaultdrive/customer-certs.env, with Docker:
+#   VAULTDRIVE_DOMAINS_CMD=docker exec vaultdrive vaultdrive domains list -json
+# (customer-certs.sh lists the other settings.)
 EnvironmentFile=-/etc/vaultdrive/customer-certs.env
 ExecStart=/opt/vaultdrive/customer-certs.sh
