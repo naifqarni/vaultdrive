@@ -116,6 +116,7 @@ var orgEventNames = map[string]struct {
 	"auth.session_limit_held":             {"Sign-in held at the session limit", 0},
 	"auth.session_limit_refused":          {"Sign-in refused at the session limit", 0},
 	"session.limit_sign_out_others":       {"Other sessions signed out at the session limit", 0},
+	"session.limit_sign_out_one":          {"A session signed out at the session limit", 0},
 	"organization.session_member_rule":    {"A user's session limits changed", 0},
 	"organization.report_export":          {"Report downloaded", 0},
 

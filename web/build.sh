@@ -93,6 +93,9 @@
 #   - Sessions and devices: an Account app page for organization admins, with session length,
 #     browser and device limits and each member's sign-ins (web/scripts/org-sessions.mjs,
 #     web/org-sessions, docs/org-sessions.md).
+#   - Session limit reached: the Account app's page lists the person's other browsers or devices
+#     to sign out just one, and offers no upgrade; the pictures are ours (web/scripts/session-limit.mjs,
+#     web/session-limit).
 #   - Organization overview: the first Account app page for organization admins, with seats,
 #     storage, two-factor and recovery coverage and the setup steps left
 #     (web/scripts/org-overview.mjs, web/org-overview, internal/server/org_overview.go).

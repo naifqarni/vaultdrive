@@ -21,6 +21,8 @@
 ]
 },
 "Action": {
+"Sign out of all other devices": ["تسجيل الخروج من جميع الأجهزة الأخرى"],
+"Continue to ${ planOrAppName }": ["المتابعة إلى ${ planOrAppName }"],
 "A) B) C) D)": [
 "أ) ب) ج) د)"
 ],
@@ -1921,6 +1923,7 @@
 ]
 },
 "Description": {
+"Your other sessions have been ended. You can now continue signing in to ${ appName }.": ["انتهت جلساتك الأخرى. يمكنك الآن متابعة تسجيل الدخول إلى ${ appName }."],
 "${ PROTON_SENTINEL_NAME } protects your account with dedicated 24/7 monitoring of suspicious activity — including escalation to security specialists.": [
 "يحمي ${ PROTON_SENTINEL_NAME } حسابك بمراقبة مخصصة على مدار الساعة للنشاط المشبوه، بما في ذلك التصعيد إلى متخصصين أمنيين."
 ],
@@ -3394,6 +3397,8 @@
 ]
 },
 "Info": {
+"Signing out of other devices": ["جارٍ تسجيل الخروج من الأجهزة الأخرى"],
+"Signing in": ["جارٍ تسجيل الدخول"],
 "Preview not available on this device": [
 "المعاينة غير متاحة على هذا الجهاز"
 ],
@@ -10421,6 +10426,7 @@
 ]
 },
 "Title": {
+"Session limit reached": ["بلغت الحد الأقصى للجلسات"],
 "Reset password?": ["إعادة تعيين كلمة المرور؟"],
 "Still preparing search": [
 "لا يزال البحث قيد التجهيز"
@@ -17503,6 +17509,16 @@
 "Skip sharing": [
 "تخطي المشاركة"
 ]
+},
+"vd:SessionLimit": {
+"You are signed in on the most devices your organization allows (${ limit }). Sign out of one of them to continue here, or sign out of all of them.": ["أنت مسجّل الدخول على أقصى عدد من الأجهزة تسمح به مؤسستك (${ limit }). سجّل الخروج من أحدها للمتابعة هنا، أو من جميعها."],
+"You are signed in on the most browsers your organization allows (${ limit }). Sign out of one of them to continue here, or sign out of all of them.": ["أنت مسجّل الدخول على أقصى عدد من المتصفحات تسمح به مؤسستك (${ limit }). سجّل الخروج من أحدها للمتابعة هنا، أو من جميعها."],
+"A device": ["جهاز"],
+"A browser": ["متصفح"],
+"Last used ${ last }": ["آخر استخدام ${ last }"],
+"Sign out": ["تسجيل الخروج"],
+"Signed out": ["تم تسجيل الخروج"],
+"That sign-in has ended. You can now continue signing in to ${ appName }.": ["انتهى تسجيل الدخول ذاك. يمكنك الآن متابعة تسجيل الدخول إلى ${ appName }."]
 },
 "vd:Sessions": {
 "Organization's": ["حسب المؤسسة"],
