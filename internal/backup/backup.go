@@ -71,9 +71,9 @@ type Manifest struct {
 	Blocks string `json:"blocks"`
 	// DatabaseOnly marks a snapshot without blocks (Options.DatabaseOnly):
 	// it restores only into a block store that already holds them.
-	DatabaseOnly bool `json:"database_only,omitempty"`
-	BlockCount int64  `json:"block_count"` // uploaded blocks the rows name
-	BlockBytes int64  `json:"block_bytes"`
+	DatabaseOnly bool  `json:"database_only,omitempty"`
+	BlockCount   int64 `json:"block_count"` // uploaded blocks the rows name
+	BlockBytes   int64 `json:"block_bytes"`
 	// Missing counts blocks the rows name that were gone from the block
 	// store when they were copied: deleted after the database was read.
 	// MissingIDs lists the first of them.
