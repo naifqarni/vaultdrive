@@ -180,7 +180,8 @@ func refuseSQLiteLeftBehind(dir string, st *store.Store) error {
 	if _, err := os.Lstat(moved); err == nil {
 		moved += "." + time.Now().UTC().Format("20060102T150405Z")
 	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
+	// The write-ahead log first: drive.db must never be set aside without it.
+	for _, suffix := range []string{"-wal", "-shm", ""} {
 		if err := os.Rename(path+suffix, moved+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("set %s aside: %w", path+suffix, err)
 		}

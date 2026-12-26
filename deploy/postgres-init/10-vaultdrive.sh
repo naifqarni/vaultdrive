@@ -3,9 +3,11 @@
 # (deploy/compose.yaml). It makes the server's own database user, which is
 # not a superuser and cannot create roles or bypass row-level security, and
 # owns only the vaultdrive database; the role the server takes on for each
-# organization's statements (internal/store/rls.go); and then switches off
-# password sign-in for the superuser, so the only way in as an administrator
-# is `docker compose exec postgres psql -U postgres` on the machine itself.
+# organization's statements (internal/store/rls.go). 00-superuser-password-off.sql
+# has already switched off password sign-in for the superuser. If this
+# script fails (PGPASSWORD missing from postgres.env), Postgres does not run
+# it again: fix postgres.env, then delete the postgres-data volume and start
+# again.
 set -eu
 : "${PGPASSWORD:?set PGPASSWORD in deploy/postgres.env}"
 psql -v ON_ERROR_STOP=1 --no-psqlrc --username postgres --dbname vaultdrive -v pw="$PGPASSWORD" <<'SQL'
@@ -14,5 +16,4 @@ ALTER DATABASE vaultdrive OWNER TO vaultdrive;
 ALTER SCHEMA public OWNER TO vaultdrive;
 CREATE ROLE vaultdrive_rls NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
 GRANT vaultdrive_rls TO vaultdrive;
-ALTER ROLE postgres PASSWORD NULL;
 SQL

@@ -18,6 +18,26 @@ vaultdrive user add -db 'postgres://...' -name alice -email alice@example.com
 
 The schema is created and migrated on start, like SQLite's (see [Schema migrations](#schema-migrations)). It uses a case-insensitive ICU collation (`CREATE COLLATION nocase`), which needs a Postgres built with ICU (the official images and most distributions are). No extensions or superuser rights are needed; the user needs `CREATE` on its schema. Use `search_path` in the URL to put the tables in a schema other than `public`.
 
+### An ordinary database user
+
+The server needs no superuser rights, and should not have them: a superuser can step around
+row-level security and run programs on the database machine. It logs a warning on every start
+when it signs in as one. The compose stack sets this up on Postgres's first start
+(`deploy/postgres-init/`). An install whose database user is a superuser (one that used the old
+`compose.postgres.yaml`, where that user was `vaultdrive`) demotes it with the server stopped:
+
+```sh
+docker compose stop vaultdrive
+docker compose exec postgres psql -U vaultdrive -d vaultdrive -c "CREATE ROLE postgres SUPERUSER" \
+  -c "ALTER ROLE vaultdrive NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS"
+docker compose exec postgres psql -U postgres -d vaultdrive -c "ALTER ROLE postgres PASSWORD NULL"
+docker compose start vaultdrive
+```
+
+The superuser `postgres` then signs in only on the machine itself (`docker compose exec postgres
+psql -U postgres`), and `vaultdrive` keeps its password, which goes in `postgres.env` as
+`PGPASSWORD`.
+
 Organizations are kept apart by row-level security as well (architecture.md, section 3a). On start the server creates a role named after its user with `_rls` added (no login, no `BYPASSRLS`), grants it to itself, and sets up the policies. That needs `CREATEROLE`, or an administrator who runs once:
 
 ```sql

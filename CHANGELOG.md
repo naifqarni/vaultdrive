@@ -292,7 +292,9 @@ manual step).
   docs/runbook.md, 1.3 shows, and put its password in `postgres.env`. An
   install that used `compose.postgres.yaml` keeps its database volume, whose
   server user is still a superuser: move its password from
-  `VAULTDRIVE_DB` to `PGPASSWORD` in `postgres.env`.
+  `VAULTDRIVE_DB` to `PGPASSWORD` in `postgres.env`, and demote the user
+  (docs/storage.md, "An ordinary database user"); the server warns on start
+  until then.
 - A server set to Postgres refuses to start while `DATA/drive.db` holds
   more accounts than Postgres, or cannot be read: move the data first, or
   rename the file if the server is meant to start without it. Once the
