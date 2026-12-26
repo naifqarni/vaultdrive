@@ -4,7 +4,7 @@ The four procedures a customer's IT team or our operator needs to run vaultdrive
 machine with Docker Compose: **Install**, **Back up**, **Restore** and **Update / roll back**.
 Every command here was run, in this order, in the drill of 2026-12-25 on a fresh machine
 ([backup-drill.md](backup-drill.md)), and `tools/drill/compose-drill.sh` runs the backup and
-restore part on every pull request (CI, `docker` job), on SQLite and on Postgres.
+restore part on every pull request (CI, `docker` job).
 
 Background and every setting: [self-hosting.md](self-hosting.md),
 [backup-restore.md](backup-restore.md), [releasing.md](releasing.md),
@@ -133,9 +133,6 @@ The database is Postgres ([storage.md](storage.md)):
       depends_on: !reset {}
   ```
 
-SQLite (`VAULTDRIVE_DB` empty) is being retired: do not use it for a new install. An existing
-SQLite server moves with [storage.md, "Moving from SQLite to Postgres"](storage.md#moving-from-sqlite-to-postgres).
-
 List the compose files in `deploy/.env`, so that every `docker compose` command below uses the
 same set (leave out what you do not use):
 
@@ -205,7 +202,7 @@ Then do section 2.4 (save the audit key and the secrets key) before any customer
 
 The server writes a snapshot to `/backups/set` when it starts and then every 24 hours
 (`VAULTDRIVE_BACKUP_INTERVAL`), keeping 7 daily and 4 weekly ones. It is consistent while the
-server runs, on SQLite and on Postgres alike (no `pg_dump` needed). Check it:
+server runs (no `pg_dump` needed). Check it:
 
 ```sh
 docker compose exec vaultdrive vaultdrive verify-backup -from /backups/set -deep
@@ -363,9 +360,6 @@ The acceptance is recorded in each organization's own audit log, so its administ
    ([audit-integrity.md](audit-integrity.md)).
 5. Check as in section 3.4, then point DNS at the new machine.
 
-A backup restores onto either database: a SQLite backup into Postgres and the other way round
-(the drill did both). This is also how to move from SQLite to Postgres.
-
 ### 3.3 Keycloak
 
 On a new machine, start an empty Keycloak Postgres of the same major version, then:
@@ -470,5 +464,5 @@ On a separate test machine or VM, never on the production host:
 4. Record it in [backup-drill.md](backup-drill.md): date, version, data size, times, problems,
    and who ran it. Then destroy the test machine and its copy.
 
-`tools/drill/compose-drill.sh` (and `DB=postgres`) runs the whole cycle on one machine with test
+`tools/drill/compose-drill.sh` runs the whole cycle on one machine with test
 data in about half a minute; run it after changing this runbook or the compose files.

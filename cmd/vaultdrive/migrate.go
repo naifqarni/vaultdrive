@@ -4,10 +4,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -137,71 +135,4 @@ func migrate(args []string) error {
 	}
 	fmt.Printf("schema version %d: all %d migrations applied\n", v, len(all))
 	return nil
-}
-
-// sqliteMovedName is what serve renames DATA/drive.db to once the server
-// runs on Postgres with the accounts moved: the copy to go back to, which
-// no later start looks at again.
-const sqliteMovedName = "drive.db.before-postgres"
-
-// refuseSQLiteLeftBehind stops serve from starting on Postgres while the
-// data directory still holds a SQLite database with more accounts than
-// Postgres has: a server whose configuration was switched to Postgres
-// before its data was moved, which would show every user an empty server.
-// Once Postgres has at least as many accounts, drive.db is renamed to
-// sqliteMovedName, so the check runs until the move is done and never
-// after. Any error reading drive.db refuses too. Restore and the other
-// commands are not stopped, so the data can be moved (docs/storage.md,
-// "Moving from SQLite to Postgres").
-func refuseSQLiteLeftBehind(dir string, st *store.Store) error {
-	if st.Dialect != "postgres" {
-		return nil
-	}
-	path := filepath.Join(dir, "drive.db")
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	var inPostgres int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&inPostgres); err != nil {
-		return fmt.Errorf("count the accounts in Postgres: %w", err)
-	}
-	inSQLite, err := sqliteAccounts(dir)
-	if err != nil {
-		return fmt.Errorf("%s is there but cannot be read (%w): move it away if it is not this server's data", path, err)
-	}
-	if inPostgres < inSQLite {
-		return fmt.Errorf("the Postgres database holds %d accounts, but %s holds %d: move them into Postgres first "+
-			"(vaultdrive backup, then vaultdrive restore with VAULTDRIVE_DB set; docs/storage.md, \"Moving from SQLite to Postgres\"), "+
-			"or rename %s if this server is meant to start without them", inPostgres, path, inSQLite, path)
-	}
-	moved := filepath.Join(dir, sqliteMovedName)
-	if _, err := os.Lstat(moved); err == nil {
-		moved += "." + time.Now().UTC().Format("20060102T150405Z")
-	}
-	// The write-ahead log first: drive.db must never be set aside without it.
-	for _, suffix := range []string{"-wal", "-shm", ""} {
-		if err := os.Rename(path+suffix, moved+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("set %s aside: %w", path+suffix, err)
-		}
-	}
-	slog.Info("the accounts are in Postgres: the old SQLite database is set aside, to go back to before anyone uses the server", "path", moved)
-	return nil
-}
-
-// sqliteAccounts counts the accounts in DATA/drive.db, read-only. A file
-// without a users table holds none.
-func sqliteAccounts(dir string) (int, error) {
-	old, err := store.OpenReadOnly(dir)
-	if err != nil {
-		return 0, err
-	}
-	defer old.Close()
-	var n int
-	err = old.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
-	if err != nil && strings.Contains(err.Error(), "no such table: users") {
-		return 0, nil
-	}
-	return n, err
 }

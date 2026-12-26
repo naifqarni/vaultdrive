@@ -1,19 +1,49 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/backup"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
+// testPostgresURL makes a fresh schema in VAULTDRIVE_TEST_POSTGRES and
+// returns a URL for it, or skips.
+func testPostgresURL(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES")
+	if dsn == "" {
+		t.Skip("VAULTDRIVE_TEST_POSTGRES is not set")
+	}
+	admin, err := store.OpenPostgres(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := fmt.Sprintf("cmd_%d", time.Now().UnixNano())
+	if _, err := admin.SystemQ("test").Exec(`CREATE SCHEMA ` + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		admin.SystemQ("test").Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
+		admin.Close()
+	})
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	return dsn + sep + "search_path=" + schema
+}
+
 func TestBackupVerifyRestoreCommands(t *testing.T) {
 	data, out, set := t.TempDir(), filepath.Join(t.TempDir(), "backup"), filepath.Join(t.TempDir(), "set")
-	st, err := openStore(data, "")
+	srcDB, targetDB := testPostgresURL(t), testPostgresURL(t)
+	st, err := openStore(data, srcDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,10 +54,10 @@ func TestBackupVerifyRestoreCommands(t *testing.T) {
 	// Keep the source open, as a running server would.
 	defer st.Close()
 	// A server that ran signed its audit log; restore reminds about the key.
-	if _, err := st.DB.Exec(`INSERT INTO audit_signing_key(id, key_id, public_key) VALUES(1, 'c56898960beb88c9', 'pk')`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO audit_signing_key(id, key_id, public_key) VALUES(1, 'c56898960beb88c9', 'pk')`); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("VAULTDRIVE_DB", "")
+	t.Setenv("VAULTDRIVE_DB", srcDB)
 	t.Setenv("VAULTDRIVE_BLOCKS", "")
 	t.Setenv("VAULTDRIVE_CONFIG", "")
 
@@ -62,7 +92,7 @@ func TestBackupVerifyRestoreCommands(t *testing.T) {
 	if err := backupCmd([]string{"-data", data, "-out", broken}); err != nil {
 		t.Fatal(err)
 	}
-	f, _ := os.OpenFile(filepath.Join(broken, backup.DBName), os.O_WRONLY|os.O_APPEND, 0)
+	f, _ := os.OpenFile(filepath.Join(broken, backup.DatabaseDir, "users.copy.gz"), os.O_WRONLY|os.O_APPEND, 0)
 	f.Write([]byte("x"))
 	f.Close()
 	if err := verifyBackupCmd([]string{"-from", broken}); err == nil || !strings.Contains(err.Error(), "does not match its manifest") {
@@ -70,24 +100,24 @@ func TestBackupVerifyRestoreCommands(t *testing.T) {
 	}
 
 	target := t.TempDir()
-	if err := restoreCmd([]string{"-data", target}); err == nil {
+	if err := restoreCmd([]string{"-db", targetDB, "-data", target}); err == nil {
 		t.Fatal("restore without -from succeeded")
 	}
-	if err := restoreCmd([]string{"-data", target, "-from", set}); err != nil {
+	if err := restoreCmd([]string{"-db", targetDB, "-data", target, "-from", set}); err != nil {
 		t.Fatal(err)
 	}
-	if err := restoreCmd([]string{"-data", target, "-from", out}); err == nil || !strings.Contains(err.Error(), "-replace") {
+	if err := restoreCmd([]string{"-db", targetDB, "-data", target, "-from", out}); err == nil || !strings.Contains(err.Error(), "-replace") {
 		t.Fatalf("restore over accounts = %v", err)
 	}
-	if err := restoreCmd([]string{"-data", target, "-from", out, "-replace"}); err != nil {
+	if err := restoreCmd([]string{"-db", targetDB, "-data", target, "-from", out, "-replace"}); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := store.Open(target)
+	restored, err := store.OpenPostgres(targetDB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	err = restored.DB.QueryRow("SELECT count(*) FROM users WHERE id = ?", id).Scan(&n)
+	err = restored.SystemQ("test").QueryRow("SELECT count(*) FROM users WHERE id = ?", id).Scan(&n)
 	restored.Close()
 	if err != nil || n != 1 {
 		t.Fatalf("user after restore: n=%d err=%v", n, err)

@@ -33,6 +33,9 @@ import (
 func TestBackupRestoreDecrypts(t *testing.T) {
 	ctx := context.Background()
 	c, st, srv := newServerWith(t, server.Config{})
+	if st.Dialect != "postgres" {
+		t.Skip("backups need Postgres: set VAULTDRIVE_TEST_POSTGRES")
+	}
 	const password = "correct horse battery"
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte(password), MaxSpace: 1 << 30}); err != nil {
 		t.Fatal(err)
@@ -97,7 +100,7 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.BlockCount != 2 || m.Missing != 0 || m.Tables["users"] != 1 || m.Source != st.Dialect {
+	if m.BlockCount != 2 || m.Missing != 0 || m.Rows()["users"] != 1 {
 		t.Fatalf("manifest: %+v", m)
 	}
 	if rep, err := backup.Verify(ctx, snapDir, true); err != nil || rep.Blocks != 2 {
@@ -107,19 +110,11 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 		t.Fatalf("resolve set: %q, %v", got, err)
 	}
 
-	// Fresh servers: the same kind of backend as the source, and SQLite with
-	// blocks on disk.
+	// A fresh server, with its blocks on disk.
 	sameDir := t.TempDir()
 	sameStore := openTestStore(t, sameDir)
 	sameCfg := testConfig(t, server.Config{DataDir: sameDir})
-	sqliteDir := t.TempDir()
-	sqliteStore, err := store.Open(sqliteDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sqliteStore.Close() })
-	sqliteCfg := server.Config{DataDir: sqliteDir}
-	sqliteCfg.Blocks = mustDir(t, filepath.Join(sqliteDir, "blocks"))
+	sameCfg.Blocks = mustDir(t, filepath.Join(sameDir, "blocks"))
 
 	// The audit signing key is not in the backup: the operator brings it
 	// (docs/backup-restore.md).
@@ -127,7 +122,7 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{sameDir, sqliteDir} {
+	for _, dir := range []string{sameDir} {
 		if err := os.WriteFile(filepath.Join(dir, "audit-signing.key"), key, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +131,7 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 		name string
 		st   *store.Store
 		cfg  server.Config
-	}{{"same backend", sameStore, sameCfg}, {"sqlite", sqliteStore, sqliteCfg}} {
+	}{{"fresh server", sameStore, sameCfg}} {
 		t.Run(target.name, func(t *testing.T) {
 			rep, err := backup.Restore(ctx, set+"/snapshots/"+filepath.Base(snapDir), target.st, target.cfg.Blocks, backup.RestoreOptions{})
 			if err != nil {

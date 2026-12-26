@@ -3,13 +3,11 @@
 How backups work and every option. The step-by-step procedure, with RPO/RTO, the off-site copy
 and the drill, is [runbook.md](runbook.md).
 
-vaultdrive keeps its state in two places: the **database** (SQLite `drive.db` in the data
-directory, or Postgres) and the **block store** (`blocks/` in the data directory, or an S3
+vaultdrive keeps its state in two places: the **database** (Postgres) and the **block store** (`blocks/` in the data directory, or an S3
 bucket). The database holds accounts, the locked user and address keys, SRP verifiers, shares,
 links, file and folder metadata, and the server's own signing secrets (the `meta` table). The
 blocks are the encrypted file contents. A backup needs both, taken at the same moment, and
-`vaultdrive backup` takes them together on every combination of backends while the server keeps
-running.
+`vaultdrive backup` takes them together, on disk or S3, while the server keeps running.
 
 The third thing a server needs is its **configuration**: `vaultdrive.env` or the `-config`
 file (host name, admin token, SMTP and S3 credentials). It is not in the database. A backup
@@ -60,14 +58,18 @@ Encrypt copies you move off the machine (restic and borg do).
   blocks/                   every block any kept snapshot needs, shared between them
   snapshots/
     20261211T031500Z/
-      manifest.json         when, from which backend, schema version, row and block counts, SHA-256 of drive.db
-      drive.db              the whole database as a SQLite file, whatever the server runs on
+      manifest.json         when, schema version, every table's columns, row count and SHA-256, block counts
+      database/TABLE.copy.gz  each table's rows, in Postgres's COPY text format, gzipped
+      blocks.jsonl          the blocks the rows name: ID, storage key, size, hash
       config.env            the config file, when there is one
 ```
 
-`drive.db` is a SQLite copy even when the server runs on Postgres: the backup reads every table
-in one consistent Postgres transaction and writes it out, so no `pg_dump` is needed and a backup
-taken on Postgres can be restored onto SQLite and the other way round. Blocks never change once
+The backup reads every table in one repeatable-read Postgres transaction, so the tables are one
+consistent point in time and no `pg_dump` is needed. `restore` copies them back with `COPY` into
+an empty database at the same schema version, in one transaction: it checks every file against
+the manifest first, and the foreign keys once all rows are in. A backup restores with the
+vaultdrive version that made it (or one at the same schema version); to move to a newer
+version, restore with the old one and then upgrade. Blocks never change once
 written, so the shared `blocks/` pool only grows by what was uploaded since the last snapshot,
 and copying the set off the machine with rsync or restic only moves new blocks.
 
@@ -133,19 +135,20 @@ docker compose exec vaultdrive vaultdrive verify-backup -from /backups/set      
 docker compose exec vaultdrive vaultdrive verify-backup -from /backups/set -deep    # also hash every block
 ```
 
-It checks the database against the SHA-256 in the manifest, runs SQLite's integrity check,
-counts the rows, and checks that every block the database names is there with the right size
+It checks every table's file and the block list against the SHA-256 and row counts in the
+manifest, and that every block the database names is there with the right size
 (with `-deep`, the right SHA-256 too). It exits non-zero when anything is wrong. Run it on the
 copy you keep off the machine as well, with any vaultdrive binary.
 
 ## Restore
 
 `vaultdrive restore` puts a snapshot into the database and block store the server is configured
-with: SQLite or Postgres, local blocks or S3, whatever the backup came from. It creates the
-schema if the database is new, refuses to write over a database that already has accounts
-unless given `-replace`, copies the blocks first and the database rows last, all in one
-transaction, and checks the foreign keys before it commits. A backup from an older version is
-migrated on the way in; a backup from a newer version is refused (upgrade the binary first).
+with: Postgres, and local blocks or S3, whatever the backup came from. It creates the schema
+if the database is new, refuses to write over a database that already has accounts unless
+given `-replace`, checks every file against the manifest, copies the blocks first and the
+database rows last, all in one transaction, and checks the foreign keys before it commits. The
+database must be at the backup's schema version: restore with the vaultdrive version that
+made the backup, then upgrade.
 
 `-from` takes a backup set (its newest snapshot) or one snapshot directory, such as
 `/backups/set/snapshots/20261209T031500Z` for an older one.
@@ -165,7 +168,7 @@ first if you might want it back.
 
 ### A new machine
 
-1. Install Docker, check out the same or a newer vaultdrive, and put your saved
+1. Install Docker, check out the vaultdrive version that made the backup, and put your saved
    `vaultdrive.env` in `deploy/`. Do not start the stack yet.
 2. Copy the backup onto the host and give it to the container's user:
    ```sh
@@ -188,13 +191,11 @@ first if you might want it back.
    key). Files uploaded after the snapshot
    are gone, and clients that kept a newer copy may show sync errors for them.
 
-With Postgres or S3, set `VAULTDRIVE_DB` and `VAULTDRIVE_BLOCKS` in `vaultdrive.env` first
-(with the stack's own Postgres, start the empty database with `docker compose up -d --wait
-postgres` before the restore);
-restore writes into an empty Postgres database (it creates the schema) and an empty bucket.
-This is also how to move an existing SQLite server to Postgres or to S3: back it up, point the
-config at the new backends, restore, and start the server (step by step for Postgres:
-[storage.md, "Moving from SQLite to Postgres"](storage.md#moving-from-sqlite-to-postgres)).
+With the stack's own Postgres, start the empty database with `docker compose up -d --wait
+postgres` before the restore; with another Postgres or S3, set `VAULTDRIVE_DB` and
+`VAULTDRIVE_BLOCKS` in `vaultdrive.env` first. Restore writes into an empty Postgres database
+(it creates the schema) and an empty bucket. This is also how to move a server's blocks to S3:
+back it up, point the config at the bucket, restore, and start the server.
 
 ### Audit logs after a restore
 
@@ -217,22 +218,21 @@ starts without a witness and needs none of this. See [audit-integrity.md](audit-
 ### Going back to an older version
 
 `restore` refuses a database at another schema version, and an older vaultdrive refuses a
-database a newer one migrated, so a rollback restores into an empty database: move `drive.db`,
-`drive.db-wal` and `drive.db-shm` aside (or drop and create the Postgres database), then restore
-the backup taken before the update with the old version. [runbook.md](runbook.md), section 4.2.
+database a newer one migrated, so a rollback restores into an empty database: drop and create
+the Postgres database, then restore the backup taken before the update with the old version. [runbook.md](runbook.md), section 4.2.
 
 ## How it is tested
 
-- `internal/backup` round-trips a database with rows in every table (SQLite and Postgres,
-  snapshots each way) and checks retention and the backup set layout.
+- `internal/backup` round-trips a database with rows in every table, checks that damaged or
+  edited files are refused, and checks retention and the backup set layout.
 - `TestBackupRestoreDecrypts` in `internal/server` creates an account with a real key chain and
-  an encrypted file, backs the server up, restores it onto a fresh SQLite server and onto the
-  same backend (Postgres and S3 in the `backends` CI job), and checks that the account signs in,
+  an encrypted file, backs the server up, restores it onto a fresh server (with S3 in the
+  `backends` CI job), and checks that the account signs in,
   the old session still works, and the file decrypts to the same bytes from the password alone.
 - The `docker` CI job runs the drill above on the image: backup, `verify-backup -deep`,
-  restore into an empty data directory, a second server on the copy, and that server's first
+  restore into an empty database, a second server on the copy, and that server's first
   scheduled backup. It then runs `tools/drill/compose-drill.sh`, the runbook on the compose
-  stack (SQLite, then Postgres): install, accounts and files through Caddy, backup, copy off,
+  stack: install, accounts and files through Caddy, backup, copy off,
   `down -v`, restore into fresh volumes with the audit key and the secrets key put back
   (checking that the backup set holds no copy of the secrets key, and that a restored copy
   started without it refuses to start), and every account signs in and reads every file; and `tools/drill/keycloak-scripts-test.sh` for the Keycloak scripts.

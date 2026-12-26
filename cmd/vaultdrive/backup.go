@@ -16,7 +16,7 @@ import (
 )
 
 // backupCmd writes a consistent copy of everything the server keeps (the
-// database, SQLite or Postgres, and the blocks it names, on disk or in S3)
+// Postgres database and the blocks it names, on disk or in S3)
 // while the server keeps running. With -out it writes one backup to a
 // directory, replacing the database and copying only new blocks when run
 // again; with -dir it adds a dated snapshot to a backup set and deletes the
@@ -33,15 +33,11 @@ func backupCmd(args []string) error {
 	blocks := fset.String("blocks", envString("VAULTDRIVE_BLOCKS", ""), "block store (env VAULTDRIVE_BLOCKS)")
 	out := fset.String("out", "", "write one backup to this directory")
 	dir := fset.String("dir", "", "add a dated snapshot to the backup set in this directory and prune it")
-	dbOnly := fset.Bool("database-only", false, "with -out: copy the database and no blocks, to move the server to another database on the same blocks (docs/storage.md)")
 	keep := fset.Int("keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -dir: newest snapshots to keep (env VAULTDRIVE_BACKUP_KEEP)")
 	weekly := fset.Int("keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -dir: also keep the newest snapshot of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
 	fset.Parse(args)
 	if (*out == "") == (*dir == "") {
 		return errors.New("backup: give either -out DIR (one backup) or -dir DIR (a backup set)")
-	}
-	if *dbOnly && *out == "" {
-		return errors.New("backup: -database-only goes with -out: a backup set must hold its blocks")
 	}
 	st, err := openStore(*data, *db)
 	if err != nil {
@@ -57,7 +53,7 @@ func backupCmd(args []string) error {
 	var m *backup.Manifest
 	where := *out
 	if *out != "" {
-		m, err = backup.Snapshot(ctx, st, bs, *out, backup.Options{ConfigFile: configPath(args), Log: log, DatabaseOnly: *dbOnly})
+		m, err = backup.Snapshot(ctx, st, bs, *out, backup.Options{ConfigFile: configPath(args), Log: log})
 	} else {
 		where, m, err = backup.RunSet(ctx, st, bs, backup.SetConfig{
 			Dir: *dir, Keep: *keep, KeepWeekly: *weekly, ConfigFile: configPath(args), Log: log,
@@ -66,7 +62,7 @@ func backupCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("backup written to %s (%s, schema version %d, %d blocks, %d bytes)\n", where, m.Source, m.SchemaVersion, m.BlockCount, m.BlockBytes)
+	fmt.Printf("backup written to %s (schema version %d, %d tables, %d blocks, %d bytes)\n", where, m.SchemaVersion, len(m.Tables), m.BlockCount, m.BlockBytes)
 	if m.Missing > 0 {
 		fmt.Printf("%d blocks were deleted while the backup ran and are not in it\n", m.Missing)
 	}
@@ -112,8 +108,8 @@ func restoreCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("restored %s (taken %s from %s) into %s: %d accounts, %d blocks (%d copied), schema version %d\n",
-		snap, rep.Manifest.Created.Format("2006-01-02 15:04 MST"), rep.Manifest.Source, st.Dialect,
+	fmt.Printf("restored %s (taken %s): %d accounts, %d blocks (%d copied), schema version %d\n",
+		snap, rep.Manifest.Created.Format("2006-01-02 15:04 MST"),
 		rep.Tables["users"], rep.Blocks, rep.BlocksCopied, rep.SchemaVersion)
 	if len(rep.Missing) > 0 {
 		fmt.Printf("%d blocks were not in the backup; the files they belong to cannot be read\n", len(rep.Missing))
@@ -160,17 +156,10 @@ func verifyBackupCmd(args []string) error {
 		return err
 	}
 	rep, err := backup.Verify(context.Background(), snap, *deep)
-	if rep != nil && rep.Manifest.DatabaseOnly && err == nil {
-		m := rep.Manifest
-		fmt.Printf("%s: taken %s from %s, schema version %d, %d accounts; database only: its %d blocks are not in it and were not checked (restore checks they are in the block store)\n",
-			snap, m.Created.Format("2006-01-02 15:04 MST"), m.Source, rep.SchemaVersion, rep.Tables["users"], rep.Blocks)
-		fmt.Println("ok: the database")
-		return nil
-	}
 	if rep != nil {
 		m := rep.Manifest
-		fmt.Printf("%s: taken %s from %s, schema version %d, %d accounts, %d blocks, %d missing, %d damaged\n",
-			snap, m.Created.Format("2006-01-02 15:04 MST"), m.Source, rep.SchemaVersion, rep.Tables["users"],
+		fmt.Printf("%s: taken %s, schema version %d, %d accounts, %d blocks, %d missing, %d damaged\n",
+			snap, m.Created.Format("2006-01-02 15:04 MST"), rep.SchemaVersion, rep.Tables["users"],
 			rep.Blocks, len(rep.Missing), len(rep.Corrupt))
 		if len(rep.Missing) > 0 && err == nil {
 			fmt.Printf("the missing blocks were deleted while the backup ran: %s\n", strings.Join(rep.Missing[:min(len(rep.Missing), 5)], ", "))

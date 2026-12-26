@@ -326,9 +326,6 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
-	if err := refuseSQLiteLeftBehind(*data, st); err != nil {
-		return err
-	}
 	if st.Dialect != "postgres" {
 		slog.Warn("this server keeps its database in SQLite, which a coming release stops supporting: move it to Postgres (docs/storage.md, \"Moving from SQLite to Postgres\")")
 	}

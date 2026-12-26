@@ -7,14 +7,20 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -55,17 +61,6 @@ func openPostgres(t *testing.T) *store.Store {
 	return st
 }
 
-func openSQLite(t *testing.T) (*store.Store, string) {
-	t.Helper()
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return st, dir
-}
-
 func newDir(t *testing.T) *blobstore.Dir {
 	t.Helper()
 	d, err := blobstore.NewDir(filepath.Join(t.TempDir(), "blocks"))
@@ -75,80 +70,99 @@ func newDir(t *testing.T) *blobstore.Dir {
 	return d
 }
 
-// fillEveryTable puts rows into every table of a SQLite store: each column
-// gets a value of its declared type, and every text key the same value, so
-// foreign keys between the rows hold. A few rows per table, with NULLs and
-// odd text, check that values survive the trip through Postgres unchanged.
+type sampleColumn struct {
+	name, typ string
+	notNull   bool
+	key       bool
+}
+
+// fillEveryTable puts rows into every table: each column gets a value of
+// its type, and every text key the same value, so foreign keys between the
+// rows hold. A few rows per table, with NULLs and odd text, check that
+// values survive the trip unchanged.
 func fillEveryTable(t *testing.T, st *store.Store) {
 	t.Helper()
-	ctx := context.Background()
-	// Tables are filled in name order, so parents may come after children:
-	// the keys are checked once all rows are in.
-	conn, err := st.DB.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
-		t.Fatal(err)
-	}
-	defer conn.ExecContext(ctx, `PRAGMA foreign_keys=ON`)
-	tables, err := sqliteTables(conn, ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tbl := range tables {
-		cols, _, err := sqliteColumns(ctx, conn, tbl)
+	ctx := store.System(context.Background(), "test")
+	err := st.PostgresTx(ctx, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		tables, err := schemaTables(ctx, tx)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
-		for row := range 3 {
-			names := make([]string, len(cols))
-			vals := make([]any, len(cols))
-			for i, c := range cols {
-				names[i] = c.name
-				vals[i] = sampleValue(c, row)
+		// Tables are filled in name order, so parents may come after
+		// children: the keys are checked once all rows are in.
+		fks, err := dropForeignKeys(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, tbl := range tables {
+			rows, err := tx.Query(ctx, `SELECT c.column_name, c.data_type, c.is_nullable = 'NO',
+				EXISTS(SELECT 1 FROM information_schema.key_column_usage k JOIN information_schema.table_constraints tc
+					ON tc.constraint_name = k.constraint_name AND tc.table_schema = k.table_schema
+					WHERE k.table_schema = c.table_schema AND k.table_name = c.table_name AND k.column_name = c.column_name
+					AND tc.constraint_type = 'PRIMARY KEY')
+				FROM information_schema.columns c
+				WHERE c.table_schema = current_schema() AND c.table_name = $1 AND c.is_identity = 'NO' AND c.is_generated = 'NEVER'
+				ORDER BY c.ordinal_position`, tbl.name)
+			if err != nil {
+				return err
 			}
-			q := `INSERT OR IGNORE INTO ` + quote(tbl) + `(` + quotedList(names) + `) VALUES(` + placeholderList(len(names)) + `)`
-			if _, err := conn.ExecContext(ctx, q, vals...); err != nil {
-				// A CHECK constraint the generic values do not meet: keep the
-				// rows that did go in.
-				t.Logf("table %s row %d: %v", tbl, row, err)
+			cols, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (sampleColumn, error) {
+				var c sampleColumn
+				err := r.Scan(&c.name, &c.typ, &c.notNull, &c.key)
+				return c, err
+			})
+			if err != nil {
+				return err
+			}
+			for row := range 3 {
+				names := make([]string, len(cols))
+				vals := make([]any, len(cols))
+				marks := make([]string, len(cols))
+				for i, c := range cols {
+					names[i], vals[i], marks[i] = c.name, sampleValue(c, row), fmt.Sprintf("$%d", i+1)
+				}
+				if _, err := tx.Exec(ctx, `SAVEPOINT r`); err != nil {
+					return err
+				}
+				q := `INSERT INTO ` + quote(tbl.name) + `(` + quotedList(names) + `) VALUES(` + strings.Join(marks, ",") + `) ON CONFLICT DO NOTHING`
+				if _, err := tx.Exec(ctx, q, vals...); err != nil {
+					// A CHECK constraint the generic values do not meet: keep
+					// the rows that did go in.
+					t.Logf("table %s row %d: %v", tbl.name, row, err)
+					if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT r`); err != nil {
+						return err
+					}
+				}
 			}
 		}
-	}
-	rows, err := conn.QueryContext(ctx, `PRAGMA foreign_key_check`)
+		for _, fk := range fks {
+			if _, err := tx.Exec(ctx, `ALTER TABLE `+fk.table+` ADD CONSTRAINT `+quote(fk.name)+` `+fk.def); err != nil {
+				return fmt.Errorf("sample rows break foreign key %s on %s: %w", fk.name, fk.table, err)
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var table, parent string
-		var rowid sql.NullInt64
-		var fk int
-		rows.Scan(&table, &rowid, &parent, &fk)
-		t.Fatalf("sample rows break a foreign key: %s row %d -> %s", table, rowid.Int64, parent)
-	}
-	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // sampleValue is row's value for column c. Row 0 is the one every key
 // points at; the others differ in their key columns.
-func sampleValue(c column, row int) any {
-	typ := strings.ToUpper(c.typ)
-	keyLike := c.pk > 0 || strings.HasSuffix(c.name, "_id") || c.name == "id"
-	switch {
-	case strings.Contains(typ, "INT"):
+func sampleValue(c sampleColumn, row int) any {
+	keyLike := c.key || strings.HasSuffix(c.name, "_id") || c.name == "id"
+	switch c.typ {
+	case "bigint", "integer", "smallint":
 		if keyLike {
 			return int64(row + 1)
 		}
 		return int64(1700000000 + row)
-	case strings.Contains(typ, "BLOB"):
+	case "bytea":
 		return []byte{0, 1, 2, 255, byte(row)}
-	case strings.Contains(typ, "REAL"):
+	case "double precision", "real", "numeric":
 		return 1.5
+	case "boolean":
+		return row%2 == 0
 	}
 	if keyLike {
 		if row == 0 {
@@ -163,94 +177,96 @@ func sampleValue(c column, row int) any {
 		}
 		return "w"
 	case 2:
-		return "Ünïcode ‘quotes’ \"double\" ?, $1 and a\nnewline"
+		return "Ünïcode ‘quotes’ \"double\" ?, $1, a tab\there, a backslash \\N and a\nnewline"
 	}
 	return "v"
 }
 
-// dump reads every table of a SQLite database, rows in rowid order.
-func dump(t *testing.T, path string) map[string][][]any {
+// dump reads every table file of a snapshot, its rows sorted.
+func dump(t *testing.T, dir string) map[string][]string {
 	t.Helper()
-	db, err := openSnapshotDB(path)
+	m, err := ReadManifest(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	ctx := context.Background()
-	tables, err := sqliteTables(db, ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string][][]any{}
-	for _, tbl := range tables {
-		rows, err := db.Query(`SELECT rowid, * FROM ` + quote(tbl) + ` ORDER BY rowid`)
+	out := map[string][]string{}
+	for _, tbl := range m.Tables {
+		r, check, closeFn, err := openTable(dir, tbl)
 		if err != nil {
 			t.Fatal(err)
 		}
-		cols, _ := rows.Columns()
-		for rows.Next() {
-			vals := make([]any, len(cols))
-			ptrs := make([]any, len(cols))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
-				t.Fatal(err)
-			}
-			out[tbl] = append(out[tbl], vals)
+		b, err := io.ReadAll(r)
+		if err == nil {
+			err = check()
 		}
-		if err := rows.Err(); err != nil {
+		closeFn()
+		if err != nil {
 			t.Fatal(err)
 		}
-		rows.Close()
+		lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+		if len(b) == 0 {
+			lines = nil
+		}
+		sort.Strings(lines)
+		out[tbl.Name] = lines
 	}
 	return out
 }
 
 // TestRoundTripEveryTable backs up a database with rows in every table,
-// restores it onto SQLite (and Postgres, when one is configured), backs the
-// restored database up again and checks that every row came back
-// unchanged.
+// restores it into an empty one, backs that up again and checks that every
+// row came back unchanged.
 func TestRoundTripEveryTable(t *testing.T) {
 	ctx := context.Background()
-	src, _ := openSQLite(t)
+	src := openPostgres(t)
 	fillEveryTable(t, src)
 	snap := t.TempDir()
 	m, err := Snapshot(ctx, src, newDir(t), snap, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := dump(t, filepath.Join(snap, DBName))
-	if len(want) < 50 {
-		t.Fatalf("only %d tables have rows", len(want))
+	want := dump(t, snap)
+	filled := 0
+	for _, rows := range want {
+		if len(rows) > 0 {
+			filled++
+		}
 	}
-	if m.Tables["users"] == 0 {
+	if filled < 50 {
+		t.Fatalf("only %d tables have rows", filled)
+	}
+	if m.Rows()["users"] == 0 {
 		t.Fatal("no users in the manifest")
 	}
-
-	for _, target := range []struct {
-		name string
-		open func(t *testing.T) *store.Store
-	}{
-		{"sqlite", func(t *testing.T) *store.Store { st, _ := openSQLite(t); return st }},
-		{"postgres", openPostgres},
-	} {
-		t.Run(target.name, func(t *testing.T) {
-			dst := target.open(t)
-			if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err != nil {
-				t.Fatal(err)
-			}
-			again := t.TempDir()
-			if _, err := Snapshot(ctx, dst, newDir(t), again, Options{}); err != nil {
-				t.Fatal(err)
-			}
-			got := dump(t, filepath.Join(again, DBName))
-			for tbl, rows := range want {
-				if !reflect.DeepEqual(got[tbl], rows) {
-					t.Errorf("table %s after the round trip:\n got %v\nwant %v", tbl, got[tbl], rows)
-				}
-			}
-		})
+	dst := openPostgres(t)
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	again := t.TempDir()
+	if _, err := Snapshot(ctx, dst, newDir(t), again, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	got := dump(t, again)
+	if len(got) != len(want) {
+		t.Fatalf("%d tables after the round trip, want %d", len(got), len(want))
+	}
+	for tbl, rows := range want {
+		if !reflect.DeepEqual(got[tbl], rows) {
+			t.Errorf("table %s after the round trip:\n got %q\nwant %q", tbl, got[tbl], rows)
+		}
+	}
+	// The identities moved past the restored rows: a new row gets a new
+	// rowid.
+	var highest, next int64
+	q := dst.SystemQ("test")
+	if err := q.QueryRow(`SELECT COALESCE(MAX(rowid), 0) FROM users`).Scan(&highest); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.DB.QueryRowContext(store.System(ctx, "test"), `SELECT nextval(pg_get_serial_sequence('users', 'rowid'))`).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	if next <= highest {
+		t.Fatalf("users' rowid sequence at %d after restoring rows up to %d", next, highest)
 	}
 }
 
@@ -269,7 +285,7 @@ func putBlock(t *testing.T, st *store.Store, bs blobstore.Store, id string, data
 
 func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 	ctx := context.Background()
-	src, _ := openSQLite(t)
+	src := openPostgres(t)
 	bs := newDir(t)
 	putBlock(t, src, bs, "block-a", []byte("ciphertext a"))
 	putBlock(t, src, bs, "block-b", []byte("ciphertext b"))
@@ -308,7 +324,7 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 		t.Fatal("config copy left from the run before")
 	}
 
-	dst, _ := openSQLite(t)
+	dst := openPostgres(t)
 	dbs := newDir(t)
 	rep, err = Restore(ctx, snap, dst, dbs, RestoreOptions{})
 	if err != nil {
@@ -335,14 +351,14 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 		t.Fatalf("deep verify of a changed block: %+v %v", rep, err)
 	}
 	os.Remove(bdir.Path("block-b"))
-	other, _ := openSQLite(t)
+	other := openPostgres(t)
 	if _, err := Restore(ctx, snap, other, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "allow-missing") {
 		t.Fatalf("restore without a block: %v", err)
 	}
 	if _, err := Restore(ctx, snap, other, newDir(t), RestoreOptions{AllowMissing: true}); err != nil {
 		t.Fatalf("restore with -allow-missing: %v", err)
 	}
-	f, _ := os.OpenFile(filepath.Join(snap, DBName), os.O_WRONLY|os.O_APPEND, 0)
+	f, _ := os.OpenFile(tablePath(snap, "users"), os.O_WRONLY|os.O_APPEND, 0)
 	f.Write([]byte("x"))
 	f.Close()
 	if _, err := Verify(ctx, snap, false); err == nil || !strings.Contains(err.Error(), "manifest") {
@@ -355,7 +371,7 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 
 func TestBackupSetRetention(t *testing.T) {
 	ctx := context.Background()
-	src, _ := openSQLite(t)
+	src := openPostgres(t)
 	bs := newDir(t)
 	set := t.TempDir()
 	putBlock(t, src, bs, "kept", []byte("kept"))
@@ -444,48 +460,53 @@ func TestResolve(t *testing.T) {
 	set := t.TempDir()
 	os.MkdirAll(filepath.Join(set, "snapshots", "20261210T030000Z"), 0o700)
 	os.MkdirAll(filepath.Join(set, "snapshots", "20261211T030000Z"), 0o700) // unfinished: no manifest
-	os.WriteFile(filepath.Join(set, "snapshots", "20261210T030000Z", ManifestName), []byte(`{"format":1}`), 0o600)
+	os.WriteFile(filepath.Join(set, "snapshots", "20261210T030000Z", ManifestName), []byte(`{"format":2}`), 0o600)
 	got, err := Resolve(set)
 	if err != nil || filepath.Base(got) != "20261210T030000Z" {
 		t.Fatalf("resolve: %q %v", got, err)
 	}
-	os.WriteFile(filepath.Join(set, "snapshots", "20261210T030000Z", ManifestName), []byte(`{"format":99}`), 0o600)
-	if _, err := ReadManifest(got); err == nil || !strings.Contains(err.Error(), "newer") {
-		t.Fatalf("future format: %v", err)
+	for _, format := range []string{"1", "99"} {
+		os.WriteFile(filepath.Join(set, "snapshots", "20261210T030000Z", ManifestName), []byte(`{"format":`+format+`}`), 0o600)
+		if _, err := ReadManifest(got); err == nil || !strings.Contains(err.Error(), "reads format 2 only") {
+			t.Fatalf("format %s: %v", format, err)
+		}
 	}
 }
 
-func TestRestoreRefusesNewerSchema(t *testing.T) {
+func TestRestoreRefusesOtherSchema(t *testing.T) {
 	ctx := context.Background()
-	src, _ := openSQLite(t)
+	src := openPostgres(t)
 	snap := t.TempDir()
 	if _, err := Snapshot(ctx, src, newDir(t), snap, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	// Pretend a newer vaultdrive took it.
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(snap, DBName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO schema_migrations(version, name, applied) VALUES(99991231000000, 'future', 0)`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
+	// Pretend another vaultdrive took it.
 	m, _ := ReadManifest(snap)
-	m.DBSHA256, _ = fileSHA256(filepath.Join(snap, DBName))
+	m.SchemaVersion++
 	writeJSON(filepath.Join(snap, ManifestName), m)
-	dst, _ := openSQLite(t)
-	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "does not know") {
-		t.Fatalf("restore of a newer schema: %v", err)
+	dst := openPostgres(t)
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "schema version") {
+		t.Fatalf("restore of another schema: %v", err)
+	}
+	// A column the target does not have.
+	m.SchemaVersion--
+	for i := range m.Tables {
+		if m.Tables[i].Name == "users" {
+			m.Tables[i].Columns = append(m.Tables[i].Columns, "extra")
+		}
+	}
+	writeJSON(filepath.Join(snap, ManifestName), m)
+	if _, err := Restore(ctx, snap, dst, newDir(t), RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "columns") {
+		t.Fatalf("restore with another column: %v", err)
 	}
 }
 
-// The snapshot's database holds every server-side secret (TOTP secrets,
+// The snapshot's files hold every server-side secret (TOTP secrets,
 // identity provider client secrets, the session and storage URL keys):
-// it must be readable by its owner only, even in a directory that already
-// existed with looser permissions.
+// they must be readable by their owner only, even in a directory that
+// already existed with looser permissions.
 func TestSnapshotDatabaseIsPrivate(t *testing.T) {
-	st, _ := openSQLite(t)
+	st := openPostgres(t)
 	dir := filepath.Join(t.TempDir(), "out")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -496,42 +517,80 @@ func TestSnapshotDatabaseIsPrivate(t *testing.T) {
 	if _, err := Snapshot(context.Background(), st, newDir(t), dir, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	fi, err := os.Stat(filepath.Join(dir, DBName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
-		t.Fatalf("snapshot database mode %o, want no access for group or others", perm)
+	for _, p := range []string{DatabaseDir, tablePath(dir, "users"), BlockListName} {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+			t.Fatalf("%s mode %o, want no access for group or others", p, perm)
+		}
 	}
 }
 
-// A block's storage key names a file in the block directory. A backup's
-// database is not trusted to keep it to one: a key with a path in it would
-// make restore read and write files outside the block directories.
-func TestListBlocksRefusesPathKeys(t *testing.T) {
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "x.db"))
-	if err != nil {
+// A block's storage key names a file in the block directory. A backup is
+// not trusted to keep it to one: a key with a path in it would make restore
+// read and write files outside the block directories. Nor is a manifest
+// trusted with the names it puts into paths and statements.
+func TestBackupRefusesEditedNames(t *testing.T) {
+	ctx := context.Background()
+	st := openPostgres(t)
+	snap := t.TempDir()
+	if _, err := Snapshot(ctx, st, newDir(t), snap, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE blocks(id TEXT, storage_key TEXT, size INTEGER, hash TEXT, uploaded INTEGER)`); err != nil {
-		t.Fatal(err)
+	m, _ := ReadManifest(snap)
+	for _, key := range []string{"../../../tmp/evil", "a/b", `a\b`, "..", "a\tb"} {
+		line, _ := json.Marshal(block{ID: "blk", Key: key, Size: 1})
+		os.WriteFile(filepath.Join(snap, BlockListName), append(line, '\n'), 0o600)
+		sum, _ := fileSHA256(filepath.Join(snap, BlockListName))
+		m.BlockList = sum
+		if _, err := readBlockList(snap, m); err == nil {
+			t.Fatalf("the block list's storage key %q was accepted", key)
+		}
 	}
-	for _, key := range []string{"../../../tmp/evil", "a/b", `a\b`, ".."} {
-		if _, err := db.Exec(`DELETE FROM blocks`); err != nil {
+	for _, name := range []string{"../users", "Users", `users"; DROP TABLE x; --`, ""} {
+		edited := *m
+		edited.Tables = slices.Clone(m.Tables)
+		edited.Tables[0].Name = name
+		writeJSON(filepath.Join(snap, ManifestName), &edited)
+		if _, err := ReadManifest(snap); err == nil {
+			t.Fatalf("the table name %q was accepted", name)
+		}
+		edited.Tables[0].Name = m.Tables[0].Name
+		edited.Tables[0].Columns = []string{name}
+		writeJSON(filepath.Join(snap, ManifestName), &edited)
+		if _, err := ReadManifest(snap); err == nil {
+			t.Fatalf("the column name %q was accepted", name)
+		}
+	}
+}
+
+// Pruning keeps the blocks a kept snapshot needs by their storage key.
+func TestReferencedBlocksUseStorageKeys(t *testing.T) {
+	ctx := context.Background()
+	st := openPostgres(t)
+	q := st.SystemQ("test")
+	for _, r := range []struct{ id, key string }{{"a", ""}, {"b", "b.k1"}} {
+		if _, err := q.Exec(`INSERT INTO blocks(id, revision_id, volume_id, kind, idx, size, uploaded, storage_key) VALUES(?, ?, 'v', 0, 1, 1, 1, ?)`, r.id, "r"+r.id, r.key); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(`INSERT INTO blocks VALUES('blk', ?, 1, '', 1)`, key); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := listBlocks(db); err == nil {
-			t.Fatalf("listBlocks accepted the storage key %q", key)
-		}
 	}
-	if _, err := db.Exec(`UPDATE blocks SET storage_key='blk.0123abcd'`); err != nil {
+	if _, err := q.Exec(`INSERT INTO blocks(id, revision_id, volume_id, kind, idx, size, uploaded, storage_key) VALUES('c', 'r', 'v', 0, 2, 1, 0, 'c.k2')`); err != nil {
 		t.Fatal(err)
 	}
-	if bs, err := listBlocks(db); err != nil || len(bs) != 1 {
-		t.Fatalf("listBlocks: %v %v", bs, err)
+	snap := t.TempDir()
+	if _, err := Snapshot(ctx, st, newDir(t), snap, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	need := map[string]bool{}
+	if err := referencedBlocks(snap, need); err != nil {
+		t.Fatal(err)
+	}
+	if len(need) != 2 || !need["a"] || !need["b.k1"] {
+		t.Fatalf("need %v", need)
 	}
 }
