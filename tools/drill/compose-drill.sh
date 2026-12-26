@@ -12,7 +12,7 @@
 #   DB=postgres tools/drill/compose-drill.sh     # Postgres (deploy/compose.postgres.yaml)
 #
 # Needs Docker with the compose plugin, Go (for tools/upgradetest), curl, and
-# ports 80 and 443 free. The image is vaultdrive:local (build it first with
+# ports 80 and 443 free on 127.0.0.1. The image is vaultdrive:local (build it first with
 # `docker compose build` or `docker build -t vaultdrive:local .`). Works in a
 # copy of deploy/ under a temporary folder and a compose project of its own
 # (vaultdrive-drill), so an installed stack on the same machine is not touched.
@@ -51,7 +51,18 @@ install() {
 	rm -f compose.override.yaml .env
 	files=compose.yaml
 	[ "$db" = postgres ] && files=$files:compose.postgres.yaml
-	echo "COMPOSE_FILE=$files" > .env
+	# Caddy on 127.0.0.1 only: the drill talks to it there, and another listener on a
+	# different loopback address (GitHub's runners have an outbound proxy on
+	# 127.0.0.2:443) then doesn't stop it from starting, as 0.0.0.0:443 would.
+	cat > compose.drill.yaml <<'YAML'
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+      - "127.0.0.1:443:443/udp"
+YAML
+	echo "COMPOSE_FILE=$files:compose.drill.yaml" > .env
 }
 
 step "install ($db)"
