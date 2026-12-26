@@ -33,46 +33,26 @@ func (s *Server) favoriteRoutes() {
 // listFavorites lists the caller's favorites that are still there and that
 // they can still read. The others are forgotten.
 func (s *Server) listFavorites(c *ctx) (J, error) {
-	type fav struct {
-		volumeID, linkID string
-		created          int64
-		state            sql.NullInt64
-	}
 	// The caller's own stars are read across organizations, so that a star
 	// in a share they have since lost (whose organization their scope no
 	// longer reaches) is found and forgotten. What is listed is still only
 	// what canRead allows under the request's scope.
 	own := s.st.SystemQ("favorites: the caller's own stars, to forget the unreadable ones")
-	rows, err := own.Query(`SELECT f.volume_id, f.link_id, f.created, l.state FROM favorites f
-		LEFT JOIN links l ON l.volume_id=f.volume_id AND l.id=f.link_id
-		WHERE f.user_id=? ORDER BY f.created DESC, f.link_id`, c.userID)
+	all, err := store.Favorites(c.Context(), own, c.userID)
 	if err != nil {
-		return nil, err
-	}
-	var all []fav
-	for rows.Next() {
-		var f fav
-		if err := rows.Scan(&f.volumeID, &f.linkID, &f.created, &f.state); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		all = append(all, f)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := []J{}
 	rights := readRights{}
 	for _, f := range all {
-		if f.state.Valid && f.state.Int64 == stateTrashed {
+		if f.LinkState.Valid && f.LinkState.Int64 == stateTrashed {
 			continue // kept: restoring the item brings the star back
 		}
-		ok := f.state.Valid && f.state.Int64 == stateActive
+		ok := f.LinkState.Valid && f.LinkState.Int64 == stateActive
 		if ok {
 			// Inside a trashed folder: hidden like a trashed item, and kept
 			// for when the folder is restored.
-			trashed, err := inTrash(c.db(), f.volumeID, f.linkID)
+			trashed, err := inTrash(c.db(), f.VolumeID, f.LinkID)
 			if err != nil {
 				return nil, err
 			}
@@ -81,17 +61,17 @@ func (s *Server) listFavorites(c *ctx) (J, error) {
 			}
 		}
 		if ok {
-			if ok, err = s.canRead(rights, c.db(), c.userID, f.volumeID, f.linkID); err != nil {
+			if ok, err = s.canRead(rights, c.db(), c.userID, f.VolumeID, f.LinkID); err != nil {
 				return nil, err
 			}
 		}
 		if !ok {
-			if _, err := own.Exec(`DELETE FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`, c.userID, f.volumeID, f.linkID); err != nil {
+			if err := store.RemoveFavorite(c.Context(), own, c.userID, f.VolumeID, f.LinkID); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
 			continue
 		}
-		out = append(out, J{"VolumeID": f.volumeID, "LinkID": f.linkID, "Time": f.created})
+		out = append(out, J{"VolumeID": f.VolumeID, "LinkID": f.LinkID, "Time": f.Created})
 	}
 	return J{"Favorites": out}, nil
 }
@@ -111,36 +91,17 @@ func (s *Server) addFavorite(c *ctx) (J, error) {
 	if !ok || state != stateActive {
 		return nil, errNotFound
 	}
-	var n int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM favorites WHERE user_id=?`, c.userID).Scan(&n); err != nil {
-		return nil, err
+	err = store.AddFavorite(c.Context(), c.db(), c.userID, volumeID, linkID, store.Now(), favoritesMax)
+	if errors.Is(err, store.ErrLimit) {
+		return nil, unprocessable(codeInvalidRequirements, "Too many favorites")
 	}
-	if n >= favoritesMax {
-		var starred int
-		if err := c.db().QueryRow(`SELECT COUNT(*) FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`, c.userID, volumeID, linkID).Scan(&starred); err != nil {
-			return nil, err
-		}
-		if starred == 0 {
-			return nil, unprocessable(codeInvalidRequirements, "Too many favorites")
-		}
-	}
-	_, err = c.db().Exec(`INSERT INTO favorites(user_id,volume_id,link_id,created) VALUES(?,?,?,?)
-		ON CONFLICT(user_id,volume_id,link_id) DO NOTHING`, c.userID, volumeID, linkID, store.Now())
 	return J{}, err
 }
 
 // removeFavorite unstars an item. Only the caller's own stars are touched, so
 // another person's ids answer as missing ones do.
 func (s *Server) removeFavorite(c *ctx) (J, error) {
-	res, err := c.db().Exec(`DELETE FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`,
-		c.userID, c.r.PathValue("volumeID"), c.r.PathValue("linkID"))
-	if err != nil {
-		return nil, err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return nil, errNotFound
-	}
-	return J{}, nil
+	return J{}, store.RemoveFavorite(c.Context(), c.db(), c.userID, c.r.PathValue("volumeID"), c.r.PathValue("linkID"))
 }
 
 // listRecent lists the files the caller opened lately (as the web app
