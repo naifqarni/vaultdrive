@@ -176,6 +176,7 @@ var orgEventNames = map[string]struct {
 	"operator.member_2fa_grace":   {"Two-factor grace period given by the server operator", 0},
 	"operator.org_networks_off":   {"Allowed networks turned off by the server operator", 0},
 	"operator.user_2fa_reset":     {"Two-factor authentication reset by the server operator", 0},
+	"member.two_factor_reset":     {"Two-factor authentication reset by an administrator", 0},
 }
 
 // orgEventName is the name of an action, also of one added after this list.

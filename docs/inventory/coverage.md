@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 138 | 138 (100%) | 0 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 139 | 139 (100%) | 0 |
 | Operator console API (admin port) | 59 | 59 (100%) | 0 |
 
 ## All routes
@@ -724,6 +724,7 @@ Routes the server implements that no client inventory lists.
 | `GET /core/v4/groups` | yes | – |
 | `POST /core/v4/keys/reset` | yes | – |
 | `PUT /core/v4/members/{id}/2fa-grace` | yes | – |
+| `PUT /core/v4/members/{id}/2fa-reset` | yes | – |
 | `DELETE /core/v4/members/{id}/sessions/{uid}` | yes | – |
 | `GET /core/v4/members/{id}/sessions` | yes | – |
 | `GET /core/v4/members/{id}/{deviceId}` | yes | – |

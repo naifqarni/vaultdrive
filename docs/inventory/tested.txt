@@ -689,6 +689,7 @@ PUT /core/v4/keys/{keyID}/primary
 PUT /core/v4/labels/{id}
 PUT /core/v4/members/invitations/{id}
 PUT /core/v4/members/{id}/2fa-grace
+PUT /core/v4/members/{id}/2fa-reset
 PUT /core/v4/members/{id}/addresses/order
 PUT /core/v4/members/{id}/ai
 PUT /core/v4/members/{id}/devices/{deviceId}/reject
