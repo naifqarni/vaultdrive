@@ -55,7 +55,8 @@ scenario() {
     # One log line per request, so a failure shows which calls the server refused.
     server_env=(VAULTDRIVE_ACCESS_LOG=1)
     spec_env=()
-    operator_bootstrap="" # the shared admin token: mint an operator API token once the server runs
+    operator=0            # 1: make an operator ("operator add") and an API token once the server runs
+    operator_code=0       # 1: make an operator and give the spec its setup code (E2E_OPERATOR_SETUP_CODE)
     kt=0                  # 1: a test certificate authority (Pebble) for key transparency epochs
     # Where specs that write test rows straight into the database find it (tests/helpers.ts sqlRun).
     local sqldb="$E2E_POSTGRES_URL"
@@ -111,11 +112,10 @@ scenario() {
         server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2525 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@example.test)
         spec_env+=(E2E_SMTP_PORT=2525) ;;
     org-onboarding)
-        local token=ci-admin-token-0123456789abcdef
         users=""
         server_args+=(-admin-addr 127.0.0.1:8097 -public-url http://drive.vaultdrive.localhost:4173)
-        server_env+=(VAULTDRIVE_ADMIN_TOKEN=$token VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2526 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
-        operator_bootstrap=$token
+        server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2526 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
+        operator=1
         spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_SMTP_PORT=2526) ;;
     outside-sharing)
         users="alice mallory"
@@ -130,21 +130,20 @@ scenario() {
         # Single sign-on through a customer's own Keycloak (keycloak-setup.sh's variables in the
         # environment): the operator makes the organization and sets its email domain on the
         # admin port; its administrator, invited by mail, links the provider in the Account app.
-        local token=ci-admin-token-0123456789abcdef
         users=""
         server_args+=(-admin-addr 127.0.0.1:8097 -public-url http://drive.vaultdrive.localhost:4173)
-        server_env+=(VAULTDRIVE_ADMIN_TOKEN=$token VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2527 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
-        operator_bootstrap=$token
+        server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2527 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
+        operator=1
         spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_SMTP_PORT=2527)
         [ -n "${VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL:-}" ] && spec_env+=(E2E_KEYCLOAK_URL=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL) ;;
     operator-console)
-        # The console on its own port; the spec sets up the first operator with the shared token.
+        # The console on its own port; the spec sets up the first operator with the setup code
+        # "vaultdrive operator add" printed.
         # With a Keycloak prepared by keycloak-setup.sh (its variables in the environment), the
         # server gets our single sign-on and the spec makes and deletes a realm.
-        local token=ci-console-token-0123456789abcdef
         server_args+=(-admin-addr 127.0.0.1:8098 -public-url http://drive.vaultdrive.localhost:4173)
-        server_env+=(VAULTDRIVE_ADMIN_TOKEN=$token)
-        spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8098 E2E_SHARED_ADMIN_TOKEN=$token)
+        operator_code=1
+        spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8098)
         if [ -n "${VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL:-}" ]; then
             server_env+=(VAULTDRIVE_KEYCLOAK_URL=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL
                 VAULTDRIVE_KEYCLOAK_CLIENT_ID=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_CLIENT_ID
@@ -272,6 +271,11 @@ add_users() {
     fi
 }
 
+# operator_setup_code NAME: makes the operator account NAME and prints its one-time setup code.
+operator_setup_code() {
+    "$bin" operator add -data "$data" -name "$1" 2>>"$dir/server.log" | sed -n 's/^  \([^ ].*\)$/\1/p' | head -1 | grep .
+}
+
 status=0
 summary="$out/summary.md"
 for item in "$@"; do
@@ -282,12 +286,13 @@ for item in "$@"; do
     IFS=+ read -r -a specs <<<"$item"
     echo "::group::$item"
     # Accounts and server settings are the union of what the specs in the group need.
-    all_users="" all_args=() all_env=() all_spec=() all_org=0 all_bootstrap="" all_kt=0
+    all_users="" all_args=() all_env=() all_spec=() all_org=0 all_operator=0 all_operator_code=0 all_kt=0
     for s in "${specs[@]}"; do
         scenario "$s"
         all_users="$all_users $users"; all_args+=("${server_args[@]}"); all_env+=("${server_env[@]}"); all_spec+=("${spec_env[@]}")
         [ "$org" = 1 ] && all_org=1
-        [ -n "$operator_bootstrap" ] && all_bootstrap=$operator_bootstrap
+        [ "$operator" = 1 ] && all_operator=1
+        [ "$operator_code" = 1 ] && all_operator_code=1
         [ "$kt" = 1 ] && all_kt=1
     done
     users="$(echo "$all_users" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
@@ -304,13 +309,22 @@ for item in "$@"; do
         echo "ci-run: setting up the accounts or the server failed; the end of its log:"
         tail -30 "$dir/server.log"
     fi
-    # The operator's API takes a named operator's API token (docs/admin.md, "Operators").
-    if [ "$item_status" = 0 ] && [ -n "$all_bootstrap" ]; then
-        if op_token=$(node "$e2e/scripts/operator-token.mjs" http://127.0.0.1:8097 "$all_bootstrap"); then
+    # The operator's API takes a named operator's API token (docs/admin.md, "Operators"). The first
+    # operator comes from "vaultdrive operator add", as on a real server.
+    if [ "$item_status" = 0 ] && [ "$all_operator" = 1 ]; then
+        if code=$(operator_setup_code e2e) && op_token=$(node "$e2e/scripts/operator-token.mjs" http://127.0.0.1:8097 "$code"); then
             spec_env+=(E2E_ADMIN_TOKEN=$op_token)
         else
             item_status=1
             echo "ci-run: could not set up an operator API token"
+        fi
+    fi
+    if [ "$item_status" = 0 ] && [ "$all_operator_code" = 1 ]; then
+        if code=$(operator_setup_code "op-console"); then
+            spec_env+=(E2E_OPERATOR_NAME=op-console "E2E_OPERATOR_SETUP_CODE=$code")
+        else
+            item_status=1
+            echo "ci-run: could not make an operator setup code"
         fi
     fi
     if [ "$item_status" = 0 ]; then

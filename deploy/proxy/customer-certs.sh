@@ -27,9 +27,8 @@
 #                                list -json -config /etc/vaultdrive.env". Keep secrets
 #                                (a database password) in that config, not in this command.
 #   VAULTDRIVE_ADMIN_URL         instead, read GET /api/domains here (https, or loopback), with
-#   VAULTDRIVE_ADMIN_TOKEN_FILE  a file holding an operator API token (Operators, API tokens),
-#                                or VAULTDRIVE_ADMIN_TOKEN. The shared admin token does not work
-#                                once an operator account exists.
+#   VAULTDRIVE_OPERATOR_TOKEN_FILE  a file holding an operator API token (Operators, API
+#                                tokens), or VAULTDRIVE_OPERATOR_TOKEN.
 #   CERTBOT                      default certbot
 #   ACME_WEBROOT                 webroot nginx serves /.well-known/acme-challenge from, default /var/www/acme
 #   NGINX_CONF_DIR               where server blocks go, default /etc/nginx/conf.d
@@ -63,10 +62,10 @@ fail() { echo "customer-certs: $*" >&2; exit 1; }
 
 # The list as JSON: from the server's own command, or from the operator API
 # when a token is given.
-token="${VAULTDRIVE_ADMIN_TOKEN:-}"
-if [ -z "$token" ] && [ -n "${VAULTDRIVE_ADMIN_TOKEN_FILE:-}" ]; then
-    [ -r "$VAULTDRIVE_ADMIN_TOKEN_FILE" ] || fail "cannot read VAULTDRIVE_ADMIN_TOKEN_FILE ($VAULTDRIVE_ADMIN_TOKEN_FILE)"
-    token="$(tr -d '[:space:]' < "$VAULTDRIVE_ADMIN_TOKEN_FILE")"
+token="${VAULTDRIVE_OPERATOR_TOKEN:-}"
+if [ -z "$token" ] && [ -n "${VAULTDRIVE_OPERATOR_TOKEN_FILE:-}" ]; then
+    [ -r "$VAULTDRIVE_OPERATOR_TOKEN_FILE" ] || fail "cannot read VAULTDRIVE_OPERATOR_TOKEN_FILE ($VAULTDRIVE_OPERATOR_TOKEN_FILE)"
+    token="$(tr -d '[:space:]' < "$VAULTDRIVE_OPERATOR_TOKEN_FILE")"
 fi
 err="$(mktemp)"
 trap 'rm -f "$err"' EXIT
@@ -82,7 +81,7 @@ if [ -n "$token" ]; then
     code="${json##*$'\n'}"
     json="${json%$'\n'*}"
     if [ "$code" != 200 ]; then
-        fail "the operator API refused the list of web addresses (HTTP $code): $(head -c 300 <<< "$json"). Use an operator API token (Operators, API tokens): the shared admin token stops working once an operator account exists. Or leave the token out to use VAULTDRIVE_DOMAINS_CMD."
+        fail "the operator API refused the list of web addresses (HTTP $code): $(head -c 300 <<< "$json"). Use an operator API token (Operators, API tokens) in VAULTDRIVE_OPERATOR_TOKEN_FILE, or leave the token out to use VAULTDRIVE_DOMAINS_CMD."
     fi
 else
     domains_cmd="${VAULTDRIVE_DOMAINS_CMD:-vaultdrive domains list -json}"

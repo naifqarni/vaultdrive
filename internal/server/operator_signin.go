@@ -3,8 +3,6 @@ package server
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -53,7 +51,6 @@ func (a *adminAPI) operatorRoutes(mux *adminMux) {
 	mux.HandleFunc("GET /api/state", a.state)
 	mux.HandleFunc("POST /api/login", a.public(a.login))
 	mux.HandleFunc("POST /api/logout", a.public(a.logout))
-	mux.HandleFunc("POST /api/bootstrap", a.public(a.bootstrap))
 	mux.HandleFunc("POST /api/enroll", a.public(a.enroll))
 	mux.HandleFunc("POST /api/enroll/confirm", a.public(a.enrollConfirm))
 	a.handle(mux, "GET /api/me", a.me)
@@ -90,9 +87,6 @@ func (a *adminAPI) authorize(r *http.Request) (*operator, string) {
 	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		t = strings.TrimSpace(t)
 		if !strings.HasPrefix(t, operatorTokenPrefix) {
-			if a.legacy && a.tokenOK(t) {
-				return nil, "The shared admin token no longer works for the API. Sign in as an operator and make an API token (docs/admin.md)"
-			}
 			return nil, signIn
 		}
 		op := &operator{}
@@ -132,11 +126,6 @@ func (a *adminAPI) authorize(r *http.Request) (*operator, string) {
 // passwordOnly reports whether operators may sign in without an
 // authenticator code (Config.AdminPasswordOnly, development servers only).
 func (a *adminAPI) passwordOnly() bool { return a.s.cfg.AdminPasswordOnly }
-
-func (a *adminAPI) tokenOK(t string) bool {
-	h := sha256.Sum256([]byte(t))
-	return subtle.ConstantTimeCompare(h[:], a.tokenHash[:]) == 1
-}
 
 // logOperator appends an action to the operator log, as the request's
 // operator (or op when given, for the sign-in routes).
@@ -224,9 +213,8 @@ func logName(name string) string {
 	return name
 }
 
-// state tells the sign-in page what to offer: sign-in, setting up the first
-// operator with the old shared token, or neither (no operator yet, and no
-// token: "vaultdrive operator add" makes the first one).
+// state tells the sign-in page what to offer: sign-in, or, with no
+// operator yet, how to make the first one ("vaultdrive operator add").
 func (a *adminAPI) state(w http.ResponseWriter, r *http.Request) {
 	op, _ := a.authorize(r)
 	n, err := activeOperators(a.s.st.DB)
@@ -235,7 +223,7 @@ func (a *adminAPI) state(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 		return
 	}
-	out := J{"SignedIn": op != nil, "Operators": n > 0, "Bootstrap": n == 0 && a.legacy, "PasswordOnly": a.passwordOnly()}
+	out := J{"SignedIn": op != nil, "Operators": n > 0, "PasswordOnly": a.passwordOnly()}
 	if op != nil {
 		out["Name"] = op.name
 	}
@@ -247,23 +235,13 @@ func (a *adminAPI) state(w http.ResponseWriter, r *http.Request) {
 // still be right. Without it, an operator who has no authenticator (set up
 // while the setting was on) cannot sign in until reset for a new setup code.
 func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Name, Password, Code, Token string }
+	var req struct{ Name, Password, Code string }
 	if !decodeAdmin(w, r, &req) {
 		return
 	}
 	name := logName(req.Name)
 	if a.limited(r, name) {
 		writeJSON(w, http.StatusTooManyRequests, J{"Error": "Too many failed attempts. Try again later"})
-		return
-	}
-	if req.Token != "" && req.Name == "" {
-		// The page of an older version, or a script, sending the shared token.
-		a.fail(r, "")
-		msg := "Sign in with your operator name, password and code"
-		if a.legacy && a.tokenOK(req.Token) {
-			msg = "The shared admin token no longer signs in. Set up an operator account instead"
-		}
-		writeJSON(w, http.StatusUnauthorized, J{"Error": msg})
 		return
 	}
 	var id, stored, secret string
@@ -379,64 +357,6 @@ func (a *adminAPI) logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, J{})
 }
 
-// bootstrap makes the first operator account of a server that signed in
-// with the shared token: the token and a name give a setup code. It works
-// only while no operator is active; after that the token does nothing.
-func (a *adminAPI) bootstrap(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Token, Name string }
-	if !decodeAdmin(w, r, &req) {
-		return
-	}
-	if a.limited(r, "") {
-		writeJSON(w, http.StatusTooManyRequests, J{"Error": "Too many failed attempts. Try again later"})
-		return
-	}
-	if !a.legacy {
-		writeJSON(w, http.StatusNotFound, J{"Error": "There is no shared admin token to start from. Run vaultdrive operator add on the server"})
-		return
-	}
-	if !a.tokenOK(req.Token) {
-		a.fail(r, "")
-		a.s.log.Warn("admin: wrong token", "client_ip", a.clientIP(r))
-		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong token"})
-		return
-	}
-	name, err := normOperatorName(req.Name)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, J{"Error": strings.ToUpper(err.Error()[:1]) + err.Error()[1:]})
-		return
-	}
-	code := randomCode(20)
-	var id string
-	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		n, err := activeOperators(tx)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return errBootstrapDone
-		}
-		id, err = newEnrollment(tx, name, bootstrapActor, code, true, false)
-		return err
-	})
-	switch {
-	case errors.Is(err, errBootstrapDone):
-		writeJSON(w, http.StatusConflict, J{"Error": "An operator account exists already. The shared token no longer signs in; ask an operator for an account"})
-		return
-	case errors.Is(err, errOperatorExists):
-		writeJSON(w, http.StatusConflict, J{"Error": "There is already an operator with that name"})
-		return
-	case err != nil:
-		a.s.log.Error("admin: bootstrap", "err", err)
-		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
-		return
-	}
-	a.logOperator(r, &operator{id: "", name: bootstrapActor}, "", "operator.create", "operator="+id+",name="+name)
-	writeJSON(w, http.StatusOK, J{"Name": name, "SetupCode": code, "Expires": time.Now().Add(operatorEnrollTTL).Unix()})
-}
-
-var errBootstrapDone = errors.New("bootstrap done")
-
 // pendingByCode finds the pending account a setup code is for.
 func (a *adminAPI) pendingByCode(ctx context.Context, code string) (id, name string, err error) {
 	code = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(code), " ", ""))
@@ -537,13 +457,7 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong code. Check the time on the device with the authenticator app"})
 		return
 	}
-	first := false
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		n, err := activeOperators(tx)
-		if err != nil {
-			return err
-		}
-		first = n == 0
 		set := `totp_secret=totp_pending`
 		if skip {
 			set = `totp_secret=''`
@@ -573,10 +487,6 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		target += ",second_factor=none"
 	}
 	a.logOperator(r, op, "", "operator.enrolled", target)
-	if first && a.legacy {
-		a.logOperator(r, op, "", "operator.shared_token_retired", "")
-		a.s.log.Warn("admin: the first operator account is active; the shared VAULTDRIVE_ADMIN_TOKEN no longer signs in and can be removed")
-	}
 	writeJSON(w, http.StatusOK, J{"Name": name})
 }
 

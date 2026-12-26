@@ -24,8 +24,6 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
-const adminToken = "test-admin-token-0123456789abcdef"
-
 // adminClient talks to the admin panel's API like its page does: with the
 // session cookie and the anti-forgery header.
 type adminClient struct {
@@ -56,7 +54,7 @@ func (a *adminClient) confirm(st *store.Store, extra J) J {
 }
 
 func newAdmin(t *testing.T, srv *server.Server) *adminClient {
-	h, err := srv.AdminHandler(adminToken)
+	h, err := srv.AdminHandler()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,9 +146,6 @@ func (a *adminClient) newOperator(st *store.Store, name string) string {
 
 func TestAdminSignIn(t *testing.T) {
 	_, st, srv := newServerWith(t, server.Config{})
-	if _, err := srv.AdminHandler("short"); err == nil {
-		t.Fatal("a short admin token was accepted")
-	}
 	a := newAdmin(t, srv)
 
 	// The page itself is public; it asks for a name, password and code.
@@ -242,14 +237,12 @@ func TestAdminSignIn(t *testing.T) {
 	// The code that finished the setup has been used.
 	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step)})
 	a.want(401, "POST", "/api/login", J{"Name": "nobody", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
-	// The shared token signs nothing in.
-	a.want(401, "POST", "/api/login", J{"Token": adminToken})
 	a.signIn("ALICE", secret, step+1)
 	if me := a.ok("GET", "/api/me", nil); me["Name"] != "alice" || me["Session"] != true {
 		t.Fatalf("me: %v", me)
 	}
 	a.ok("GET", "/api/overview", nil)
-	if s := a.ok("GET", "/api/state", nil); s["SignedIn"] != true || s["Name"] != "alice" || s["Bootstrap"] != false {
+	if s := a.ok("GET", "/api/state", nil); s["SignedIn"] != true || s["Name"] != "alice" {
 		t.Fatalf("state: %v", s)
 	}
 	// Each code works once, even right after.
@@ -265,11 +258,9 @@ func TestAdminSignIn(t *testing.T) {
 	a.ok("POST", "/api/logout", nil)
 	a.want(401, "GET", "/api/overview", nil)
 
-	// The old bearer token gets a message that says what to do instead.
-	old := &adminClient{t: t, base: a.base, hc: http.DefaultClient, bearer: adminToken}
-	if res := old.want(401, "GET", "/api/overview", nil); !strings.Contains(res["Error"].(string), "API token") {
-		t.Fatalf("old token: %v", res)
-	}
+	// A bearer token that is not an operator API token signs nothing in.
+	old := &adminClient{t: t, base: a.base, hc: http.DefaultClient, bearer: "test-admin-token-0123456789abcdef"}
+	old.want(401, "GET", "/api/overview", nil)
 
 	// Guessing is limited per address: the failures above, then these.
 	g := newAdmin(t, srv)

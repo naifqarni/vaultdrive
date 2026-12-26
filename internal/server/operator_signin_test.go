@@ -3,8 +3,6 @@ package server_test
 import (
 	"context"
 	"net/http"
-	"net/http/cookiejar"
-	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -13,57 +11,30 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
-// A server that signed in with the shared token sets up its first
-// operator with it; then the token stops working.
-func TestAdminBootstrapFromSharedToken(t *testing.T) {
+// The first operator comes from "vaultdrive operator add" alone: the panel
+// has no other way in (the shared admin token and its bootstrap are gone).
+func TestAdminFirstOperatorFromCommandLine(t *testing.T) {
 	_, st, srv := newServerWith(t, server.Config{})
 	a := newAdmin(t, srv)
-	if s := a.ok("GET", "/api/state", nil); s["Bootstrap"] != true || s["Operators"] != false {
+	if s := a.ok("GET", "/api/state", nil); s["Operators"] != false || s["Bootstrap"] != nil {
 		t.Fatalf("state: %v", s)
 	}
-	a.want(401, "POST", "/api/bootstrap", J{"Token": "wrong-token-wrong-token-wrong", "Name": "root"})
-	a.want(400, "POST", "/api/bootstrap", J{"Token": adminToken, "Name": "not a name"})
-	// Running it again before the account is set up replaces the code.
-	first := a.ok("POST", "/api/bootstrap", J{"Token": adminToken, "Name": "root"})["SetupCode"].(string)
-	res := a.ok("POST", "/api/bootstrap", J{"Token": adminToken, "Name": "root"})
-	code := res["SetupCode"].(string)
-	if res["Name"] != "root" || code == first {
-		t.Fatalf("bootstrap: %v", res)
+	if status, _ := a.call("POST", "/api/bootstrap", J{"Token": "test-admin-token-0123456789abcdef", "Name": "root"}); status == 200 {
+		t.Fatal("the bootstrap route still answers")
 	}
-	a.want(401, "POST", "/api/enroll", J{"SetupCode": first, "Password": operatorPassword})
+	code, err := server.AddOperator(st, "root", "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
 	secret, step := a.enroll(code)
-
-	// The token is retired now: no second bootstrap, no sign-in.
-	a.want(409, "POST", "/api/bootstrap", J{"Token": adminToken, "Name": "mallory"})
-	if s := a.ok("GET", "/api/state", nil); s["Bootstrap"] != false || s["Operators"] != true {
+	if s := a.ok("GET", "/api/state", nil); s["Operators"] != true {
 		t.Fatalf("state after: %v", s)
 	}
 	a.signIn("root", secret, step+1)
 	list := a.ok("GET", "/api/operators", nil)["Operators"].([]any)
-	if len(list) != 1 || list[0].(J)["Name"] != "root" || list[0].(J)["CreatedBy"] != "shared admin token" || list[0].(J)["Status"] != "active" {
+	if len(list) != 1 || list[0].(J)["Name"] != "root" || list[0].(J)["CreatedBy"] != "cli:tester" || list[0].(J)["Status"] != "active" {
 		t.Fatalf("operators: %v", list)
 	}
-	actions := logActions(t, st)
-	for _, want := range []string{"operator.create", "operator.enrolled", "operator.shared_token_retired", "operator.sign_in"} {
-		if !strings.Contains(actions, want) {
-			t.Fatalf("operator log lacks %s: %s", want, actions)
-		}
-	}
-
-	// A server with no token and no operator offers neither.
-	b := newAdminNoToken(t, srv)
-	b.want(404, "POST", "/api/bootstrap", J{"Token": adminToken, "Name": "x"})
-}
-
-func newAdminNoToken(t *testing.T, srv *server.Server) *adminClient {
-	h, err := srv.AdminHandler("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hs := httptest.NewServer(h)
-	t.Cleanup(hs.Close)
-	jar, _ := cookiejar.New(nil)
-	return &adminClient{t: t, base: hs.URL, hc: &http.Client{Jar: jar}}
 }
 
 func logActions(t *testing.T, st *store.Store) string {
@@ -89,9 +60,9 @@ func logActions(t *testing.T, st *store.Store) string {
 
 func TestAdminOperators(t *testing.T) {
 	_, st, srv := newServerWith(t, server.Config{})
-	root := newAdminNoToken(t, srv)
+	root := newAdmin(t, srv)
 	root.newOperator(st, "root")
-	if s := root.ok("GET", "/api/state", nil); s["Bootstrap"] != false {
+	if s := root.ok("GET", "/api/state", nil); s["Operators"] != true {
 		t.Fatalf("state: %v", s)
 	}
 
@@ -100,7 +71,7 @@ func TestAdminOperators(t *testing.T) {
 	bobID, code := res["ID"].(string), res["SetupCode"].(string)
 	root.want(409, "POST", "/api/operators", root.confirm(st, J{"Name": "bob"}))
 	root.want(400, "POST", "/api/operators", root.confirm(st, J{"Name": "bob smith"}))
-	bob := newAdminNoToken(t, srv)
+	bob := newAdmin(t, srv)
 	bobSecret, step := bob.enroll(code)
 	bob.signIn("bob", bobSecret, step+1)
 	list := root.ok("GET", "/api/operators", nil)["Operators"].([]any)
@@ -131,7 +102,7 @@ func TestAdminOperators(t *testing.T) {
 	if res["SetupCode"] == code || res["SetupCode"] == "" {
 		t.Fatalf("reset: %v", res)
 	}
-	bob2 := newAdminNoToken(t, srv)
+	bob2 := newAdmin(t, srv)
 	bob2.want(401, "POST", "/api/login", J{"Name": "bob", "Password": operatorPassword, "Code": totpAt(t, bobSecret, step+1)})
 	newSecret, step2 := bob2.enroll(res["SetupCode"].(string))
 	if newSecret == bobSecret {
@@ -162,7 +133,7 @@ func TestAdminOperators(t *testing.T) {
 	if _, err := server.ResetOperator(st, "nobody", "tester"); err == nil {
 		t.Fatal("reset an operator that does not exist")
 	}
-	root2 := newAdminNoToken(t, srv)
+	root2 := newAdmin(t, srv)
 	s, st3 := root2.enroll(code)
 	root2.signIn("root", s, st3+1)
 
@@ -305,7 +276,7 @@ func TestAdminIgnoresForwardedForByDefault(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, st, srv := newServerWith(t, tc.cfg)
-			a := newAdminNoToken(t, srv)
+			a := newAdmin(t, srv)
 			req, err := http.NewRequest("POST", a.base+"/api/login", strings.NewReader(`{"Name":"nobody","Password":"x","Code":"000000"}`))
 			if err != nil {
 				t.Fatal(err)

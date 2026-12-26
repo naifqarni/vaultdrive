@@ -5,7 +5,7 @@
 // #/signup. Texts go through t(), in English or Arabic.
 
 const $ = (id) => document.getElementById(id);
-const publicPaths = ["api/login", "api/bootstrap", "api/enroll", "api/enroll/confirm", "api/state"];
+const publicPaths = ["api/login", "api/enroll", "api/enroll/confirm", "api/state"];
 const state = { oplog: { offset: 0, q: "" }, setupCode: "", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, openUser: null, overview: null, mail: { offset: 0, q: "", state: "" } };
 
 // ---- Language and theme ----------------------------------------------------
@@ -63,10 +63,6 @@ const AR = {
   "No operator account exists yet. On the server, run": "لا يوجد حساب مشغّل بعد. شغّل على الخادم",
   "and use the setup code it prints.": "واستخدم رمز الإعداد الذي يطبعه.",
   "Set up an account with a setup code": "إعداد حساب برمز إعداد",
-  "Set up the first operator with the shared admin token": "إعداد أول مشغّل برمز المشرف المشترك",
-  "First operator": "أول مشغّل",
-  "The shared admin token now only sets up the first operator account. Once that account is active, the token no longer signs in, and you can remove VAULTDRIVE_ADMIN_TOKEN from the server's settings.": "رمز المشرف المشترك يُعدّ الآن حساب المشغّل الأول فقط. بعد تفعيل ذلك الحساب لا يعود الرمز يسجّل الدخول، ويمكنك إزالة VAULTDRIVE_ADMIN_TOKEN من إعدادات الخادم.",
-  "Shared admin token": "رمز المشرف المشترك",
   "Your operator name": "اسم المشغّل الخاص بك",
   "Continue": "متابعة",
   "Back to sign-in": "العودة إلى تسجيل الدخول",
@@ -636,9 +632,9 @@ function navCount(p) {
   return null;
 }
 
-// The sign-in page has four forms: sign-in, the first operator from the
-// shared token, a setup code with a new password, and the authenticator app.
-const forms = ["signin-form", "bootstrap-form", "setup-form", "totp-form"];
+// The sign-in page has three forms: sign-in, a setup code with a new
+// password, and the authenticator app.
+const forms = ["signin-form", "setup-form", "totp-form"];
 function showForm(id) {
   for (const f of forms) $(f).hidden = f !== id;
   for (const p of document.querySelectorAll("#signin .error")) p.textContent = "";
@@ -651,8 +647,7 @@ async function showSignin() {
   $("signin").hidden = false;
   showForm("signin-form");
   const st = await api("GET", "api/state").catch(() => ({}));
-  $("to-bootstrap").hidden = !st.Bootstrap;
-  $("no-operators").hidden = st.Operators !== false || st.Bootstrap;
+  $("no-operators").hidden = st.Operators !== false;
   $("signin-password-only").hidden = !st.PasswordOnly;
   $("op-code").required = !st.PasswordOnly;
 }
@@ -674,19 +669,7 @@ $("signin-form").addEventListener("submit", async (ev) => {
 });
 
 $("to-setup").addEventListener("click", () => showForm("setup-form"));
-$("to-bootstrap").addEventListener("click", () => showForm("bootstrap-form"));
 for (const b of document.querySelectorAll("#signin .back")) b.addEventListener("click", () => showSignin());
-
-$("bootstrap-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  try {
-    const res = await api("POST", "api/bootstrap", { Token: $("bs-token").value, Name: $("bs-name").value });
-    $("bs-token").value = "";
-    showForm("setup-form");
-    $("su-code").value = res.SetupCode;
-    $("su-password").focus();
-  } catch (e) { formError("bootstrap-error", e); }
-});
 
 $("setup-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();

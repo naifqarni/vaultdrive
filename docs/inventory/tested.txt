@@ -33,7 +33,6 @@ ADMIN GET /fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2
 ADMIN GET /fonts/ibm-plex-sans-latin-400-normal.woff2
 ADMIN GET /ledger-themes.css
 ADMIN GET /{$}
-ADMIN POST /api/bootstrap
 ADMIN POST /api/enroll
 ADMIN POST /api/enroll/confirm
 ADMIN POST /api/login

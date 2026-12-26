@@ -14,9 +14,8 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
-// "domains list" reads the web addresses on the server itself, with
-// operator accounts present (which turn the shared admin token off), and
-// the certificate script issues from it without any credential.
+// "domains list" reads the web addresses on the server itself, and the
+// certificate script issues from it without any credential.
 func TestDomainsListForCertificates(t *testing.T) {
 	data := t.TempDir()
 	st, err := openStore(data, testDB(t))
@@ -111,18 +110,18 @@ func TestDomainsListForCertificates(t *testing.T) {
 	if out, err := run("VAULTDRIVE_DOMAINS_CMD=echo {}"); err == nil || !strings.Contains(out, "could not read the list of web addresses") {
 		t.Fatalf("bad list: %v %s", err, out)
 	}
-	// The operator API with the shared token, refused: said plainly.
+	// The operator API refusing the token: said plainly.
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"Error":"The shared admin token no longer works for the API"}`))
+		w.Write([]byte(`{"Error":"Sign in with your operator account"}`))
 	}))
 	defer api.Close()
-	if out, err := run("VAULTDRIVE_ADMIN_URL="+api.URL, "VAULTDRIVE_ADMIN_TOKEN=shared-token-123456789012345"); err == nil ||
-		!strings.Contains(out, "refused the list of web addresses (HTTP 401)") || strings.Contains(out, "shared-token-123") {
+	if out, err := run("VAULTDRIVE_ADMIN_URL="+api.URL, "VAULTDRIVE_OPERATOR_TOKEN=vdop_test-token-123456789012345"); err == nil ||
+		!strings.Contains(out, "refused the list of web addresses (HTTP 401)") || strings.Contains(out, "test-token-123") {
 		t.Fatalf("refused API: %v %s", err, out)
 	}
 	// The token never goes over plain HTTP to another host.
-	if out, err := run("VAULTDRIVE_ADMIN_URL=http://admin.example.test:8081", "VAULTDRIVE_ADMIN_TOKEN=shared-token-123456789012345"); err == nil ||
+	if out, err := run("VAULTDRIVE_ADMIN_URL=http://admin.example.test:8081", "VAULTDRIVE_OPERATOR_TOKEN=vdop_test-token-123456789012345"); err == nil ||
 		!strings.Contains(out, "must be https://") {
 		t.Fatalf("plain http: %v %s", err, out)
 	}

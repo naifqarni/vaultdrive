@@ -1,7 +1,7 @@
 /**
  * The operator console (the admin port, internal/server/admin, docs/admin.md) in a browser:
  *
- *   a. the first operator account is set up with the shared admin token, a password and an
+ *   a. the first operator account is set up with the setup code from "vaultdrive operator add", a password and an
  *      authenticator code, and signs in;
  *   b. Users: an operator sets a user's quota, suspends them (Drive then refuses their sign-in)
  *      and lifts the suspension (they sign in again);
@@ -13,12 +13,12 @@
  *   c2. Operators: a new API token is shown once and works;
  *   d. the operator log lists what was done, and the operator signs out.
  *
- * The server needs the admin port, the shared token for the first operator and a public URL
- * with three labels (its parent domain is the customers' one):
+ * The server needs the admin port and a public URL with three labels (its parent domain is the
+ * customers' one); the first operator's setup code comes from "vaultdrive operator add":
  *
- *   VAULTDRIVE_ADMIN_TOKEN=<24+ characters> vaultdrive serve -admin-addr 127.0.0.1:8098 \
- *       -public-url http://drive.vaultdrive.localhost:4173 ...
- *   E2E_ADMIN_URL=http://127.0.0.1:8098 E2E_SHARED_ADMIN_TOKEN=<the same token> \
+ *   vaultdrive serve -admin-addr 127.0.0.1:8098 -public-url http://drive.vaultdrive.localhost:4173 ...
+ *   vaultdrive operator add -name op-console      # prints the setup code
+ *   E2E_ADMIN_URL=http://127.0.0.1:8098 E2E_OPERATOR_NAME=op-console E2E_OPERATOR_SETUP_CODE=<code> \
  *   E2E_USERNAME=alice E2E_PASSWORD=... npx playwright test tests/operator-console.spec.ts
  *
  * With E2E_KEYCLOAK_URL (and the server's VAULTDRIVE_KEYCLOAK_* pointing at that Keycloak) the
@@ -30,20 +30,20 @@ import { type Page, expect, test } from '@playwright/test';
 import { createHmac } from 'node:crypto';
 
 const adminURL = process.env.E2E_ADMIN_URL || '';
-const sharedToken = process.env.E2E_SHARED_ADMIN_TOKEN || '';
+const setupCode = process.env.E2E_OPERATOR_SETUP_CODE || '';
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 const keycloakURL = process.env.E2E_KEYCLOAK_URL || '';
 
 const run = Date.now().toString(36);
-const operatorName = `op-${run}`;
+const operatorName = process.env.E2E_OPERATOR_NAME || '';
 const operatorPassword = `operator-pass-${run}`;
 const orgName = `Globex ${run}`;
 const orgSlug = `globex-${run}`;
 const orgDomain = `globex-${run}.test`;
 
 test.describe.configure({ mode: 'serial' });
-test.skip(!adminURL || !sharedToken || !username || !password, 'set E2E_ADMIN_URL, E2E_SHARED_ADMIN_TOKEN, E2E_USERNAME and E2E_PASSWORD');
+test.skip(!adminURL || !setupCode || !operatorName || !username || !password, 'set E2E_ADMIN_URL, E2E_OPERATOR_NAME, E2E_OPERATOR_SETUP_CODE, E2E_USERNAME and E2E_PASSWORD');
 
 let page: Page;
 let totpSecret = '';
@@ -141,12 +141,10 @@ test.afterEach(() => {
 
 test('a. the first operator sets up their account and signs in', async () => {
     await page.goto(adminURL);
-    await page.locator('#to-bootstrap').click();
-    await page.locator('#bs-token').fill(sharedToken);
-    await page.locator('#bs-name').fill(operatorName);
-    await page.locator('#bootstrap-form button[type=submit]').click();
-
-    await expect(page.locator('#su-code')).not.toHaveValue('');
+    // No operator is active yet: the page says how to make one.
+    await expect(page.locator('#no-operators')).toBeVisible();
+    await page.locator('#to-setup').click();
+    await page.locator('#su-code').fill(setupCode);
     await page.locator('#su-password').fill(operatorPassword);
     await page.locator('#su-password2').fill(operatorPassword);
     await page.locator('#setup-form button[type=submit]').click();
@@ -158,8 +156,6 @@ test('a. the first operator sets up their account and signs in', async () => {
     await page.locator('#totp-form button[type=submit]').click();
     await expect(page.locator('#signin-error')).toHaveText(/Your account is ready/);
 
-    // The shared token no longer offers a first operator.
-    await expect(page.locator('#to-bootstrap')).toBeHidden();
     await expect(page.locator('#op-name')).toHaveValue(operatorName);
     await page.locator('#op-password').fill(operatorPassword);
     await page.locator('#op-code').fill(await freshCode());

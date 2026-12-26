@@ -27,7 +27,7 @@
  * public URL; alice must own an organization ("Acme", scripts/sharing-users.sh), which she
  * sets up when she first opens the Account app:
  *
- *   VAULTDRIVE_ADMIN_TOKEN=<token> vaultdrive serve -admin-addr 127.0.0.1:8097 \
+ *   vaultdrive serve -admin-addr 127.0.0.1:8097 \
  *       -public-url http://drive.vaultdrive.localhost:4173 ...
  *   E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_ADMIN_TOKEN=vdop_... E2E_KEYCLOAK_URL=http://127.0.0.1:8180 \
  *   E2E_USERNAME=alice E2E_PASSWORD=... npx playwright test tests/company-signin.spec.ts
