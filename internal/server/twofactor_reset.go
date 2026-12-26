@@ -52,8 +52,6 @@ const (
 	maxConfirmFails = 5
 )
 
-var errNoSecondFactor = errors.New("no second factor")
-
 // resetSecondFactorsTx removes every second factor of userID, ends all its
 // sessions, and marks its membership for twoFactorLimit.
 func resetSecondFactorsTx(tx *sql.Tx, userID string, now int64) error {
