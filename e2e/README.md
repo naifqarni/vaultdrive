@@ -101,6 +101,19 @@ npm run report                       # prints results/flows.md
 | `CALENDAR_DIST` | `.cache/WebClients/applications/calendar/dist` | serve-client: the built Calendar app. |
 | `BRAND_DOMAIN`, `WEB_FULL_UI` | unset | Build step: as for `web/build.sh` (rebranding; `WEB_FULL_UI=1` keeps Proton's full UI, which the image never ships). |
 
+### On production builds, with the shipped headers
+
+The rig above serves development builds through `serve-client.mjs`. A production build (minified,
+as `web/build.sh` makes it for the image and `deploy/proxy/package.sh`) can differ from one, as
+the inline script that #434's policy refused only in production did. `scripts/prod-run.sh [<apps dir>]`
+runs `tests-prod/journeys.spec.ts` on production builds behind Caddy with
+`deploy/proxy/Caddyfile`, behind a TLS front on port 443 (`https://drive.vaultdrive.localhost`):
+sign-in through the Account app, image, PDF and video previews, a public link, the office editor,
+`/docs`, Calendar, the sign-up page's challenge frame, and the error page shown when Drive's
+bundle fails to load. It fails on any CSP violation or blocked load in any page or frame. Without
+a directory it builds the apps first; it needs docker, Go and port 443. `CADDYFILE=` compares
+another Caddyfile (such as the live release's).
+
 ## CI
 
 `.github/workflows/e2e.yml` runs the specs on every pull request, on every push to main and
