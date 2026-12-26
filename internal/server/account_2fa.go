@@ -214,6 +214,14 @@ func (s *Server) authSecondFactor(c *ctx) (J, error) {
 		if err := s.setSessionLimit(c.uid, ""); err != nil {
 			return nil, err
 		}
+		// The organization's session limit, counted again now that this
+		// sign-in is complete (org_session_limits.go): past it, the
+		// sign-in is held or refused here, not on its next request.
+		if limit, err := s.settleSignIn(c, c.uid, c.userID); err != nil {
+			return nil, err
+		} else if limit == limitSessionChoice {
+			c.limit = limit
+		}
 		// When, for reactivating the recovery phrase right after sign-in
 		// (setMnemonic). It does not unlock the "password" scope.
 		if _, err := c.db().Exec(`INSERT INTO session_info(uid,second_factor_at) VALUES(?,?)

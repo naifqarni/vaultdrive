@@ -146,13 +146,30 @@ A held sign-in is decided only after the second factor, so the session
 list is never shown to someone who only has the password. Sign-ins still
 waiting for their second factor (and recovery-phrase sessions) do not
 count, so someone who only has the password cannot fill the limit and
-keep the owner out.
+keep the owner out. A sign-in let in at the password step is counted
+again the moment its second factor is in (`POST /auth/v4/2fa`, or its
+first request after that): if it no longer fits, because another one
+completed first, it is held, or refused with 10406 and ended, like a new
+sign-in. So several sign-ins waiting at once cannot all take the last
+place.
 
-**Forks.** A web app opened from a browser's sign-in joins it. Any other
-fork is a new sign-in of the kind of the app that pulls it
-(`x-pm-appversion`), and must fit the limit when it is pulled, or the pull
-answers 10406; a held sign-in cannot push or hand on a fork at all. The
-invitation link's first sign-in follows the limits too.
+**Forks.** Only a browser's apps share its sign-in: a fork joins it when
+it is not independent, the browser's sign-in is still signed in and not
+held, and it was pushed for a web app (`ChildClientID` `web-*`) and is
+pulled by one (`x-pm-appversion` `web-*`). Any other fork, including every
+fork a device pushes, is a new sign-in of the kind of the app that pulls
+it, and must fit the limit when it is pulled, or the pull answers 10406; a
+held sign-in cannot push or hand on a fork at all. The invitation link's
+first sign-in follows the limits too.
+
+**What the limits can't do.** Whether a sign-in is a browser or a device
+is what the app says it is (`x-pm-appversion`), as everywhere in Proton's
+protocol, and the limits count sign-ins, not machines. A person who copies
+a session's tokens to another machine, or a client that calls itself a
+browser, is not stopped by them. They are a way to keep honest people to
+an agreed number of browsers and devices and to see and end sign-ins, not
+a defence against someone who already holds a session; for that, sign the
+session out, and use the organization's networks and second-factor rules.
 
 Deciding a sign-in and storing it is done under a per-account lock on each
 node. With several nodes, two sign-ins at the same moment on two nodes can
@@ -192,8 +209,10 @@ These need the Security Admin (or Owner) role, as the session rules do.
   each browser or device once: `ID`, `Kind` (`Browser` or `Device`),
   `ClientName`, `DeviceName` (such as "Chrome on Windows", from a fixed list,
   never the raw User-Agent), `CreateTime`, `LastUsedTime`, `Held` (waiting
-  at the limit), `ByAdmin`, `Current` and `Sessions` (how many apps it
-  opened), with the member's `Limits`.
+  at the limit), `Waiting` (still waiting for its second factor: it may be
+  someone who only has the password), `ByAdmin`, `Current` and `Sessions`
+  (how many apps it opened), with the member's `Limits`. `ClientName` is
+  what the app says it is.
 - `DELETE /core/v4/members/{memberID}/sessions/{UID}` (also `/members/...`):
   signs the member out of the whole sign-in that session belongs to: the
   browser or device, and every app it opened. Audited as
@@ -203,7 +222,11 @@ These need the Security Admin (or Owner) role, as the session rules do.
 
 Only administrators of the member's own organization can call these; any
 other caller gets "Member not found" or "not allowed", and a session UID
-that is not the member's is "Session not found".
+that is not the member's is "Session not found". The UID may also be a
+sign-in's `ID` from the sign-ins list, even when that first session has
+ended and only its apps are left: the whole sign-in ends. Only an Owner
+may sign another administrator out, one sign-in or all
+(`DELETE /members/{id}/sessions`).
 
 ## Sessions an administrator opened as a member
 
