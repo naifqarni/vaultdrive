@@ -136,7 +136,9 @@ func (s *Server) checkNetwork(r *http.Request, userID, tenant string) error {
 	}
 	if !p.includeGuests {
 		var guestOf string
-		s.st.DB.QueryRowContext(r.Context(), `SELECT guest_of FROM users WHERE id=?`, userID).Scan(&guestOf)
+		if err := s.st.DB.QueryRowContext(r.Context(), `SELECT guest_of FROM users WHERE id=?`, userID).Scan(&guestOf); ignoreNoRows(err) != nil {
+			return err
+		}
 		if guestOf != "" {
 			return nil
 		}

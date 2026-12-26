@@ -88,14 +88,14 @@ func hasSecondFactor(tx querier, userID string) (bool, error) {
 // twoFactorRequiredOf reports whether the organization of userID requires
 // two-factor sign-in of them, so that their next session will only set up
 // a new factor.
-func (s *Server) twoFactorRequiredOf(ctx context.Context, userID string) bool {
-	p := s.twoFactorPolicyOf(ctx, userID)
-	if p.sso {
-		return false
+func (s *Server) twoFactorRequiredOf(ctx context.Context, userID string) (bool, error) {
+	p, err := s.twoFactorPolicyOf(ctx, userID)
+	if err != nil || p.sso {
+		return false, err
 	}
 	o := orgTwoFactorSetting(p.orgSettings)
 	_, covered := s.twoFactorDeadline(o, p.role, p.memberCreated, p.graceFrom)
-	return covered
+	return covered, nil
 }
 
 // notifyTwoFactorReset emails userID that their factors were removed, at
@@ -293,5 +293,10 @@ func (a *adminAPI) resetUserTwoFactor(r *http.Request) (any, error) {
 	}
 	a.s.appendAudit(context.WithoutCancel(r.Context()), auditRecord{tenant: auditTenant, user: "operator", action: "operator.user_2fa_reset", target: "user=" + id, ip: a.clientIP(r)})
 	sent := a.s.notifyTwoFactorReset(context.WithoutCancel(r.Context()), id, tenant, "", now)
-	return J{"MustSetUp": a.s.twoFactorRequiredOf(r.Context(), id), "Emailed": sent > 0}, nil
+	// The reset is done; a failed read only leaves the hint out.
+	mustSetUp, err := a.s.twoFactorRequiredOf(r.Context(), id)
+	if err != nil {
+		a.s.log.Error("two-factor reset: read the requirement", "err", err, "user", id)
+	}
+	return J{"MustSetUp": mustSetUp, "Emailed": sent > 0}, nil
 }

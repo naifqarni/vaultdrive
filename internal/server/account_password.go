@@ -84,7 +84,9 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 
 func (s *Server) hasPasswordScope(c *ctx) bool {
 	var until int64
-	c.db().QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until)
+	if err := c.db().QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until); err != nil {
+		return false // no row, or the database failed: not unlocked
+	}
 	return until >= store.Now()
 }
 

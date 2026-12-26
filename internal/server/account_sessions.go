@@ -292,7 +292,9 @@ func (c *ctx) secure() bool {
 
 func (s *Server) setSessionCookies(c *ctx, uid, access, refresh string) error {
 	var persistent int
-	c.db().QueryRowContext(c.Context(), `SELECT persistent FROM session_info WHERE uid=?`, uid).Scan(&persistent)
+	if err := c.db().QueryRowContext(c.Context(), `SELECT persistent FROM session_info WHERE uid=?`, uid).Scan(&persistent); ignoreNoRows(err) != nil {
+		return err
+	}
 	maxAge := 0
 	if persistent == 1 {
 		maxAge = int(persistentMaxAge.Seconds())
@@ -365,7 +367,9 @@ func (s *Server) setCookies(c *ctx) (J, error) {
 		return nil, err
 	}
 	var localID int
-	c.db().QueryRowContext(c.Context(), `SELECT local_id FROM session_info WHERE uid=?`, c.uid).Scan(&localID)
+	if err := c.db().QueryRowContext(c.Context(), `SELECT local_id FROM session_info WHERE uid=?`, c.uid).Scan(&localID); ignoreNoRows(err) != nil {
+		return nil, err
+	}
 	return J{"UID": c.uid, "LocalID": localID, "RefreshCounter": 0, "State": req.State}, nil
 }
 
