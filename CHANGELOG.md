@@ -311,10 +311,11 @@ manual step).
 ### Upgrade notes
 
 - A database from before the schema fold has migrations this build does not
-  know, and is refused at start. Its schema is already the folded one: record
-  that once, in one transaction, before starting the new build:
-  `DELETE FROM schema_migrations; INSERT INTO schema_migrations(version, name,
-  applied) VALUES(20261227000000, 'schema', extract(epoch FROM now())::bigint);`
+  know, and is refused at start. If it had all 89 (its newest is
+  20261226151500), its schema is already the folded one: record that once,
+  before starting the new build, with the guarded SQL in docs/storage.md
+  ("Databases from before the fold"). Backups made before the fold restore
+  only with the build before it.
 
 - A server still on SQLite does not start: this version cannot move it to
   Postgres. Move it with the previous version first (its docs/storage.md,

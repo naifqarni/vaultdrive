@@ -123,3 +123,27 @@ func TestNewerDatabaseRefused(t *testing.T) {
 		t.Fatalf("opening a newer database: %v", err)
 	}
 }
+
+// Every table has a rowid identity column: queries order by it, as they
+// did by SQLite's implicit rowid (docs/storage.md, "Changing the schema").
+func TestEveryTableHasRowid(t *testing.T) {
+	s := openTest(t)
+	rows, err := s.SystemQ("test").Query(`SELECT t.table_name FROM information_schema.tables t
+		WHERE t.table_schema=current_schema() AND t.table_type='BASE TABLE' AND t.table_name<>'schema_migrations'
+		AND NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema=t.table_schema
+			AND c.table_name=t.table_name AND c.column_name='rowid' AND c.is_identity='YES')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		t.Errorf("table %s has no rowid identity column", name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
