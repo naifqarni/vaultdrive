@@ -212,6 +212,13 @@ manual step).
 
 ### Removed
 
+- Reading server secrets stored in clear. Every secret the server keeps in the
+  database (TOTP seeds, IdP client secrets, its own keys) must now be sealed:
+  one in clear is refused, and the server does not start while one is present
+  (check with `vaultdrive secrets status` first). The start-up warning about
+  managed members' keys the organization has no copy of, and audit witness lines
+  without a time, are gone too.
+
 - SQLite. Postgres is the only database: `VAULTDRIVE_DB` (`-db`) is required,
   and the server and every command refuse to start without it. Gone with it:
   the copy written to `migration-backups/` before migrating, the adoption of
