@@ -50,6 +50,7 @@ COPY web/office web/office
 COPY web/link-email-codes web/link-email-codes
 COPY web/outside-sharing web/outside-sharing
 COPY web/org-policies web/org-policies
+COPY web/org-sessions web/org-sessions
 COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/org-overview web/org-overview

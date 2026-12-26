@@ -38,6 +38,8 @@ type client struct {
 	host string
 	// locale, when set, is sent as x-pm-locale, the apps' language.
 	locale string
+	// ver, when set, is sent as x-pm-appversion, and ua as User-Agent.
+	ver, ua string
 }
 
 // call sends a JSON request and returns the HTTP status and decoded body.
@@ -58,6 +60,12 @@ func (c *client) call(method, path string, body any) (int, J) {
 	}
 	if c.locale != "" {
 		req.Header.Set("x-pm-locale", c.locale)
+	}
+	if c.ver != "" {
+		req.Header.Set("x-pm-appversion", c.ver)
+	}
+	if c.ua != "" {
+		req.Header.Set("User-Agent", c.ua)
 	}
 	if c.uid != "" {
 		req.Header.Set("x-pm-uid", c.uid)

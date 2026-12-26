@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 138 | 138 (100%) | 0 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 144 | 144 (100%) | 0 |
 | Operator console API (admin port) | 59 | 59 (100%) | 0 |
 
 ## All routes
@@ -703,6 +703,7 @@ Routes the server implements that no client inventory lists.
 | `GET /auth/sso/callback` | yes | – |
 | `GET /auth/sso/org` | yes | – |
 | `GET /auth/sso/{token}` | yes | – |
+| `DELETE /auth/v4/sessions/external/{token}` | yes | – |
 | `GET /calendar/v4/events/latest` | yes | – |
 | `GET /calendar/v4/events/{id}` | yes | – |
 | `GET /calendar/v5/events/latest` | yes | – |
@@ -726,6 +727,7 @@ Routes the server implements that no client inventory lists.
 | `PUT /core/v4/members/{id}/2fa-grace` | yes | – |
 | `DELETE /core/v4/members/{id}/sessions/{uid}` | yes | – |
 | `GET /core/v4/members/{id}/sessions` | yes | – |
+| `GET /core/v4/members/{id}/sign-ins` | yes | – |
 | `GET /core/v4/members/{id}/{deviceId}` | yes | – |
 | `GET /core/v4/organizations/device-approval` | yes | – |
 | `PUT /core/v4/organizations/device-approval` | yes | – |
@@ -745,6 +747,9 @@ Routes the server implements that no client inventory lists.
 | `GET /core/v4/organizations/reports/members` | yes | – |
 | `GET /core/v4/organizations/reports/sharing/export` | yes | – |
 | `GET /core/v4/organizations/reports/sharing` | yes | – |
+| `DELETE /core/v4/organizations/session-policy/members/{id}` | yes | – |
+| `PUT /core/v4/organizations/session-policy/members/{id}` | yes | – |
+| `GET /core/v4/organizations/session-policy/members` | yes | – |
 | `GET /core/v4/organizations/session-policy` | yes | – |
 | `PUT /core/v4/organizations/session-policy` | yes | – |
 | `PUT /core/v4/organizations/settings/audit-retention` | yes | – |
@@ -818,6 +823,7 @@ Routes the server implements that no client inventory lists.
 | `GET /mail/v6/events/{id}` | yes | – |
 | `DELETE /members/{id}/sessions/{uid}` | yes | – |
 | `GET /members/{id}/sessions` | yes | – |
+| `GET /members/{id}/sign-ins` | yes | – |
 | `GET /oauth-token/v1/tokens` | yes | – |
 | `GET /payments/v4/invoices` | yes | – |
 | `GET /payments/v5/invoices` | yes | – |

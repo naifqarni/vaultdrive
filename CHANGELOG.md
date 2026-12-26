@@ -18,6 +18,16 @@ manual step).
 
 ### Added
 
+- Device and session controls for organizations (needs security review).
+  Administrators can limit how many browsers and devices one person is
+  signed in on at once, exempt people or give them their own limits, and
+  choose that only sessions already signed in may sign others out. A
+  browser past the limit gets the web client's own "Session limit reached"
+  page and can sign the others out; a device past it is refused with a
+  message. Administrators' own sessions are shorter by default: 12 hours,
+  and 15 minutes without use (NIST SP 800-63B-4 AAL3), never longer than
+  members'. A member's sign-ins are listed each browser or device once, and
+  signing one out ends every app it opened. See docs/org-sessions.md.
 - Key transparency keeps working after the build ages (needs security
   review). The web clients turn key transparency off, without telling
   anyone, 70 days after the Certificate Transparency log list built into
@@ -262,6 +272,11 @@ manual step).
 
 ### Upgrade notes
 
+- Organization administrators are now signed out after 15 minutes without
+  use and 12 hours after sign-in, unless the organization sets its own
+  rule for them. To keep the old behaviour, set
+  `VAULTDRIVE_ORG_ADMIN_SESSION_MAX_AGE=-1s` and
+  `VAULTDRIVE_ORG_ADMIN_SESSION_IDLE_TIMEOUT=-1s`.
 - A server with key transparency on in the web clients
   (`VAULTDRIVE_KT_CLIENTS` not `off`) now fetches
   `https://www.gstatic.com/ct/log_list/v3/log_list.json` and `.sig` every 12

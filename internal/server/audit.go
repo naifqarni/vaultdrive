@@ -27,6 +27,10 @@ var auditActions = map[string]string{
 	"DELETE /core/v4/members/{id}/sessions/{uid}": "member.revoke_session",
 	"PUT /core/v4/organizations/session-policy":   "organization.session_policy",
 
+	"DELETE /auth/v4/sessions/external/{token}":                 "session.limit_sign_out_others",
+	"PUT /core/v4/organizations/session-policy/members/{id}":    "organization.session_member_rule",
+	"DELETE /core/v4/organizations/session-policy/members/{id}": "organization.session_member_rule",
+
 	"PUT /core/v4/settings/password":          "account.password_change",
 	"PUT /settings/password":                  "account.password_change",
 	"PUT /core/v4/settings/password/upgrade":  "account.password_upgrade",

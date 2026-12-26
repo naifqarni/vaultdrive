@@ -20,6 +20,7 @@ const pages = [
     { name: 'overview', path: '/u/0/drive/organization-overview', ready: '[data-testid="org-overview-cards"]' },
     { name: 'single-sign-on', path: '/u/0/drive/single-sign-on', ready: 'main h1, [data-testid="org-sso-none"], [data-testid="org-scim"]' },
     { name: 'outside-sharing', path: '/u/0/drive/outside-sharing', ready: '[data-testid="outside-sharing-policy"]' },
+    { name: 'sessions-and-devices', path: '/u/0/drive/sessions-and-devices', ready: '[data-testid="sessions-max-hours"]' },
 ];
 
 const reauth = async (page: Page, pass: string) => {

@@ -79,6 +79,7 @@ drive_patches() { # <checkout> [--kt-test]
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/org-policies.mjs" "$src"
+    node "$repo/web/scripts/org-sessions.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"
     node "$repo/web/scripts/phone-layout.mjs" "$src"
