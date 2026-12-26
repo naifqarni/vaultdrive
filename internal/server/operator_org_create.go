@@ -30,10 +30,14 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		Name, AdminEmail, AdminName string
 		MaxSpace, MaxMembers        int64
 		AdminMaxSpace               int64
-		// Invite emails the administrator a link to choose their own
-		// password, in place of the one-time password. Left out, it is
-		// used whenever the server can send the email.
-		Invite *bool
+		// Invite makes the administrator an account with no password,
+		// to be invited by email to choose their own, in place of the
+		// one-time password. Left out, it is used whenever the server can
+		// send the email. The email is not sent here: the operator sends
+		// it from the organization's page once its setup looks right
+		// (sendOrgInvite), unless SendInvite asks for it now.
+		Invite     *bool
+		SendInvite bool
 		// Domain is the organization's web address (org_domains.go), set
 		// before the invitation goes out so that its link uses it.
 		Domain string
@@ -100,7 +104,7 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, why)
 	}
 	if canInvite && (req.Invite == nil || *req.Invite) {
-		return a.createOrgInvited(r, name, email, strings.TrimSpace(req.AdminName), domain, req.MaxSpace, req.MaxMembers, quota)
+		return a.createOrgInvited(r, name, email, strings.TrimSpace(req.AdminName), domain, req.MaxSpace, req.MaxMembers, quota, req.SendInvite)
 	}
 
 	raw := make([]byte, 10)
@@ -157,16 +161,21 @@ func (a *adminAPI) canInviteAdmin(email string) (bool, string) {
 }
 
 // createOrgInvited makes the organization with an administrator who has no
-// password yet, and emails them a link to the Account app's /join page.
+// password yet, to be emailed a link to the Account app's /join page.
 // There they choose their password and their browser makes their keys, as
 // for a user an administrator invites by email (org_member_invite.go); the
 // operator never sees a password of theirs.
-func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domain string, maxSpace, maxMembers, quota int64) (any, error) {
+//
+// The link is not emailed now, unless send asks for it: the organization's
+// web address needs a minute or two for its certificate, and its sign-in
+// may still be set up, so a link sent at once can lead to a certificate
+// warning or a sign-in that does not work yet. The operator sends it from
+// the organization's page (sendOrgInvite), and its 7 days start then.
+func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domain string, maxSpace, maxMembers, quota int64, send bool) (any, error) {
 	if display == "" || len(display) > maxMemberNameLength {
 		display = email
 	}
 	orgID, memberID, userID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
-	token := newToken()
 	// No password yet: a random verifier nobody can sign in with, replaced
 	// when the administrator joins.
 	salt, verifier := make([]byte, 10), make([]byte, 256)
@@ -200,15 +209,20 @@ func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domai
 			memberID, unprivPending, email, now); err != nil {
 			return err
 		}
-		return setJoinToken(tx, memberID, userID, token)
+		return holdJoinToken(tx, memberID, userID)
 	})
 	if err != nil {
 		return nil, err
 	}
 	a.record(r, orgID, "operator.org_create", "organization="+orgID+",admin="+email+",invited=true")
-	out := J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "Invited": true}
+	out := J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "Invited": true, "InviteSent": false}
 	a.createOrgDomain(r, orgID, domain, out)
-	a.mailAdminJoinLink(r.Context(), orgID, name, email, token)
+	if send {
+		if _, err := a.sendAdminInvite(r, orgID); err != nil {
+			return nil, err
+		}
+		out["InviteSent"] = true
+	}
 	return out, nil
 }
 
@@ -220,14 +234,21 @@ func (a *adminAPI) mailAdminJoinLink(ctx context.Context, orgID, orgName, email,
 	a.s.queueMail(mailOrgInvite, email, subject, body)
 }
 
-// resendOrgInvite emails a new link to an organization's first
-// administrator who has not chosen a password yet.
-func (a *adminAPI) resendOrgInvite(r *http.Request) (any, error) {
-	id := r.PathValue("id")
+// sendOrgInvite emails an organization's first administrator, who has not
+// chosen a password yet, the link to do so: the first time once the
+// operator has checked the organization's setup, or a new link in place of
+// the last one. The operator panel warns before a first send while the web
+// address does not work yet, but does not stop it.
+func (a *adminAPI) sendOrgInvite(r *http.Request) (any, error) {
+	return a.sendAdminInvite(r, r.PathValue("id"))
+}
+
+func (a *adminAPI) sendAdminInvite(r *http.Request, id string) (J, error) {
 	var name, memberID, userID, email string
-	err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT o.name, m.id, m.user_id, p.invitation_email FROM organizations o
+	var sentAt int64
+	err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT o.name, m.id, m.user_id, p.invitation_email, t.sent_at FROM organizations o
 		JOIN org_members m ON m.org_id=o.id AND m.owner=1 JOIN org_join_tokens t ON t.member_id=m.id
-		JOIN org_unprivatizations p ON p.member_id=m.id WHERE o.id=?`, id).Scan(&name, &memberID, &userID, &email)
+		JOIN org_unprivatizations p ON p.member_id=m.id WHERE o.id=?`, id).Scan(&name, &memberID, &userID, &email, &sentAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, adminErr(http.StatusConflict, "This organization's administrator has no invitation waiting")
 	}
@@ -242,8 +263,16 @@ func (a *adminAPI) resendOrgInvite(r *http.Request) (any, error) {
 		return nil, err
 	}
 	a.mailAdminJoinLink(r.Context(), id, name, email, token)
-	a.record(r, id, "operator.org_invite_resent", "organization="+id+",admin="+email)
-	return J{"AdminEmail": email}, nil
+	if sentAt == 0 {
+		a.record(r, id, "operator.org_invite_sent", "organization="+id+",admin="+email)
+	} else {
+		a.record(r, id, "operator.org_invite_resent", "organization="+id+",admin="+email)
+	}
+	var sent, expires int64
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT sent_at, expires FROM org_join_tokens WHERE member_id=?`, memberID).Scan(&sent, &expires); err != nil {
+		return nil, err
+	}
+	return J{"AdminEmail": email, "SentTime": sent, "ExpireTime": expires}, nil
 }
 
 // createOrgDomain gives a new organization its web address, when the

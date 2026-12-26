@@ -653,6 +653,8 @@ func TestOrgDomainEveryMailLink(t *testing.T) {
 	if org["Domain"] != "beta.vault.test" || org["DomainVerified"] != true {
 		t.Fatalf("new organization's address: %v", org)
 	}
+	s.mails.none(t) // sent by the operator, once the address works
+	s.admin.ok("POST", "/api/organizations/"+org["ID"].(string)+"/invite", nil)
 	expect("first administrator's invitation", s.mails.next(t), "https://account.beta.vault.test/join#token=")
 	s.admin.ok("POST", "/api/organizations/"+org["ID"].(string)+"/invite", nil)
 	expect("invitation sent again", s.mails.next(t), "https://account.beta.vault.test/join#token=")

@@ -298,8 +298,20 @@ const AR = {
   "Delete the organization": "حذف المؤسسة",
   "Deletes it with all its users, files, sign-in realm and web address. This cannot be undone.": "يحذفها مع كل مستخدميها وملفاتها ونطاق الدخول وعنوان الويب. لا يمكن التراجع عن ذلك.",
   "Delete with all {n} users": "حذف مع كل المستخدمين ({n})",
-  "Send the administrator's invitation again": "إرسال دعوة المسؤول مرة أخرى",
-  "A new link was emailed to {email}": "أُرسل رابط جديد إلى {email}",
+  "Administrator's invitation": "دعوة المسؤول",
+  "Not sent": "لم تُرسل",
+  "Sent": "أُرسلت",
+  "Nothing has been emailed to {email} yet. Check that the web address and sign-in are set up, then send the invitation. Its link works for 7 days from when it is sent.": "لم يُرسل شيء إلى {email} بعد. تحقق من إعداد عنوان الويب وتسجيل الدخول، ثم أرسل الدعوة. يعمل رابطها 7 أيام من وقت إرسالها.",
+  "Sent to {email} on {when}. The link works until {date}.": "أُرسلت إلى {email} في {when}. يعمل الرابط حتى {date}.",
+  "Sending again emails a new link; the one sent before stops working.": "الإرسال مرة أخرى يرسل رابطًا جديدًا، ويتوقف الرابط السابق عن العمل.",
+  "Send invitation": "إرسال الدعوة",
+  "Send anyway": "أرسل على أي حال",
+  "Send again": "أرسل مرة أخرى",
+  "{url} does not work yet: {why} The link in the email may not open until it does.": "{url} لا يعمل بعد: {why} قد لا يفتح الرابط في البريد حتى يعمل.",
+  "the address does not point here.": "العنوان لا يشير إلى هذا الخادم.",
+  "its security certificate is not issued yet.": "لم تُصدر شهادة الأمان بعد.",
+  "Nothing is emailed yet. Once its web address and sign-in look right, send {email} the invitation from the organization's page.": "لم يُرسل شيء بعد. عندما يبدو عنوان الويب وتسجيل الدخول صحيحين، أرسل الدعوة إلى {email} من صفحة المؤسسة.",
+  "Invite the administrator by email to choose their own password (you send it from the organization's page)": "ادعُ المسؤول بالبريد لاختيار كلمة مروره (ترسلها من صفحة المؤسسة)",
   "First user (default: the owner)": "المستخدم الأول (الافتراضي: المالك)",
   "The email domain is that of the company's staff, such as acme.com: everyone with an address on it signs in through this realm. The first user signs in to Drive; your team keeps running the realm.": "نطاق البريد هو نطاق بريد موظفي الشركة، مثل acme.com: كل من له عنوان عليه يسجّل الدخول عبر هذا النطاق. المستخدم الأول يسجّل الدخول إلى Drive، ويبقى فريقك من يدير النطاق.",
   "Give {email} this temporary password. It is shown only now:": "أعطِ {email} كلمة المرور المؤقتة هذه. تظهر الآن فقط:",
@@ -316,7 +328,6 @@ const AR = {
   "Storage for the organization, GB": "تخزين المؤسسة، جيجابايت",
   "Email domain for our sign-in": "نطاق البريد لتسجيل الدخول لدينا",
   "Optional. People with addresses on it sign in through the organization's own realm.": "اختياري. يسجّل الأشخاص ذوو العناوين على هذا النطاق الدخول عبر نطاق المؤسسة الخاص.",
-  "Email the administrator a link to choose their own password": "أرسل للمسؤول رابطًا لاختيار كلمة مروره",
   "Leave users or storage empty to use the server's default.": "اترك المستخدمين أو التخزين فارغًا لاستخدام القيمة الافتراضية.",
   "Create": "إنشاء",
   "Cancel": "إلغاء",
@@ -827,20 +838,46 @@ async function orgPage(page, id) {
   setPage.call(page, "orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
   const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
-  const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), danger = el("div", {});
+  const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), danger = el("div", {}), invite = el("div", {});
   fill(page, 
     el("div", { class: "tiles" },
       tile(t("Members"), t("{used} of {max}", { used: o.Members, max: o.MaxMembers }), o.Invited ? el("div", { class: "note" }, t("{n} invited", { n: o.Invited })) : null),
       tile(t("Storage"), size(o.UsedSpace), el("div", {}, el("div", { class: "note" }, t("{used} of {max}", { used: size(o.UsedSpace), max: size(o.MaxSpace) })), bar(o.UsedSpace, o.MaxSpace))),
       tile(t("Owner"), el("span", { class: "sub" }, o.Owner || "—"), el("div", { class: "note" }, t("Created") + " " + date(o.CreateTime))),
       tile(t("ID"), el("span", { class: "sub" }, copyable(o.ID)))),
-    el("div", { class: "stack" }, address, signin, limits, danger));
+    el("div", { class: "stack" }, invite, address, signin, limits, danger));
   // Sections load on their own, so a slow one (the certificate check) does
   // not hold up the rest.
+  if (o.OwnerPending) run(() => inviteSection(o, invite, reload));
   run(() => addressSection(o, address, reload));
   run(() => signinSection(o, signin, reload));
   limitsSection(o, limits, reload);
   dangerSection(o, danger, reload);
+}
+
+// The first administrator's invitation, which the operator sends by hand
+// once the organization's setup looks right: nothing is emailed when the
+// organization is made. A first send while the web address does not work
+// yet asks to be pressed again, as "Send anyway".
+async function inviteSection(o, box, reload) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID);
+  const send = async () => { await api("POST", path + "/invite"); await reload(); };
+  if (o.InviteSentTime) {
+    fill(box, card(t("Administrator's invitation"), chip(t("Sent"), "ok"),
+      el("p", {}, t("Sent to {email} on {when}. The link works until {date}.", { email: o.Owner, when: when(o.InviteSentTime), date: date(o.InviteExpireTime) })),
+      el("p", { class: "sub" }, t("Sending again emails a new link; the one sent before stops working.")),
+      el("div", { class: "row" }, action(t("Send again"), send))));
+    return;
+  }
+  const body = [el("p", {}, t("Nothing has been emailed to {email} yet. Check that the web address and sign-in are set up, then send the invitation. Its link works for 7 days from when it is sent.", { email: o.Owner }))];
+  fill(box, card(t("Administrator's invitation"), chip(t("Not sent"), "warn"), ...body, el("p", { class: "muted" }, "…")));
+  const cur = (await api("GET", path + "/domain").catch(() => ({}))).Domain;
+  let why = "";
+  if (cur && cur.Ours && !cur.Verified) why = t("the address does not point here.");
+  else if (cur && cur.Ours && !(cur.Certificate && cur.Certificate.State === "valid")) why = t("its security certificate is not issued yet.");
+  if (why) body.push(el("div", { class: "callout warn" }, el("p", {}, t("{url} does not work yet: {why} The link in the email may not open until it does.", { url: cur.DriveURL, why }))));
+  body.push(el("div", { class: "row" }, action(why ? t("Send anyway") : t("Send invitation"), send, why ? "" : "primary")));
+  fill(box, card(t("Administrator's invitation"), chip(t("Not sent"), "warn"), ...body));
 }
 
 // Web address: acme.<customer domain>, whose people use drive.acme... Its
@@ -1111,10 +1148,6 @@ function dangerSection(o, box, reload) {
   fill(box, el("section", { class: "card danger-zone" },
     el("div", { class: "head" }, el("h2", {}, t("Suspend or delete"))),
     el("div", { class: "body" },
-      o.OwnerPending ? item(t("Send the administrator's invitation again"), "", action(t("Send the administrator's invitation again"), async (b) => {
-        const res = await api("POST", "api/organizations/" + id + "/invite");
-        b.textContent = t("A new link was emailed to {email}", { email: res.AdminEmail });
-      })) : null,
       item(t("Export the organization's data"), t("Everything the server keeps for it, still encrypted, as one .tar.gz: its rows and its files' encrypted blocks."), exportLink),
       el("div", { class: "divider" }),
       deleteNow ? null : item(t("Suspend the organization"), t("Its people cannot sign in until you unsuspend it. Nothing is deleted."),
@@ -1164,7 +1197,7 @@ function openCreateOrg() {
       o.SingleSignOnService ? el("div", { class: "stack" },
         field(t("Email domain for our sign-in"), domain, t("Optional. People with addresses on it sign in through the organization's own realm.")),
         el("label", { class: "check" }, twoFactor, t("Two-factor for everyone"))) : null,
-      el("label", { class: "check" }, invite, t("Email the administrator a link to choose their own password")),
+      el("label", { class: "check" }, invite, t("Invite the administrator by email to choose their own password (you send it from the organization's page)")),
       el("p", { class: "hint" }, t("Leave users or storage empty to use the server's default."))),
     el("div", { class: "foot" }, el("button", { type: "button", onclick: close }, t("Cancel")), submit));
   fill(dlg, form);
@@ -1190,7 +1223,8 @@ function openCreateOrg() {
       return;
     }
     result.push(el("div", { class: "callout ok" }, el("b", {}, t("{name} is created.", { name: res.Name })),
-      res.Invited ? el("p", {}, t("An email with a link is on its way to {email}. It works for 7 days.", { email: res.AdminEmail }))
+      res.Invited && !res.InviteSent ? el("p", {}, t("Nothing is emailed yet. Once its web address and sign-in look right, send {email} the invitation from the organization's page.", { email: res.AdminEmail }))
+      : res.Invited ? el("p", {}, t("An email with a link is on its way to {email}. It works for 7 days.", { email: res.AdminEmail }))
         : el("p", {}, t("Give {email} this one-time password. It is shown only now:", { email: res.AdminEmail }), " ", el("code", { class: "secret" }, res.TemporaryPassword)),
       res.InviteUnavailable && invite.checked ? el("p", { class: "sub" }, t("No invitation was emailed: {why}.", { why: res.InviteUnavailable })) : null,
       el("p", { class: "sub" }, t("Next, the administrator turns on multi-user support in the web app (Settings, Multi-user support); that makes the organization's key in their browser."))));

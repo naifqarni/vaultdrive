@@ -207,7 +207,7 @@ test('c. Organizations: create with a web address and our sign-in, no watermark,
     } else {
         await expect(ssoDomain).toHaveCount(0);
     }
-    await form.getByLabel(/^Email the administrator a link/).uncheck();
+    await form.getByLabel(/^Invite the administrator by email/).uncheck();
     await form.getByRole('button', { name: 'Create', exact: true }).click();
 
     const result = page.locator('#dialog');

@@ -111,10 +111,32 @@ func TestAdminCreateOrganizationInvite(t *testing.T) {
 	}
 
 	res := a.ok("POST", "/api/organizations", body)
-	if res["Invited"] != true || res["TemporaryPassword"] != nil || res["AdminEmail"] != "dana@acme.test" {
+	if res["Invited"] != true || res["TemporaryPassword"] != nil || res["AdminEmail"] != "dana@acme.test" || res["InviteSent"] != false {
 		t.Fatalf("created: %v", res)
 	}
 	orgID := res["ID"].(string)
+	// Nothing is emailed until the operator sends the invitation, once
+	// the organization's setup looks right; its 7 days start then.
+	mails.none(t)
+	listed := func() J {
+		for _, o := range a.ok("GET", "/api/organizations", nil)["Organizations"].([]any) {
+			if o.(J)["ID"] == orgID {
+				return o.(J)
+			}
+		}
+		t.Fatal("the organization is not listed")
+		return nil
+	}
+	if o := listed(); o["OwnerPending"] != true || o["InviteSentTime"].(float64) != 0 {
+		t.Fatalf("before sending: %v", o)
+	}
+	sent := a.ok("POST", "/api/organizations/"+orgID+"/invite", nil)
+	if sent["AdminEmail"] != "dana@acme.test" || sent["ExpireTime"].(float64)-sent["SentTime"].(float64) != 7*24*3600 {
+		t.Fatalf("sent: %v", sent)
+	}
+	if o := listed(); o["InviteSentTime"] != sent["SentTime"] || o["InviteExpireTime"] != sent["ExpireTime"] {
+		t.Fatalf("after sending: %v", o)
+	}
 	first := mails.next(t)
 	if first.to != "dana@acme.test" || first.subject != `Set up "Acme" on Vault` || !strings.Contains(first.body, "https://account.example.test/join#token=") {
 		t.Fatalf("invitation email: %+v", first)

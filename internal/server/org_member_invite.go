@@ -174,10 +174,22 @@ func cutLastAt(email string) (local, domain string, ok bool) {
 	return email[:at], email[at+1:], true
 }
 
+// setJoinToken stores the link about to be emailed to an invited user,
+// in place of any earlier one; its 7 days start now.
 func setJoinToken(tx *sql.Tx, memberID, userID, token string) error {
-	_, err := tx.Exec(`INSERT INTO org_join_tokens(member_id,user_id,token_hash,expires) VALUES(?,?,?,?)
-		ON CONFLICT(member_id) DO UPDATE SET token_hash=excluded.token_hash, expires=excluded.expires`,
-		memberID, userID, hashToken(token), time.Now().Add(joinLinkTTL).Unix())
+	now := time.Now()
+	_, err := tx.Exec(`INSERT INTO org_join_tokens(member_id,user_id,token_hash,expires,sent_at) VALUES(?,?,?,?,?)
+		ON CONFLICT(member_id) DO UPDATE SET token_hash=excluded.token_hash, expires=excluded.expires, sent_at=excluded.sent_at`,
+		memberID, userID, hashToken(token), now.Add(joinLinkTTL).Unix(), now.Unix())
+	return err
+}
+
+// holdJoinToken marks an invited user as waiting for a link that has not
+// been emailed (sent_at 0). Its token is random and thrown away, so the
+// row signs nobody in; setJoinToken replaces it when the link is sent.
+func holdJoinToken(tx *sql.Tx, memberID, userID string) error {
+	_, err := tx.Exec(`INSERT INTO org_join_tokens(member_id,user_id,token_hash,expires,sent_at) VALUES(?,?,?,?,0)`,
+		memberID, userID, hashToken(newToken()), time.Now().Add(joinLinkTTL).Unix())
 	return err
 }
 

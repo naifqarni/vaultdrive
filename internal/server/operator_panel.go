@@ -132,7 +132,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "POST /api/organizations/{id}/deletion", a.scheduleOrgDelete)
 	a.handle(mux, "DELETE /api/organizations/{id}/deletion", a.cancelOrgDelete)
 	a.handleStream(mux, "GET /api/organizations/{id}/export", a.exportOrg)
-	a.handle(mux, "POST /api/organizations/{id}/invite", a.resendOrgInvite)
+	a.handle(mux, "POST /api/organizations/{id}/invite", a.sendOrgInvite)
 	a.handle(mux, "GET /api/organizations/{id}/sso", a.orgSSO)
 	a.handle(mux, "PUT /api/organizations/{id}/sso", a.setOrgSSO)
 	a.handle(mux, "DELETE /api/organizations/{id}/sso", a.deleteOrgSSO)
@@ -733,6 +733,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
 		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),''),
 		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),
+		COALESCE((SELECT MAX(t.sent_at) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),0),
+		COALESCE((SELECT MAX(t.expires) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),0),
 		o.suspended, o.delete_at, o.delete_by, o.delete_error
 		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
@@ -742,11 +744,11 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	list := []J{}
 	for rows.Next() {
 		var id, name, owner string
-		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending int64
+		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending, inviteSent, inviteExpires int64
 		var orgSuspended bool
 		var deleteAt int64
 		var deleteBy, deleteErr string
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &orgSuspended,
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &inviteSent, &inviteExpires, &orgSuspended,
 			&deleteAt, &deleteBy, &deleteErr); err != nil {
 			return nil, err
 		}
@@ -769,6 +771,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			// OwnerPending: the first administrator was invited by email and
 			// has not chosen a password yet.
 			"OwnerPending": ownerPending > 0,
+			// InviteSentTime: when that administrator's invitation was last
+			// emailed, 0 while the operator has not sent it yet; its link
+			// works until InviteExpireTime.
+			"InviteSentTime": inviteSent, "InviteExpireTime": inviteExpires,
 			// DeleteTime: when a scheduled deletion happens, 0 if none
 			// (operator_org_offboard.go).
 			"DeleteTime": deleteAt, "DeleteBy": deleteBy, "DeleteError": deleteErr})
