@@ -122,8 +122,9 @@ test('forgot password: a code by email, a warning about the old files, a new pas
         }
         await page.locator('#password').fill(newPassword);
         await page.keyboard.press('Enter');
-        await signedIn(page);
     }
+    // Either way the shipped build goes on to Drive (helpers.ts, signedIn).
+    await signedIn(page);
     await page.screenshot({ path: join(results, 'password-reset-email-done.png') });
 
     // The recovery email is told.
