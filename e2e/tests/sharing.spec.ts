@@ -598,17 +598,17 @@ test('colleague declines an invitation', async () => {
     await sharedWithMe(bob.page);
     const item = row(bob.page, declined);
     await expect(item).toBeVisible({ timeout: 30_000 });
-    await item.getByTestId('share-decline-button').click();
     // The client always asks first. Wait for that question: checking for it right after the
-    // click raced the modal, which Firefox and WebKit draw a moment later than Chromium.
+    // click raced the modal, which Firefox and WebKit draw a moment later than Chromium. In
+    // Firefox a click while the list was still settling sometimes did nothing (no dialog, same
+    // page): click again until the question shows.
     const confirm = bob.page.getByRole('dialog').filter({ hasText: 'Decline invitation?' });
-    await expect(confirm)
-        .toBeVisible()
-        .catch(async (e) => {
-            // Say where the click went (Firefox only): the page's address and any dialog shown.
-            const dialogs = await bob.page.getByRole('dialog').allInnerTexts().catch(() => []);
-            throw new Error(`no "Decline invitation?" at ${bob.page.url()}; dialogs: ${JSON.stringify(dialogs).slice(0, 400)}\n${String(e)}`);
-        });
+    await expect(async () => {
+        if (!(await confirm.isVisible())) {
+            await item.getByTestId('share-decline-button').click({ timeout: 5_000 });
+        }
+        await expect(confirm).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 45_000 });
     await confirm.getByRole('button', { name: 'Decline invite' }).click();
     await expect(item).toBeHidden({ timeout: 30_000 });
     await bob.page.reload();
