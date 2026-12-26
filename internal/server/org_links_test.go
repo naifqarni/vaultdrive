@@ -321,6 +321,8 @@ func TestGuestAccounts(t *testing.T) {
 		// The organization's copy of a key of hers, which goes with her.
 		`INSERT INTO user_keys(id,user_id,private_key,is_primary) VALUES('gina-key', ?, 'k', 1)`,
 		`INSERT INTO org_member_keys(key_id,org_private_key,org_token) SELECT 'gina-key', 'ok', 'ot' WHERE ? <> ''`,
+		`INSERT INTO address_keys(id,address_id,private_key,public_key,token,signature,is_primary) SELECT 'gina-akey', id, 'k', 'p', 't', 's', 1 FROM addresses WHERE user_id=?`,
+		`INSERT INTO org_address_keys(key_id,org_signature) SELECT 'gina-akey', 'sig' WHERE ? <> ''`,
 	} {
 		if _, err := st.SystemQ("test").Exec(q, gUser["ID"]); err != nil {
 			t.Fatal(err)
@@ -336,6 +338,10 @@ func TestGuestAccounts(t *testing.T) {
 	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM org_member_keys WHERE key_id='gina-key'`).Scan(&left)
 	if left != 0 {
 		t.Fatal("the organization's copy of the removed guest's key is still there")
+	}
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM org_address_keys WHERE key_id='gina-akey'`).Scan(&left)
+	if left != 0 {
+		t.Fatal("the organization's signature on the removed guest's address key is still there")
 	}
 	if status, _ := gina.call("GET", "/core/v4/users", nil); status != 401 {
 		t.Fatalf("a removed guest still signed in: %d", status)
