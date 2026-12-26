@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -233,11 +235,12 @@ func TestSealSecretsInventory(t *testing.T) {
 			k2 := newKey(t)
 			st.SetSecretsKeys(testKeys(t, k2+","+k1))
 			n, err = st.RotateSecrets(ctx)
-			if err != nil || n != 5 {
-				t.Fatalf("rotated %d (%v), want 5", n, err)
+			// The five, the new server secret and the key check row.
+			if err != nil || n != 6 {
+				t.Fatalf("rotated %d (%v), want 6", n, err)
 			}
 			counts, err := st.SecretsStatus(ctx)
-			if err != nil || len(counts) != 1 || counts[testKeys(t, k2).CurrentID()] != 5 {
+			if err != nil || len(counts) != 1 || counts[testKeys(t, k2).CurrentID()] != 6 {
 				t.Fatalf("status after rotation: %v %v", counts, err)
 			}
 			st.SetSecretsKeys(testKeys(t, k2))
@@ -245,5 +248,79 @@ func TestSealSecretsInventory(t *testing.T) {
 				t.Fatalf("after rotation without the old key: %v", err)
 			}
 		})
+	}
+}
+
+// TestSealSecretsOneKeyWins: two servers with different keys starting on
+// one database still in clear do not each seal part of it. The first to
+// seal leaves a key check row; the other refuses before it writes a value.
+func TestSealSecretsOneKeyWins(t *testing.T) {
+	for name, st := range scopeTestStores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			q := st.SystemQ("test")
+			if _, err := q.Exec(`INSERT INTO operators(id, name, totp_secret) VALUES('o1', 'op', 'OPSEEDOPSEED')`); err != nil {
+				t.Fatal(err)
+			}
+			a, b := testKeys(t, newKey(t)), testKeys(t, newKey(t))
+			// A has made its key check but not sealed the row yet (it
+			// is still starting): B arrives with its own key.
+			st.SetSecretsKeys(a)
+			if err := st.checkSecretsKey(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			st.SetSecretsKeys(b)
+			if _, err := st.SealSecrets(ctx); err == nil || !strings.Contains(err.Error(), a.CurrentID()) {
+				t.Fatalf("a second key sealed the database: %v", err)
+			}
+			var op string
+			q.QueryRow(`SELECT totp_secret FROM operators WHERE id='o1'`).Scan(&op)
+			if IsSealed(op) {
+				t.Fatalf("the refused key sealed a value: %q", op)
+			}
+			st.SetSecretsKeys(a)
+			if n, err := st.SealSecrets(ctx); err != nil || n != 1 {
+				t.Fatalf("the first key: %d %v", n, err)
+			}
+		})
+	}
+}
+
+// TestScrubFreedSpace: after sealing, the old values are gone from the
+// SQLite file, not only from its rows.
+func TestScrubFreedSpace(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := st.SystemQ("test")
+	const users = 200
+	seed := func(i int) []byte { return []byte(fmt.Sprintf("SEEDSEEDSEED%04d", i)) }
+	for i := range users {
+		if _, err := q.Exec(`INSERT INTO users(id, name, srp_salt, srp_verifier, key_salt, max_space, created) VALUES(?,?,'','','',0,0)`, fmt.Sprint("u", i), fmt.Sprint("u", i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.Exec(`INSERT INTO totp(user_id, secret) VALUES(?, ?)`, fmt.Sprint("u", i), string(seed(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.DB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	ctx := context.Background()
+	st.SetSecretsKeys(testKeys(t, newKey(t)))
+	if n, err := st.SealSecrets(ctx); err != nil || n != users {
+		t.Fatalf("sealed %d: %v", n, err)
+	}
+	if err := st.ScrubFreedSpace(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for _, f := range []string{"drive.db", "drive.db-wal"} {
+		b, _ := os.ReadFile(filepath.Join(dir, f))
+		for i := range users {
+			if bytes.Contains(b, seed(i)) {
+				t.Fatalf("%s still holds seed %d in clear", f, i)
+			}
+		}
 	}
 }

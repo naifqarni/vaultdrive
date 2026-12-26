@@ -283,6 +283,9 @@ func AddSecretsKeyToFile(path string) (*SecretsKeys, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Keep the file's owner, so that a rotation run as root leaves a key
+	// file the server's own user can still read.
+	keepOwner(path, tmp)
 	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return nil, err
@@ -527,6 +530,9 @@ func (s *Store) SealSecrets(ctx context.Context) (int, error) {
 	if keys == nil {
 		return 0, errors.New("secrets: no secrets key is set")
 	}
+	if err := s.checkSecretsKey(ctx, keys); err != nil {
+		return 0, err
+	}
 	rows, err := s.sealedRows(ctx)
 	if err != nil {
 		return 0, err
@@ -548,6 +554,58 @@ func (s *Store) SealSecrets(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// secretsKeyCheck is a meta row sealed by the first server that seals
+// anything in the database. Every later start must open it before it seals
+// a value: two servers given different keys that start at once on a
+// database still in clear would otherwise each seal part of it, both start,
+// and each fail on the other's values. The row is inserted only if absent,
+// so exactly one key wins and the other server refuses before it writes.
+const secretsKeyCheck = "secrets-key-check"
+
+func (s *Store) checkSecretsKey(ctx context.Context, keys *SecretsKeys) error {
+	q := s.With(System(ctx, "secrets at rest"))
+	probe := make([]byte, 16)
+	if _, err := rand.Read(probe); err != nil {
+		return err
+	}
+	sealed, err := s.Seal(SealMeta, secretsKeyCheck, probe)
+	if err != nil {
+		return err
+	}
+	if _, err := q.ExecContext(ctx, `INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO NOTHING`, secretsKeyCheck, []byte(sealed)); err != nil {
+		return fmt.Errorf("secrets: key check: %w", err)
+	}
+	var v []byte
+	if err := q.QueryRowContext(ctx, `SELECT v FROM meta WHERE k=?`, secretsKeyCheck).Scan(&v); err != nil {
+		return fmt.Errorf("secrets: key check: %w", err)
+	}
+	if !IsSealed(string(v)) {
+		// Left in clear by someone with write access to the database:
+		// seal it again like any other plain value.
+		return nil
+	}
+	_, err = s.Open(SealMeta, secretsKeyCheck, string(v))
+	return err
+}
+
+// ScrubFreedSpace rewrites a SQLite database file after SealSecrets sealed
+// values that were in clear: SQLite keeps the old bytes of updated rows in
+// free space within its pages (secure_delete is off), so a copy of
+// drive.db would still hold the seeds and keys in clear. VACUUM rebuilds
+// the file and the TRUNCATE checkpoint empties the write-ahead log. On
+// Postgres the old row versions are left to autovacuum; its logical
+// backups (pg_dump) do not carry them.
+func (s *Store) ScrubFreedSpace(ctx context.Context) error {
+	if s.Dialect == "postgres" {
+		return nil
+	}
+	if _, err := s.DB.ExecContext(ctx, `VACUUM`); err != nil {
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
 }
 
 // RotateSecrets re-seals every value that is plain or sealed with an older

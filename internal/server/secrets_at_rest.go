@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -61,6 +62,19 @@ func openSecrets(cfg Config, st *store.Store) error {
 	}
 	if n > 0 {
 		cfg.Logger.Info("secrets key: sealed secrets that were in clear", "values", n, "key", st.SecretsKeys().CurrentID())
+		// The old bytes stay in the database file's free space until it
+		// is rewritten.
+		if err := st.ScrubFreedSpace(ctx); err != nil {
+			cfg.Logger.Warn("secrets key: could not rewrite the database file, so it may still hold the old values in clear in its free space; run VACUUM on it",
+				"err", err)
+		}
+		// Copies made before this upgrade still hold them in clear.
+		if cfg.DataDir != "" {
+			if old, _ := filepath.Glob(filepath.Join(cfg.DataDir, "migration-backups", "*.db")); len(old) > 0 {
+				cfg.Logger.Warn("secrets key: copies of the database made before its secrets were sealed hold them in clear; delete them once you no longer need them to roll back",
+					"dir", filepath.Join(cfg.DataDir, "migration-backups"), "files", len(old))
+			}
+		}
 	}
 	return nil
 }

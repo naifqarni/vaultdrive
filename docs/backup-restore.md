@@ -39,6 +39,14 @@ data directory before you start a restored server. **Without it a backup cannot 
 server that finds sealed secrets but no key refuses to start and names the key it needs
 (`restore` says so too). After `vaultdrive secrets rotate`, take a new copy; the file keeps
 the older keys, so backups taken before the rotation still restore with it.
+If you also back up the whole data volume (a disk or volume snapshot), `DATA/secrets.key`
+goes with it: point `VAULTDRIVE_SECRETS_KEY_FILE` at a file outside that volume, such as a
+mounted secret, so the snapshot and the key stay apart. Prefer the file to
+`VAULTDRIVE_SECRETS_KEY`: an environment variable shows in `docker inspect` and in the
+process's environment to anyone who can read it. Copies of the database made before the
+upgrade that sealed its secrets (`migration-backups/`, older backups) still hold them in
+clear; the server warns about the first and you can delete them once you no longer need
+them to roll back.
 
 Everything in a backup is as private as the server: the keys are locked with the users'
 passwords, but the database still holds everything an attacker needs to try guessing them.
