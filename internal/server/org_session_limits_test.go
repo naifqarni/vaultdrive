@@ -383,7 +383,16 @@ func TestSessionLimitAdminHeldAfterSecondFactor(t *testing.T) {
 	alice.ok("PUT", "/core/v4/organizations/session-policy", J{"MaxBrowserSessions": 1})
 	w1, _, _ := signInWith(t, bob, "bob", webVer)
 	w2, _, _ := signInWith(t, bob, "bob", webVer)
-	if list := alice.ok("GET", "/core/v4/members/m-bob/sign-ins", nil)["SignIns"].([]any); len(list) < 2 || list[0].(J)["Waiting"] != 1.0 {
+	// Both sign-ins can share a creation second, so their order in the
+	// list is not fixed: count the two waiting ones rather than read list[0].
+	list := alice.ok("GET", "/core/v4/members/m-bob/sign-ins", nil)["SignIns"].([]any)
+	waiting := 0
+	for _, s := range list {
+		if s.(J)["Waiting"] == 1.0 {
+			waiting++
+		}
+	}
+	if waiting != 2 {
 		t.Fatalf("waiting sign-ins are not shown as such: %v", list)
 	}
 	w1.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step)})
