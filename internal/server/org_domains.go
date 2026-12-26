@@ -547,32 +547,50 @@ func (a *adminAPI) domainRoutes(mux *adminMux) {
 }
 
 // listDomains lists every organization's domain and the hosts it needs a
-// certificate for, for the script that issues them
-// (deploy/proxy/customer-certs.sh).
+// certificate for (ListDomains).
 func (a *adminAPI) listDomains(r *http.Request) (any, error) {
-	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT d.org_id, COALESCE(o.name,''), d.domain, d.verified FROM org_domains d
+	list, err := ListDomains(r.Context(), a.s.st)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Domains": list}, nil
+}
+
+// DomainEntry is one organization's web address, as the script that issues
+// certificates reads it (deploy/proxy/customer-certs.sh).
+type DomainEntry struct {
+	OrganizationID string
+	Organization   string
+	Domain         string
+	Verified       bool
+	Hosts          []string
+}
+
+// ListDomains lists every organization's domain and the hosts it needs a
+// certificate for, for the script that issues them. The script reads it
+// with "vaultdrive domains list -json" on the server itself, which needs
+// no operator credential, or from GET /api/domains with an operator's API
+// token. It holds names only: no keys, people or settings.
+func ListDomains(ctx context.Context, st *store.Store) ([]DomainEntry, error) {
+	rows, err := st.SystemQ("certificate list").QueryContext(ctx, `SELECT d.org_id, COALESCE(o.name,''), d.domain, d.verified FROM org_domains d
 		JOIN organizations o ON o.id=d.org_id ORDER BY d.domain`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	list := []J{}
+	list := []DomainEntry{}
 	for rows.Next() {
-		var id, name, d string
-		var verified bool
-		if err := rows.Scan(&id, &name, &d, &verified); err != nil {
+		var e DomainEntry
+		if err := rows.Scan(&e.OrganizationID, &e.Organization, &e.Domain, &e.Verified); err != nil {
 			return nil, err
 		}
-		hosts := []string{}
+		e.Hosts = []string{}
 		for _, l := range customerHosts {
-			hosts = append(hosts, l+"."+d)
+			e.Hosts = append(e.Hosts, l+"."+e.Domain)
 		}
-		list = append(list, J{"OrganizationID": id, "Organization": name, "Domain": d, "Verified": verified, "Hosts": hosts})
+		list = append(list, e)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return J{"Domains": list}, nil
+	return list, rows.Err()
 }
 
 // orgDomain shows an organization's custom domain and what the customer
