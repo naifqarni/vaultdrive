@@ -29,16 +29,16 @@ func TestAdminPasswordOnly(t *testing.T) {
 	if s := root.ok("GET", "/api/state", nil); s["PasswordOnly"] != false {
 		t.Fatalf("state off: %v", s)
 	}
-	rootToken := root.ok("POST", "/api/tokens", J{"Label": "with code"})["Token"].(string)
+	rootToken := root.ok("POST", "/api/tokens", root.confirm(st, J{"Label": "with code"}))["Token"].(string)
 	// Off, enrolling needs the code, and signing in needs it.
-	code := root.ok("POST", "/api/operators", J{"Name": "strict"})["SetupCode"].(string)
+	code := root.ok("POST", "/api/operators", root.confirm(st, J{"Name": "strict"}))["SetupCode"].(string)
 	strict := newAdminNoToken(t, off)
 	strict.ok("POST", "/api/enroll", J{"SetupCode": code, "Password": operatorPassword})
 	strict.want(401, "POST", "/api/enroll/confirm", J{"SetupCode": code, "Code": ""})
 	root.want(401, "POST", "/api/login", J{"Name": "root", "Password": operatorPassword})
 
 	// On: a new operator sets up with a password alone and signs in with it.
-	devCode := root.ok("POST", "/api/operators", J{"Name": "dev"})["SetupCode"].(string)
+	devCode := root.ok("POST", "/api/operators", root.confirm(st, J{"Name": "dev"}))["SetupCode"].(string)
 	dev := newAdminNoToken(t, on)
 	if s := dev.ok("GET", "/api/state", nil); s["PasswordOnly"] != true {
 		t.Fatalf("state on: %v", s)
@@ -52,7 +52,7 @@ func TestAdminPasswordOnly(t *testing.T) {
 	if me := dev.ok("GET", "/api/me", nil); me["Name"] != "dev" || me["PasswordOnly"] != true {
 		t.Fatalf("me: %v", me)
 	}
-	devToken := dev.ok("POST", "/api/tokens", J{"Label": "no code"})["Token"].(string)
+	devToken := dev.ok("POST", "/api/tokens", J{"Label": "no code", "Password": operatorPassword})["Token"].(string)
 
 	// On: an operator with an authenticator may leave the code out, but a
 	// code given must be right.
@@ -85,21 +85,21 @@ func TestAdminPasswordOnly(t *testing.T) {
 	// enabled, and a reset makes its owner add one.
 	var devID string
 	st.DB.QueryRow(`SELECT id FROM operators WHERE name='dev'`).Scan(&devID)
-	root.ok("POST", "/api/operators/"+devID+"/disable", nil)
-	root.ok("POST", "/api/operators/"+devID+"/enable", nil)
-	reset := root.ok("POST", "/api/operators/"+devID+"/reset", nil)["SetupCode"].(string)
+	root.ok("POST", "/api/operators/"+devID+"/disable", root.confirm(st, nil))
+	root.ok("POST", "/api/operators/"+devID+"/enable", root.confirm(st, nil))
+	reset := root.ok("POST", "/api/operators/"+devID+"/reset", root.confirm(st, nil))["SetupCode"].(string)
 	fresh := newAdminNoToken(t, off)
 	secret, step := fresh.enroll(reset)
 	fresh.signIn("dev", secret, step+1)
 
 	// A setup started but not finished, then disabled, cannot be enabled
 	// into an account without an authenticator.
-	halfCode := root.ok("POST", "/api/operators", J{"Name": "half"})["SetupCode"].(string)
+	halfCode := root.ok("POST", "/api/operators", root.confirm(st, J{"Name": "half"}))["SetupCode"].(string)
 	newAdminNoToken(t, on).ok("POST", "/api/enroll", J{"SetupCode": halfCode, "Password": operatorPassword})
 	var halfID string
 	st.DB.QueryRow(`SELECT id FROM operators WHERE name='half'`).Scan(&halfID)
-	root.ok("POST", "/api/operators/"+halfID+"/disable", nil)
-	root.want(409, "POST", "/api/operators/"+halfID+"/enable", nil)
+	root.ok("POST", "/api/operators/"+halfID+"/disable", root.confirm(st, nil))
+	root.want(409, "POST", "/api/operators/"+halfID+"/enable", root.confirm(st, nil))
 	newAdminNoToken(t, on).want(401, "POST", "/api/login", J{"Name": "half", "Password": operatorPassword})
 
 	actions := logActions(t, st)

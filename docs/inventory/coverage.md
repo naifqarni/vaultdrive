@@ -43,7 +43,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
 | Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 138 | 138 (100%) | 0 |
-| Operator console API (admin port) | 58 | 58 (100%) | 0 |
+| Operator console API (admin port) | 59 | 59 (100%) | 0 |
 
 ## All routes
 
@@ -893,6 +893,7 @@ Routes the server implements that no client inventory lists.
 | `DELETE /api/tokens/{id}` | yes | – |
 | `GET /api/tokens` | yes | – |
 | `POST /api/tokens` | yes | – |
+| `POST /api/users/{id}/2fa/reset` | yes | – |
 | `PUT /api/users/{id}/quota` | yes | – |
 | `POST /api/users/{id}/suspend` | yes | – |
 | `POST /api/users/{id}/unsuspend` | yes | – |

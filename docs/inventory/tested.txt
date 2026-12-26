@@ -55,6 +55,7 @@ ADMIN POST /api/organizations/{id}/suspend
 ADMIN POST /api/organizations/{id}/unsuspend
 ADMIN POST /api/signup/invites
 ADMIN POST /api/tokens
+ADMIN POST /api/users/{id}/2fa/reset
 ADMIN POST /api/users/{id}/suspend
 ADMIN POST /api/users/{id}/unsuspend
 ADMIN PUT /api/organizations/{id}/domain
