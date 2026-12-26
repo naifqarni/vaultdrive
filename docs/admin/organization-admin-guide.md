@@ -339,7 +339,13 @@ Not covered: single sign-on accounts, guests, and an administrator signed in as 
 
 The member list shows who has an authenticator app or a security key, and **Send a reminder**
 emails those without one (once an hour, needs email on the server). If a member loses their
-second factor, only the operator can remove it.
+second factor, an Owner or User Admin resets it from the member's menu, **Reset two-factor
+authentication**, after checking it is really them asking (call them back on a number you
+know). It asks for your password and your own second factor, removes their app, recovery codes
+and security keys, signs them out, emails them, and is audited. Where two-factor sign-in is
+required of them, their next sign-in can only set up a new factor. Not for yourself, an Owner
+(the operator does that) or single sign-on members (your identity provider does); another
+administrator only by an Owner.
 
 ## 6. Sharing policies and outside sharing
 
@@ -617,7 +623,7 @@ These are the operator's, not yours:
 - the single sign-on provider and email domain, and custom domains;
 - which groups in the operator's sign-in service give roles, teams and storage tiers;
 - suspending or deleting an account, and deleting an organization;
-- removing a member's lost second factor, or giving a member a new grace period from the server;
+- removing an Owner's lost second factor, or giving a member a new grace period from the server;
 - switching off your allowed networks if everyone is locked out;
 - the server-wide defaults for the audit log, sessions and the two-factor grace period;
 - installing or renewing a license.

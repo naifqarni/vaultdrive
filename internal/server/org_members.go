@@ -70,6 +70,7 @@ func (s *Server) memberRoutes() {
 		put("enable", s.setMemberState(memberStateEnabled)),
 		put("privatize", s.privatizeMember),
 		put("2fa-grace", s.resetMemberTwoFactorGrace),
+		put("2fa-reset", s.resetMemberTwoFactor),
 	})
 	s.handle("POST /members/{id}/keys/setup", true, s.setupMemberKeys)
 	s.handle("POST /members/{id}/keys", true, s.createMemberAddressKey)
