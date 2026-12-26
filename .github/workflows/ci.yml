@@ -362,6 +362,7 @@ jobs:
         working-directory: deploy
         run: |
           cp vaultdrive.env.example vaultdrive.env
+          echo "PGPASSWORD=ci-config-check" > postgres.env
           docker compose config --quiet
           docker compose -f compose.yaml -f compose.web.yaml config --quiet
       - name: Start the image and ping it

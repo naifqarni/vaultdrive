@@ -68,7 +68,7 @@ func TestRefuseSQLiteLeftBehind(t *testing.T) {
 		}
 	}
 	err = refuseSQLiteLeftBehind(data, pg)
-	if err == nil || !strings.Contains(err.Error(), "Postgres holds 0 accounts") || !strings.Contains(err.Error(), "holds 2") {
+	if err == nil || !strings.Contains(err.Error(), "Postgres database holds 0 accounts") || !strings.Contains(err.Error(), "holds 2") {
 		t.Fatalf("accounts left in drive.db: %v", err)
 	}
 	// SQLite itself is never stopped.

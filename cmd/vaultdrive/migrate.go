@@ -172,7 +172,7 @@ func refuseSQLiteLeftBehind(dir string, st *store.Store) error {
 		return fmt.Errorf("%s is there but cannot be read (%w): move it away if it is not this server's data", path, err)
 	}
 	if inPostgres < inSQLite {
-		return fmt.Errorf("Postgres holds %d accounts, but %s holds %d: move them into Postgres first "+
+		return fmt.Errorf("the Postgres database holds %d accounts, but %s holds %d: move them into Postgres first "+
 			"(vaultdrive backup, then vaultdrive restore with VAULTDRIVE_DB set; docs/storage.md, \"Moving from SQLite to Postgres\"), "+
 			"or rename %s if this server is meant to start without them", inPostgres, path, inSQLite, path)
 	}
