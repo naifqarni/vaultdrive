@@ -127,7 +127,7 @@ echo 'COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.admin.yaml' > .env
 ```
 
 `compose.postgres.yaml` adds Postgres, `compose.admin.yaml` the operator panel on
-`127.0.0.1:8081`, `compose.web.yaml` the web apps (build them first:
+`127.0.0.1:8081` (no other container can reach it, [admin.md](admin.md#turning-it-on)), `compose.web.yaml` the web apps (build them first:
 [self-hosting.md](self-hosting.md#protons-web-apps), 10 to 40 minutes and about 8 GB RAM).
 
 To keep the backup set on the second disk, add to `compose.override.yaml`:

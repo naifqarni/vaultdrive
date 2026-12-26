@@ -8,13 +8,37 @@
 #   docker compose exec vaultdrive vaultdrive operator add -name YOUR-NAME
 #
 # and use the setup code it prints in the panel (docs/admin.md, "Operators").
+#
 # The panel is published on this machine's loopback address only, so it is
 # not reachable from the internet. Open it through an SSH tunnel:
 #
-#   ssh -L 8081:127.0.0.1:8081 you@your-server    # then open http://localhost:8081
+#   ssh -N -L 8081:127.0.0.1:8081 you@your-server    # then open http://localhost:8081
+#
+# Inside Docker, the panel listens only on vaultdrive's address in a network
+# of its own ("admin"), which no other container joins. Caddy, Keycloak,
+# Synapse and anything else on the stack's network cannot reach it, as they
+# could if it listened on 0.0.0.0. The admin network is vaultdrive's gateway
+# (gw_priority) because Docker publishes ports there.
+#
+# If 172.30.81.0/29 is already used on this machine, set another small subnet
+# and an address in it, in the shell or deploy/.env:
+#
+#   VAULTDRIVE_ADMIN_SUBNET=10.81.81.0/29
+#   VAULTDRIVE_ADMIN_IP=10.81.81.2
 services:
   vaultdrive:
     environment:
-      VAULTDRIVE_ADMIN_ADDR: 0.0.0.0:8081
+      VAULTDRIVE_ADMIN_ADDR: ${VAULTDRIVE_ADMIN_IP:-172.30.81.2}:8081
+    networks:
+      default: {}
+      admin:
+        ipv4_address: ${VAULTDRIVE_ADMIN_IP:-172.30.81.2}
+        gw_priority: 1
     ports:
       - "127.0.0.1:8081:8081"
+
+networks:
+  admin:
+    ipam:
+      config:
+        - subnet: ${VAULTDRIVE_ADMIN_SUBNET:-172.30.81.0/29}

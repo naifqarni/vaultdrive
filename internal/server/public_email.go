@@ -56,10 +56,20 @@ import (
 // on the list, and so does whoever manages the share.
 //
 // Limits: codes last 10 minutes and allow 5 wrong tries; a link and address
-// get 5 codes per 15 minutes, a client address 20, a link 100. Asking for a
-// code for an address not on the list answers exactly like a real send, so
-// the list cannot be probed, but nothing is mailed. Every send, refusal,
-// success and failure goes into the owner's audit log.
+// get 5 codes per 15 minutes, a client address 20, a link 100. Over 24 hours
+// (kept in the database, so they hold across nodes and restarts) a listed
+// address is mailed at most 10 codes and may type 15 wrong ones, and a link
+// mails 200 codes and takes 50 wrong codes. Only codes actually mailed, and
+// wrong codes compared with a waiting code, count: requests for made-up
+// addresses cannot spend a link's day. After the 50th wrong code the
+// link refuses every code until its window ends or its owner saves the list
+// again, and the owner is mailed once. Guessing a 6-digit code is then a
+// 1-in-20,000 chance per link per day, where rotating client and listed
+// addresses used to allow about 500 guesses every 15 minutes. Asking for a
+// code for an address not on the list, or for one whose daily codes are
+// spent, answers exactly like a real send, so the list cannot be probed, but
+// nothing is mailed. Every send, refusal, success and failure goes into the
+// owner's audit log.
 const (
 	linkCodeTTL        = 10 * time.Minute
 	linkCodeMaxTries   = 5
@@ -67,9 +77,16 @@ const (
 	linkCodeSendsIP    = 20
 	linkCodeSendsURL   = 100
 	linkVerifyFailsIP  = 30
-	maxLinkEmails      = 50
-	emailGrantCookie   = "vd-link-"
-	emailGrantHeader   = "x-vd-link-verification"
+	// Per 24-hour window, in the database (linkDaily).
+	linkCodeWindow        = 24 * time.Hour
+	linkCodeDayFailsURL   = 50
+	linkCodeDayFailsEmail = 15
+	linkCodeDaySendsURL   = 200
+	linkCodeDaySendsEmail = 10
+	mailLinkCodeLocked    = "public_link_code_locked"
+	maxLinkEmails         = 50
+	emailGrantCookie      = "vd-link-"
+	emailGrantHeader      = "x-vd-link-verification"
 
 	// codeEmailCodeRequired is our own code, outside Proton's ranges, so a
 	// client that does not know it shows the message.
@@ -173,6 +190,11 @@ func (s *Server) setURLEmails(c *ctx) (J, error) {
 	sort.Strings(emails)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM share_url_emails WHERE share_url_id=?`, u.ID); err != nil {
+			return err
+		}
+		// Saving the list starts the daily code counts over, so it is how
+		// the owner opens a link that too many wrong codes locked.
+		if _, err := tx.Exec(`UPDATE share_urls SET code_window=0, code_sends=0, code_fails=0 WHERE id=?`, u.ID); err != nil {
 			return err
 		}
 		now := store.Now()
@@ -283,10 +305,21 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 		{"linkcode-ip:" + s.clientIP(c.r), linkCodeSendsIP},
 		{"linkcode-url:" + u.ID, linkCodeSendsURL},
 	}
+	tooMany := errf(422, codeTooManyAttempts, "Too many codes requested. Please try again later")
 	if s.limited(keys) {
-		return nil, errf(422, codeTooManyAttempts, "Too many codes requested. Please try again later")
+		return nil, tooMany
 	}
 	s.failedAll(keys)
+	// The link's daily codes. Only codes mailed count, so that requests for
+	// made-up addresses cannot use them up and keep the listed people from
+	// getting one; but every request, listed address or not, is refused
+	// once they are spent, so the refusal does not tell the list.
+	if spent, err := s.linkReached(c.Context(), "share_urls", "code_sends", linkCodeDaySendsURL, `id=?`, u.ID); err != nil {
+		return nil, err
+	} else if spent {
+		s.auditLink(c, u, "drive.public_link_code_refused", "email="+email+",reason=link_daily")
+		return nil, tooMany
+	}
 	answer := J{"ExpiresIn": int(linkCodeTTL.Seconds())}
 	listed := false
 	for _, e := range emails {
@@ -295,6 +328,22 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 	if !listed || !s.mailable(c, email) {
 		// The same answer as a real send, so the list cannot be probed.
 		s.auditLink(c, u, "drive.public_link_code_refused", "email="+email)
+		return answer, nil
+	}
+	// The address's daily codes: past them, the same answer and no mail,
+	// so the person is not flooded and the list still cannot be probed.
+	if ok, _, err := s.linkDaily(c.Context(), "share_url_emails", "code_sends", linkCodeDaySendsEmail,
+		`share_url_id=? AND email=?`, u.ID, email); err != nil {
+		return nil, err
+	} else if !ok {
+		s.auditLink(c, u, "drive.public_link_code_refused", "email="+email+",reason=address_daily")
+		return answer, nil
+	}
+	// Spent by requests at the same time: answered as sent, and not mailed.
+	if ok, _, err := s.linkDaily(c.Context(), "share_urls", "code_sends", linkCodeDaySendsURL, `id=?`, u.ID); err != nil {
+		return nil, err
+	} else if !ok {
+		s.auditLink(c, u, "drive.public_link_code_refused", "email="+email+",reason=link_daily")
 		return answer, nil
 	}
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
@@ -328,11 +377,29 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 	if s.limited(ipKey) {
 		return nil, errf(422, codeTooManyAttempts, "Too many wrong codes. Please try again later")
 	}
+	// A link with too many wrong codes today takes none, right or wrong.
+	if locked, err := s.linkReached(c.Context(), "share_urls", "code_fails", linkCodeDayFailsURL, `id=?`, u.ID); err != nil {
+		return nil, err
+	} else if locked {
+		return nil, errLinkCodeLocked
+	}
 	wrong := errf(422, codeInvalidValue, "Invalid or expired code")
-	fail := func() (J, error) {
+	// miss answers a request that compared no code: none is waiting for
+	// the address (or it is not listed), or it had its day's wrong codes.
+	// Such a request cannot open the link, so it counts against the client
+	// address only, not the daily caps: otherwise anyone holding the link,
+	// knowing no listed address, could lock it with 50 made-up requests.
+	miss := func() (J, error) {
 		s.failedAll(ipKey)
 		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
 		return nil, wrong
+	}
+	// An address that had its day's wrong codes gets no more comparisons.
+	if capped, err := s.linkReached(c.Context(), "share_url_emails", "code_fails", linkCodeDayFailsEmail,
+		`share_url_id=? AND email=?`, u.ID, email); err != nil {
+		return nil, err
+	} else if capped {
+		return miss()
 	}
 	// Take one of the code's tries before comparing, in one statement, so
 	// that guesses sent at the same time each spend a try: reading the count
@@ -348,20 +415,64 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 		// No code, or one that expired or has no tries left.
 		s.st.DB.ExecContext(c.Context(), `DELETE FROM share_url_codes WHERE share_url_id=? AND email=? AND (tries>=? OR expires<?)`,
 			u.ID, email, linkCodeMaxTries, s.now().Unix())
-		return fail()
+		return miss()
+	}
+	// Take a wrong code of the address's and of the link's day before
+	// comparing, as with the code's tries, so that guesses sent at the
+	// same time cannot compare past the caps; a right code gives them back.
+	ctx := c.Context()
+	addrWhere, linkWhere := `share_url_id=? AND email=?`, `id=?`
+	ok, addrFails, err := s.linkDaily(ctx, "share_url_emails", "code_fails", linkCodeDayFailsEmail, addrWhere, u.ID, email)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		s.st.DB.ExecContext(ctx, `DELETE FROM share_url_codes WHERE share_url_id=? AND email=?`, u.ID, email)
+		return miss()
+	}
+	ok, linkFails, err := s.linkDaily(ctx, "share_urls", "code_fails", linkCodeDayFailsURL, linkWhere, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		s.linkDailyRelease(ctx, "share_url_emails", addrWhere, u.ID, email)
+		return nil, errLinkCodeLocked
+	}
+	release := func() {
+		s.linkDailyRelease(ctx, "share_url_emails", addrWhere, u.ID, email)
+		s.linkDailyRelease(ctx, "share_urls", linkWhere, u.ID)
+	}
+	fail := func() (J, error) {
+		s.failedAll(ipKey)
+		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
+		// Past the address's wrong codes today its waiting code goes, with
+		// the same answer as any wrong code.
+		if addrFails >= linkCodeDayFailsEmail {
+			s.st.DB.ExecContext(ctx, `DELETE FROM share_url_codes WHERE share_url_id=? AND email=?`, u.ID, email)
+		}
+		// The link's: the one that reaches the cap locks it and tells the owner.
+		if linkFails >= linkCodeDayFailsURL {
+			s.auditLink(c, u, "drive.public_link_code_locked", fmt.Sprintf("fails=%d", linkFails))
+			s.notifyLinkCodeLocked(c, u)
+			return nil, errLinkCodeLocked
+		}
+		return nil, wrong
 	}
 	var hash string
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT code_hash FROM share_url_codes WHERE share_url_id=? AND email=?`,
+	err = s.st.DB.QueryRowContext(ctx, `SELECT code_hash FROM share_url_codes WHERE share_url_id=? AND email=?`,
 		u.ID, email).Scan(&hash)
 	if errors.Is(err, sql.ErrNoRows) { // spent by a concurrent right guess
-		return fail()
+		release()
+		return miss()
 	}
 	if err != nil {
+		release()
 		return nil, err
 	}
 	if !hmac.Equal([]byte(hash), []byte(s.linkCodeHash(u.ID, email, req.Code))) {
 		return fail()
 	}
+	release()
 	grant := newToken()
 	expiresAt := s.now().Add(publicSessionTTL)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
@@ -507,4 +618,87 @@ func (s *Server) visitorGate(c *ctx, u *shareURL) error {
 	}
 	_, err = s.emailGate(c, u)
 	return err
+}
+
+var errLinkCodeLocked = errf(422, codeTooManyAttempts,
+	"This link takes no more codes today: too many wrong codes were typed. Ask the person who shared it to share it again")
+
+// linkDaily adds one to a 24-hour counter (column col, with code_window,
+// of the rows of table that where selects) unless it has reached limit. It
+// reports whether it did and the count after. A window older than 24 hours
+// starts over, with the row's other counter. No row (an address not on the
+// list) counts as added, with 0.
+func (s *Server) linkDaily(ctx context.Context, table, col string, limit int, where string, args ...any) (bool, int, error) {
+	now := s.now().Unix()
+	cut := now - int64(linkCodeWindow/time.Second)
+	other := "code_fails"
+	if col == "code_fails" {
+		other = "code_sends"
+	}
+	var n int
+	err := s.st.DB.QueryRowContext(ctx, `UPDATE `+table+` SET
+		`+col+`=CASE WHEN code_window<=? THEN 1 ELSE `+col+`+1 END,
+		`+other+`=CASE WHEN code_window<=? THEN 0 ELSE `+other+` END,
+		code_window=CASE WHEN code_window<=? THEN ? ELSE code_window END
+		WHERE `+where+` AND (code_window<=? OR `+col+`<?) RETURNING `+col,
+		append([]any{cut, cut, cut, now}, append(args, cut, limit)...)...).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists int
+		if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE `+where, args...).Scan(&exists); err != nil {
+			return false, 0, err
+		}
+		return exists == 0, 0, nil
+	}
+	return err == nil, n, err
+}
+
+// linkDailyRelease gives back a wrong code that linkDaily took for a code
+// that turned out right.
+func (s *Server) linkDailyRelease(ctx context.Context, table, where string, args ...any) {
+	if _, err := s.st.DB.ExecContext(ctx, `UPDATE `+table+` SET code_fails=code_fails-1 WHERE `+where+` AND code_fails>0`, args...); err != nil {
+		s.log.Warn("public link: daily wrong codes", "err", err)
+	}
+}
+
+// linkReached reports whether the row of table that where selects (a link,
+// or a link's listed address) has counted limit in column col (code_fails or
+// code_sends) in its current window. No row has not.
+func (s *Server) linkReached(ctx context.Context, table, col string, limit int, where string, args ...any) (bool, error) {
+	var window int64
+	var fails int
+	err := s.st.DB.QueryRowContext(ctx, `SELECT code_window, `+col+` FROM `+table+` WHERE `+where, args...).Scan(&window, &fails)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return fails >= limit && window > s.now().Add(-linkCodeWindow).Unix(), nil
+}
+
+// notifyLinkCodeLocked mails the owner of the link's volume, at their
+// addresses and verified recovery email, that it took too many wrong codes.
+// It is sent once per lock, in the background, and never fails the request.
+func (s *Server) notifyLinkCodeLocked(c *ctx, u *shareURL) {
+	if s.cfg.Mailer == nil {
+		return
+	}
+	go func() {
+		ctx := context.Background()
+		var owner string
+		if err := s.st.SystemQ("public link: the owner to tell about a locked link").QueryRowContext(ctx,
+			`SELECT user_id FROM volumes WHERE id=?`, u.VolumeID).Scan(&owner); err != nil {
+			s.log.Error("locked link notice: owner", "url", u.ID, "err", err)
+			return
+		}
+		subject, body := linkCodeLockedMail(s.userMailLang(s.st.DB, owner), s.brand(), linkCodeDayFailsURL)
+		seen := map[string]bool{}
+		for _, addr := range s.phraseResetRecipients(ctx, owner) {
+			if seen[addr] || !s.outsideAddress(addr, s.cfg.PublicURL) {
+				continue
+			}
+			seen[addr] = true
+			s.queueMail(mailLinkCodeLocked, addr, subject, body)
+		}
+	}()
 }

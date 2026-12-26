@@ -37,6 +37,11 @@ func newAuditOrg(t *testing.T, cfg server.Config) *auditOrg {
 	t.Helper()
 	o := &auditOrg{}
 	keyPath := filepath.Join(t.TempDir(), "audit.key")
+	// Retention tests move the clock days ahead; organizations' default
+	// session limits (org_sessions.go) are not what these tests are about.
+	if cfg.OrgSessionMaxAge == 0 && cfg.OrgSessionIdleTimeout == 0 {
+		cfg.OrgSessionMaxAge, cfg.OrgSessionIdleTimeout = -1, -1
+	}
 	if cfg.AuditSigningKey == "" {
 		writeAuditKey(t, keyPath)
 		cfg.AuditSigningKey = keyPath

@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -32,7 +33,8 @@ const usage = `Usage:
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
                          [-trusted-proxies LIST] [-shared-addresses LIST] [-rate-limit N] [-session-rate-limit N] [-tenant-rate-limit N]
-                         [-session-max-age DURATION] [-two-factor-grace DURATION] [-max-links N]
+                         [-session-max-age DURATION] [-org-session-max-age DURATION] [-org-session-idle-timeout DURATION]
+                         [-two-factor-grace DURATION] [-max-links N]
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
@@ -216,6 +218,8 @@ func serve(args []string) error {
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
+	orgSessionMaxAge := fs.Duration("org-session-max-age", envDuration("VAULTDRIVE_ORG_SESSION_MAX_AGE", 0), "sign organizations' members out this long after sign-in unless their administrator sets another lifetime; -1s leaves the server's (env VAULTDRIVE_ORG_SESSION_MAX_AGE; default 24h)")
+	orgSessionIdle := fs.Duration("org-session-idle-timeout", envDuration("VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT", 0), "sign organizations' members out after this long without a request unless their administrator sets another timeout; -1s leaves the server's (env VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT; default 1h)")
 	twoFactorGrace := fs.Duration("two-factor-grace", envDuration("VAULTDRIVE_TWO_FACTOR_GRACE", 14*24*time.Hour), "how long members an organization's two-factor requirement covers may go on without a second factor, from when it was set or they joined; after it they can only set one up (env VAULTDRIVE_TWO_FACTOR_GRACE; 0 enforces it at once)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
 	cryptoProfile := fs.String("crypto-profile", envString("VAULTDRIVE_CRYPTO_PROFILE", server.CryptoProfileStandard), "post-quantum profile of new keys: standard (ML-KEM-768/ML-DSA-65 with Curve25519) or cnsa (ML-KEM-1024/ML-DSA-87 with P-521) (env VAULTDRIVE_CRYPTO_PROFILE)")
@@ -332,6 +336,8 @@ func serve(args []string) error {
 		AnonRateLimit:           *rateLimit,
 		SharedAddresses:         sharedAddrs,
 		SessionMaxAge:           *sessionMaxAge,
+		OrgSessionMaxAge:        *orgSessionMaxAge,
+		OrgSessionIdleTimeout:   *orgSessionIdle,
 		TwoFactorGrace:          graceConfig(*twoFactorGrace),
 		SessionRateLimit:        *sessionRate,
 		TenantRateLimit:         *tenantRate,
@@ -427,6 +433,9 @@ func serve(args []string) error {
 		}
 		as = &http.Server{Addr: *adminAddr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 		log.Info("serving the admin panel", "addr", *adminAddr)
+		if adminAddrOnAllInterfaces(*adminAddr) {
+			log.Warn("the admin panel listens on every interface over plain HTTP; bind it to 127.0.0.1 (or one private address) and reach it through an SSH tunnel (docs/admin.md)", "addr", *adminAddr)
+		}
 		go func() { errc <- as.ListenAndServe() }()
 	}
 	select {
@@ -447,6 +456,20 @@ func serve(args []string) error {
 		return err
 	}
 	return nil
+}
+
+// adminAddrOnAllInterfaces reports whether a listen address such as ":8081" or
+// "0.0.0.0:8081" binds every interface rather than one address.
+func adminAddrOnAllInterfaces(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsUnspecified()
 }
 
 // newLogger makes the server's logger in the given format.

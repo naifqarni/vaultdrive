@@ -121,6 +121,26 @@ You cannot remove yourself or the organization's owner.
 **Also through the console.** Disabling or deleting someone in the sign-in console works
 too. Drive picks it up within a minute and signs them out.
 
+### When your people sign in with your own identity provider
+
+If your people sign in through your company's own provider (Microsoft Entra ID, Okta, Google
+Workspace, ...) rather than a realm we run, Drive does not learn by itself that someone left.
+Disabling them in your provider stops new sign-ins, but a session they already have open keeps
+working until it ends: at most **24 hours** after they signed in, or **1 hour** after they
+last had Drive open, unless you changed those limits.
+
+When someone leaves, in this order:
+
+1. **Disable them in Drive** (Users, **Disable** or **Delete**, above). This signs them out
+   everywhere at once.
+2. **Disable or remove them in your provider**, so they cannot sign in again.
+3. If they had public links or shared files with outside people, check the sharing report.
+
+To make step 1 automatic, turn on **SCIM** (Settings, Organization, Single sign-on): with it,
+deactivating someone in your provider suspends them here and ends their sessions at once. If
+you keep sessions longer than the default (session rules, in the organization admin guide,
+section 8), SCIM is strongly recommended.
+
 ## 3. Sharing policy
 
 Go to **Settings, Organization, Outside sharing**. This page needs the organization key

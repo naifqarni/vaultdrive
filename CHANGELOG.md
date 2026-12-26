@@ -184,6 +184,31 @@ manual step).
 
 ### Security
 
+- Email codes on restricted public links have 24-hour caps kept in the
+  database: a listed address is mailed at most 10 codes a day per link (more
+  get the usual answer and no mail) and may type 15 wrong codes, and a link
+  mails 200 codes and takes 50 wrong codes a day. After the 50th wrong code
+  the link refuses every code until the day is over or its owner saves the
+  list again, and the owner is mailed. Only codes mailed, and wrong codes
+  typed while a code waits for a listed address, count, so someone with the
+  link who knows no listed address cannot lock it. Rotating client and listed
+  addresses used to allow about 500 guesses per link every 15 minutes.
+- Organizations' members now stay signed in at most 24 hours from sign-in
+  and 1 hour without use (an open app counts as use) until their
+  administrator sets their own session rules, the reauthentication timeouts
+  NIST SP 800-63B-4 recommends at AAL2. It used to be the server's 180 days,
+  which is how long someone disabled at the organization's own identity
+  provider, without SCIM or back-channel logout, kept a session. `0` in the
+  session rules now means this default; rules may go up to the server's
+  limits. `VAULTDRIVE_ORG_SESSION_MAX_AGE` and
+  `VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT` move the default for the whole
+  server. Accounts outside an organization keep the server's limits.
+- The operator panel in `deploy/compose.admin.yaml` no longer listens on
+  `0.0.0.0` inside Docker, where every container of the stack could reach it
+  over plain HTTP. It listens only on vaultdrive's address in an `admin`
+  network no other container joins, and stays published on `127.0.0.1:8081`
+  for an SSH tunnel. The server warns at start when `VAULTDRIVE_ADMIN_ADDR`
+  covers every interface.
 - The secrets the database keeps are sealed at rest (review finding F8, gap
   G5): the server's own keys (sessions, block URLs, relays, key transparency),
   every user's and operator's TOTP seed and every identity provider client
@@ -193,7 +218,6 @@ manual step).
   backup alone no longer mints sessions or passes the second factor.
   `vaultdrive secrets status|rotate|new-key` manage the key
   (docs/security/cryptography.md, "Server secrets at rest").
-
 - A member whose keys their organization manages can no longer add a user
   key the organization has no copy of. Turning on post-quantum protection on
   their own Encryption and keys page did, and an administrator could then
@@ -227,6 +251,13 @@ manual step).
 
 ### Upgrade notes
 
+- Members of organizations without their own session rules are signed out
+  24 hours after sign-in, or after 1 hour without use, from the first request
+  after the upgrade. To keep the old behaviour for an organization, its
+  administrator sets `MaxSessionHours` and `IdleTimeoutMinutes`
+  (docs/org-sessions.md); for the whole server, set
+  `VAULTDRIVE_ORG_SESSION_MAX_AGE=-1s` and
+  `VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT=-1s`.
 - On first start the server makes `DATA/secrets.key` and seals the secrets
   still in clear. Save a copy of that file with the audit signing key, apart
   from the backups (docs/runbook.md, 2.4): backups leave it out, and a restored

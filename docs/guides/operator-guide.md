@@ -53,10 +53,11 @@ Two more things go in front of the server:
 ## 2. Signing in to the operator panel
 
 The panel listens on loopback only (`compose.admin.yaml` publishes it on
-`127.0.0.1:8081`). To reach it, open an SSH tunnel and browse to `http://localhost:8081`:
+`127.0.0.1:8081`, and inside Docker on a network no other container joins). To reach it, open
+an SSH tunnel and browse to `http://localhost:8081`:
 
 ```sh
-ssh -L 8081:127.0.0.1:8081 <you>@<server>
+ssh -N -L 8081:127.0.0.1:8081 <you>@<server>
 ```
 
 **On `main` today**, the panel signs in with the shared `VAULTDRIVE_ADMIN_TOKEN`. Its audit
@@ -263,6 +264,29 @@ with that address while the account exists.
 manage the organization's members, policies, links, single sign-on and audit log in Drive at
 once. Only the organization's key (and so other members' non-private files) waits until an
 administrator who has it grants it.
+
+### 3.7 A customer who brings their own identity provider
+
+When the customer signs in with their own provider (Entra ID, Okta, Google, ...), set up as
+single sign-on on their organization, nothing tells Drive when they disable someone, except
+SCIM or OpenID Connect back-channel logout. Our Keycloak realms are synced every minute; their
+provider is not. Before handing over, go through this with their administrator:
+
+- [ ] **Offboarding: SCIM.** They turn on SCIM (Settings, Organization, Single sign-on; the
+  owner only) and connect it in their provider. Deactivating someone there then suspends them
+  here and ends their sessions at once. Entra ID and Okta both provision over SCIM.
+- [ ] **Or back-channel logout**, if their provider sends it (Keycloak does; Entra ID does
+  not): its address is `https://<their Drive host>/api/auth/sso/backchannel-logout`. It ends
+  sessions when someone is signed out at the provider, not when they are disabled, so it is
+  second best.
+- [ ] **Neither:** tell them, in writing, that a disabled person keeps a session already open
+  until it ends: 24 hours after sign-in, or 1 hour without use, by default
+  ([org-sessions.md](../org-sessions.md)). Leavers must be disabled in Drive's Users page too
+  ([customer admin guide](customer-admin-guide.md#when-your-people-sign-in-with-your-own-identity-provider)).
+- [ ] **Session rules.** If they want longer sessions (they set them themselves), make sure
+  SCIM is on first.
+- [ ] **Check it.** With their administrator, disable a test person in their provider and see
+  them signed out (SCIM: at once; otherwise at the end of the session).
 
 ## 4. Day-to-day support
 

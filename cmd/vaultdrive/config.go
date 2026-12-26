@@ -61,6 +61,8 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_RATE_LIMIT":                       true,
 	"VAULTDRIVE_SHARED_ADDRESSES":                 true,
 	"VAULTDRIVE_SESSION_MAX_AGE":                  true,
+	"VAULTDRIVE_ORG_SESSION_MAX_AGE":              true,
+	"VAULTDRIVE_ORG_SESSION_IDLE_TIMEOUT":         true,
 	"VAULTDRIVE_MAX_LINKS":                        true,
 	"VAULTDRIVE_SESSION_RECOVERY_DELAY":           true,
 	"VAULTDRIVE_PLAN":                             true,

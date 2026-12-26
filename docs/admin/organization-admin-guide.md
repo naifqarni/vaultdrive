@@ -424,8 +424,10 @@ You can limit access to your organization to listed networks.
 
 ## 8. Sessions
 
-How long a session may last is set by the operator for the whole server (180 days by default,
-ended after 90 days without use).
+Unless you set your own rules, your organization's sessions last at most **24 hours** from
+sign-in and end after **1 hour** without use (an open app counts as use), the reauthentication
+timeouts NIST SP 800-63B-4 recommends. The operator sets the server's limits, which no rule
+goes past (180 days by default, ended after 90 days without use).
 
 **Session rules** for your organization (API only:
 `GET`/`PUT /core/v4/organizations/session-policy`; Owner, Security Admin):
@@ -433,7 +435,11 @@ ended after 90 days without use).
 - **Maximum session length**: 1 to 4,320 hours (180 days). It counts from the original
   sign-in.
 - **Idle timeout**: 5 minutes to 90 days.
-- 0 means the server's limit. Only values shorter than the server's have an effect.
+- 0 means the default (24 hours, 1 hour). Longer values are allowed up to the server's limits.
+- **With your own identity provider and no SCIM**, disabling someone there does not sign them
+  out here: the session lifetime is how long they keep a session already open. Keep it short,
+  turn on SCIM ([section 4](#4-single-sign-on-sso-and-scim-provisioning)), and disable leavers
+  in Drive as well.
 - They apply to every account of the organization, administrators, the owner and guests
   included, and to sessions already open. A session over a limit ends at its next request;
   the person signs in again.

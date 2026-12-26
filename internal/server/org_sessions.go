@@ -14,13 +14,18 @@ import (
 // Session rules of organizations, and an administrator's view of a
 // member's sessions (docs/org-sessions.md).
 //
-// An organization's administrator can shorten how long its members stay
-// signed in: a session lifetime (hours from sign-in, whatever the client
-// does) and an idle timeout (minutes without a request). Both only tighten
-// the server's own limits (Config.SessionMaxAge, Config.SessionIdleTimeout);
-// zero leaves the server's limit. A session past either ends on its next
-// request or refresh, which then answers 401, and the end is written to the
-// organization's audit log.
+// An organization's administrator decides how long its members stay signed
+// in: a session lifetime (hours from sign-in, whatever the client does) and
+// an idle timeout (minutes without a request). Until they choose, members
+// get the organization default, 24 hours and 1 hour (Config.OrgSessionMaxAge,
+// Config.OrgSessionIdleTimeout), the overall and inactivity reauthentication
+// timeouts NIST SP 800-63B-4 recommends at AAL2: a person disabled at the
+// organization's own identity provider, without SCIM or back-channel logout,
+// keeps a session at most that long, since signing in again goes through the
+// provider. Zero means the default. Nothing goes past the server's own limits
+// (Config.SessionMaxAge, Config.SessionIdleTimeout). A session past either
+// ends on its next request or refresh, which then answers 401, and the end is
+// written to the organization's audit log.
 //
 // The administrator can also list a member's sessions (client, sign-in
 // time, last use) and sign out one of them, next to the existing "sign out
@@ -33,7 +38,32 @@ const (
 	minSessionIdleMinutes   = 5
 	sessionPolicyTTL        = 10 * time.Second
 	sessionLastSeenInterval = time.Minute // how often a session's last use is written
+
+	// The organization default (NIST SP 800-63B-4, AAL2 reauthentication).
+	defaultOrgSessionMaxAge = 24 * time.Hour
+	defaultOrgSessionIdle   = time.Hour
 )
+
+// orgSessionDefaults are the lifetime and idle timeout of an organization's
+// sessions while its administrator has not chosen: Config.OrgSessionMaxAge
+// and Config.OrgSessionIdleTimeout, 24 hours and 1 hour when zero. A negative
+// value leaves the server's limit.
+func (s *Server) orgSessionDefaults() (maxAge, idle time.Duration) {
+	maxAge, idle = defaultOrgSessionMaxAge, defaultOrgSessionIdle
+	if d := s.cfg.OrgSessionMaxAge; d != 0 {
+		maxAge = d
+	}
+	if d := s.cfg.OrgSessionIdleTimeout; d != 0 {
+		idle = d
+	}
+	if server := s.sessionMaxAge(); maxAge < 0 || maxAge > server {
+		maxAge = server
+	}
+	if server := s.sessionIdle(); idle < 0 || idle > server {
+		idle = server
+	}
+	return maxAge, idle
+}
 
 type orgSessionPolicy struct {
 	maxAgeHours int64
@@ -96,14 +126,15 @@ func loadSessionPolicy(ctx context.Context, q rowQuerier, tenant string) (orgSes
 }
 
 // sessionLimits are the lifetime and idle timeout that apply to a session
-// of the tenant: the server's, or the organization's where shorter.
+// of an organization's member: the organization's choice, or the default
+// when it has made none, never past the server's.
 func (s *Server) sessionLimits(p orgSessionPolicy) (maxAge, idle time.Duration) {
-	maxAge, idle = s.sessionMaxAge(), s.sessionIdle()
-	if d := time.Duration(p.maxAgeHours) * time.Hour; d > 0 && d < maxAge {
-		maxAge = d
+	maxAge, idle = s.orgSessionDefaults()
+	if d := time.Duration(p.maxAgeHours) * time.Hour; d > 0 {
+		maxAge = min(d, s.sessionMaxAge())
 	}
-	if d := time.Duration(p.idleMinutes) * time.Minute; d > 0 && d < idle {
-		idle = d
+	if d := time.Duration(p.idleMinutes) * time.Minute; d > 0 {
+		idle = min(d, s.sessionIdle())
 	}
 	return maxAge, idle
 }
@@ -123,8 +154,7 @@ func (s *Server) checkSessionPolicy(c *ctx, uid, userID, tenant string, st sessi
 		if err != nil {
 			return err
 		}
-		if p.maxAgeHours > 0 || p.idleMinutes > 0 {
-			maxAge, idle := s.sessionLimits(p)
+		if maxAge, idle := s.sessionLimits(p); maxAge < s.sessionMaxAge() || idle < s.sessionIdle() {
 			var reason string
 			switch {
 			case time.Unix(st.created, 0).Add(maxAge).Before(now):
@@ -187,12 +217,18 @@ func (s *Server) orgSessionRoutes() {
 
 func sessionPolicyJSON(p orgSessionPolicy, s *Server) J {
 	maxAge, idle := s.sessionMaxAge(), s.sessionIdle()
+	defMaxAge, defIdle := s.orgSessionDefaults()
+	effMaxAge, effIdle := s.sessionLimits(p)
 	return J{
-		"MaxSessionHours":          p.maxAgeHours,
-		"IdleTimeoutMinutes":       p.idleMinutes,
-		"ServerMaxSessionHours":    int64(maxAge / time.Hour),
-		"ServerIdleTimeoutMinutes": int64(idle / time.Minute), // the unit of IdleTimeoutMinutes
-		"UpdateTime":               p.updated,
+		"MaxSessionHours":             p.maxAgeHours,
+		"IdleTimeoutMinutes":          p.idleMinutes,
+		"DefaultMaxSessionHours":      int64(defMaxAge / time.Hour),
+		"DefaultIdleTimeoutMinutes":   int64(defIdle / time.Minute),
+		"EffectiveMaxSessionHours":    int64(effMaxAge / time.Hour),
+		"EffectiveIdleTimeoutMinutes": int64(effIdle / time.Minute),
+		"ServerMaxSessionHours":       int64(maxAge / time.Hour),
+		"ServerIdleTimeoutMinutes":    int64(idle / time.Minute), // the unit of IdleTimeoutMinutes
+		"UpdateTime":                  p.updated,
 	}
 }
 
@@ -226,13 +262,13 @@ func (s *Server) putSessionPolicy(c *ctx) (J, error) {
 	}
 	if v := req.MaxSessionHours; v != nil {
 		if *v != 0 && (*v < minSessionPolicyHours || *v > maxSessionPolicyHours) {
-			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Session lifetime must be between 1 hour and 180 days, or 0 for the server's")
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Session lifetime must be between 1 hour and 180 days, or 0 for the default")
 		}
 		p.maxAgeHours = *v
 	}
 	if v := req.IdleTimeoutMinutes; v != nil {
 		if *v != 0 && (*v < minSessionIdleMinutes || *v > maxSessionIdleMinutes) {
-			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Idle timeout must be between 5 minutes and 90 days, or 0 for the server's")
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Idle timeout must be between 5 minutes and 90 days, or 0 for the default")
 		}
 		p.idleMinutes = *v
 	}
