@@ -29,6 +29,9 @@ linters:
     - errorlint
     - gocyclo
     - gocognit
+    - noctx
+    - errcheck
+    - sqlclosecheck
   settings:
     # Wrapping only the sentinel and formatting the library error with %v is
     # deliberate: callers match the sentinel, not the library's errors.
@@ -46,6 +49,10 @@ linters:
     generated: lax
     presets: [std-error-handling]
     rules:
+      # Enforced area by area as SQL moves into internal/store
+      # (docs/architecture.md, section 5): add each new area's file here.
+      - path-except: ^internal/store/(querier|bookmarks)\.go$
+        linters: [noctx, errcheck, sqlclosecheck]
       # Test helpers are allowed to be long table-driven functions.
       - path: _test\.go
         linters: [gocyclo, gocognit]

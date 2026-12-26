@@ -203,13 +203,16 @@ func (s *Server) createBookmark(c *ctx) (J, error) {
 		return nil, err
 	}
 	now := store.Now()
-	_, err = c.db().Exec(`INSERT INTO bookmarks(user_id,share_url_id,encrypted_url_password,address_id,address_key_id,created,modified) VALUES(?,?,?,?,?,?,?)`,
-		c.userID, u.ID, optStr(b.EncryptedUrlPassword), b.AddressID, b.AddressKeyID, now, now)
+	pass := sql.NullString{}
+	if b.EncryptedUrlPassword != nil && *b.EncryptedUrlPassword != "" {
+		pass = sql.NullString{String: *b.EncryptedUrlPassword, Valid: true}
+	}
+	err = store.AddBookmark(c.Context(), c.db(), store.Bookmark{UserID: c.userID, ShareURLID: u.ID, EncryptedURLPassword: pass,
+		AddressID: b.AddressID, AddressKeyID: b.AddressKeyID, Created: now, Modified: now})
+	if errors.Is(err, store.ErrExists) {
+		return nil, errf(422, codeAlreadyExists, "This link is already saved")
+	}
 	if err != nil {
-		var exists int
-		if c.db().QueryRow(`SELECT COUNT(*) FROM bookmarks WHERE user_id=? AND share_url_id=?`, c.userID, u.ID).Scan(&exists) == nil && exists > 0 {
-			return nil, errf(422, codeAlreadyExists, "This link is already saved")
-		}
 		return nil, err
 	}
 	return J{"BookmarkShareURL": J{"UserID": c.userID, "Token": u.Token, "ShareURLID": u.ID,
@@ -221,31 +224,13 @@ func (s *Server) deleteBookmark(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{}, changed(c.db().Exec(`DELETE FROM bookmarks WHERE user_id=? AND share_url_id=?`, c.userID, u.ID))
+	return J{}, store.DeleteBookmark(c.Context(), c.db(), c.userID, u.ID)
 }
 
 // listBookmarks returns the caller's saved public links that still work.
 func (s *Server) listBookmarks(c *ctx) (J, error) {
-	rows, err := c.db().Query(`SELECT share_url_id, encrypted_url_password, created FROM bookmarks WHERE user_id=? ORDER BY created`, c.userID)
+	list, err := store.Bookmarks(c.Context(), c.db(), c.userID)
 	if err != nil {
-		return nil, err
-	}
-	type bm struct {
-		urlID   string
-		pass    sql.NullString
-		created int64
-	}
-	var list []bm
-	for rows.Next() {
-		var b bm
-		if err := rows.Scan(&b.urlID, &b.pass, &b.created); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		list = append(list, b)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	// A saved link is usually another organization's: its link, share and
@@ -253,7 +238,7 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 	pub := s.st.SystemQ("saved public links")
 	out := []J{}
 	for _, b := range list {
-		u, err := s.activeURLIn(pub, b.urlID)
+		u, err := s.activeURLIn(pub, b.ShareURLID)
 		var ae *apiError
 		if errors.As(err, &ae) || errors.Is(err, sql.ErrNoRows) {
 			continue // revoked or expired links drop out of the list
@@ -270,7 +255,7 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, J{"EncryptedUrlPassword": nullStr(b.pass), "CreateTime": b.created, "Token": t})
+		out = append(out, J{"EncryptedUrlPassword": nullStr(b.EncryptedURLPassword), "CreateTime": b.Created, "Token": t})
 	}
 	return J{"Bookmarks": out}, nil
 }
