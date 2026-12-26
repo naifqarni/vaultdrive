@@ -80,7 +80,10 @@ services:
     networks:
       db: {}
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "vaultdrive", "-d", "vaultdrive"]
+      # Signs in as the server's user over TCP, with the password from
+      # postgres.env: if the init scripts did not run, it fails and the
+      # server does not start.
+      test: ["CMD-SHELL", "psql -h 127.0.0.1 -U vaultdrive -d vaultdrive -Atqc 'SELECT 1' >/dev/null"]
       interval: 5s
       timeout: 5s
       retries: 20

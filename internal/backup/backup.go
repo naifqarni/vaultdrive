@@ -68,9 +68,12 @@ type Manifest struct {
 	SchemaVersion int64     `json:"schema_version"` // newest migration in drive.db
 	DBSHA256      string    `json:"db_sha256"`
 	// Blocks is the block directory, relative to the snapshot directory.
-	Blocks     string `json:"blocks"`
-	BlockCount int64  `json:"block_count"` // uploaded blocks the rows name
-	BlockBytes int64  `json:"block_bytes"`
+	Blocks string `json:"blocks"`
+	// DatabaseOnly marks a snapshot without blocks (Options.DatabaseOnly):
+	// it restores only into a block store that already holds them.
+	DatabaseOnly bool  `json:"database_only,omitempty"`
+	BlockCount   int64 `json:"block_count"` // uploaded blocks the rows name
+	BlockBytes   int64 `json:"block_bytes"`
 	// Missing counts blocks the rows name that were gone from the block
 	// store when they were copied: deleted after the database was read.
 	// MissingIDs lists the first of them.
@@ -81,12 +84,23 @@ type Manifest struct {
 	Tables map[string]int64 `json:"tables"` // rows per table
 }
 
+// errInconsistentDatabaseOnly refuses a manifest that says it holds the
+// database only but names a block directory: Snapshot never writes one, so
+// it was edited, and believing it would skip checking blocks that are there.
+var errInconsistentDatabaseOnly = errors.New("backup: the manifest says database only but names a block directory; it was not written by vaultdrive backup")
+
 // Options change what Snapshot writes.
 type Options struct {
 	// BlocksDir is where blocks are copied; dir/blocks when empty.
 	BlocksDir string
 	// ConfigFile, when set, is copied into the snapshot as config.env.
 	ConfigFile string
+	// DatabaseOnly copies the database and no blocks: for moving a server
+	// to another database while its blocks stay where they are (the move
+	// from SQLite to Postgres), on a machine without room for a second copy
+	// of them. Restore then checks that the block store it writes to holds
+	// every block, and copies none.
+	DatabaseOnly bool
 	// Workers copy blocks in parallel; 8 when zero.
 	Workers int
 	Log     *slog.Logger
@@ -168,13 +182,18 @@ func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir str
 	if err != nil {
 		return nil, err
 	}
-	dst, err := blobstore.NewDir(blocksDir)
-	if err != nil {
-		return nil, err
-	}
-	copied, missing, err := copyBlocks(ctx, blocks, src, dst, opt.Workers)
-	if err != nil {
-		return nil, fmt.Errorf("backup: copy blocks: %w", err)
+	var copied int
+	var missing []string
+	if opt.DatabaseOnly {
+		m.DatabaseOnly = true
+	} else {
+		dst, err := blobstore.NewDir(blocksDir)
+		if err != nil {
+			return nil, err
+		}
+		if copied, missing, err = copyBlocks(ctx, blocks, src, dst, opt.Workers); err != nil {
+			return nil, fmt.Errorf("backup: copy blocks: %w", err)
+		}
 	}
 	for _, b := range blocks {
 		m.BlockCount++
@@ -186,10 +205,12 @@ func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir str
 	if m.Missing > 0 {
 		opt.log().Warn("backup: blocks deleted while the backup ran are not in it", "missing", m.Missing)
 	}
-	if m.Blocks, err = filepath.Rel(dir, blocksDir); err != nil {
-		return nil, err
+	if !m.DatabaseOnly {
+		if m.Blocks, err = filepath.Rel(dir, blocksDir); err != nil {
+			return nil, err
+		}
+		m.Blocks = filepath.ToSlash(m.Blocks)
 	}
-	m.Blocks = filepath.ToSlash(m.Blocks)
 	if opt.ConfigFile != "" {
 		if err := copyConfig(opt.ConfigFile, filepath.Join(dir, ConfigName)); err != nil {
 			return nil, fmt.Errorf("backup: copy config file: %w", err)

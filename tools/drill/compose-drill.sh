@@ -116,7 +116,7 @@ if [ "$db" = move ]; then
 	step "move to Postgres in place"
 	docker compose stop vaultdrive
 	# A backup taken once nothing writes any more, so none of it is lost.
-	docker compose run --rm --no-deps vaultdrive backup -out /backups/move
+	docker compose run --rm --no-deps vaultdrive backup -out /backups/move -database-only
 	sed -i "s#^VAULTDRIVE_DB=.*#VAULTDRIVE_DB=$pg_url#" vaultdrive.env
 	# Before the restore the server refuses to start on the empty database.
 	if out=$(timeout 120 docker compose run --rm --no-deps vaultdrive 2>&1); then

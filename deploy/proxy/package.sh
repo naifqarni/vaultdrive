@@ -48,6 +48,7 @@ cp -r "$repo/web/landing" "$stage/vaultdrive/web/landing"
 # The help pages (web/help), checked and built from the repository; served at /help/.
 node "$repo/web/help/build.mjs" --strict --out "$stage/vaultdrive/web/help"
 cp "$here/compose.yaml" "$here/Caddyfile" "$here/nginx.conf.example" "$stage/vaultdrive/"
+cp -rL "$here/postgres-init" "$stage/vaultdrive/postgres-init"
 cp "$repo/deploy/vaultdrive.env.example" "$stage/vaultdrive/vaultdrive.env.example"
 # The monitoring stack (docs/monitoring.md), without secrets.
 cp -r "$repo/deploy/monitoring" "$stage/vaultdrive/monitoring"

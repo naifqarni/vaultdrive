@@ -65,6 +65,7 @@ mkdir -p /opt/vaultdrive && cd /opt/vaultdrive
 tar -xzf /tmp/vaultdrive-v0.1.0-deploy.tar.gz --strip-components=1
 docker load < /tmp/vaultdrive-v0.1.0-image.tar.gz
 cp vaultdrive.env.example vaultdrive.env && chmod 600 vaultdrive.env
+(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)   # the database password
 $EDITOR vaultdrive.env
 cat > .env <<EOF
 FRONT_NETWORK=the_front_proxys_network
@@ -168,8 +169,43 @@ every request seems to come from the proxy: all clients share one rate-limit all
 organization network allow-lists see the proxy's address. The server logs the addresses it is
 given at start.
 
+## The database
+
+The stack runs Postgres (`postgres`, container `vaultdrive-postgres`) on a network only the
+server joins, as `deploy/compose.yaml` does ([storage.md](storage.md)). `vaultdrive.env.example`
+already points the server at it; its password is `PGPASSWORD` in `postgres.env`, next to
+`compose.yaml`. On its first start Postgres runs `postgres-init/`: the server gets an ordinary
+database user, and the superuser signs in only on the machine
+(`docker compose exec postgres psql -U postgres`).
+
+### Moving from SQLite to Postgres
+
+A server installed before Postgres was standard keeps its database in SQLite (`VAULTDRIVE_DB`
+empty) and logs a warning on every start. Move it with the server stopped; the blocks stay where
+they are. In `/opt/vaultdrive`, after unpacking a release that has `postgres-init/`:
+
+```sh
+(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)
+docker compose up -d --wait postgres
+docker compose stop vaultdrive
+docker compose run --rm --no-deps vaultdrive backup -out /backups/move -database-only
+docker compose run --rm --no-deps vaultdrive verify-backup -from /backups/move
+# in vaultdrive.env: VAULTDRIVE_DB=postgres://vaultdrive@postgres:5432/vaultdrive?sslmode=disable
+docker compose run --rm --no-deps vaultdrive restore -from /backups/move
+docker compose up -d
+docker compose exec vaultdrive vaultdrive audit verify
+docker compose exec vaultdrive vaultdrive secrets status
+```
+
+Free space, going back, and the copies to delete afterwards are as in
+[storage.md, "Moving from SQLite to Postgres"](storage.md#moving-from-sqlite-to-postgres). Run
+each `docker compose run` only while the server is stopped: a compose file that gives the
+service a fixed address (the operator panel's) would otherwise clash with the running server.
+
 ## Upgrade and roll back
 
 Load the new image, unpack the new web builds over `web/`, change `VAULTDRIVE_IMAGE` and run
-`docker compose up -d`. Take a backup first (`vaultdrive backup`, see self-hosting.md); to roll
+`docker compose up -d`. A release that brings Postgres to this layout (the first with
+`postgres-init/`) also needs `postgres.env` before that `up`, even while the server stays on
+SQLite: `(umask 077; echo "PGPASSWORD=$(openssl rand -hex 32)" > postgres.env)`. Take a backup first (`vaultdrive backup`, see self-hosting.md); to roll
 back, put the old image tag back and restore the backup if the database was migrated.
