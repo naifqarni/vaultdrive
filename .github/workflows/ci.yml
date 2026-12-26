@@ -410,7 +410,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Runbook drill on the compose stack (SQLite, then Postgres)
+      - name: Runbook drill on the compose stack (SQLite, Postgres, SQLite moved to Postgres)
         run: |
           docker tag vaultdrive:ci vaultdrive:local
           echo "127.0.0.1 drive.vaultdrive.localhost" | sudo tee -a /etc/hosts
@@ -420,6 +420,7 @@ jobs:
           docker ps -a
           tools/drill/compose-drill.sh
           DB=postgres tools/drill/compose-drill.sh
+          DB=move tools/drill/compose-drill.sh
       - name: Keycloak backup and restore scripts
         run: tools/drill/keycloak-scripts-test.sh
       - name: Operations listener serves metrics and stats

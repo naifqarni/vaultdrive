@@ -1,10 +1,10 @@
 # Storage backends
 
-The server keeps two kinds of data, and each has a pluggable backend. The defaults need nothing but a data directory.
+The server keeps two kinds of data, and each has a pluggable backend.
 
-| Data | Default | Alternative | Flag (env) |
+| Data | Standard | Alternative | Flag (env) |
 |---|---|---|---|
-| Metadata (accounts, links, revisions, events...) | SQLite in `DATA/drive.db` | Postgres 12+ | `-db` (`VAULTDRIVE_DB`) |
+| Metadata (accounts, links, revisions, events...) | Postgres 12+ (the `postgres` service in `deploy/compose.yaml`) | SQLite in `DATA/drive.db`, **being retired**: move it (below) | `-db` (`VAULTDRIVE_DB`) |
 | Encrypted file blocks | files in `DATA/blocks/` | any S3-compatible bucket, optionally mirrored to a second store | `-blocks` (`VAULTDRIVE_BLOCKS`), `-blocks-mirror` |
 
 The API behaves the same on every combination: CI runs the full contract suite on SQLite with local blocks, and again on Postgres with a real S3-compatible service (SeaweedFS) and with an in-process fake S3.
@@ -31,7 +31,43 @@ Notes:
 
 - Transactions run concurrently at READ COMMITTED; see "Transactions" below. Statements outside a transaction run concurrently too.
 - Login names and emails compare case-insensitively under Unicode rules on Postgres, and under ASCII rules on SQLite.
-- To move an existing SQLite server to Postgres (or local blocks to S3), take a `vaultdrive backup`, point `-db` and `-blocks` at the new backends and `vaultdrive restore` it ([backup-restore.md](backup-restore.md)).
+- To move local blocks to S3, take a `vaultdrive backup`, point `-blocks` at the bucket and `vaultdrive restore` it ([backup-restore.md](backup-restore.md)).
+
+## Moving from SQLite to Postgres
+
+Postgres is the database vaultdrive supports from now on; a coming release stops starting on
+SQLite. A SQLite server logs a warning on every start until it has moved. The move is a backup
+of the SQLite database restored into an empty Postgres one. The rows are copied as they are, so
+the secrets sealed with `secrets.key`, the audit logs and their signatures, sessions and share
+links all keep working; the keys in the data directory (`secrets.key`, `audit-signing.key`)
+and the blocks stay where they are. `tools/drill/compose-drill.sh` runs this procedure in CI
+(`DB=move`).
+
+On the compose stack (`deploy/compose.yaml` runs the `postgres` service):
+
+```sh
+cd deploy
+# 1. Give Postgres a password: one long random value, in vaultdrive.env.
+#    POSTGRES_PASSWORD=<it>    (leave VAULTDRIVE_DB empty for now)
+docker compose up -d --wait postgres
+# 2. Stop the server and back it up, so nothing written later is lost.
+docker compose stop vaultdrive
+docker compose run --rm --no-deps vaultdrive backup -out /backups/move
+docker compose run --rm --no-deps vaultdrive verify-backup -from /backups/move -deep
+# 3. Point it at Postgres, in vaultdrive.env:
+#    VAULTDRIVE_DB=postgres://vaultdrive:<it>@postgres:5432/vaultdrive?sslmode=disable
+docker compose run --rm --no-deps vaultdrive restore -from /backups/move
+docker compose up -d --wait
+docker compose exec vaultdrive vaultdrive audit verify
+docker compose exec vaultdrive vaultdrive secrets status
+```
+
+If the server is switched to Postgres before the restore, it refuses to start while
+`DATA/drive.db` still holds accounts and Postgres holds none, instead of showing every user an
+empty server; the error names the file and this section. `DATA/drive.db` is left in place after
+the move: it is the way back. To go back, empty `VAULTDRIVE_DB` and start the server; anything
+written after the move is then lost. Delete the file (and `DATA/migration-backups/`) once the
+server has run on Postgres for a while.
 
 ## Schema migrations
 

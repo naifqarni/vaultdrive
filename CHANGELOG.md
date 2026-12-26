@@ -168,6 +168,12 @@ manual step).
 
 ### Changed
 
+- Postgres is now the standard database: `deploy/compose.yaml` runs a
+  `postgres` service (it replaces `deploy/compose.postgres.yaml`), and the
+  docs size every install on Postgres. SQLite is deprecated: a server on
+  SQLite logs a warning on every start, and a coming release stops
+  starting on it. See docs/storage.md, "Moving from SQLite to Postgres".
+
 - Drive's web app has a new, simpler look (FSS v7): one top bar with search,
   "New" at the top of the sidebar, a shorter sidebar (My files, Recent,
   Starred, Shared, then Photos, Computers and Trash), and a file list with
@@ -271,6 +277,18 @@ manual step).
   locks out new visitors or slows every request.
 
 ### Upgrade notes
+
+- **Compose installs**: `deploy/compose.yaml` now starts Postgres, and the
+  server waits for it. Add `POSTGRES_PASSWORD=<a long random value>` to
+  `vaultdrive.env` before `docker compose up`, or Postgres refuses to
+  start and the server with it. Remove `compose.postgres.yaml` from
+  `COMPOSE_FILE` in `deploy/.env`: the file is gone. A server that stays on
+  SQLite for now keeps `VAULTDRIVE_DB` empty; move it with docs/storage.md,
+  "Moving from SQLite to Postgres". With your own Postgres, turn the stack's
+  off as docs/runbook.md, 1.3 shows.
+- A server set to Postgres refuses to start while the Postgres database has
+  no accounts and `DATA/drive.db` still has some: move the data first, or
+  rename the file if the server is meant to start empty.
 
 - Organization administrators are now signed out after 15 minutes without
   use and 12 hours after sign-in, unless the organization sets its own

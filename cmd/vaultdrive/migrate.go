@@ -136,3 +136,42 @@ func migrate(args []string) error {
 	fmt.Printf("schema version %d: all %d migrations applied\n", v, len(all))
 	return nil
 }
+
+// refuseSQLiteLeftBehind stops serve from starting on an empty Postgres
+// database while the data directory still holds a SQLite database with
+// accounts: that is a server whose configuration was switched to Postgres
+// before its data was moved, and starting would show every user an empty
+// server. Restore and the other commands are not stopped, so the data can
+// be moved (docs/storage.md, "Moving from SQLite to Postgres").
+func refuseSQLiteLeftBehind(dir string, st *store.Store) error {
+	if st.Dialect != "postgres" {
+		return nil
+	}
+	path := filepath.Join(dir, "drive.db")
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	var inPostgres int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&inPostgres); err != nil {
+		return fmt.Errorf("count the accounts in Postgres: %w", err)
+	}
+	if inPostgres > 0 {
+		return nil
+	}
+	old, err := store.OpenReadOnly(dir)
+	if err != nil {
+		return fmt.Errorf("%s is there but cannot be read (%w); move it away if it is not this server's data", path, err)
+	}
+	defer old.Close()
+	var inSQLite int
+	if err := old.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&inSQLite); err != nil {
+		// A file with no users table holds no accounts to lose.
+		return nil
+	}
+	if inSQLite == 0 {
+		return nil
+	}
+	return fmt.Errorf("the Postgres database is empty, but %s holds %d accounts: move them into Postgres first "+
+		"(vaultdrive backup, then vaultdrive restore with VAULTDRIVE_DB set; docs/storage.md, \"Moving from SQLite to Postgres\"), "+
+		"or rename %s if this server is meant to start empty", path, inSQLite, path)
+}
