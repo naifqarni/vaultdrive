@@ -424,32 +424,40 @@ jobs:
       # database, and start a second server on the copy. That server also
       # runs the scheduled backup, whose first snapshot must verify.
       - name: Back up, restore and serve the copy
+        # This step hung until the job was cancelled about once in 30 runs
+        # (PRs 440 and 462), and a cancelled job keeps no log. Each command
+        # now has its own time limit, so a hang fails here and says where.
+        timeout-minutes: 10
         run: |
+          t() { local secs=$1; shift; timeout --kill-after=10 "$secs" "$@" || { rc=$?; [ "$rc" -eq 124 ] && echo "::error::timed out after ${secs}s: $*"; return "$rc"; }; }
           restored='postgres://vaultdrive:ci-password@pg:5432/restored?sslmode=disable'
-          docker exec vd vaultdrive verify-backup -from /backups/ci -deep
-          docker exec vd vaultdrive backup -dir /backups/set
-          docker exec vd vaultdrive verify-backup -from /backups/set -deep
+          t 120 docker exec vd vaultdrive verify-backup -from /backups/ci -deep
+          t 120 docker exec vd vaultdrive backup -dir /backups/set
+          t 120 docker exec vd vaultdrive verify-backup -from /backups/set -deep
           # The audit signing key and the secrets key are never in a backup:
           # the operator carries them. Without the secrets key, which signs
-          # the backup, restore refuses.
-          if docker exec -e VAULTDRIVE_DB="$restored" vd vaultdrive restore -from /backups/set -data /backups/restored; then
-            echo "restored without the secrets key"; exit 1
+          # the backup, restore refuses. Refusals: a time-out (124 and up)
+          # counts as a failure of the check, not as the refusal it expects.
+          rc=0; t 120 docker exec -e VAULTDRIVE_DB="$restored" vd vaultdrive restore -from /backups/set -data /backups/restored || rc=$?
+          if [ "$rc" -eq 0 ] || [ "$rc" -ge 124 ]; then
+            echo "restored without the secrets key, or hung (exit $rc)"; exit 1
           fi
           # (the image has no shell or cp: stream them as a tar, which keeps owner and mode)
           docker cp vd:/data/audit-signing.key - | docker cp - vd:/backups/restored/
           docker cp vd:/data/secrets.key - | docker cp - vd:/backups/restored/
-          docker exec -e VAULTDRIVE_DATA=/backups/restored vd vaultdrive verify-backup -from /backups/set | grep -q 'signed with this server'
-          docker exec -e VAULTDRIVE_DB="$restored" vd vaultdrive restore -from /backups/set -data /backups/restored
-          if docker exec -e VAULTDRIVE_DB="$restored" vd vaultdrive restore -from /backups/set -data /backups/restored; then
-            echo "a second restore over the same accounts succeeded"; exit 1
+          t 120 docker exec -e VAULTDRIVE_DATA=/backups/restored vd vaultdrive verify-backup -from /backups/set | grep -q 'signed with this server'
+          t 120 docker exec -e VAULTDRIVE_DB="$restored" vd vaultdrive restore -from /backups/set -data /backups/restored
+          rc=0; t 120 docker exec -e VAULTDRIVE_DB="$restored" vd vaultdrive restore -from /backups/set -data /backups/restored || rc=$?
+          if [ "$rc" -eq 0 ] || [ "$rc" -ge 124 ]; then
+            echo "a second restore over the same accounts succeeded or hung (exit $rc)"; exit 1
           fi
           docker exec -d -e VAULTDRIVE_DB="$restored" -e VAULTDRIVE_LISTEN=0.0.0.0:8081 -e VAULTDRIVE_METRICS_ADDR=0.0.0.0:9091 \
             -e VAULTDRIVE_BACKUP_DIR=/backups/scheduled vd vaultdrive serve -data /backups/restored
           for i in $(seq 30); do curl -fs http://127.0.0.1:8081/tests/ping && break; sleep 1; done
-          curl -fsS http://127.0.0.1:9091/stats | grep -q '"users": 1'
-          for i in $(seq 30); do docker exec vd vaultdrive verify-backup -from /backups/scheduled && break; sleep 1; done
-          docker exec vd vaultdrive verify-backup -from /backups/scheduled
-          curl -fsS http://127.0.0.1:9091/metrics | grep -q '^vaultdrive_backup_last_success_timestamp_seconds'
+          t 30 curl -fsS http://127.0.0.1:9091/stats | grep -q '"users": 1'
+          for i in $(seq 30); do t 60 docker exec vd vaultdrive verify-backup -from /backups/scheduled && break; sleep 1; done
+          t 120 docker exec vd vaultdrive verify-backup -from /backups/scheduled
+          t 30 curl -fsS http://127.0.0.1:9091/metrics | grep -q '^vaultdrive_backup_last_success_timestamp_seconds'
       # The runbook itself (docs/runbook.md) on the compose stack:
       # install, accounts and files, back up, copy off, destroy every
       # volume, restore into a fresh install, sign in and read every file.

@@ -9,17 +9,16 @@
  *   npx playwright test tests/outside-sharing.spec.ts --reporter=list
  *
  * Both accounts must be administrators of an organization or able to set one up (multi-user
- * support), on different organizations. With E2E_GUEST_SQL_DB (a SQLite data directory's
- * database, local servers only) the test adds a guest row for the first organization, since a
+ * support), on different organizations. With E2E_GUEST_SQL_DB (a SQLite data directory's drive.db,
+ * or a postgres:// address; local servers only) the test adds a guest row for the first organization, since a
  * real guest needs an invitation email. Screenshots go to test-results/outside-sharing/.
  */
 import { type Page, expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { signedIn } from './helpers';
+import { signedIn, sqlRun } from './helpers';
 
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
@@ -119,19 +118,13 @@ test('admins link their organizations, set the policy and remove a guest', async
 
     // A guest of Acme (added straight to the database: a real one needs an invitation email).
     if (guestDB) {
-        const script = `
-import sqlite3, sys, time
-db = sqlite3.connect(sys.argv[1])
-org = db.execute("SELECT tenant_id FROM users WHERE name=?", (sys.argv[2],)).fetchone()[0]
-gid = "guest-" + sys.argv[3]
-email = "gina-" + sys.argv[3] + "@outside.test"
-now = int(time.time())
-db.execute("INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created,tenant_id,guest_of) VALUES(?,?,?,?,?,'',0,?,?,?)",
-    (gid, "guest:" + org + ":" + email, "gina", b"0" * 10, b"0" * 256, now, org, org))
-db.execute("INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)", ("addr-" + gid, gid, "guest:" + org + ":" + email))
-db.commit()
-`;
-        execFileSync('python3', ['-c', script, guestDB, admin.user, run]);
+        const org = sqlRun(guestDB, 'SELECT tenant_id FROM users WHERE name=?', [admin.user]);
+        const gid = `guest-${run}`;
+        const email = `gina-${run}@outside.test`;
+        const now = Math.floor(Date.now() / 1000);
+        sqlRun(guestDB, "INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created,tenant_id,guest_of) VALUES(?,?,?,?,?,'',0,?,?,?)",
+            [gid, `guest:${org}:${email}`, 'gina', Buffer.alloc(10, '0'), Buffer.alloc(256, '0'), now, org, org]);
+        sqlRun(guestDB, 'INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)', [`addr-${gid}`, gid, `guest:${org}:${email}`]);
         await openPage(a);
         const guests = a.getByTestId('outside-sharing-guests');
         await expect(guests).toContainText(`gina-${run}@outside.test`);
