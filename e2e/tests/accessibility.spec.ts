@@ -637,8 +637,16 @@ test.describe.serial('pages', () => {
             await account.goto(`${accountURL}/u/0/drive/users-addresses`);
             const start = account.getByTestId('vd-org-setup:start');
             if (await start.waitFor({ timeout: 15_000 }).then(() => true, () => false)) {
-                await account.getByRole('heading', { level: 1 }).first().hover();
-                await expect(start).toBeHidden({ timeout: 60_000 });
+                try {
+                    await account.getByRole('heading', { level: 1 }).first().hover({ timeout: 90_000 });
+                    await expect(start).toBeHidden({ timeout: 60_000 });
+                } catch (e) {
+                    // TEMP diagnostics (artifacts are not readable where this is debugged).
+                    const dialogs = await account.getByRole('dialog').allInnerTexts().catch(() => []);
+                    const body = (await account.locator('body').innerText().catch(() => '')).slice(0, 600);
+                    console.log(`::warning::a11y-debug url=${account.url()} dialogs=${JSON.stringify(dialogs).slice(0, 800).replace(/\n/g, ' ')} body=${JSON.stringify(body).replace(/\n/g, ' ')}`);
+                    throw e;
+                }
             }
         }
     });

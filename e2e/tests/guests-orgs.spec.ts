@@ -237,11 +237,16 @@ const accountPage = async (p: Person) => {
     const page = await p.context.newPage();
     watch(p, page);
     await page.goto(`${accountURL}/login`);
-    // Signed in before in this browser: the Account app goes straight in, or lists the account.
+    // Signed in before in this browser: the Account app goes straight in (on to Drive in the
+    // shipped build, web/scripts/minimal.mjs), or lists the account.
     const username = page.locator('#username');
-    await expect(username.or(page.getByText(p.email).first())).toBeVisible({ timeout: 30_000 });
+    const listed = page.getByText(p.email).first();
+    const inApp = () => /^\/(u\/\d+|apps)(\/|$)/.test(new URL(page.url()).pathname);
+    await expect
+        .poll(async () => (await username.isVisible()) || inApp() || (await listed.isVisible()), { timeout: 30_000 })
+        .toBe(true);
     if (!(await username.isVisible())) {
-        if (!/\/u\/\d|\/apps/.test(page.url())) {
+        if (!inApp()) {
             await page.getByText(p.email).first().click();
         }
         await signedIn(page);

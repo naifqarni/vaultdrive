@@ -341,7 +341,8 @@ const hiddenSections = [
 const hiddenSubsections = [
     'sentinel', // Proton Sentinel, a paid Proton service
     'breaches', // dark web monitoring, a Proton service
-    'logs', // the account monitor: this server keeps no sign-in log
+    // 'logs' (Session and security logs) stays: the server keeps each user's own sign-in and
+    // security log (internal/server/account_logs.go; e2e/tests/org-admin.spec.ts, j2).
     'third-party', // video conferencing integrations (Proton Meet, Zoom)
     'pmme', // Identity and addresses: the short-domain address, a paid Proton Mail address
     'alias-promotion', // Identity and addresses: "Try Proton Pass" for email aliases
