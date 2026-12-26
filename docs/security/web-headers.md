@@ -29,10 +29,10 @@ For a host with app siblings (`drive.<domain>`, `account.<domain>`, `calendar.<d
 | Directive | Value | Why |
 |---|---|---|
 | `default-src` | `'self'` | Anything not named below: the deployment's own host only. |
-| `script-src` | `'self' 'wasm-unsafe-eval' 'sha256-4dPh…' 'sha256-3yxP…'` | The apps' own script files; WebAssembly (OpenPGP's crypto, the sandboxed preview libraries); two inline scripts by hash: Drive's "something went wrong" script in `index.html` and `urls.html`, and the API's challenge frame (`internal/server/challenge.go`). No `'unsafe-inline'`, no `'unsafe-eval'`. |
+| `script-src` | `'self' 'wasm-unsafe-eval' 'sha256-3yxP…'` | The apps' own script files; WebAssembly (OpenPGP's crypto, the sandboxed preview libraries); one inline script by hash, the API's challenge frame (`internal/server/challenge.go`), whose text comes from the server's source. The apps' pages have no inline script: Drive's "something went wrong" script (`index.html`, `urls.html`) is moved into a file at build time (see "How it is kept true"). No `'unsafe-inline'`, no `'unsafe-eval'`. |
 | `style-src` | `'self' 'unsafe-inline'` | Proton's apps set inline styles everywhere (style attributes, `<style>` from the design system). Styles cannot run script. |
 | `img-src`, `media-src` | `'self' blob: data:` | Thumbnails and previews are decrypted in the page into `blob:` URLs. No image from other hosts (no tracking pixels in calendar invitations or contacts). |
-| `font-src` | `'self' data: drive.<d> account.<d> calendar.<d>` | The challenge frame on `<app>-api.<d>` gets the app's styles, which name the app's fonts. |
+| `font-src` | `'self' data: drive.<d> account.<d> calendar.<d>` | The challenge frame on `<app>-api.<d>` gets the app's styles, which name the app's fonts. A font from another origin loads only with CORS, so font files (`.woff2`, `.woff`, `.ttf`, `.otf`, and nothing else) answer `Access-Control-Allow-Origin` with the request's `Origin` when it is `drive.`, `account.`, `calendar.` or their `-api.` host under the same domain and port as the font's host (`@fontsibling`, with `Vary: Origin`); any other origin gets no header. Fonts are public files, so this exposes nothing. |
 | `connect-src` | `'self' blob: data:` | The API and block storage are on the app's own host (`/api`, `/storage`); websockets to it are `'self'` too. Nothing can be sent to another host. |
 | `worker-src` | `'self' blob:` | Drive's download service worker, crypto workers. |
 | `frame-src`, `child-src` | `'self' blob: data: drive.<d> account.<d> calendar.<d> office.<d> drive-api.<d> account-api.<d> calendar-api.<d>` | Previews in `blob:` frames, the office editor on `office.<d>`, the challenge frame on `<app>-api.<d>`, Account's storage frame. Drive adds a second policy, `frame-src 'self' blob: data: *.<d>` (`drive_frames`), which predates this one. |
@@ -64,13 +64,27 @@ is served by the server on its own port with `default-src 'none'; script-src 'se
 
 ## How it is kept true
 
-- **Hashes.** `web/scripts/csp-inline.mjs` checks every page of a build: each inline script
-  that runs must be listed by hash in `app_headers`, and no page may have an inline event
-  handler or a `javascript:` URL. The web image build (`web/Dockerfile`, stage `csp`),
+- **No inline scripts in the apps' pages.** A policy can allow an inline script only by the
+  hash of its exact text, and the text of Proton's inline scripts is not the same in every
+  build: a production build minifies it (html-webpack-plugin's `minifyJS`, terser), a
+  development build keeps it as written, and another tool version on the build machine can
+  change it again. (Drive's "something went wrong" script hashes to `sha256-4dPh…` in a
+  development build and `sha256-/ELZ…` in a production one; only the first was listed, so a
+  production build served it blocked.) So `web/scripts/csp-fixes.mjs`, which every build runs
+  (`web/build.sh`, `e2e/scripts/build-client.sh`), moves each inline script of the apps' page
+  templates (`applications/<app>/src/*.ejs`) into `/assets/csp/inline-<hash>.js` (from the
+  app's `public/` folder, copied into the build unminified) and loads it with `<script src>`,
+  which `'self'` allows. It stays at the same place in the page, after the deferred bundle tags
+  it looks for. Removing inline scripts is what the CSP specification and OWASP recommend over
+  hashes; nonces would need a server-rendered page, which these static builds are not.
+- **The build check.** `web/scripts/csp-inline.mjs` checks every page of a build: each inline
+  script that runs must be listed by hash in `app_headers` (now only the challenge frame's
+  qualifies, hashed as the browser reads it, with CR LF as LF), and no page may have an inline
+  event handler or a `javascript:` URL. The web image build (`web/Dockerfile`, stage `csp`),
   `deploy/proxy/package.sh` and the browser test server (`e2e/scripts/serve-client.mjs`) run
-  it, so a WebClients bump that changes Drive's inline script fails the build instead of
-  shipping a page whose script is refused. The challenge frame's hash is checked by
-  `TestChallengeScriptHashInAppPolicy`.
+  it on the builds they ship or serve, so a WebClients bump that adds an inline script csp-fixes
+  cannot move fails the build instead of shipping a page whose script is refused. The challenge
+  frame's hash is checked by `TestChallengeScriptHashInAppPolicy`.
 - **Browser tests.** `e2e/scripts/serve-client.mjs` sends the headers of `app_headers` (read
   from `web/Caddyfile`) on every app page and API answer, with a `report-uri` to itself. Every
   spec, in Chromium, Firefox, WebKit and Edge, runs under the enforced policy, and

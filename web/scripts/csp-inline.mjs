@@ -7,8 +7,10 @@
 //
 //   node web/scripts/csp-inline.mjs web/Caddyfile <dist directory>...
 //
-// web/build.sh runs it on every image build, and e2e/scripts/serve-client.mjs on the builds
-// the browser tests serve.
+// The web image (web/Dockerfile, stage csp) and deploy/proxy/package.sh run it on the builds
+// they ship, and e2e/scripts/serve-client.mjs on the builds the browser tests serve. The apps'
+// own pages have no inline script left (web/scripts/csp-fixes.mjs moves them into files): the
+// one hash the policy lists is the API's challenge frame, which no build step changes.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -44,7 +46,9 @@ export const checkPage = (html, allowed) => {
         if (!runs(attrs) || body.trim() === '') {
             continue;
         }
-        const hash = `sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}`;
+        // The browser hashes the script's text as parsed, with every CR LF or lone CR read as LF.
+        const text = body.replace(/\r\n?/g, '\n');
+        const hash = `sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}`;
         if (!allowed.has(hash)) {
             problems.push(`an inline script the policy does not allow: '${hash}' (${JSON.stringify(body.trim().slice(0, 60))}...)`);
         }
@@ -104,7 +108,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         console.error(`csp-inline: ${p}`);
     }
     if (problems.length) {
-        console.error('csp-inline: add the hash to script-src in (app_headers) of web/Caddyfile, deploy/Caddyfile and deploy/proxy/Caddyfile, or move the script to a file');
+        console.error(
+            "csp-inline: move the script to a file (web/scripts/csp-fixes.mjs does that for the apps' page templates); " +
+                "a hash in (app_headers) holds only for text no build step changes, such as the API's challenge frame"
+        );
         process.exit(1);
     }
     console.log(`csp-inline: ${dirs.length} builds, every inline script allowed by the apps' policy`);

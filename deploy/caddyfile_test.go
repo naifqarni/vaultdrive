@@ -380,7 +380,11 @@ func TestAppHeadersEverywhere(t *testing.T) {
 	for _, s := range []string{`Strict-Transport-Security "max-age=31536000"`, `X-Content-Type-Options "nosniff"`,
 		`Referrer-Policy "strict-origin-when-cross-origin"`, `Cross-Origin-Opener-Policy "same-origin"`,
 		`Cross-Origin-Resource-Policy "same-site"`, `Permissions-Policy "camera=(), microphone=(), geolocation=()`,
-		"header @appsibling +Content-Security-Policy", "header @appalone +Content-Security-Policy"} {
+		"header @appsibling +Content-Security-Policy", "header @appalone +Content-Security-Policy",
+		// The fonts' CORS for the challenge frame (tools/drill/font-cors-test.sh runs it in Caddy).
+		"@fontsibling expression `path('*.woff2', '*.woff', '*.ttf', '*.otf') && ",
+		"{re.fonthost.1} + {re.fonthost.2} == {re.fontorigin.1} + {re.fontorigin.2}`",
+		`header @fontsibling Access-Control-Allow-Origin "{http.request.header.Origin}"`, "header @fontfiles +Vary Origin"} {
 		if !strings.Contains(want, s) {
 			t.Errorf("(app_headers) lacks %q", s)
 		}
@@ -630,6 +634,44 @@ func TestOwnPoliciesReplaceTheApps(t *testing.T) {
 			if !strings.Contains(snippet(t, file, name), "\t\tContent-Security-Policy \"") {
 				t.Errorf("%s: (%s) adds to the apps' policy instead of replacing it", file, name)
 			}
+		}
+	}
+}
+
+// The fonts' CORS header (app_headers' @fontsibling) goes only to an app or API host under the
+// font host's own domain and port: the challenge frame on <app>-api.<d> loads the app's fonts.
+// The expression's two patterns are checked here as Caddy reads them (Go's regexp);
+// tools/drill/font-cors-test.sh runs the whole matcher in Caddy.
+func TestFontCORSOnlyForSiblings(t *testing.T) {
+	text := snippet(t, "../web/Caddyfile", "app_headers")
+	m := regexp.MustCompile(`header_regexp\('fonthost', 'Host', '([^']+)'\) && header_regexp\('fontorigin', 'Origin', '([^']+)'\)`).FindStringSubmatch(text)
+	if m == nil {
+		t.Fatal("(app_headers) has no @fontsibling Host and Origin patterns")
+	}
+	host, origin := regexp.MustCompile(m[1]), regexp.MustCompile(m[2])
+	allowed := func(h, o string) bool {
+		hm, om := host.FindStringSubmatch(h), origin.FindStringSubmatch(o)
+		return hm != nil && om != nil && hm[1]+hm[2] == om[1]+om[2]
+	}
+	for _, c := range []struct {
+		host, origin string
+		want         bool
+	}{
+		{"account.example.com", "https://account-api.example.com", true},
+		{"drive.acme.example.com", "https://drive-api.acme.example.com", true},
+		{"calendar.localhost:8443", "http://calendar-api.localhost:8443", true},
+		{"account.example.com", "https://account.example.com", true},
+		{"account.example.com", "https://account-api.evil.com", false},
+		{"account.example.com", "https://account-api.example.com.evil.com", false},
+		{"account.example.com", "https://evil-api.example.com", false},
+		{"account.example.com", "https://docs-api.example.com", false},
+		{"account.localhost:8443", "http://account-api.localhost:9443", false},
+		{"vault.example.com", "https://drive-api.example.com", false},
+		{"account-api.example.com", "https://account-api.example.com", false},
+		{"account.example.com", "null", false},
+	} {
+		if got := allowed(c.host, c.origin); got != c.want {
+			t.Errorf("Host %s, Origin %s: CORS %v, want %v", c.host, c.origin, got, c.want)
 		}
 	}
 }

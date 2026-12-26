@@ -81,7 +81,7 @@ The web apps (Drive, Account, Docs, Calendar) are built by us and served
 by the same deployment (`web/Caddyfile`). Nothing in the browser checks that
 the JavaScript is the reviewed build: there is no Subresource Integrity on the
 entry point and no signed web bundle. The apps' Content-Security-Policy
-(`script-src 'self'`, two inline scripts by hash, no `'unsafe-inline'` or
+(`script-src 'self'`, one inline script by hash (the API's challenge frame), no `'unsafe-inline'` or
 `'unsafe-eval'`, [security/web-headers.md](security/web-headers.md)) keeps script injected into a
 page from running, but it is sent by the same server.
 

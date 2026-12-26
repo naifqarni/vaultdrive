@@ -129,9 +129,11 @@
 # the apps and the API answer on, API answers included. For an end-to-end encrypted app the
 # JavaScript the browser runs holds the keys, so the policy says which script may run at all:
 # the apps' own files ('self'), WebAssembly (OpenPGP's and the sandboxed libraries'
-# 'wasm-unsafe-eval'), and two inline scripts by their hashes: Drive's "something went wrong"
-# script in its index.html and urls.html (web/scripts/csp-inline.mjs checks every build against
-# this list) and the API's challenge frame (internal/server/challenge.go). No 'unsafe-inline',
+# 'wasm-unsafe-eval'), and one inline script by its hash: the API's challenge frame
+# (internal/server/challenge.go). The apps' pages have none: web/scripts/csp-fixes.mjs moves
+# Proton's inline scripts into files at build time, since a minifier or another build machine
+# changes their text and so their hash, and web/scripts/csp-inline.mjs fails every build with
+# an inline script this list does not allow. No 'unsafe-inline',
 # no 'unsafe-eval', no <base> elsewhere, forms post only to the app itself. Styles stay
 # 'unsafe-inline': Proton's apps set style attributes and inline <style> everywhere. <object>
 # only for blob: (Drive previews a PDF in one; a blob: document runs under this policy too).
@@ -160,9 +162,16 @@
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), display-capture=()"
 	}
 	@appsibling header_regexp appbase Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
-	header @appsibling +Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-4dPhf2YLC8vtxgJ/VT9Po7fl9rRnT+EDC5dpNiDASZI=' 'sha256-3yxPVaZ7WF2NUAMzW1ztj0ZPAo6N9s/QjBDXg9ZUFQo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data: drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; object-src blob:; base-uri 'self'; form-action 'self'; frame-src 'self' blob: data: drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2} office.{re.appbase.1}{re.appbase.2} drive-api.{re.appbase.1}{re.appbase.2} account-api.{re.appbase.1}{re.appbase.2} calendar-api.{re.appbase.1}{re.appbase.2}; child-src 'self' blob: data: drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2} office.{re.appbase.1}{re.appbase.2} drive-api.{re.appbase.1}{re.appbase.2} account-api.{re.appbase.1}{re.appbase.2} calendar-api.{re.appbase.1}{re.appbase.2}; frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}"
+	header @appsibling +Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-3yxPVaZ7WF2NUAMzW1ztj0ZPAo6N9s/QjBDXg9ZUFQo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data: drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; object-src blob:; base-uri 'self'; form-action 'self'; frame-src 'self' blob: data: drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2} office.{re.appbase.1}{re.appbase.2} drive-api.{re.appbase.1}{re.appbase.2} account-api.{re.appbase.1}{re.appbase.2} calendar-api.{re.appbase.1}{re.appbase.2}; child-src 'self' blob: data: drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2} office.{re.appbase.1}{re.appbase.2} drive-api.{re.appbase.1}{re.appbase.2} account-api.{re.appbase.1}{re.appbase.2} calendar-api.{re.appbase.1}{re.appbase.2}; frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2}"
 	@appalone not header_regexp Host ^(?:drive|account|calendar|docs|docs-rts|docs-editor|sheets|photos|mail|contacts|pass|vpn|wallet|lumo|office|drive-api|account-api|calendar-api|docs-api)\.((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$
-	header @appalone +Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-4dPhf2YLC8vtxgJ/VT9Po7fl9rRnT+EDC5dpNiDASZI=' 'sha256-3yxPVaZ7WF2NUAMzW1ztj0ZPAo6N9s/QjBDXg9ZUFQo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; object-src blob:; base-uri 'self'; form-action 'self'; frame-src 'self' blob: data:; child-src 'self' blob: data:; frame-ancestors 'self'"
+	header @appalone +Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-3yxPVaZ7WF2NUAMzW1ztj0ZPAo6N9s/QjBDXg9ZUFQo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; object-src blob:; base-uri 'self'; form-action 'self'; frame-src 'self' blob: data:; child-src 'self' blob: data:; frame-ancestors 'self'"
+	# Font files for the apps' sibling hosts: the challenge frame on <app>-api. uses the app's
+	# styles, whose fonts load from the app's own host, and a font from another origin needs CORS.
+	# Only fonts, only to an app or API host under this host's own domain and port.
+	@fontsibling expression `path('*.woff2', '*.woff', '*.ttf', '*.otf') && header_regexp('fonthost', 'Host', '^(?:drive|account|calendar)[.]((?:[A-Za-z0-9-]+[.])+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$') && header_regexp('fontorigin', 'Origin', '^https?://(?:drive|account|calendar)(?:-api)?[.]((?:[A-Za-z0-9-]+[.])+[A-Za-z0-9-]+|localhost)(:[0-9]+)?$') && {re.fonthost.1} + {re.fonthost.2} == {re.fontorigin.1} + {re.fontorigin.2}`
+	header @fontsibling Access-Control-Allow-Origin "{http.request.header.Origin}"
+	@fontfiles path *.woff2 *.woff *.ttf *.otf
+	header @fontfiles +Vary Origin
 }
 
 # A static app with the API under /api on its own host.

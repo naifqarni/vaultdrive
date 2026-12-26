@@ -6,7 +6,8 @@
 // (e2e/scripts/csp-check.ts).
 //
 // Usage: node csp-fixes.mjs <path-to-WebClients>
-import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = process.argv[2];
@@ -48,5 +49,51 @@ append(
         'const zodConfig = ((globalThis as any).__zod_globalConfig ??= {});\nzodConfig.jitless = true;\n',
     'zod jitless'
 );
+
+// No inline scripts in the apps' pages. Drive's index.html and urls.html carry Proton's "Oops,
+// something went wrong" script inline (shown when the main bundle fails to load). A policy can
+// allow an inline script only by the hash of its exact text, and that text is not the same in
+// every build: a production build minifies it (html-webpack-plugin's minifyJS, through terser),
+// a development build keeps it as written, and any other tool or version on the build machine
+// can change it again. So each inline script of an app's page templates moves to a file of its
+// own under the app's public/ folder (copied into the build as it is, never minified), named by
+// its content's hash so that a new version is never served from a cache, and the page loads it
+// with <script src>, which 'self' allows. It stays where it was in the page, so it still runs
+// after the deferred bundle tags it looks for and before they run.
+// web/scripts/csp-inline.mjs then fails any build with an inline script left.
+const isJs = (attrs) => {
+    const type = attrs.match(/\btype\s*=\s*["']?([^"'\s>]+)/i);
+    return !type || /^(text\/javascript|application\/javascript)$/i.test(type[1]);
+};
+for (const app of readdirSync(join(root, 'applications'))) {
+    const srcDir = join(root, 'applications', app, 'src');
+    if (!existsSync(srcDir)) {
+        continue;
+    }
+    for (const name of readdirSync(srcDir).filter((n) => n.endsWith('.ejs'))) {
+        const file = join(srcDir, name);
+        const text = readFileSync(file, 'utf8');
+        const next = text.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (all, attrs, body) => {
+            if (/\bsrc\s*=/i.test(attrs) || !isJs(attrs) || body.trim() === '') {
+                return all;
+            }
+            if (body.includes('<%')) {
+                // A script filled in by the template differs per build: it cannot be a fixed file.
+                console.warn(`csp-fixes: applications/${app}/src/${name}: an inline script with template tags stays inline`);
+                return all;
+            }
+            const js = `// vaultdrive (web/scripts/csp-fixes.mjs): an inline script of the page, moved out for the apps' CSP.\n${body.trim()}\n`;
+            const id = createHash('sha256').update(js).digest('hex').slice(0, 16);
+            const out = join(root, 'applications', app, 'public', 'assets', 'csp');
+            mkdirSync(out, { recursive: true });
+            writeFileSync(join(out, `inline-${id}.js`), js);
+            applied++;
+            return `<script src="/assets/csp/inline-${id}.js"></script>`;
+        });
+        if (next !== text) {
+            writeFileSync(file, next);
+        }
+    }
+}
 
 console.log(`csp-fixes: ${applied} patches applied`);

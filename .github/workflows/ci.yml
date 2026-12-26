@@ -353,6 +353,8 @@ jobs:
           docker run --rm -e VAULTDRIVE_HOST=drive.example.com
           -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro"
           caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Fonts' CORS for the challenge frame, under the real Caddy
+        run: tools/drill/font-cors-test.sh
       - name: Check the compose file
         working-directory: deploy
         run: |
