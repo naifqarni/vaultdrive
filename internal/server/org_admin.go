@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -1036,7 +1037,9 @@ func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
 			return err
 		}
 		stored := J{}
-		json.Unmarshal([]byte(raw), &stored)
+		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+			return fmt.Errorf("organization %s settings: %w", orgID, err)
+		}
 		if err := fn(stored); err != nil {
 			return err
 		}
