@@ -2,8 +2,8 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"errors"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // The organization's overview: one read for the first page an administrator
@@ -28,11 +28,11 @@ func (s *Server) getOrgOverview(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := s.orgOverview(c.r.Context(), org.id)
+	ov, err := s.orgOverview(c.Context(), org.id)
 	if err != nil {
 		return nil, err
 	}
-	return J{"Overview": o}, nil
+	return J{"Overview": ov}, nil
 }
 
 func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
@@ -42,38 +42,8 @@ func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
 		return nil, err
 	}
 
-	var name string
-	var created int64
-	var hasKey, hasIdentity, policy int
-	if err := db.QueryRowContext(ctx, `SELECT name, created, private_key IS NOT NULL, fingerprint_signature IS NOT NULL, external_sharing
-		FROM organizations WHERE id=?`, orgID).Scan(&name, &created, &hasKey, &hasIdentity, &policy); err != nil {
-		return nil, err
-	}
-
-	// Members: every row of org_members takes a seat, invitations too.
-	var seats, admins, invited, suspended, ssoUsers, assigned int64
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),
-		COALESCE(SUM(CASE WHEN m.role=? THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN m.user_id IS NULL OR m.state=2 OR EXISTS(SELECT 1 FROM org_join_tokens t WHERE t.member_id=m.id) THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN u.suspended>0 THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN u.sso=1 THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(u.max_space),0)
-		FROM org_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=?`, memberRoleAdmin, orgID).
-		Scan(&seats, &admins, &invited, &suspended, &ssoUsers, &assigned); err != nil {
-		return nil, err
-	}
-	// Accounts that have joined (not invitations) and are not suspended: the
-	// ones the security counts are about.
-	var active, without2FA, withoutRecovery int64
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),
-		COALESCE(SUM(CASE WHEN NOT EXISTS(SELECT 1 FROM totp t WHERE t.user_id=u.id AND t.secret IS NOT NULL)
-			AND NOT EXISTS(SELECT 1 FROM fido2_keys f WHERE f.user_id=u.id) THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN NOT EXISTS(SELECT 1 FROM mnemonics n WHERE n.user_id=u.id AND n.status=3)
-			AND NOT EXISTS(SELECT 1 FROM recovery_secrets r WHERE r.user_id=u.id) THEN 1 ELSE 0 END),0)
-		FROM org_members m JOIN users u ON u.id=m.user_id
-		WHERE m.org_id=? AND m.state=1 AND u.suspended=0
-		AND NOT EXISTS(SELECT 1 FROM org_join_tokens t WHERE t.member_id=m.id)`, orgID).
-		Scan(&active, &without2FA, &withoutRecovery); err != nil {
+	o, err := store.ReadOrgOverview(ctx, db, orgID, memberRoleAdmin)
+	if err != nil {
 		return nil, err
 	}
 	used, err := s.orgUsedSpace(db, orgID)
@@ -84,48 +54,21 @@ func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
 	twoFA := s.twoFactorRequired(orgID).req
 
 	var domain J
-	var dName, dError string
-	var dVerified int
-	var dChecked int64
-	switch err := db.QueryRowContext(ctx, `SELECT domain, verified, checked, check_error FROM org_domains WHERE org_id=?`, orgID).
-		Scan(&dName, &dVerified, &dChecked, &dError); {
-	case err == nil:
-		domain = J{"Domain": dName, "Verified": dVerified == 1, "CheckTime": dChecked, "CheckError": dError}
-	case !errors.Is(err, sql.ErrNoRows):
-		return nil, err
+	if d := o.Domain; d != nil {
+		domain = J{"Domain": d.Domain, "Verified": d.Verified, "CheckTime": d.Checked, "CheckError": d.CheckError}
 	}
 
 	sso, err := s.ssoStatus(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	ssoOut := J{"Available": false, "Enabled": false, "Required": false, "Users": ssoUsers}
+	ssoOut := J{"Available": false, "Enabled": false, "Required": false, "Users": o.SSOUsers}
 	if prov, ok := sso["SSO"].(J); ok {
 		ssoOut["Available"] = true
 		ssoOut["Domain"] = prov["Domain"]
 		ssoOut["Configured"] = prov["Issuer"] != "" && prov["ClientID"] != ""
 		ssoOut["Enabled"] = prov["Enabled"]
 		ssoOut["Required"] = prov["Required"]
-	}
-
-	var scimEnabled int
-	var scimUsers int64
-	switch err := db.QueryRowContext(ctx, `SELECT enabled FROM scim_tokens WHERE org_id=?`, orgID).Scan(&scimEnabled); {
-	case err == nil, errors.Is(err, sql.ErrNoRows):
-	default:
-		return nil, err
-	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scim_users WHERE org_id=? AND active=1`, orgID).Scan(&scimUsers); err != nil {
-		return nil, err
-	}
-
-	var guests, linked, pendingLinks, drives int64
-	if err := db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM users WHERE guest_of=?1),
-		(SELECT COUNT(*) FROM org_links WHERE state=2 AND (org_a=?1 OR org_b=?1)),
-		(SELECT COUNT(*) FROM org_links WHERE state=1 AND org_a=?1),
-		(SELECT COUNT(*) FROM volumes WHERE org_id=?1)`, orgID).Scan(&guests, &linked, &pendingLinks, &drives); err != nil {
-		return nil, err
 	}
 
 	// The policies the administrators enforce that the other counts do not
@@ -136,18 +79,18 @@ func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
 	}
 
 	return J{
-		"Name": name, "CreateTime": created,
+		"Name": o.Name, "CreateTime": o.Created,
 		"Subscription": J{"Plan": p.Name, "Title": p.Title},
 		"Policies":     J{"Watermark": J{"Enabled": wmSet && wm.Enabled, "Locked": wmSet && wm.Locked}},
-		"KeyReady":     hasKey == 1 && hasIdentity == 1,
-		"Seats":        J{"Used": seats, "Max": p.MaxMembers},
-		"Storage":      J{"Used": used, "Assigned": assigned, "Max": p.OrgMaxSpace},
-		"Members":      J{"Active": active, "Admins": admins, "Invited": invited, "Suspended": suspended},
-		"Security":     J{"TwoFactorRequired": twoFA, "WithoutTwoFactor": without2FA, "WithoutRecovery": withoutRecovery},
+		"KeyReady":     o.HasKey && o.HasIdentity,
+		"Seats":        J{"Used": o.Seats, "Max": p.MaxMembers},
+		"Storage":      J{"Used": used, "Assigned": o.AssignedSpace, "Max": p.OrgMaxSpace},
+		"Members":      J{"Active": o.Active, "Admins": o.Admins, "Invited": o.Invited, "Suspended": o.Suspended},
+		"Security":     J{"TwoFactorRequired": twoFA, "WithoutTwoFactor": o.WithoutTwoFactor, "WithoutRecovery": o.WithoutRecovery},
 		"Domain":       domain,
 		"SSO":          ssoOut,
-		"SCIM":         J{"Enabled": scimEnabled == 1, "Users": scimUsers},
-		"Sharing":      J{"Policy": policy, "Guests": guests, "LinkedOrganizations": linked, "PendingLinks": pendingLinks},
-		"SharedDrives": drives,
+		"SCIM":         J{"Enabled": o.SCIMEnabled, "Users": o.SCIMUsers},
+		"Sharing":      J{"Policy": o.SharingPolicy, "Guests": o.Guests, "LinkedOrganizations": o.LinkedOrgs, "PendingLinks": o.PendingLinks},
+		"SharedDrives": o.Drives,
 	}, nil
 }
