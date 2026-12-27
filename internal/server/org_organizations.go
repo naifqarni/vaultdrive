@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -589,13 +590,17 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	// The organization's lock, as every other writer of its settings takes,
+	// so a reminder's stamp written meanwhile is not lost.
+	err = s.st.TxContext(store.WithLocks(c.Context(), "org:"+m.id), func(tx *sql.Tx) error {
 		var raw string
 		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, m.id).Scan(&raw); err != nil {
 			return err
 		}
 		stored := J{}
-		json.Unmarshal([]byte(raw), &stored)
+		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+			return fmt.Errorf("organization %s settings: %w", m.id, err)
+		}
 		if policies != nil {
 			if weakerPasswordPolicies(storedPasswordPolicies(stored), policies) && !passwordScope {
 				return errNeedPassword()
