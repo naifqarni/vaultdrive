@@ -368,7 +368,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		if rev.State != revDraft {
 			return errf(422, codeInvalidRequirements, "The revision is not a draft")
 		}
-		if err := s.touchUpload(tx, rev.ID); err != nil {
+		if err := store.TouchUpload(c.Context(), tx, rev.ID, s.now().Unix()); err != nil {
 			return err
 		}
 		// Asking again for the same index replaces the earlier, unfinished block.
@@ -632,7 +632,7 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		hash := base64.StdEncoding.EncodeToString(sum[:])
 		if uploaded == 1 && hash == oldHash {
 			// The same bytes again: nothing to write.
-			return s.touchUpload(s.st.SystemQ("block upload with a signed storage token"), revisionID)
+			return store.TouchUpload(r.Context(), s.st.SystemQ("block upload with a signed storage token"), revisionID, s.now().Unix())
 		}
 		size := int64(len(data))
 		if err := s.quotaLeft(s.st.SystemQ("block upload with a signed storage token"), volumeID, size-oldSize); err != nil {
@@ -671,7 +671,7 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		if oldKey != "" && oldKey != key {
 			s.deleteBlock(oldKey)
 		}
-		if err := s.touchUpload(s.st.SystemQ("block upload with a signed storage token"), revisionID); err != nil {
+		if err := store.TouchUpload(r.Context(), s.st.SystemQ("block upload with a signed storage token"), revisionID, s.now().Unix()); err != nil {
 			s.log.Error("record upload activity", "revision", revisionID, "err", err)
 		}
 		return nil

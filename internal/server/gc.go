@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"strings"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -40,13 +39,6 @@ func (s *Server) draftTTL() time.Duration {
 		return s.cfg.DraftTTL
 	}
 	return DefaultDraftTTL
-}
-
-// touchUpload records block activity on a draft revision.
-func (s *Server) touchUpload(q querier, revisionID string) error {
-	_, err := q.Exec(`INSERT INTO upload_activity(revision_id, at) VALUES(?,?)
-		ON CONFLICT(revision_id) DO UPDATE SET at=MAX(upload_activity.at, excluded.at)`, revisionID, s.now().Unix())
-	return err
 }
 
 // RunGC collects garbage right away and then every interval until ctx ends.
@@ -103,34 +95,13 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 	}
 	s.mu.Unlock()
 	// One collection at a time, across every node.
-	err := s.st.TxContext(store.WithLocks(store.System(context.Background(), "garbage collection"), "gc"), func(tx *sql.Tx) error {
-		// A draft is quiet when neither its creation nor its last block
-		// activity is newer than the cutoff. Each statement re-checks the
-		// draft state of the row it deletes, so a revision committed
-		// meanwhile on another connection is left alone; the blocks of the
-		// deleted ones are detached below, with every other orphan.
-		res, err := tx.Exec(`DELETE FROM revisions WHERE state=0
-			AND MAX(created, COALESCE((SELECT at FROM upload_activity a WHERE a.revision_id=revisions.id), 0)) < ?`, cutoff)
+	ctx := store.System(context.Background(), "garbage collection")
+	err := s.st.TxContext(store.WithLocks(ctx, "gc"), func(tx *sql.Tx) error {
+		d, err := store.DeleteQuietDrafts(ctx, tx, cutoff)
 		if err != nil {
 			return err
 		}
-		n, _ := res.RowsAffected()
-		st.DraftRevisions = int(n)
-
-		// A draft link is never listed, has no events and no shares, so it
-		// goes without a trace once no revision is left on it.
-		res, err = tx.Exec(`DELETE FROM links WHERE state=0 AND created < ?
-			AND NOT EXISTS (SELECT 1 FROM revisions r WHERE r.link_id=links.id)`, cutoff)
-		if err != nil {
-			return err
-		}
-		n, _ = res.RowsAffected()
-		st.DraftLinks = int(n)
-
-		// Activity of revisions that were committed or deleted.
-		if _, err := tx.Exec(`DELETE FROM upload_activity WHERE revision_id NOT IN (SELECT id FROM revisions WHERE state=0)`); err != nil {
-			return err
-		}
+		st.DraftRevisions, st.DraftLinks = d.Revisions, d.Links
 		if !sweep {
 			return nil
 		}
@@ -144,10 +115,16 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 		return st, err
 	}
 
-	var before, after int
-	s.st.SystemQ("garbage collection").QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&before)
+	q := s.st.With(ctx)
+	before, err := store.CountBlocks(ctx, q)
+	if err != nil {
+		return st, err
+	}
 	s.removeOrphanBlocks()
-	s.st.SystemQ("garbage collection").QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&after)
+	after, err := store.CountBlocks(ctx, q)
+	if err != nil {
+		return st, err
+	}
 	st.Blocks = before - after
 
 	if !sweep {
@@ -170,13 +147,14 @@ const strayBatch = 500
 // were last written before cutoff. The age check leaves alone blocks whose
 // row is still being written, such as those of a small upload in progress.
 func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
-	ctx := context.Background()
+	ctx := store.System(context.Background(), "garbage collection")
+	q := s.st.With(ctx)
 	var stray, batch []string
 	check := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
-		known, err := s.knownBlocks(batch)
+		known, err := store.KnownBlocks(ctx, q, batch)
 		if err != nil {
 			return err
 		}
@@ -208,32 +186,4 @@ func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 		removed++
 	}
 	return removed, err
-}
-
-// knownBlocks reports which of the stored names a block row knows, by its
-// ID or by its storage key: one query per batch, not one per file.
-func (s *Server) knownBlocks(names []string) (map[string]bool, error) {
-	marks := strings.TrimSuffix(strings.Repeat("?,", len(names)), ",")
-	args := make([]any, 0, 2*len(names))
-	for _, n := range names {
-		args = append(args, n)
-	}
-	for _, n := range names {
-		args = append(args, n)
-	}
-	rows, err := s.st.SystemQ("garbage collection").Query(`SELECT id FROM blocks WHERE id IN (`+marks+`)
-		UNION SELECT storage_key FROM blocks WHERE storage_key<>'' AND storage_key IN (`+marks+`)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	known := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		known[n] = true
-	}
-	return known, rows.Err()
 }
