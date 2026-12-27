@@ -2,7 +2,6 @@ package server
 
 import (
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"time"
 
@@ -30,7 +29,7 @@ const (
 
 // remindMembers answers both reminder routes. needs picks, among the
 // organization's members, the user IDs to remind.
-func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, userID string) (bool, error), text reminderMail) handler {
+func (s *Server) remindMembers(kind, stampKey string, needs func(c *ctx, userID string) (bool, error), text reminderMail) handler {
 	return func(c *ctx) (J, error) {
 		org, err := c.requireOrgAdminFor("account.security_policy.update")
 		if err != nil {
@@ -41,46 +40,31 @@ func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, user
 		}
 		now := s.now().Unix()
 		// Claim the hour first, so two clicks send one round.
+		// The organization's lock keeps other writers of its settings from
+		// writing back a copy without the stamp.
+		var claimed bool
 		err = s.st.TxContext(store.WithLocks(c.Context(), "org:"+org.id), func(tx *sql.Tx) error {
-			var raw string
-			if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, org.id).Scan(&raw); err != nil {
-				return err
-			}
-			stored := J{}
-			json.Unmarshal([]byte(raw), &stored)
-			if last, _ := stored[stampKey].(float64); int64(last)+int64(remindEvery/time.Second) > now {
-				return errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "A reminder was sent less than an hour ago. Try again later")
-			}
-			stored[stampKey] = now
-			out, _ := json.Marshal(stored)
-			_, err := tx.Exec(`UPDATE organizations SET settings=? WHERE id=?`, string(out), org.id)
+			var err error
+			claimed, err = store.ClaimOrgReminder(c.Context(), tx, org.id, stampKey, now, int64(remindEvery/time.Second))
 			return err
 		})
 		if err != nil {
 			return nil, err
 		}
-		rows, err := c.db().QueryContext(c.Context(), `SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL AND state=?`, org.id, memberStateEnabled)
+		if !claimed {
+			return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "A reminder was sent less than an hour ago. Try again later")
+		}
+		users, err := store.OrgMemberUsers(c.Context(), c.db(), org.id, memberStateEnabled)
 		if err != nil {
 			return nil, err
 		}
-		var users []string
-		for rows.Next() {
-			var u string
-			if err := rows.Scan(&u); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			users = append(users, u)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		orgName, err := store.OrgName(c.Context(), c.db(), org.id)
+		if err != nil {
 			return nil, err
 		}
-		var orgName string
-		c.db().QueryRowContext(c.Context(), `SELECT name FROM organizations WHERE id=?`, org.id).Scan(&orgName)
 		sent := 0
 		for _, u := range users {
-			need, err := needs(c.db(), u)
+			need, err := needs(c, u)
 			if err != nil {
 				return nil, err
 			}
@@ -96,17 +80,16 @@ func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, user
 	}
 }
 
-func (s *Server) needs2FA(_ querier, userID string) (bool, error) {
+func (s *Server) needs2FA(_ *ctx, userID string) (bool, error) {
 	enabled, err := s.twoFactorEnabled(userID)
 	return enabled == 0, err
 }
 
 // needsRecovery reports whether a user has neither a recovery phrase that
 // is set nor a recovery file.
-func (s *Server) needsRecovery(q querier, userID string) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM mnemonics WHERE user_id=?1 AND status=3) + (SELECT COUNT(*) FROM recovery_secrets WHERE user_id=?1)`, userID).Scan(&n)
-	return n == 0, err
+func (s *Server) needsRecovery(c *ctx, userID string) (bool, error) {
+	ok, err := store.HasRecovery(c.Context(), c.db(), userID)
+	return !ok, err
 }
 
 func (s *Server) remindRoutes() {
