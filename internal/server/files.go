@@ -158,7 +158,7 @@ func (s *Server) intendedSizeFits(q interface {
 }
 
 // insertDraftFile creates a file link in draft state with one draft revision.
-func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, revisionID string, err error) {
+func (s *Server) insertDraftFile(ctx context.Context, tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, revisionID string, err error) {
 	if req.Name == "" || req.Hash == "" || req.NodeKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.ContentKeyPacket == "" {
 		return "", "", errBadInput
 	}
@@ -174,7 +174,7 @@ func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq)
 	if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
 		return "", "", err
 	}
-	if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
+	if err := s.checkFolderLimits(ctx, tx, volumeID, req.ParentLinkID, "", 0); err != nil {
 		return "", "", err
 	}
 	if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
@@ -216,7 +216,7 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
-		linkID, revisionID, err = s.insertDraftFile(tx, volumeID, &req)
+		linkID, revisionID, err = s.insertDraftFile(c.Context(), tx, volumeID, &req)
 		return err
 	})
 	if err != nil {
@@ -1179,7 +1179,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			if err := a.need(tx, meta.ParentLinkID, permWrite); err != nil {
 				return err
 			}
-			linkID, revisionID, err = s.insertDraftFile(tx, volumeID, &draftFileReq{
+			linkID, revisionID, err = s.insertDraftFile(c.Context(), tx, volumeID, &draftFileReq{
 				ParentLinkID: meta.ParentLinkID, Name: meta.Name, Hash: meta.NameHash, MIMEType: meta.MIMEType, NodeKey: meta.NodeKey,
 				NodePassphrase: meta.NodePassphrase, NodePassphraseSignature: meta.NodePassphraseSignature,
 				ContentKeyPacket: meta.ContentKeyPacket, ContentKeyPacketSignature: meta.ContentKeyPacketSignature,

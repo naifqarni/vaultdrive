@@ -1072,7 +1072,7 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
 			return err
 		}
-		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
+		if err := s.checkFolderLimits(c.Context(), tx, volumeID, req.ParentLinkID, "", 0); err != nil {
 			return err
 		}
 		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
@@ -1196,11 +1196,11 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, l.ID); err != nil {
 			return err
 		}
-		height, err := subtreeHeight(tx, volumeID, l.ID)
+		height, err := store.SubtreeHeight(c.Context(), tx, volumeID, l.ID)
 		if err != nil {
 			return err
 		}
-		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, l.ID, height); err != nil {
+		if err := s.checkFolderLimits(c.Context(), tx, volumeID, req.ParentLinkID, l.ID, height); err != nil {
 			return err
 		}
 		// The passphrase signature and its signer stay as they were unless the client replaces them.
