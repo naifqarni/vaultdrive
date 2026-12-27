@@ -309,7 +309,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		}
 		photo := req.Photos != nil && src.Type == linkFile && volumeType(tx, targetVolume) == volumeTypePhotos
 		if !photo {
-			newRootID, err = s.copyTree(tx, volumeID, targetVolume, wantProfile, src, copyTop{
+			newRootID, err = s.copyTree(c.Context(), tx, volumeID, targetVolume, wantProfile, src, copyTop{
 				parent: req.TargetParentLinkID, name: req.Name, hash: req.Hash, pass: req.NodePassphrase,
 				passSig: req.NodePassphraseSignature, sigEmail: req.SignatureEmail, nameSigEmail: req.NameSignatureEmail,
 				keySig: req.ContentKeyPacketSignature, hashKey: req.NodeHashKey}, &cloned)
@@ -357,7 +357,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			related[i] = rl
 		}
 		copyPhoto := func(from *link, top copyTop, contentHash string, main any) (string, error) {
-			id, err := s.copyTree(tx, volumeID, targetVolume, wantProfile, from, top, &cloned)
+			id, err := s.copyTree(c.Context(), tx, volumeID, targetVolume, wantProfile, from, top, &cloned)
 			if err != nil {
 				return "", err
 			}
@@ -454,7 +454,7 @@ type copyTop struct {
 // cloned blocks are appended to cloned so a caller can remove them when its
 // transaction does not commit. With wantProfile set, every copied key must
 // meet that crypto profile (driveKeyMeets).
-func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string, src *link, top copyTop, cloned *[]string) (string, error) {
+func (s *Server) copyTree(ctx context.Context, tx *sql.Tx, volumeID, targetVolume, wantProfile string, src *link, top copyTop, cloned *[]string) (string, error) {
 	pick := func(sent *string, old sql.NullString) any {
 		if sent != nil && *sent != "" {
 			return *sent
@@ -490,11 +490,11 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string
 			}
 		}
 	}
-	height, err := subtreeHeight(tx, volumeID, src.ID)
+	height, err := store.SubtreeHeight(ctx, tx, volumeID, src.ID)
 	if err != nil {
 		return "", err
 	}
-	if err := s.checkFolderLimits(tx, targetVolume, top.parent, "", height); err != nil {
+	if err := s.checkFolderLimits(ctx, tx, targetVolume, top.parent, "", height); err != nil {
 		return "", err
 	}
 
