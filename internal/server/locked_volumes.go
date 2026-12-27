@@ -34,6 +34,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -332,7 +333,7 @@ func rekeyShare(tx *sql.Tx, from string, d restoreKeyShare, key *signingKey) err
 
 // moveMainShare moves a main share's root folder into the new volume's
 // root, and deletes the share. It returns the folder's link ID.
-func (s *Server) moveMainShare(tx *sql.Tx, from, into, intoRoot string, m restoreMainShare, key *signingKey) (string, error) {
+func (s *Server) moveMainShare(ctx context.Context, tx *sql.Tx, from, into, intoRoot string, m restoreMainShare, key *signingKey) (string, error) {
 	var rootID string
 	if err := tx.QueryRow(`SELECT link_id FROM shares WHERE id=? AND volume_id=?`, m.LockedShareID, from).Scan(&rootID); err != nil {
 		return "", err
@@ -347,11 +348,11 @@ func (s *Server) moveMainShare(tx *sql.Tx, from, into, intoRoot string, m restor
 	if err := nameConflict(tx, into, intoRoot, m.Hash, ""); err != nil {
 		return "", err
 	}
-	height, err := subtreeHeight(tx, from, root.ID)
+	height, err := store.SubtreeHeight(ctx, tx, from, root.ID)
 	if err != nil {
 		return "", err
 	}
-	if err := s.checkFolderLimits(tx, into, intoRoot, root.ID, height); err != nil {
+	if err := s.checkFolderLimits(ctx, tx, into, intoRoot, root.ID, height); err != nil {
 		return "", err
 	}
 	if _, err := tx.Exec(`UPDATE links SET parent_id=?, name=?, name_hash=?, node_passphrase=?, node_passphrase_sig=?,
@@ -417,7 +418,7 @@ func (s *Server) restoreVolume(c *ctx) (J, error) {
 	}
 	from := a.volumeID
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		into, err := s.restoreInto(tx, c.userID, from, &req)
+		into, err := s.restoreInto(c.Context(), tx, c.userID, from, &req)
 		if err != nil {
 			return err
 		}
@@ -436,7 +437,7 @@ func (s *Server) restoreVolume(c *ctx) (J, error) {
 
 // restoreInto does restoreVolume's work in tx, and returns the volume the
 // locked one went into.
-func (s *Server) restoreInto(tx *sql.Tx, userID, from string, req *restoreRequest) (string, error) {
+func (s *Server) restoreInto(ctx context.Context, tx *sql.Tx, userID, from string, req *restoreRequest) (string, error) {
 	photos, err := lockedVolume(tx, userID, from)
 	if err != nil {
 		return "", err
@@ -479,7 +480,7 @@ func (s *Server) restoreInto(tx *sql.Tx, userID, from string, req *restoreReques
 	}
 	var moved []string
 	for _, m := range req.MainShares {
-		id, err := s.moveMainShare(tx, from, into, intoRoot, m, key)
+		id, err := s.moveMainShare(ctx, tx, from, into, intoRoot, m, key)
 		if err != nil {
 			return "", err
 		}

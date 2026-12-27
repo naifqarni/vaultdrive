@@ -1,6 +1,11 @@
 package server
 
-import "net/http"
+import (
+	"context"
+	"net/http"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
 
 // Folder limits (docs/server-behavior.md 10.3). No client hard-codes the
 // values, so they are server policy; Config can lower or raise them.
@@ -29,33 +34,22 @@ func (s *Server) maxDepth() int {
 // itself, when it already exists in that folder, is not counted as a child
 // (exceptID), and height is how many levels sit below it (0 for a file or a
 // new folder). A link's depth is its number of ancestors; no link may end up
-// deeper than the depth limit.
-func (s *Server) checkFolderLimits(q querier, volumeID, parentID, exceptID string, height int) error {
-	var n int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=? AND parent_id=? AND state IN (0,1) AND id<>?`,
-		volumeID, parentID, exceptID).Scan(&n); err != nil {
+// deeper than the depth limit. The reads run inside the caller's write
+// transaction, so a cancelled request rolls the whole write back.
+func (s *Server) checkFolderLimits(ctx context.Context, q store.Querier, volumeID, parentID, exceptID string, height int) error {
+	n, err := store.FolderChildren(ctx, q, volumeID, parentID, exceptID)
+	if err != nil {
 		return err
 	}
 	if n >= s.maxChildren() {
 		return errf(http.StatusUnprocessableEntity, codeTooManyChildren, "The folder has too many items")
 	}
-	var parentDepth int
-	if err := q.QueryRow(`WITH RECURSIVE up(id, d) AS (SELECT ?2, 0 UNION ALL
-		SELECT l.parent_id, up.d+1 FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 AND l.parent_id IS NOT NULL)
-		SELECT MAX(d) FROM up`, volumeID, parentID).Scan(&parentDepth); err != nil {
+	parentDepth, err := store.LinkDepth(ctx, q, volumeID, parentID)
+	if err != nil {
 		return err
 	}
 	if parentDepth+1+height > s.maxDepth() {
 		return errf(http.StatusUnprocessableEntity, codeNestingTooDeep, "Folders are nested too deep")
 	}
 	return nil
-}
-
-// subtreeHeight returns how many levels of links sit below id.
-func subtreeHeight(q querier, volumeID, id string) (int, error) {
-	var h int
-	err := q.QueryRow(`WITH RECURSIVE t(id, d) AS (SELECT ?2, 0 UNION ALL
-		SELECT l.id, t.d+1 FROM links l JOIN t ON l.parent_id=t.id WHERE l.volume_id=?1 AND l.state IN (0,1))
-		SELECT MAX(d) FROM t`, volumeID, id).Scan(&h)
-	return h, err
 }
