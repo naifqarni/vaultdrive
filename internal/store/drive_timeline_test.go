@@ -91,8 +91,8 @@ func TestDriveTimeline(t *testing.T) {
 	if page, err := Timeline(ctx, q, TimelineQuery{VolumeID: "pv", Root: "root", Desc: true, Limit: 2, After: &after}); err != nil || len(page) != 1 || page[0].LinkID != "p1" {
 		t.Fatalf("next page: %v %v", ids(page), err)
 	}
-	min, tag := int64(15), 1
-	if page, err := Timeline(ctx, q, TimelineQuery{VolumeID: "pv", Root: "root", Limit: 10, MinCapture: &min}); err != nil || len(page) != 2 || page[0].LinkID != "p2" {
+	from, tag := int64(15), 1
+	if page, err := Timeline(ctx, q, TimelineQuery{VolumeID: "pv", Root: "root", Limit: 10, MinCapture: &from}); err != nil || len(page) != 2 || page[0].LinkID != "p2" {
 		t.Fatalf("from 15: %v %v", ids(page), err)
 	}
 	if page, err := Timeline(ctx, q, TimelineQuery{VolumeID: "pv", Root: "root", Limit: 10, Tag: &tag}); err != nil || len(page) != 1 || page[0].LinkID != "p2" {
