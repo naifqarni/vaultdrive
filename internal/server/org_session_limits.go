@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -152,10 +151,8 @@ func (r userSessionRules) limitFor(kind string) int64 {
 // sessionRulesOf reads the session rules of userID.
 func (s *Server) sessionRulesOf(ctx context.Context, userID string) (userSessionRules, error) {
 	r := userSessionRules{maxAge: s.sessionMaxAge(), idle: s.sessionIdle()}
-	var memberID string
-	var role int
-	err := s.st.DB.QueryRowContext(ctx, `SELECT u.tenant_id, COALESCE(m.id,''), COALESCE(m.role,0) FROM users u
-		LEFT JOIN org_members m ON m.user_id=u.id AND m.state=1 WHERE u.id=?`, userID).Scan(&r.tenant, &memberID, &role)
+	tenant, memberID, role, err := store.SessionRuleMember(ctx, s.st.DB, userID)
+	r.tenant = tenant
 	if err != nil || r.tenant == "" || r.tenant == userID {
 		return r, err
 	}
@@ -169,16 +166,14 @@ func (s *Server) sessionRulesOf(ctx context.Context, userID string) (userSession
 	if memberID == "" {
 		return r, nil
 	}
-	var exempt bool
-	var web, device int64
-	err = s.st.DB.QueryRowContext(ctx, `SELECT exempt, max_web_sessions, max_device_sessions FROM org_session_member_rules
-		WHERE org_id=? AND member_id=?`, r.tenant, memberID).Scan(&exempt, &web, &device)
-	if errors.Is(err, sql.ErrNoRows) {
-		return r, nil
-	}
+	rule, found, err := store.GetMemberSessionRule(ctx, s.st.DB, r.tenant, memberID)
 	if err != nil {
 		return r, err
 	}
+	if !found {
+		return r, nil
+	}
+	exempt, web, device := rule.Exempt, rule.Web, rule.Device
 	switch {
 	case exempt:
 		r.maxWeb, r.maxDevice = 0, 0
@@ -210,15 +205,10 @@ func (g signIn) active(r userSessionRules, now time.Time) bool {
 
 // signInsOf lists the sign-ins of userID, newest first.
 func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error) {
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT s.uid, s.created, s.last_seen, s.rotated_at, COALESCE(i.parent_uid,''),
-		COALESCE(i.sign_in_uid,''), COALESCE(i.sign_in_kind,''), COALESCE(i.app_version,''), COALESCE(i.limit_pending,0),
-		COALESCE(i.by_admin,0), COALESCE(i.device_label,''), COALESCE(l.kind,'')
-		FROM sessions s LEFT JOIN session_info i ON i.uid=s.uid LEFT JOIN session_limits l ON l.uid=s.uid
-		WHERE s.user_id=? ORDER BY s.created, s.uid`, userID)
+	sessions, err := store.UserSessions(ctx, s.st.DB, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	type row struct {
 		uid, parent, group, kind, appVersion, label string
 		limit                                       string
@@ -229,18 +219,12 @@ func (s *Server) signInsOf(ctx context.Context, userID string) ([]signIn, error)
 	var all []row
 	parent := map[string]string{}
 	stored := map[string]string{}
-	for rows.Next() {
-		var r row
-		var seen, rotated int64
-		if err := rows.Scan(&r.uid, &r.created, &seen, &rotated, &r.parent, &r.group, &r.kind, &r.appVersion, &r.pending, &r.byAdmin, &r.label, &r.limit); err != nil {
-			return nil, err
-		}
-		r.lastUsed = max(r.created, seen, rotated)
+	for _, u := range sessions {
+		r := row{uid: u.UID, parent: u.Parent, group: u.SignIn, kind: u.Kind, appVersion: u.AppVersion, label: u.Label,
+			limit: u.Limit, created: u.Created, pending: u.Pending, byAdmin: u.ByAdmin}
+		r.lastUsed = max(u.Created, u.Seen, u.Rotated)
 		parent[r.uid], stored[r.uid] = r.parent, r.group
 		all = append(all, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	// Sessions from before sign_in_uid are grouped by their parents.
 	root := func(uid string) string {
@@ -476,9 +460,7 @@ func (s *Server) lockSignIns(userID string) func() {
 
 // markSignIn records a new sign-in's session as the first of its sign-in.
 func (s *Server) markSignIn(c *ctx, uid, kind string, state int) error {
-	_, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET sign_in_uid=?, sign_in_kind=?, limit_pending=?, device_label=? WHERE uid=?`,
-		uid, kind, state, userAgentLabel(c.r.UserAgent()), uid)
-	return err
+	return store.MarkSignIn(c.Context(), c.db(), uid, kind, state, userAgentLabel(c.r.UserAgent()))
 }
 
 // settleSignIn is the limit of a sign-in whose limit_pending is set, on
@@ -489,11 +471,8 @@ func (s *Server) markSignIn(c *ctx, uid, kind string, state int) error {
 // ended), like a new one. A held sign-in left too long ends.
 func (s *Server) settleSignIn(c *ctx, uid, userID string) (string, error) {
 	defer s.lockSignIns(userID)()
-	var kind string
-	var state int
-	var created int64
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT i.sign_in_kind, i.limit_pending, s.created FROM session_info i JOIN sessions s ON s.uid=i.uid
-		WHERE i.uid=?`, uid).Scan(&kind, &state, &created); err != nil {
+	kind, state, created, err := store.SignInPending(c.Context(), s.st.DB, uid)
+	if err != nil {
 		return "", err
 	}
 	if state == 0 {
@@ -524,13 +503,13 @@ func (s *Server) settleSignIn(c *ctx, uid, userID string) (string, error) {
 				}
 				return "", err
 			}
-			if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE session_info SET limit_pending=? WHERE uid=?`, signInHeld, uid); err != nil {
+			if err := store.SetLimitPending(c.Context(), s.st.DB, uid, signInHeld); err != nil {
 				return "", err
 			}
 			return limitSessionChoice, nil
 		}
 	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE session_info SET limit_pending=0 WHERE uid=?`, uid); err != nil {
+	if err := store.SetLimitPending(c.Context(), s.st.DB, uid, 0); err != nil {
 		return "", err
 	}
 	return "", nil
@@ -600,10 +579,8 @@ func (s *Server) checkHeldSignOut(c *ctx) error {
 // browser) past the device limit, which gets the same page. pullFork checks
 // again, by the app that pulls (forkPullLimit).
 func (s *Server) checkForkLimit(c *ctx, independent bool, childClientID string) error {
-	var state int
-	var kind string
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT limit_pending, sign_in_kind FROM session_info WHERE uid=?`, c.uid).Scan(&state, &kind); err != nil &&
-		!errors.Is(err, sql.ErrNoRows) {
+	state, kind, err := store.SessionLimitPending(c.Context(), s.st.DB, c.uid)
+	if err != nil {
 		return err
 	}
 	if state != 0 {
@@ -686,12 +663,9 @@ func (s *Server) forkPullLimit(c *ctx, userID, parentUID, childKind string, inde
 // one it joins, or its own.
 func (s *Server) markFork(c *ctx, uid, join, kind string) error {
 	if join != "" {
-		_, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET sign_in_uid=? WHERE uid=?`, join, uid)
-		return err
+		return store.JoinSignIn(c.Context(), c.db(), uid, join)
 	}
-	_, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET sign_in_uid=?, sign_in_kind=?, device_label=? WHERE uid=?`,
-		uid, kind, userAgentLabel(c.r.UserAgent()), uid)
-	return err
+	return store.MarkOwnSignIn(c.Context(), c.db(), uid, kind, userAgentLabel(c.r.UserAgent()))
 }
 
 // signOutOtherSignIns is the "Session limit reached" page's "Sign out of all
@@ -744,7 +718,7 @@ func (s *Server) sessionChoiceOf(c *ctx) (kind string, all []signIn, own string,
 // own session even if it was forked from one of them (as in
 // endOtherSessions).
 func (s *Server) endSignInSessions(c *ctx, g signIn) error {
-	if _, err := c.db().ExecContext(c.Context(), `UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
+	if err := store.ClearSessionParent(c.Context(), c.db(), c.uid); err != nil {
 		return err
 	}
 	for _, u := range g.uids {
@@ -853,23 +827,15 @@ func (s *Server) listSessionMemberRules(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT r.member_id, r.exempt, r.max_web_sessions, r.max_device_sessions, r.updated
-		FROM org_session_member_rules r JOIN org_members m ON m.id=r.member_id AND m.org_id=r.org_id WHERE r.org_id=? ORDER BY r.member_id`, m.id)
+	rules, err := store.OrgMemberSessionRules(c.Context(), s.st.DB, m.id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var id string
-		var exempt bool
-		var web, device, updated int64
-		if err := rows.Scan(&id, &exempt, &web, &device, &updated); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"MemberID": id, "Exempt": boolInt(exempt), "MaxBrowserSessions": web, "MaxDeviceSessions": device, "UpdateTime": updated})
+	for _, r := range rules {
+		out = append(out, J{"MemberID": r.MemberID, "Exempt": boolInt(r.Exempt), "MaxBrowserSessions": r.Web, "MaxDeviceSessions": r.Device, "UpdateTime": r.Updated})
 	}
-	return J{"MemberRules": out}, rows.Err()
+	return J{"MemberRules": out}, nil
 }
 
 // putSessionMemberRule sets a member's own limits: exempt from them, or
@@ -893,9 +859,10 @@ func (s *Server) putSessionMemberRule(c *ctx) (J, error) {
 	exempt, web, device := 0, int64(-1), int64(-1)
 	// The fields the request leaves out keep their stored values; a read
 	// that fails must not reset them.
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT exempt, max_web_sessions, max_device_sessions FROM org_session_member_rules WHERE org_id=? AND member_id=?`,
-		m.id, memberID).Scan(&exempt, &web, &device); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if rule, found, err := store.GetMemberSessionRule(c.Context(), s.st.DB, m.id, memberID); err != nil {
 		return nil, err
+	} else if found {
+		exempt, web, device = boolInt(rule.Exempt), rule.Web, rule.Device
 	}
 	if req.Exempt != nil {
 		if *req.Exempt != 0 && *req.Exempt != 1 {
@@ -916,10 +883,7 @@ func (s *Server) putSessionMemberRule(c *ctx) (J, error) {
 		*v.out = *v.in
 	}
 	now := store.Now()
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO org_session_member_rules(org_id, member_id, exempt, max_web_sessions, max_device_sessions, updated, updated_by)
-		VALUES(?,?,?,?,?,?,?) ON CONFLICT(org_id, member_id) DO UPDATE SET exempt=excluded.exempt, max_web_sessions=excluded.max_web_sessions,
-		max_device_sessions=excluded.max_device_sessions, updated=excluded.updated, updated_by=excluded.updated_by`,
-		m.id, memberID, exempt, web, device, now, c.userID); err != nil {
+	if err := store.PutMemberSessionRule(c.Context(), s.st.DB, m.id, memberID, exempt, web, device, now, c.userID); err != nil {
 		return nil, err
 	}
 	return J{"MemberRule": J{"MemberID": memberID, "Exempt": exempt, "MaxBrowserSessions": web, "MaxDeviceSessions": device, "UpdateTime": now}}, nil
@@ -933,7 +897,7 @@ func (s *Server) deleteSessionMemberRule(c *ctx) (J, error) {
 	if err := s.checkRuleMember(c, m, c.r.PathValue("id")); err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM org_session_member_rules WHERE org_id=? AND member_id=?`, m.id, c.r.PathValue("id")); err != nil {
+	if err := store.DeleteMemberSessionRule(c.Context(), s.st.DB, m.id, c.r.PathValue("id")); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -942,9 +906,8 @@ func (s *Server) deleteSessionMemberRule(c *ctx) (J, error) {
 // checkRuleMember refuses a member that is not in the administrator's
 // organization, or another administrator unless the caller is an Owner.
 func (s *Server) checkRuleMember(c *ctx, m orgMembership, memberID string) error {
-	var role int
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT role FROM org_members WHERE id=? AND org_id=?`, memberID, m.id).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
+	role, err := store.OrgMemberRole(c.Context(), s.st.DB, m.id, memberID)
+	if errors.Is(err, store.ErrNotFound) {
 		return errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 	}
 	if err != nil {
