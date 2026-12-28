@@ -140,6 +140,31 @@ behind a load balancer, a client can make up to N times as many requests.
 Lower `VAULTDRIVE_SESSION_RATE_LIMIT` and `VAULTDRIVE_TENANT_RATE_LIMIT`
 accordingly if that matters.
 
+## Database connections
+
+Each server keeps a pool of at most 16 connections for its statements.
+A few things hold a connection for a long time, so each of them opens a
+connection of its own outside the pool. If they borrowed pooled connections
+instead, the pool would be short while they held them. A pool of one would
+also wait for ever, because the work done under a lock needs a pooled
+connection too.
+
+- **One listening connection** each for cached settings, live editing and
+  office co-editing (3), held for as long as the server runs.
+- **One per account signing in** while its sign-in lock is held, at most 4
+  at once.
+- **One per background job** running at that moment (garbage collection,
+  retention, backups and the like, 7 at most), held for that job's round.
+
+So size Postgres's `max_connections` at about **30 per server**, plus room
+for administration and backups.
+
+These connections rely on session state: `LISTEN`, session advisory locks,
+and the role and organization scope that the database guard sets on each
+connection. So `VAULTDRIVE_DB` must reach Postgres directly, or through a
+pooler in **session mode** (docs/storage.md, "Connection poolers").
+PgBouncer's transaction mode is not supported.
+
 ## Adding a server
 
 A second server is a set-up step, not a code change. Starting from the

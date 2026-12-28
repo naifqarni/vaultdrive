@@ -76,3 +76,29 @@ func TestLockSession(t *testing.T) {
 	}
 	r2()
 }
+
+// Locks, jobs and listeners keep connections outside the pool: with a pool
+// of one, the statements run while they are held still get a connection.
+func TestHeldConnectionsLeaveThePool(t *testing.T) {
+	st := openTest(t)
+	st.DB.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	listening := make(chan struct{})
+	lctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go st.Listen(lctx, "held_test", func() { close(listening) }, func(string) {})
+	<-listening
+	release, err := st.LockSession(ctx, "held", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ran, err := st.TryJob(ctx, "held", func(ctx context.Context) error {
+		var n int
+		return st.DB.QueryRowContext(ctx, `SELECT 1`).Scan(&n)
+	})
+	if err != nil || !ran {
+		t.Fatalf("job with the pool's one connection: %v %v", ran, err)
+	}
+}

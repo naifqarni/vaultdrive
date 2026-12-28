@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Store wraps the database handle.
@@ -40,6 +42,9 @@ type Store struct {
 	// force (rls.go).
 	rls    *rlsConfig
 	rlsOff string
+
+	// listenCfg opens the connections Listen keeps, outside the pool.
+	listenCfg *pgx.ConnConfig
 
 	// secrets seals the secrets kept in the database (secrets.go); nil
 	// until SetSecretsKeys.
@@ -65,6 +70,15 @@ func OpenURL(spec, dataDir string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.DB.Close() }
+
+// Another opens a second Store on the same database, with a pool of its
+// own: for tests that hold a transaction open while the server works.
+func (s *Store) Another() (*Store, error) {
+	if s.listenCfg == nil {
+		return nil, errors.New("store: needs a database opened with OpenPostgres")
+	}
+	return OpenPostgres(s.listenCfg.ConnString())
+}
 
 // NewID returns a random URL-safe identifier. It never contains '~', which
 // clients use to join identifiers into composite UIDs.
