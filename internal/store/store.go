@@ -70,12 +70,22 @@ func OpenURL(spec, dataDir string) (*Store, error) {
 func (s *Store) Close() error { return s.DB.Close() }
 
 // Another opens a second Store on the same database, with a pool of its
-// own: for tests that hold a transaction open while the server works.
+// own and the same row-level security role: for tests that hold a
+// transaction open while the server works.
 func (s *Store) Another() (*Store, error) {
 	if s.listenCfg == nil {
 		return nil, errors.New("store: needs a database opened with OpenPostgres")
 	}
-	return OpenPostgres(s.listenCfg.ConnString())
+	// Without setting the database up again (OpenPostgres): that would
+	// replace the row-level security policies under the running server.
+	o, err := OpenPostgresReadOnly(s.listenCfg.ConnString())
+	if err != nil {
+		return nil, err
+	}
+	if s.rls != nil {
+		o.rls.role.Store(s.rls.role.Load())
+	}
+	return o, nil
 }
 
 // NewID returns a random URL-safe identifier. It never contains '~', which
