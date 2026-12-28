@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"sort"
@@ -112,21 +113,7 @@ func (s *Server) orgRoleRoutes() {
 
 // storedRoles are the roles stored for a member.
 func storedRoles(q querier, memberID string) (map[string]int64, error) {
-	rows, err := q.Query(`SELECT role_id, created FROM org_role_assignments WHERE member_id=?`, memberID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]int64{}
-	for rows.Next() {
-		var id string
-		var created int64
-		if err := rows.Scan(&id, &created); err != nil {
-			return nil, err
-		}
-		out[id] = created
-	}
-	return out, rows.Err()
+	return store.StoredRoles(context.TODO(), q, memberID)
 }
 
 func holdsOrgKeyRole(roles map[string]int64) bool {
@@ -146,13 +133,12 @@ func memberRoles(q querier, memberID string) (map[string]int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	var role int
-	var created int64
-	if err := q.QueryRow(`SELECT role, created FROM org_members WHERE id=?`, memberID).Scan(&role, &created); err != nil {
+	m, err := store.GetMemberRoleInfo(context.TODO(), q, memberID)
+	if err != nil {
 		return nil, err
 	}
-	if role == memberRoleAdmin && len(roles) == 0 {
-		roles[roleOwner] = created
+	if m.Role == memberRoleAdmin && len(roles) == 0 {
+		roles[roleOwner] = m.Created
 	}
 	return roles, nil
 }
@@ -162,8 +148,10 @@ func (s *Server) roleAssignmentsJSON(q querier, orgID, memberID string) ([]J, bo
 	if err != nil {
 		return nil, false, err
 	}
-	var orgCreated int64
-	q.QueryRow(`SELECT created FROM organizations WHERE id=?`, orgID).Scan(&orgCreated)
+	orgCreated, err := store.OrgCreated(context.TODO(), q, orgID)
+	if err != nil {
+		return nil, false, err
+	}
 	out := []J{}
 	for _, r := range predefinedRoles {
 		at, ok := roles[r.id]
@@ -177,9 +165,11 @@ func (s *Server) roleAssignmentsJSON(q querier, orgID, memberID string) ([]J, bo
 	}
 	// A member holding a role that needs the organization key, without
 	// being an admin with access to it, still has to be promoted.
-	var role, keyState int
-	q.QueryRow(`SELECT role, org_key_state FROM org_members WHERE id=?`, memberID).Scan(&role, &keyState)
-	needsPromotion := holdsOrgKeyRole(roles) && (role != memberRoleAdmin || keyState == orgKeyMissing)
+	m, err := store.GetMemberRoleInfo(context.TODO(), q, memberID)
+	if err != nil {
+		return nil, false, err
+	}
+	needsPromotion := holdsOrgKeyRole(roles) && (m.Role != memberRoleAdmin || m.KeyState == orgKeyMissing)
 	return out, needsPromotion, nil
 }
 
@@ -201,21 +191,8 @@ func (s *Server) orgRoleDetails(c *ctx) (J, error) {
 		return nil, err
 	}
 	counts := map[string]int{}
-	rows, err := c.db().Query(`SELECT id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, org.id)
+	ids, err := store.JoinedOrgMembers(c.Context(), c.db(), org.id)
 	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	for _, id := range ids {
@@ -308,9 +285,11 @@ func (s *Server) getMembersRoles(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range req.MemberIDs {
-		var n int
-		c.db().QueryRow(`SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, id, org.id).Scan(&n)
-		if n == 0 {
+		in, err := store.IsOrgMember(c.Context(), c.db(), org.id, id)
+		if err != nil {
+			return nil, err
+		}
+		if !in {
 			continue
 		}
 		list, promote, err := s.roleAssignmentsJSON(c.db(), org.id, id)
@@ -374,7 +353,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 		}
 		// Make an implied Owner explicit before changing anything.
 		if _, ok := held[roleOwner]; ok {
-			if _, err := tx.Exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?) ON CONFLICT DO NOTHING`, r.id, roleOwner, held[roleOwner]); err != nil {
+			if err := store.AssignRole(c.Context(), tx, r.id, roleOwner, held[roleOwner]); err != nil {
 				return err
 			}
 		}
@@ -382,12 +361,12 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 			if id == roleOwner && (r.owner || r.id == org.memberID) {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot remove the Owner role from yourself or the organization's owner")
 			}
-			if _, err := tx.Exec(`DELETE FROM org_role_assignments WHERE member_id=? AND role_id=?`, r.id, id); err != nil {
+			if err := store.UnassignRole(c.Context(), tx, r.id, id); err != nil {
 				return err
 			}
 		}
 		for _, id := range req.Add {
-			if _, err := tx.Exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?) ON CONFLICT DO NOTHING`, r.id, id, store.Now()); err != nil {
+			if err := store.AssignRole(c.Context(), tx, r.id, id, store.Now()); err != nil {
 				return err
 			}
 		}
@@ -432,25 +411,22 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 // adminByRealm reports whether the realm's role groups made the member an
 // administrator (idp_realm_groups.go): their roles then change in the realm.
 func adminByRealm(q querier, memberID string) (bool, error) {
-	var by bool
-	err := q.QueryRow(`SELECT admin_by_idp FROM org_members WHERE id=?`, memberID).Scan(&by)
-	return by, err
+	m, err := store.GetMemberRoleInfo(context.TODO(), q, memberID)
+	return m.AdminByIdP, err
 }
 
 // demoteMember makes an admin a plain member without the organization key.
 func demoteMember(tx *sql.Tx, memberID string) error {
-	var uid sql.NullString
-	if err := tx.QueryRow(`SELECT user_id FROM org_members WHERE id=?`, memberID).Scan(&uid); err != nil {
+	m, err := store.GetMemberRoleInfo(context.TODO(), tx, memberID)
+	if err != nil {
 		return err
 	}
-	if uid.Valid {
-		if err := endSessionsOpenedAsMembers(tx, uid.String); err != nil {
+	if m.UserID.Valid {
+		if err := endSessionsOpenedAsMembers(tx, m.UserID.String); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec(`UPDATE org_members SET role=1, org_key_state=0, org_key_token=NULL, org_key_signature=NULL,
-		org_key_signature_address_id=NULL, org_key_encryption_address_id=NULL WHERE id=?`, memberID)
-	return err
+	return store.DemoteToMember(context.TODO(), tx, memberID)
 }
 
 // syncRolesWithAdmin keeps roles in step with PUT core/v4/members/{id}/role.
@@ -458,7 +434,7 @@ func syncRolesWithAdmin(tx *sql.Tx, memberID string, admin bool) error {
 	if !admin {
 		for _, r := range predefinedRoles {
 			if r.orgKey {
-				if _, err := tx.Exec(`DELETE FROM org_role_assignments WHERE member_id=? AND role_id=?`, memberID, r.id); err != nil {
+				if err := store.UnassignRole(context.TODO(), tx, memberID, r.id); err != nil {
 					return err
 				}
 			}
@@ -472,6 +448,5 @@ func syncRolesWithAdmin(tx *sql.Tx, memberID string, admin bool) error {
 	if holdsOrgKeyRole(stored) {
 		return nil
 	}
-	_, err = tx.Exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?) ON CONFLICT DO NOTHING`, memberID, roleOwner, store.Now())
-	return err
+	return store.AssignRole(context.TODO(), tx, memberID, roleOwner, store.Now())
 }
