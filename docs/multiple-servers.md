@@ -13,6 +13,7 @@ and what is still missing. It grows as each part lands.
 | File blocks | S3-compatible storage (`VAULTDRIVE_S3_*`), not a server's disk | always |
 | Sign-in state: failed attempts, SRP challenges, used security-key challenges, email and phone codes, the hourly text message budget | Postgres (`store/auth_state.go`) | PR 479 |
 | Background jobs | each runs on one server at a time (below) | this page |
+| A user's email sending limit (30 a minute) | Postgres (`rate_limits`, GCRA) | |
 | One account's sign-ins, decided in order (session limits) | a Postgres advisory lock per account, held on its own connection (at most 4 per server, 2 s wait); without it, this server's lock only, counted in `vaultdrive_signin_lock_fallbacks_total` | |
 
 ## Background jobs
@@ -38,14 +39,46 @@ before it is sent. Key transparency epochs are made by one server at a time
 already. The Certificate Transparency log list is fetched by every server;
 storing it only ever moves forward, so a second fetch changes nothing.
 
+## Keys
+
+Every server needs the same two keys. Mount them as secret files (or set
+them in the environment) on each server; the data directory itself is not
+shared.
+
+- **`secrets.key`** (`VAULTDRIVE_SECRETS_KEY_FILE` or
+  `VAULTDRIVE_SECRETS_KEY`) seals the server's secrets in the database. The
+  first server to seal anything stores a check value sealed with its key; a
+  server started with another key cannot open it and refuses to start, so
+  two keys never both write.
+- **The audit signing key** (`VAULTDRIVE_AUDIT_SIGNING_KEY`, a file) signs
+  the audit log's chain heads. A server whose key is not the one the
+  database's chains are signed with refuses to start.
+  To rotate it, stop every server, give them all the new key (with the
+  old public key in `VAULTDRIVE_AUDIT_TRUSTED_KEYS`), and start them again:
+  a server started with a new key while others still sign with the old
+  one would leave two keys signing.
+
+Each server keeps its own **audit witness** (`DATA/audit-witness.log`): the
+newest signed head it saw for each organization, those it signed and those
+the others signed. It stays per server on purpose: it is a record outside
+the database, so a database rolled back or rewritten is caught by every
+server that saw the newer head.
+
+## Rate limits
+
+Limits that guard a total are shared: failed sign-in, second-factor and
+code attempts (per account, per address and per name), the hourly text
+message budget, and a user's email sending. The per-request limits (per
+session, per organization, and per address for anonymous requests) are kept
+by each server, as Nginx's and Envoy's local limits are: with N servers
+behind a load balancer, a client can make up to N times as many requests.
+Lower `VAULTDRIVE_SESSION_RATE_LIMIT` and `VAULTDRIVE_TENANT_RATE_LIMIT`
+accordingly if that matters.
+
 ## Still missing
 
 Until these land, run one server:
 
-- every server needs the same `secrets.key` and audit signing key, with no
-  check yet that they match;
-- rate limits for sign-up mail, text messages and anonymous sign-in are
-  per server;
 - a settings change reaches other servers' caches only after up to 10 s;
 - live document editing works only when everyone editing a document is on
   the same server.

@@ -54,6 +54,7 @@ const (
 // and short-lived state, which mean nothing anywhere else and would let
 // whoever holds the file act as the members.
 var orgExportSkip = map[string]bool{
+	"rate_limits": true, // shared rate limit buckets, seconds long
 	// Sign-in state (store/auth_state.go): minutes long, keyed by server secrets.
 	"auth_fail_counters": true, "srp_challenges": true, "auth_used_challenges": true, "auth_codes": true, "sms_budget": true,
 	"sessions": true, "session_info": true, "session_limits": true, "session_scope_2fa": true,

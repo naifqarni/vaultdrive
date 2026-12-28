@@ -65,6 +65,9 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 			if err := s.pruneAuthState(ctx); err != nil {
 				s.log.Error("pruning expired sign-in state", "err", err)
 			}
+			if err := store.PruneRateLimits(store.System(ctx, "rate limits"), s.st.With(store.System(ctx, "rate limits")), time.Now()); err != nil {
+				s.log.Error("pruning full rate limit buckets", "err", err)
+			}
 			s.maybeRunRetention(ctx)
 			// Organizations whose deletion grace period is over (operator_org_offboard.go).
 			if n, err := s.DeleteDueOrganizations(ctx); err != nil {
