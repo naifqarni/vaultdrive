@@ -215,7 +215,11 @@ Every pull request, push and release runs the upgrade test
 (`tools/upgradetest/run.sh`, `make upgrade-test`), on Postgres:
 
 1. Build the previous release (the highest `v*` version not tagged on this
-   commit) and this commit.
+   commit) and this commit. On main, CI starts instead from the commit in
+   `UPGRADE_FROM` (`.github/workflows/ci.yml`): upgrades are supported only
+   from the Postgres-only schema (PR 469), which no release tag has yet, so
+   it is the build ranlab.dev runs. Move it forward when ranlab.dev moves,
+   and drop it once a release is tagged after the fold.
 2. Create two accounts with the old release's `user add`, start it, and through
    the API give each a volume, nested folders, files of random bytes, a renamed
    file and a trashed file (`tools/upgradetest seed`). Read everything back on
