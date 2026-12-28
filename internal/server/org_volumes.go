@@ -49,21 +49,19 @@ const volumeStateDeleted = 2
 // The organization comes from requireOrgAdmin, called before the transaction.
 func (c *ctx) manageOrgVolume(tx *sql.Tx, org orgMembership) (volumeID, shareID, rootID string, err error) {
 	volumeID = c.r.PathValue("volumeID")
-	var holder string
-	err = tx.QueryRow(`SELECT v.user_id, v.share_id, s.link_id FROM volumes v JOIN shares s ON s.id=v.share_id
-		WHERE v.id=? AND v.org_id=? AND v.state=1`, volumeID, org.id).Scan(&holder, &shareID, &rootID)
-	if errors.Is(err, sql.ErrNoRows) {
+	v, err := store.GetOrgVolume(c.Context(), tx, volumeID, org.id)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", "", errVolumeNotFound
 	}
 	if err != nil {
 		return "", "", "", err
 	}
-	if holder == c.userID {
+	shareID, rootID = v.ShareID, v.RootID
+	if v.Holder == c.userID {
 		return volumeID, shareID, rootID, nil
 	}
-	var perms int
-	err = tx.QueryRow(`SELECT permissions FROM members WHERE share_id=? AND user_id=?`, shareID, c.userID).Scan(&perms)
-	if errors.Is(err, sql.ErrNoRows) {
+	perms, err := store.MemberPermissions(c.Context(), tx, shareID, c.userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", "", errVolumeNotFound
 	}
 	if err != nil {
@@ -104,16 +102,15 @@ func (s *Server) renameOrgVolume(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE org_id=(SELECT org_id FROM volumes WHERE id=?) AND state=1 AND name=? AND id<>?`,
-			volumeID, req.VolumeName, volumeID).Scan(&n); err != nil {
+		taken, err := store.OrgVolumeNameTaken(c.Context(), tx, org.id, req.VolumeName, volumeID)
+		if err != nil {
 			return err
 		}
-		if n > 0 {
+		if taken {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "A shared drive with this name already exists")
 		}
 		now := store.Now()
-		if _, err := tx.Exec(`UPDATE volumes SET name=?, modified=? WHERE id=?`, req.VolumeName, now, volumeID); err != nil {
+		if err := store.RenameOrgVolume(c.Context(), tx, volumeID, req.VolumeName, now); err != nil {
 			return err
 		}
 		if req.Name == nil {
@@ -123,8 +120,7 @@ func (s *Server) renameOrgVolume(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE links SET name=?, name_signature_email=COALESCE(?, name_signature_email), modified=? WHERE id=?`,
-			*req.Name, optStr(req.NameSignatureEmail), now, rootID); err != nil {
+		if err := store.RenameRoot(c.Context(), tx, rootID, *req.Name, optNull(req.NameSignatureEmail), now); err != nil {
 			return err
 		}
 		if err := addEvent(c.Context(), tx, volumeID, evUpdateMeta, l); err != nil {
@@ -152,22 +148,8 @@ func (s *Server) deleteOrgVolume(c *ctx) (J, error) {
 			return err
 		}
 		// The members' lists of drives and shared items change.
-		rows, err := tx.Query(`SELECT DISTINCT m.user_id FROM members m JOIN shares s ON s.id=m.share_id WHERE s.volume_id=?
-			UNION SELECT user_id FROM volumes WHERE id=?`, volumeID, volumeID)
+		users, err := store.VolumeUsers(c.Context(), tx, volumeID)
 		if err != nil {
-			return err
-		}
-		var users []string
-		for rows.Next() {
-			var u string
-			if err := rows.Scan(&u); err != nil {
-				rows.Close()
-				return err
-			}
-			users = append(users, u)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		root, err := getLink(c.Context(), tx, volumeID, rootID)
@@ -178,17 +160,7 @@ func (s *Server) deleteOrgVolume(c *ctx) (J, error) {
 		if err := deleteTree(tx, volumeID, root); err != nil {
 			return err
 		}
-		for _, q := range []string{
-			`DELETE FROM share_urls WHERE share_id=?`,
-			`DELETE FROM members WHERE share_id=?`,
-			`DELETE FROM invitations WHERE share_id=?`,
-			`DELETE FROM external_invitations WHERE share_id=?`,
-		} {
-			if _, err := tx.Exec(q, shareID); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`UPDATE volumes SET state=?, modified=? WHERE id=?`, volumeStateDeleted, store.Now(), volumeID); err != nil {
+		if err := store.DeleteOrgVolume(c.Context(), tx, volumeID, shareID, volumeStateDeleted, store.Now()); err != nil {
 			return err
 		}
 		for _, u := range users {
@@ -234,10 +206,8 @@ func (s *Server) createOrgVolume(c *ctx) (J, error) {
 	if req.OrganizationID != nil && *req.OrganizationID != "" && *req.OrganizationID != org.id {
 		return nil, errNotFound
 	}
-	var email, keyID string
-	err = c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.AddressID, c.userID).Scan(&email, &keyID)
-	if errors.Is(err, sql.ErrNoRows) {
+	email, keyID, err := store.PrimaryAddressKey(c.Context(), c.db(), req.AddressID, c.userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}
 	if err != nil {
@@ -252,27 +222,18 @@ func (s *Server) createOrgVolume(c *ctx) (J, error) {
 		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, noMember); err != nil {
 			return err
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE org_id=? AND state=1 AND name=?`, org.id, req.VolumeName).Scan(&n); err != nil {
+		taken, err := store.OrgVolumeNameTaken(c.Context(), tx, org.id, req.VolumeName, "")
+		if err != nil {
 			return err
 		}
-		if n > 0 {
+		if taken {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "A shared drive with this name already exists")
 		}
-		if _, err := tx.Exec(`INSERT INTO volumes(id,user_id,state,share_id,created,modified,org_id,name,max_space) VALUES(?,?,1,?,?,?,?,?,?)`,
-			volumeID, c.userID, shareID, now, now, org.id, req.VolumeName, req.MaxSpace); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created)
-			VALUES(?,?,1,?,?,?,?,?,?,?,?)`, shareID, volumeID, linkID, email, req.AddressID, keyID,
-			req.ShareKey, req.SharePassphrase, req.SharePassphraseSignature, now); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,node_key,node_passphrase,node_passphrase_sig,
-			signature_email,name_signature_email,node_hash_key,created,modified) VALUES(?,?,NULL,1,1,?,?,?,?,?,?,?,?,?)`,
-			linkID, volumeID, req.FolderName, req.FolderKey, req.FolderPassphrase, req.FolderPassphraseSignature,
-			email, email, req.FolderHashKey, now, now)
-		return err
+		return store.AddOrgVolume(c.Context(), tx, store.NewOrgVolume{VolumeID: volumeID, ShareID: shareID, LinkID: linkID,
+			UserID: c.userID, OrgID: org.id, Name: req.VolumeName, MaxSpace: req.MaxSpace, Email: email, AddressID: req.AddressID,
+			AddressKeyID: keyID, ShareKey: req.ShareKey, SharePass: req.SharePassphrase, SharePassSig: req.SharePassphraseSignature,
+			FolderName: req.FolderName, FolderKey: req.FolderKey, FolderPass: req.FolderPassphrase, FolderSig: req.FolderPassphraseSignature,
+			FolderHashKey: req.FolderHashKey, Now: now})
 	})
 	if err != nil {
 		return nil, err
@@ -295,21 +256,12 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END,
-			sh.link_id, v.user_id, COALESCE(m.permissions, 0)
-		FROM volumes v JOIN shares sh ON sh.id=v.share_id LEFT JOIN members m ON m.share_id=v.share_id AND m.user_id=?
-		WHERE v.org_id=? AND v.state=1 AND (v.user_id=? OR m.id IS NOT NULL) ORDER BY v.created, v.id`,
-		c.userID, c.userID, org.id, c.userID)
+	vols, err := store.UserOrgVolumes(c.Context(), c.db(), org.id, c.userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var shareID, volumeID, name, rootLink, holder string
-		var created, perms int64
-		if err := rows.Scan(&shareID, &volumeID, &name, &created, &rootLink, &holder, &perms); err != nil {
-			return nil, err
-		}
+	for _, v := range vols {
+		shareID, volumeID, name, rootLink, holder, created, perms := v.ShareID, v.VolumeID, v.Name, v.RootID, v.Holder, v.Created, v.Permissions
 		// LinkID is the drive's root folder, which is what a client opens;
 		// Holder tells it whether to offer renaming, deleting and the drive's
 		// deleted files, Manager whether to offer sharing the drive itself:
@@ -318,7 +270,7 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 		out = append(out, J{"ShareID": shareID, "VolumeID": volumeID, "LinkID": rootLink, "Name": name, "CreateTime": created,
 			"Holder": holder == c.userID, "Manager": holder == c.userID || perms&permAdmin == permAdmin})
 	}
-	return J{"Volumes": out}, rows.Err()
+	return J{"Volumes": out}, nil
 }
 
 // listOrgVolumesForAdmin lists every shared drive of the organization, by
@@ -332,19 +284,14 @@ func (s *Server) listOrgVolumesForAdmin(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT id, name FROM volumes WHERE org_id=? AND state=1 ORDER BY created, id`, org.id)
+	vols, err := store.OrgVolumeNames(c.Context(), c.db(), org.id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var volumeID, name string
-		if err := rows.Scan(&volumeID, &name); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"VolumeID": volumeID, "Name": name})
+	for _, v := range vols {
+		out = append(out, J{"VolumeID": v.ID, "Name": v.Name})
 	}
-	return J{"Volumes": out}, rows.Err()
+	return J{"Volumes": out}, nil
 }
 
 // errHoldsSharedDrive refuses to take the last key holder of a shared drive
