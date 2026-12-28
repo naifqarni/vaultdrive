@@ -84,6 +84,8 @@ for (const [ctx, msgs] of Object.entries(ours.contexts)) {
 // sharing dialog.
 const vdApps = {
     'vd:OrgSSO': ['account'],
+    // The sign-in page's "Sign in with single sign-on" button (web/scripts/org-signin.mjs).
+    'vd:OrgSignIn': ['account'],
     // The organization's overview page (web/org-overview) is Account's; the reminder to set up
     // the organization's key (web/org-setup) is in Account (the gate) and Drive (the notice).
     'vd:OrgOverview': ['account'],
