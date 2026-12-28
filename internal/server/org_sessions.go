@@ -137,15 +137,14 @@ type rowQuerier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func loadSessionPolicy(ctx context.Context, q rowQuerier, tenant string) (orgSessionPolicy, error) {
-	var p orgSessionPolicy
-	err := q.QueryRowContext(ctx, `SELECT max_age_hours, idle_minutes, updated, updated_by, max_web_sessions, max_device_sessions,
-		end_needs_session, admin_max_age_hours, admin_idle_minutes FROM org_session_policies WHERE org_id=?`, tenant).
-		Scan(&p.maxAgeHours, &p.idleMinutes, &p.updated, &p.updatedBy, &p.maxWeb, &p.maxDevice, &p.endNeedsSession, &p.adminMaxAgeHours, &p.adminIdleMinutes)
-	if errors.Is(err, sql.ErrNoRows) {
-		return orgSessionPolicy{}, nil
+func loadSessionPolicy(ctx context.Context, q store.Querier, tenant string) (orgSessionPolicy, error) {
+	r, err := store.GetSessionPolicy(ctx, q, tenant)
+	if err != nil {
+		return orgSessionPolicy{}, err
 	}
-	return p, err
+	return orgSessionPolicy{maxAgeHours: r.MaxAgeHours, idleMinutes: r.IdleMinutes, updated: r.Updated, updatedBy: r.UpdatedBy,
+		maxWeb: r.MaxWeb, maxDevice: r.MaxDevice, endNeedsSession: r.EndNeedsSession,
+		adminMaxAgeHours: r.AdminMaxAgeHours, adminIdleMinutes: r.AdminIdleMinutes}, nil
 }
 
 // sessionLimits are the lifetime and idle timeout that apply to a session
@@ -231,7 +230,7 @@ func (s *Server) checkSessionPolicy(c *ctx, uid, userID, tenant string, role int
 		}
 	}
 	if now.Unix()-st.lastSeen >= int64(sessionLastSeenInterval/time.Second) {
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE sessions SET last_seen=? WHERE uid=?`, now.Unix(), uid); err != nil {
+		if err := store.TouchSession(c.Context(), s.st.DB, uid, now.Unix()); err != nil {
 			s.log.Warn("session last seen", "err", err)
 		}
 	}
@@ -245,15 +244,10 @@ func (s *Server) refreshLimits(ctx context.Context, tx *sql.Tx, table, uid strin
 	if table != "sessions" {
 		return maxAge, idle, 0, nil
 	}
-	var tenant, userID string
-	var role int
-	var byAdmin int
-	err = tx.QueryRowContext(ctx, `SELECT u.tenant_id, u.id, s.last_seen,
-		COALESCE((SELECT m.role FROM org_members m WHERE m.user_id=u.id AND m.state=1 LIMIT 1),0),
-		COALESCE((SELECT i.by_admin FROM session_info i WHERE i.uid=s.uid),0)
-		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, uid).
-		Scan(&tenant, &userID, &lastSeen, &role, &byAdmin)
-	if byAdmin != 0 {
+	f, err := store.GetRefreshFacts(ctx, tx, uid)
+	tenant, userID, role := f.Tenant, f.UserID, f.Role
+	lastSeen = f.LastSeen
+	if f.ByAdmin {
 		role = memberRoleAdmin // the administrator's session, as in authenticate
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -395,14 +389,9 @@ func (s *Server) putSessionPolicy(c *ctx) (J, error) {
 		p.endNeedsSession = *v == 1
 	}
 	p.updated, p.updatedBy = store.Now(), c.userID
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO org_session_policies(org_id, max_age_hours, idle_minutes, updated, updated_by,
-		max_web_sessions, max_device_sessions, end_needs_session, admin_max_age_hours, admin_idle_minutes) VALUES(?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(org_id) DO UPDATE SET max_age_hours=excluded.max_age_hours, idle_minutes=excluded.idle_minutes,
-		updated=excluded.updated, updated_by=excluded.updated_by, max_web_sessions=excluded.max_web_sessions,
-		max_device_sessions=excluded.max_device_sessions, end_needs_session=excluded.end_needs_session,
-		admin_max_age_hours=excluded.admin_max_age_hours, admin_idle_minutes=excluded.admin_idle_minutes`,
-		m.id, p.maxAgeHours, p.idleMinutes, p.updated, p.updatedBy, p.maxWeb, p.maxDevice, boolInt(p.endNeedsSession),
-		p.adminMaxAgeHours, p.adminIdleMinutes); err != nil {
+	if err := store.PutSessionPolicy(c.Context(), s.st.DB, m.id, store.SessionPolicy{MaxAgeHours: p.maxAgeHours, IdleMinutes: p.idleMinutes,
+		Updated: p.updated, UpdatedBy: p.updatedBy, MaxWeb: p.maxWeb, MaxDevice: p.maxDevice, EndNeedsSession: p.endNeedsSession,
+		AdminMaxAgeHours: p.adminMaxAgeHours, AdminIdleMinutes: p.adminIdleMinutes}); err != nil {
 		return nil, err
 	}
 	s.forgetSessionPolicy(m.id)
@@ -420,18 +409,13 @@ func (s *Server) listMemberSessions(c *ctx) (J, error) {
 	if !r.userID.Valid {
 		return J{"Sessions": out}, nil
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.uid, s.created, s.last_seen, s.rotated_at, COALESCE(i.parent_uid,''), COALESCE(i.app_version,'')
-		FROM sessions s LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? ORDER BY s.created DESC`, r.userID.String)
+	sessions, err := store.AccountSessions(c.Context(), s.st.DB, r.userID.String)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var uid, parent, appVersion string
-		var created, lastSeen, rotated int64
-		if err := rows.Scan(&uid, &created, &lastSeen, &rotated, &parent, &appVersion); err != nil {
-			return nil, err
-		}
+	for _, a := range sessions {
+		uid, parent, appVersion := a.UID, a.Parent, a.AppVersion
+		created, lastSeen, rotated := a.Created, a.LastSeen, a.Rotated
 		clientID, name := clientName(s.brand(), appVersion)
 		revocable := 1
 		if uid == c.uid {
@@ -443,7 +427,7 @@ func (s *Server) listMemberSessions(c *ctx) (J, error) {
 			"Revocable": revocable, "Current": uid == c.uid, "ParentUID": nilIfEmpty(parent),
 		})
 	}
-	return J{"Sessions": out}, rows.Err()
+	return J{"Sessions": out}, nil
 }
 
 // revokeMemberSession signs a member out of one session.
@@ -480,36 +464,22 @@ func endSessionsOpenedAsMembers(tx querier, adminUserID string) error {
 	// admin_user_id finds them even after the administrator's own session,
 	// their parent, ended by itself; the parent finds the ones opened
 	// before that column was kept.
-	return endSessionTrees(tx, `SELECT i.uid FROM session_info i WHERE i.by_admin=1 AND i.admin_user_id=?
-		UNION SELECT i.uid FROM session_info i JOIN sessions p ON p.uid=i.parent_uid
-		WHERE p.user_id=? AND i.by_admin=1 AND i.uid NOT IN (SELECT uid FROM sessions WHERE user_id=?)`, adminUserID, adminUserID, adminUserID)
+	return endSessionTrees(tx, store.SessionsOpenedAsMembersBy, adminUserID)
 }
 
 // endAdminSessionsOf ends the sessions administrators opened as this
 // member (authAsMember), with their forks: when the member becomes
 // private, nobody may be signed in as them any more.
 func endAdminSessionsOf(tx querier, memberUserID string) error {
-	return endSessionTrees(tx, `SELECT s.uid FROM sessions s JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? AND i.by_admin=1`, memberUserID)
+	return endSessionTrees(tx, store.AdminSessionsAs, memberUserID)
 }
 
-// endSessionTrees ends the sessions the query lists and every session
-// forked from them.
-func endSessionTrees(tx querier, query string, args ...any) error {
-	rows, err := tx.Query(query, args...)
+// endSessionTrees ends the sessions list finds for userID and every
+// session forked from them.
+func endSessionTrees(tx querier, list func(context.Context, store.Querier, string) ([]string, error), userID string) error {
+	cx := context.TODO()
+	ended, err := list(cx, tx, userID)
 	if err != nil {
-		return err
-	}
-	var ended []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		ended = append(ended, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -518,34 +488,15 @@ func endSessionTrees(tx querier, query string, args ...any) error {
 			continue
 		}
 		seen[ended[i]] = true
-		rows, err := tx.Query(`SELECT uid FROM session_info WHERE parent_uid=?`, ended[i])
+		forks, err := store.ForkedSessions(cx, tx, ended[i])
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var u string
-			if err := rows.Scan(&u); err != nil {
-				rows.Close()
-				return err
-			}
-			ended = append(ended, u)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
+		ended = append(ended, forks...)
 	}
 	for u := range seen {
-		for _, q := range []string{
-			`DELETE FROM session_limits WHERE uid=?`,
-			`DELETE FROM session_scope_2fa WHERE uid=?`,
-			`DELETE FROM session_forks WHERE parent_uid=?`,
-			`DELETE FROM session_info WHERE uid=?`,
-			`DELETE FROM sessions WHERE uid=?`,
-		} {
-			if _, err := tx.Exec(q, u); err != nil {
-				return err
-			}
+		if err := store.DeleteSession(cx, tx, u); err != nil {
+			return err
 		}
 	}
 	return nil
