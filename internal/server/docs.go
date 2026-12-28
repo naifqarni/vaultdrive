@@ -39,6 +39,8 @@ func (s *Server) docsRoutes() {
 	}
 	s.rts = rts.NewHub(docsBackend{s}, s.log)
 	s.rts.Check = s.docsCheck
+	s.docsPeers = newDocsPeers(s)
+	s.rts.Peers = s.docsPeers
 	if s.cfg.RealtimeRecheck > 0 {
 		s.rts.RecheckInterval = s.cfg.RealtimeRecheck
 	}
@@ -219,20 +221,39 @@ func (b docsBackend) LatestCommit(d rts.Doc) (string, error) {
 }
 
 func (b docsBackend) PendingUpdates(d rts.Doc) ([][]byte, error) {
-	rows, err := b.s.st.SystemQ("live editing: document updates").Query(`SELECT data FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, d.VolumeID, d.LinkID)
+	_, out, err := b.PendingSeq(d)
+	return out, err
+}
+
+// PendingSeq returns the pending updates and their sequence numbers
+// (rts.PeerBackend).
+func (b docsBackend) PendingSeq(d rts.Doc) ([]int64, [][]byte, error) {
+	return b.updates(d, `ORDER BY seq`)
+}
+
+// UpdatesBetween reads back updates another server stored (rts.PeerBackend).
+func (b docsBackend) UpdatesBetween(d rts.Doc, from, to int64) ([]int64, [][]byte, error) {
+	return b.updates(d, `AND seq>=? AND seq<=? ORDER BY seq`, from, to)
+}
+
+func (b docsBackend) updates(d rts.Doc, where string, args ...any) ([]int64, [][]byte, error) {
+	rows, err := b.s.st.SystemQ("live editing: document updates").Query(`SELECT seq, data FROM doc_updates WHERE volume_id=? AND link_id=? `+where,
+		append([]any{d.VolumeID, d.LinkID}, args...)...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
+	var seqs []int64
 	var out [][]byte
 	for rows.Next() {
+		var q int64
 		var u []byte
-		if err := rows.Scan(&u); err != nil {
-			return nil, err
+		if err := rows.Scan(&q, &u); err != nil {
+			return nil, nil, err
 		}
-		out = append(out, u)
+		seqs, out = append(seqs, q), append(out, u)
 	}
-	return out, rows.Err()
+	return seqs, out, rows.Err()
 }
 
 // AddUpdates and Commit do not lock the volume (as requests that name it
@@ -244,7 +265,17 @@ func (b docsBackend) PendingUpdates(d rts.Doc) ([][]byte, error) {
 // change to those rows (trashing, moving, deleting) waits for.
 
 func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
-	return b.s.st.TxContext(store.System(context.Background(), "live editing: document updates"), func(tx *sql.Tx) error {
+	_, err := b.AddUpdatesSeq(d, updates)
+	return err
+}
+
+// AddUpdatesSeq stores updates and returns their sequence numbers
+// (rts.PeerBackend).
+func (b docsBackend) AddUpdatesSeq(d rts.Doc, updates [][]byte) ([]int64, error) {
+	var seqs []int64
+	ctx := store.System(context.Background(), "live editing: document updates")
+	err := b.s.st.TxContext(ctx, func(tx *sql.Tx) error {
+		seqs = seqs[:0]
 		// The document may have been deleted, trashed or moved into the
 		// trash since the connection opened.
 		if err := lockLiveDocument(tx, d); err != nil {
@@ -256,12 +287,24 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 			return err
 		}
 		for _, u := range updates {
-			if _, err := tx.Exec(`INSERT INTO doc_updates(volume_id,link_id,data,created) VALUES(?,?,?,?)`, d.VolumeID, d.LinkID, u, store.Now()); err != nil {
+			var q int64
+			if err := tx.QueryRow(`INSERT INTO doc_updates(volume_id,link_id,data,created) VALUES(?,?,?,?) RETURNING seq`, d.VolumeID, d.LinkID, u, store.Now()).Scan(&q); err != nil {
 				return err
 			}
+			seqs = append(seqs, q)
+		}
+		// Another server has a room for this document: tell it, in this
+		// transaction (rts/peers.go). The room's lock is held, so the
+		// answer cannot change before the transaction ends.
+		if b.s.docsPeers != nil && len(updates) > 0 && b.s.rts.Shared(d) {
+			return b.s.docsPeers.notifyUpdates(ctx, tx, d, seqs, updates)
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return seqs, nil
 }
 
 // lockLiveDocument returns errNotFound unless the document's link is active

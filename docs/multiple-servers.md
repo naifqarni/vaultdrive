@@ -13,6 +13,7 @@ and what is still missing. It grows as each part lands.
 | File blocks | S3-compatible storage (`VAULTDRIVE_S3_*`), not a server's disk | always |
 | Sign-in state: failed attempts, SRP challenges, used security-key challenges, email and phone codes, the hourly text message budget | Postgres (`store/auth_state.go`) | PR 479 |
 | Background jobs | each runs on one server at a time (below) | this page |
+| Live document editing (Docs) | rooms on each server, relayed through Postgres (below) | this page |
 
 ## Background jobs
 
@@ -47,6 +48,34 @@ listening connection per server). The time limits stay as a backstop for
 a message missed while a server was reconnecting; a server that reconnects
 drops every copy it has.
 
+## Live document editing
+
+People editing one document (Docs) can be connected to different servers.
+Each server keeps a room for the document, and the rooms relay to each
+other over Postgres `NOTIFY` (`vaultdrive_docs`, `RunDocsSync`), as
+Hocuspocus does over Redis. No sticky load balancing is needed.
+
+- A room that opens says hello. A server with a room for the same document
+  answers. From then on both send what the other needs, and nothing is
+  sent while only one server has the room.
+- Updates are announced in the transaction that stores them, so another
+  server hears them only once they are stored, and in order. An update too
+  large for one message (8000 bytes) is read back from the database.
+- When two rooms find each other, each sends its editors the pending updates
+  they have not had. That covers updates stored before the other server knew
+  to send them. Each update carries its sequence number, so an editor
+  never gets one twice.
+- Presence, comments and new commits are relayed the same way. Presence
+  too large for one message reaches only the editors on the same server.
+- A server whose listening connection drops may have missed messages. When it
+  reconnects, it closes its shared rooms' connections. The editors
+  reconnect and catch up from the database, or reload if a commit made their
+  copy stale.
+
+Rights are read again from the database by whichever server holds the
+connection, so access taken away ends every server's connections within
+30 seconds, as before.
+
 ## Still missing
 
 Until these land, run one server:
@@ -56,5 +85,6 @@ Until these land, run one server:
   check yet that they match;
 - rate limits for sign-up mail, text messages and anonymous sign-in are
   per server;
-- live document editing works only when everyone editing a document is on
-  the same server.
+- office files (.docx, .xlsx, .pptx) are co-edited only when everyone
+  editing one is on the same server: the office relay keeps its rooms in
+  memory.

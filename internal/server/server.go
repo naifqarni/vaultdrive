@@ -373,6 +373,7 @@ type Server struct {
 
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
+	docsPeers  *docsPeers // live editing across servers (docs_peers.go)
 	docsSecret []byte
 	// Office co-editing: the relay and the key of its connection tokens
 	// (office.go).

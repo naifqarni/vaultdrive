@@ -137,3 +137,9 @@ func (s *Server) NetworkCached(tenant string) bool {
 
 // ForgetNetworkPolicy is forgetNetworkPolicy, as an admin's change runs it.
 func (s *Server) ForgetNetworkPolicy(tenant string) { s.forgetNetworkPolicy(tenant) }
+
+// DocsShared reports whether this server's live-editing room for the
+// document knows another server has one too.
+func (s *Server) DocsShared(volumeID, linkID string) bool {
+	return s.rts.Shared(rts.Doc{VolumeID: volumeID, LinkID: linkID})
+}
