@@ -601,7 +601,7 @@ func (s *Server) copyTree(ctx context.Context, tx *sql.Tx, volumeID, targetVolum
 				return "", err
 			}
 		}
-		if err := addEvent(tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
+		if err := addEvent(ctx, tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
 			return "", err
 		}
 	}

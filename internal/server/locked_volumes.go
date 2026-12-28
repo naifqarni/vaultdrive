@@ -99,7 +99,7 @@ func shareKeyPackets(armored string) string {
 // lockedVolume checks, inside tx, that volumeID is a locked personal volume
 // of userID, and says whether it is a photos volume.
 func lockedVolume(tx *sql.Tx, userID, volumeID string) (photos bool, err error) {
-	if err := lockVolume(tx, volumeID); err != nil {
+	if err := lockVolume(context.TODO(), tx, volumeID); err != nil {
 		return false, err
 	}
 	var owner, orgID string
@@ -338,7 +338,7 @@ func (s *Server) moveMainShare(ctx context.Context, tx *sql.Tx, from, into, into
 	if err := tx.QueryRow(`SELECT link_id FROM shares WHERE id=? AND volume_id=?`, m.LockedShareID, from).Scan(&rootID); err != nil {
 		return "", err
 	}
-	root, err := getLink(tx, from, rootID)
+	root, err := getLink(ctx, tx, from, rootID)
 	if err != nil {
 		return "", err
 	}
@@ -463,7 +463,7 @@ func (s *Server) restoreInto(ctx context.Context, tx *sql.Tx, userID, from strin
 	if err != nil {
 		return "", err
 	}
-	if err := lockVolume(tx, into); err != nil {
+	if err := lockVolume(ctx, tx, into); err != nil {
 		return "", err
 	}
 	intoRoot, err := volumeRoot(tx, into)
@@ -497,11 +497,11 @@ func (s *Server) restoreInto(ctx context.Context, tx *sql.Tx, userID, from strin
 		return "", err
 	}
 	for _, id := range moved {
-		l, err := getLink(tx, into, id)
+		l, err := getLink(ctx, tx, into, id)
 		if err != nil {
 			return "", err
 		}
-		if err := addEvent(tx, into, evCreate, l); err != nil {
+		if err := addEvent(ctx, tx, into, evCreate, l); err != nil {
 			return "", err
 		}
 	}

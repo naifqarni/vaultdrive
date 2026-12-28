@@ -65,7 +65,7 @@ type member struct {
 // Proton: the clients then offer them the share dialog, and the server lets
 // them invite and manage people. Turning the setting off makes them editors
 // again, since what is stored stays the editor role.
-const memberPermsSQL = `CASE WHEN m.permissions=6 AND s.editors_can_share<>0 THEN 22 ELSE m.permissions END`
+const memberPermsSQL = store.MemberPermsSQL
 
 func getMember(q querier, shareID, userID string) (member, error) {
 	var m member
@@ -246,7 +246,7 @@ func (s *Server) createShare(c *ctx) (J, error) {
 			req.ShareKey, req.SharePassphrase, req.SharePassphraseSignature, store.Now(), req.PassphraseKeyPacket, req.NameKeyPacket); err != nil {
 			return err
 		}
-		return addEvent(tx, a.volumeID, evUpdateMeta, l)
+		return addEvent(c.Context(), tx, a.volumeID, evUpdateMeta, l)
 	})
 	if err != nil {
 		return nil, err
@@ -303,11 +303,11 @@ func (s *Server) deleteShare(c *ctx) (J, error) {
 		if err := deleteSharesOf(tx, sh.VolumeID, sh.LinkID); err != nil {
 			return err
 		}
-		l, err := getLink(tx, sh.VolumeID, sh.LinkID)
+		l, err := getLink(c.Context(), tx, sh.VolumeID, sh.LinkID)
 		if err != nil {
 			return err
 		}
-		if err := addEvent(tx, sh.VolumeID, evUpdateMeta, l); err != nil {
+		if err := addEvent(c.Context(), tx, sh.VolumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
 		if n == 0 {
@@ -887,7 +887,7 @@ func (s *Server) userLinkAccess(c *ctx) (J, error) {
 	a, err := s.volumeAccessIn(c.db(), c.userID, volumeID)
 	if err == nil {
 		if a.owner {
-			if _, err := getLink(c.db(), volumeID, linkID); err == nil {
+			if _, err := getLink(c.Context(), c.db(), volumeID, linkID); err == nil {
 				var shareID, rootID string
 				if err := c.db().QueryRow(`SELECT s.id, s.link_id FROM shares s JOIN volumes v ON v.share_id=s.id WHERE v.id=?`, volumeID).Scan(&shareID, &rootID); err != nil {
 					return nil, err

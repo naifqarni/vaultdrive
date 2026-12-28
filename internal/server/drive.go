@@ -114,51 +114,27 @@ type querier interface {
 	QueryRow(string, ...any) *sql.Row
 	Query(string, ...any) (*sql.Rows, error)
 	Exec(string, ...any) (sql.Result, error)
-}
-
-// dbQuerier runs statements both ways: a *sql.Tx, a *sql.DB or the
-// request's c.db(). Code moving to internal/store takes it while some of
-// what it calls still runs without a context.
-type dbQuerier interface {
-	querier
 	store.Querier
 }
 
-type link struct {
-	ID, VolumeID                    string
-	ParentID                        sql.NullString
-	Type, State                     int
-	Name                            string
-	NameHash                        sql.NullString
-	NodeKey, NodePass, NodePassSig  string
-	SigEmail, NameSigEmail          sql.NullString
-	HashKey, XAttr, MIME            sql.NullString
-	ContentKeyPacket, ContentKeySig sql.NullString
-	ActiveRevisionID, ClientUID     sql.NullString
-	Created, Modified               int64
-	Trashed                         sql.NullInt64
-}
+// dbQuerier is querier: code moved to internal/store took it while
+// querier ran statements without a context only.
+type dbQuerier = querier
 
-const linkCols = `id, volume_id, parent_id, type, state, name, name_hash, node_key, node_passphrase, node_passphrase_sig,
-	signature_email, name_signature_email, node_hash_key, xattr, mime, content_key_packet, content_key_packet_sig,
-	active_revision_id, client_uid, created, modified, trashed`
+type link = store.Link
+
+const linkCols = store.LinkCols
 
 type scanner interface{ Scan(...any) error }
 
-func scanLink(r scanner) (*link, error) {
-	l := &link{}
-	err := r.Scan(&l.ID, &l.VolumeID, &l.ParentID, &l.Type, &l.State, &l.Name, &l.NameHash, &l.NodeKey, &l.NodePass, &l.NodePassSig,
-		&l.SigEmail, &l.NameSigEmail, &l.HashKey, &l.XAttr, &l.MIME, &l.ContentKeyPacket, &l.ContentKeySig,
-		&l.ActiveRevisionID, &l.ClientUID, &l.Created, &l.Modified, &l.Trashed)
-	return l, err
-}
+func scanLink(r scanner) (*link, error) { return store.ScanLink(r) }
 
-func getLink(q querier, volumeID, linkID string) (*link, error) {
-	if err := lockVolume(q, volumeID); err != nil {
+func getLink(cx context.Context, q querier, volumeID, linkID string) (*link, error) {
+	if err := lockVolume(cx, q, volumeID); err != nil {
 		return nil, err
 	}
-	l, err := scanLink(q.QueryRow(`SELECT `+linkCols+` FROM links WHERE volume_id=? AND id=?`, volumeID, linkID))
-	if errors.Is(err, sql.ErrNoRows) {
+	l, err := store.GetLink(cx, q, volumeID, linkID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	return l, err
@@ -202,6 +178,15 @@ type access struct {
 	orgDrive         bool              // the volume is an organization's shared drive
 	roots            map[string]int    // share root link ID -> permissions
 	rootShares       map[string]string // share root link ID -> the member's share ID
+	cx               context.Context   // the request's, for the reads; nil for none
+}
+
+// ctx is the context of the access's reads.
+func (a *access) ctx() context.Context {
+	if a.cx == nil {
+		return context.Background()
+	}
+	return a.cx
 }
 
 // access resolves the caller's rights in the volume named in the path.
@@ -224,16 +209,22 @@ func (c *ctx) accessTo(volumeID string) (*access, error) {
 }
 
 func (c *ctx) accessToIn(q querier, volumeID string) (*access, error) {
+	var a *access
+	var err error
 	if c.publicURL != "" {
-		return c.s.publicAccessIn(q, c.publicURL, volumeID)
+		a, err = c.s.publicAccessIn(q, c.publicURL, volumeID)
+	} else {
+		a, err = c.s.volumeAccessIn(q, c.userID, volumeID)
 	}
-	return c.s.volumeAccessIn(q, c.userID, volumeID)
+	if a != nil {
+		a.cx = c.Context()
+	}
+	return a, err
 }
 
 func (s *Server) volumeAccessIn(q querier, userID, volumeID string) (*access, error) {
-	var owner, orgID string
-	err := q.QueryRow(`SELECT user_id, org_id FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&owner, &orgID)
-	if errors.Is(err, sql.ErrNoRows) {
+	owner, orgID, err := store.ActiveVolumeOwner(context.Background(), q, volumeID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
@@ -243,27 +234,20 @@ func (s *Server) volumeAccessIn(q querier, userID, volumeID string) (*access, er
 	if a.owner {
 		return a, nil
 	}
-	rows, err := q.Query(`SELECT s.link_id, s.id, `+memberPermsSQL+` FROM members m JOIN shares s ON s.id=m.share_id
-		WHERE m.user_id=? AND s.volume_id=? ORDER BY s.created, s.id`, userID, volumeID)
+	roots, err := store.MemberShareRoots(context.Background(), q, userID, volumeID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var linkID, shareID string
-		var perms int
-		if err := rows.Scan(&linkID, &shareID, &perms); err != nil {
-			return nil, err
-		}
-		a.roots[linkID] |= perms
-		if a.rootShares[linkID] == "" {
-			a.rootShares[linkID] = shareID
+	for _, r := range roots {
+		a.roots[r.LinkID] |= r.Perms
+		if a.rootShares[r.LinkID] == "" {
+			a.rootShares[r.LinkID] = r.ShareID
 		}
 	}
 	if len(a.roots) == 0 {
 		return nil, errNotFound // do not reveal that the volume exists
 	}
-	return a, rows.Err()
+	return a, nil
 }
 
 // perms returns the caller's permissions on a link, 0 when there are none.
@@ -271,12 +255,8 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 	if a.owner {
 		// The owner may do everything, but only with links of this volume:
 		// callers rely on this check to keep IDs from other volumes out.
-		var n int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=? AND id=?`, a.volumeID, linkID).Scan(&n); err != nil {
+		if ok, err := store.LinkExists(a.ctx(), q, a.volumeID, linkID); err != nil || !ok {
 			return 0, err
-		}
-		if n == 0 {
-			return 0, nil
 		}
 		return permAdmin, nil
 	}
@@ -297,17 +277,15 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 	}
 	var path []step
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
-		var parent sql.NullString
-		var state int
-		err := q.QueryRow(`SELECT parent_id, state FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent, &state)
-		if errors.Is(err, sql.ErrNoRows) {
+		parent, state, err := store.LinkParent(a.ctx(), q, a.volumeID, cur)
+		if errors.Is(err, store.ErrNotFound) {
 			return 0, nil
 		}
 		if err != nil {
 			return 0, err
 		}
 		path = append(path, step{cur, state == stateTrashed})
-		cur = parent.String
+		cur = parent
 	}
 	for i := len(path) - 1; i >= 0; i-- {
 		if path[i].trashed {
@@ -324,8 +302,7 @@ func (a *access) sharedAlbumsOf(q querier, linkID string) ([]string, error) {
 	if a.owner || len(a.roots) == 0 {
 		return nil, nil
 	}
-	albums, err := scanStrings(q.Query(`SELECT ap.album_id FROM album_photos ap JOIN links al ON al.id=ap.album_id
-		WHERE ap.link_id=? AND al.volume_id=? AND al.state=1 ORDER BY ap.added`, linkID, a.volumeID))
+	albums, err := store.PhotoAlbums(a.ctx(), q, a.volumeID, linkID)
 	if err != nil {
 		return nil, err
 	}
@@ -354,23 +331,24 @@ func (a *access) albumPerms(q querier, linkID string) (int, error) {
 // the link is outside everything shared with the caller.
 func (s *Server) linkContextShare(q querier, a *access, linkID string) (string, error) {
 	if a.owner {
-		var mainShare string
-		err := q.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare)
+		mainShare, err := store.VolumeMainShare(a.ctx(), q, a.volumeID)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", sql.ErrNoRows
+		}
 		return mainShare, err
 	}
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 		if id := a.rootShares[cur]; id != "" {
 			return id, nil
 		}
-		var parent sql.NullString
-		err := q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent)
-		if errors.Is(err, sql.ErrNoRows) {
+		parent, _, err := store.LinkParent(a.ctx(), q, a.volumeID, cur)
+		if errors.Is(err, store.ErrNotFound) {
 			return "", nil
 		}
 		if err != nil {
 			return "", err
 		}
-		cur = parent.String
+		cur = parent
 	}
 	return "", nil
 }
@@ -396,7 +374,7 @@ func (a *access) link(q querier, linkID string, want int) (*link, error) {
 	if err := a.need(q, linkID, want); err != nil {
 		return nil, err
 	}
-	return getLink(q, a.volumeID, linkID)
+	return getLink(a.ctx(), q, a.volumeID, linkID)
 }
 
 // ownerOnly fails for everyone but the owner of the volume.
@@ -407,14 +385,8 @@ func (a *access) ownerOnly() error {
 	return nil
 }
 
-func addEvent(q querier, volumeID string, typ int, l *link) error {
-	// Readers page by event ID, so one volume's events commit in ID order.
-	if err := store.Lock(q, "events:"+volumeID); err != nil {
-		return err
-	}
-	_, err := q.Exec(`INSERT INTO events(volume_id,type,link_id,parent_id,trashed,created) VALUES(?,?,?,?,?,?)`,
-		volumeID, typ, l.ID, nullStr(l.ParentID), l.State == stateTrashed, store.Now())
-	return err
+func addEvent(cx context.Context, q querier, volumeID string, typ int, l *link) error {
+	return store.AddLinkEvent(cx, q, volumeID, typ, l, stateTrashed)
 }
 
 // linkJSON renders a link with its folder or file details.
@@ -600,7 +572,7 @@ func (s *Server) getMyFiles(c *ctx) (J, error) {
 		Scan(&creator, &addressID, &key, &pass, &passSig, &linkID); err != nil {
 		return nil, err
 	}
-	root, err := getLink(c.db(), volumeID, linkID)
+	root, err := getLink(c.Context(), c.db(), volumeID, linkID)
 	if err != nil {
 		return nil, err
 	}
@@ -1033,7 +1005,7 @@ func nameConflict(q querier, volumeID, parentID, hash, exceptID string) error {
 
 // activeFolder loads a parent folder that new children may be added to.
 func activeFolder(q querier, volumeID, id string) (*link, error) {
-	p, err := getLink(q, volumeID, id)
+	p, err := getLink(context.TODO(), q, volumeID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1085,7 +1057,7 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 			optStr(req.SignatureEmail), optStr(req.SignatureEmail), req.NodeHashKey, optStr(req.XAttr), now, now); err != nil {
 			return err
 		}
-		if err := addEvent(tx, volumeID, evCreate, &link{ID: id, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: stateActive}); err != nil {
+		if err := addEvent(c.Context(), tx, volumeID, evCreate, &link{ID: id, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: stateActive}); err != nil {
 			return err
 		}
 		return addActivity(tx, volumeID, activity{Action: actFolderCreate, Actor: c.userID, LinkID: id, ParentID: req.ParentLinkID, LinkType: linkFolder})
@@ -1136,7 +1108,7 @@ func (s *Server) renameLink(c *ctx) (J, error) {
 			req.Name, optStr(req.Hash), optStr(req.NameSignatureEmail), nullStr(mime), store.Now(), l.ID); err != nil {
 			return err
 		}
-		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+		if err := addEvent(c.Context(), tx, volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
 		return linkActivity(tx, volumeID, c.userID, actRename, l)
@@ -1227,7 +1199,7 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 			}
 		}
 		// Clients drop the node from the old folder on the delete event of the old parent.
-		if err := addEvent(tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: l.State}); err != nil {
+		if err := addEvent(c.Context(), tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: l.State}); err != nil {
 			return err
 		}
 		return addActivity(tx, volumeID, activity{Action: actMove, Actor: c.userID, LinkID: l.ID, ParentID: req.ParentLinkID,
@@ -1392,7 +1364,7 @@ func (s *Server) trashLinks(c *ctx) (J, error) {
 			return err
 		}
 		l.State = stateTrashed
-		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+		if err := addEvent(c.Context(), tx, volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
 		if err := notifySharedItemMembers(tx, volumeID, l.ID); err != nil {
@@ -1463,7 +1435,7 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 			return err
 		}
 		l.State = stateActive
-		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+		if err := addEvent(c.Context(), tx, volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
 		if err := notifySharedItemMembers(tx, volumeID, l.ID); err != nil {
@@ -1516,7 +1488,7 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 			return err
 		}
 	}
-	return addEvent(tx, volumeID, evDelete, l)
+	return addEvent(context.TODO(), tx, volumeID, evDelete, l)
 }
 
 // detachBlocks starts a statement that detaches blocks from their revision,
@@ -1690,7 +1662,7 @@ func (s *Server) emptyTrash(c *ctx) (J, error) {
 		}
 		for _, l := range links {
 			// A trashed item inside another trashed folder is already gone by now.
-			if _, err := getLink(tx, volumeID, l.ID); errors.Is(err, errNotFound) {
+			if _, err := getLink(c.Context(), tx, volumeID, l.ID); errors.Is(err, errNotFound) {
 				continue
 			}
 			if err := deleteTree(tx, volumeID, l); err != nil {
@@ -1788,7 +1760,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 		linkID := link["LinkID"].(string)
 		out := J{"EventID": e["EventID"], "EventType": e["EventType"], "CreateTime": e["CreateTime"], "ContextShareID": fallback,
 			"Link": J{"LinkID": linkID}}
-		l, err := getLink(c.db(), a.volumeID, linkID)
+		l, err := getLink(c.Context(), c.db(), a.volumeID, linkID)
 		if errors.Is(err, errNotFound) {
 			l = nil
 		} else if err != nil {
@@ -2045,9 +2017,9 @@ func (s *Server) ownerEmail(q querier, volumeID string) (string, error) {
 // writes start, so every such write sees the volume as the previous one
 // left it, whichever route or session it came from. Outside a transaction
 // it does nothing.
-func lockVolume(q querier, volumeID string) error {
+func lockVolume(cx context.Context, q querier, volumeID string) error {
 	if tx, ok := q.(*sql.Tx); ok {
-		return store.Lock(tx, "volume:"+volumeID)
+		return store.LockContext(cx, tx, "volume:"+volumeID)
 	}
 	return nil
 }

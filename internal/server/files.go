@@ -842,7 +842,7 @@ func commit(tx *sql.Tx, volumeID, actor string, l *link, rev *revision, req *com
 	}
 	committed := *l
 	committed.State = stateActive
-	if err := addEvent(tx, volumeID, typ, &committed); err != nil {
+	if err := addEvent(context.TODO(), tx, volumeID, typ, &committed); err != nil {
 		return err
 	}
 	action := actFileEdit
@@ -1029,7 +1029,7 @@ func (s *Server) restoreRevision(c *ctx) (J, error) {
 		if _, err := tx.Exec(`UPDATE links SET active_revision_id=?, modified=? WHERE id=?`, rev.ID, store.Now(), l.ID); err != nil {
 			return err
 		}
-		if err := addEvent(tx, volumeID, evUpdateContent, l); err != nil {
+		if err := addEvent(c.Context(), tx, volumeID, evUpdateContent, l); err != nil {
 			return err
 		}
 		return linkActivity(tx, volumeID, c.userID, actRevisionRestore, l)
@@ -1200,7 +1200,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 				return err
 			}
 		}
-		if l, err = getLink(tx, volumeID, linkID); err != nil {
+		if l, err = getLink(c.Context(), tx, volumeID, linkID); err != nil {
 			return err
 		}
 		for _, p := range parts {

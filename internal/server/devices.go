@@ -188,7 +188,7 @@ func (s *Server) deleteDevice(c *ctx) (J, error) {
 			return err
 		}
 		volumeID, shareID := d.VolumeID, d.ShareID
-		root, err := getLink(tx, volumeID, d.LinkID)
+		root, err := getLink(c.Context(), tx, volumeID, d.LinkID)
 		if err != nil {
 			return err
 		}

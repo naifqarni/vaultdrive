@@ -54,7 +54,7 @@ func (s *Server) createDocument(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		l, err := getLink(tx, a.volumeID, linkID)
+		l, err := getLink(c.Context(), tx, a.volumeID, linkID)
 		if err != nil {
 			return err
 		}

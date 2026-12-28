@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"database/sql"
@@ -303,11 +304,11 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 			*req.SRPVerifier, *req.SRPModulusID, *req.SharePassphraseKeyPacket, *req.Password, optStr(req.Name), maxAcc, exp, store.Now()); err != nil {
 			return err
 		}
-		l, err := getLink(tx, sh.VolumeID, sh.LinkID)
+		l, err := getLink(c.Context(), tx, sh.VolumeID, sh.LinkID)
 		if err != nil {
 			return err
 		}
-		if err := addEvent(tx, sh.VolumeID, evUpdateMeta, l); err != nil {
+		if err := addEvent(c.Context(), tx, sh.VolumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
 		return linkActivity(tx, sh.VolumeID, c.userID, actPublicLink, l)
@@ -443,11 +444,11 @@ func removeShareURL(tx *sql.Tx, shareID, urlID string) error {
 	if err := tx.QueryRow(`SELECT volume_id, link_id FROM shares WHERE id=?`, shareID).Scan(&volumeID, &linkID); err != nil {
 		return err
 	}
-	l, err := getLink(tx, volumeID, linkID)
+	l, err := getLink(context.TODO(), tx, volumeID, linkID)
 	if err != nil {
 		return err
 	}
-	return addEvent(tx, volumeID, evUpdateMeta, l)
+	return addEvent(context.TODO(), tx, volumeID, evUpdateMeta, l)
 }
 
 func (s *Server) deleteShareURL(c *ctx) (J, error) {

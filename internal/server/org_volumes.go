@@ -119,7 +119,7 @@ func (s *Server) renameOrgVolume(c *ctx) (J, error) {
 		if req.Name == nil {
 			return nil
 		}
-		l, err := getLink(tx, volumeID, rootID)
+		l, err := getLink(c.Context(), tx, volumeID, rootID)
 		if err != nil {
 			return err
 		}
@@ -127,7 +127,7 @@ func (s *Server) renameOrgVolume(c *ctx) (J, error) {
 			*req.Name, optStr(req.NameSignatureEmail), now, rootID); err != nil {
 			return err
 		}
-		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+		if err := addEvent(c.Context(), tx, volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
 		return linkActivity(tx, volumeID, c.userID, actRename, l)
@@ -170,7 +170,7 @@ func (s *Server) deleteOrgVolume(c *ctx) (J, error) {
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		root, err := getLink(tx, volumeID, rootID)
+		root, err := getLink(c.Context(), tx, volumeID, rootID)
 		if err != nil {
 			return err
 		}
@@ -669,11 +669,11 @@ func stopPublicLinks(tx *sql.Tx, orgID, userID, actor, query string, args ...any
 			return err
 		}
 		// The owner's clients show the item as no longer shared by link.
-		l, err := getLink(tx, r.volumeID, r.linkID)
+		l, err := getLink(context.TODO(), tx, r.volumeID, r.linkID)
 		if err != nil {
 			return err
 		}
-		if err := addEvent(tx, r.volumeID, evUpdateMeta, l); err != nil {
+		if err := addEvent(context.TODO(), tx, r.volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
 		if err := shareActivity(tx, r.shareID, activity{Action: actPublicLinkStop, Actor: actor}); err != nil {
