@@ -116,3 +116,43 @@ func TestOfficeRoomAcrossServers(t *testing.T) {
 		}
 	}
 }
+
+// A room empty for longer than the retention is swept with its log; one
+// that someone joined meanwhile keeps both.
+func TestOfficeRoomSweep(t *testing.T) {
+	alice, st, srv := newServerWith(t, server.Config{})
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	alice.login("alice", "correct horse")
+	v, root := alice.bootstrap()
+	file, _, _ := alice.smallFile(v, root, "sheet.xlsx")
+	tok, _ := officeToken(t, alice, v, file)
+	a := dialOffice(t, alice.base, "/drive/v2/office/ws", tok)
+	a.expect(J{"t": "welcome"})
+	a.send(J{"t": "m", "d": "QUFB"})
+	a.expect(J{"t": "m"})
+	a.ws.CloseNow()
+	q := st.SystemQ("test")
+	count := func(table string) int {
+		var n int
+		if err := q.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for start := time.Now(); count("office_members") != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			t.Fatal("the member stayed after its connection closed")
+		}
+	}
+	if err := srv.SweepOfficeRooms(); err != nil || count("office_rooms") != 1 || count("office_log") != 1 {
+		t.Fatalf("a recently emptied room was swept: %v", err)
+	}
+	if _, err := q.Exec(`UPDATE office_rooms SET empty_since=1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.SweepOfficeRooms(); err != nil || count("office_rooms") != 0 || count("office_log") != 0 {
+		t.Fatalf("an expired room was kept: %v", err)
+	}
+}

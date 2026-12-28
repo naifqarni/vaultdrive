@@ -25,8 +25,9 @@ import (
 // translation is small because the code keeps to SQL that both databases share; the parts
 // it covers are listed on each function.
 //
-// Store.Tx runs transactions at SERIALIZABLE isolation and retries those
-// Postgres aborts (see TxContext). Differences that remain: case-insensitive
+// Store.Tx runs transactions at READ COMMITTED, each first taking the locks
+// named in its context, and retries those Postgres aborts with a deadlock
+// or serialization error (see TxContext). Differences that remain: case-insensitive
 // columns compare with a Unicode collation where SQLite's NOCASE folds only
 // ASCII.
 

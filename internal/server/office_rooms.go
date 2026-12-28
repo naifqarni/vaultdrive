@@ -371,19 +371,50 @@ func (o *officeRooms) sweep() error {
 		WHERE l.volume_id=r.volume_id AND l.link_id=r.link_id AND l.seq<=r.cp_seq AND l.created<?`, now-officeLogGrace); err != nil {
 		return err
 	}
-	ctx2, cancel2 := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), time.Minute)
-	defer cancel2()
-	return o.s.st.TxContext(ctx2, func(tx *sql.Tx) error {
-		cutoff := now - officeRoomRetention
-		if _, err := tx.Exec(`DELETE FROM office_log l USING office_rooms r
-			WHERE l.volume_id=r.volume_id AND l.link_id=r.link_id AND r.empty_since>0 AND r.empty_since<?
-			AND NOT EXISTS (SELECT 1 FROM office_members m WHERE m.volume_id=r.volume_id AND m.link_id=r.link_id)`, cutoff); err != nil {
+	// Rooms empty for longer than the retention, one at a time under the
+	// room's lock: a join may be reopening one meanwhile.
+	var old []officerelay.Key
+	rows, err = q.QueryContext(ctx, `SELECT volume_id, link_id FROM office_rooms WHERE empty_since>0 AND empty_since<?`, now-officeRoomRetention)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var k officerelay.Key
+		if err := rows.Scan(&k.VolumeID, &k.LinkID); err != nil {
+			rows.Close()
 			return err
 		}
-		_, err := tx.Exec(`DELETE FROM office_rooms r WHERE empty_since>0 AND empty_since<?
-			AND NOT EXISTS (SELECT 1 FROM office_members m WHERE m.volume_id=r.volume_id AND m.link_id=r.link_id)`, cutoff)
+		old = append(old, k)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return err
-	})
+	}
+	for _, k := range old {
+		if err := o.tx(k, func(ctx context.Context, tx *sql.Tx) error {
+			var empty int64
+			if err := tx.QueryRow(`SELECT empty_since FROM office_rooms WHERE volume_id=? AND link_id=? FOR UPDATE`, k.VolumeID, k.LinkID).Scan(&empty); errors.Is(err, sql.ErrNoRows) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			var members int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM office_members WHERE volume_id=? AND link_id=?`, k.VolumeID, k.LinkID).Scan(&members); err != nil {
+				return err
+			}
+			if empty == 0 || empty >= now-officeRoomRetention || members > 0 {
+				return nil // reopened
+			}
+			if _, err := tx.Exec(`DELETE FROM office_log WHERE volume_id=? AND link_id=?`, k.VolumeID, k.LinkID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`DELETE FROM office_rooms WHERE volume_id=? AND link_id=?`, k.VolumeID, k.LinkID)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RunOfficeSync listens for the office rooms' events, its own included,
@@ -474,8 +505,7 @@ func (s *Server) officeDeliver(key officerelay.Key, m officeMsg) {
 			ev.Entry.D = *m.D
 		} else if !s.office.Has(key) {
 			return // nobody here to read it back for
-		} else if err := s.st.SystemQ("office editor: rooms").QueryRow(`SELECT d FROM office_log WHERE volume_id=? AND link_id=? AND seq=?`,
-			m.Volume, m.Link, m.Seq).Scan(&ev.Entry.D); err != nil {
+		} else if err := s.officeReadBack(m, &ev.Entry.D); err != nil {
 			s.log.Error("office editor: reading an edit back", "err", err)
 			s.office.ResyncRoom(key)
 			return
@@ -491,4 +521,11 @@ func (s *Server) officeDeliver(key officerelay.Key, m officeMsg) {
 		return
 	}
 	s.office.Deliver(key, ev)
+}
+
+// officeReadBack reads an edit too large for its notification from the log.
+func (s *Server) officeReadBack(m officeMsg, d *string) error {
+	ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), 10*time.Second)
+	defer cancel()
+	return s.st.With(ctx).QueryRowContext(ctx, `SELECT d FROM office_log WHERE volume_id=? AND link_id=? AND seq=?`, m.Volume, m.Link, m.Seq).Scan(d)
 }
