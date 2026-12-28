@@ -169,6 +169,9 @@ func TestCalendarEvents(t *testing.T) {
 		t.Fatalf("another user's member: %v %v", ok, err)
 	}
 	// Savepoints.
+	if err := Savepoint(ctx, q, "x; DROP TABLE users"); err == nil {
+		t.Fatal("bad savepoint name accepted")
+	}
 	err = st.TxContext(ctx, func(tx *sql.Tx) error {
 		if err := Savepoint(ctx, tx, "sp"); err != nil {
 			return err

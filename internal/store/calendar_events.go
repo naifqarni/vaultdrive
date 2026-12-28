@@ -279,8 +279,20 @@ func HasCalendarMember(ctx context.Context, q Querier, id, userID string) (bool,
 	return n > 0, err
 }
 
+// savepointName checks a savepoint's name, which goes into the statement
+// text: lower-case letters and underscores only.
+func savepointName(name string) error {
+	if name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz_") != "" {
+		return errors.New("store: bad savepoint name")
+	}
+	return nil
+}
+
 // Savepoint starts a savepoint in a transaction.
 func Savepoint(ctx context.Context, tx Querier, name string) error {
+	if err := savepointName(name); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctxWrite(ctx), `SAVEPOINT `+name)
 	return err
 }
@@ -288,6 +300,9 @@ func Savepoint(ctx context.Context, tx Querier, name string) error {
 // RollbackToSavepoint undoes a transaction's statements since the
 // savepoint and releases it.
 func RollbackToSavepoint(ctx context.Context, tx Querier, name string) error {
+	if err := savepointName(name); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctxWrite(ctx), `ROLLBACK TO SAVEPOINT `+name); err != nil {
 		return err
 	}
@@ -296,6 +311,9 @@ func RollbackToSavepoint(ctx context.Context, tx Querier, name string) error {
 
 // ReleaseSavepoint ends a savepoint, keeping what was done since.
 func ReleaseSavepoint(ctx context.Context, tx Querier, name string) error {
+	if err := savepointName(name); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctxWrite(ctx), `RELEASE SAVEPOINT `+name)
 	return err
 }
