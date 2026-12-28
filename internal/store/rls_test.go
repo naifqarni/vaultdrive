@@ -105,11 +105,11 @@ func TestRLSFailsClosed(t *testing.T) {
 	}
 }
 
-// The scope check reads table names from the statement's text and misses a
-// table named after a comma (FROM a, links) or in DELETE ... USING. Such a
-// statement still runs as the role its scope calls for, never as the owner
-// a system statement left the connection as, so row-level security still
-// keeps other organizations' rows out.
+// The scope check reads table names from the statement's text (scope.go).
+// Should it ever miss one, the statement still runs as the role its scope
+// calls for, never as the owner a system statement left the connection as,
+// so row-level security still keeps other organizations' rows out. The
+// check no longer misses any shape we know of, so the test makes it miss.
 func TestRLSAppliesToTablesTheCheckMisses(t *testing.T) {
 	st := openTest(t)
 	seedTenant(t, st, "a")
@@ -120,10 +120,13 @@ func TestRLSAppliesToTablesTheCheckMisses(t *testing.T) {
 	sys := st.SystemQ("test")
 	a := st.With(WithScope(bg, TenantScope("a")))
 	none := st.With(bg)
-	// users is not a scoped table, so the check sees nothing scoped here.
-	const q = `SELECT COUNT(*) FROM users u, links l WHERE l.id <> u.id`
-	if got := scopedTablesOf(q); len(got) != 0 {
-		t.Fatalf("the check now sees %v; pick a statement it misses", got)
+	missed := []string{
+		`SELECT COUNT(*) FROM (SELECT DISTINCT l.id FROM users u, links l) x`,
+		`UPDATE users SET name = 'x' FROM users u2, links l WHERE l.id = ? AND users.id = 'u-a' AND u2.id = users.id`,
+	}
+	for _, q := range missed {
+		tablesCache.get(q, func(string) []string { return nil }) // the check sees nothing scoped
+		t.Cleanup(func() { tablesCache.drop(q) })
 	}
 	count := func(qq Q) int {
 		t.Helper()

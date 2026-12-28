@@ -87,6 +87,17 @@ func (c *stmtCache[V]) get(q string, compute func(string) V) V {
 	return v
 }
 
+// drop forgets statement q.
+func (c *stmtCache[V]) drop(q string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.entries[q]; ok {
+		c.order.Remove(e)
+		delete(c.entries, q)
+		c.used -= e.Value.(*stmtEntry[V]).cost
+	}
+}
+
 // stats reports the statements and bytes kept.
 func (c *stmtCache[V]) stats() (n, bytes int) {
 	c.mu.Lock()

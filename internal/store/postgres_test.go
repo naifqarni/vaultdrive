@@ -79,7 +79,7 @@ func TestPostgresReopen(t *testing.T) {
 	scoped := dsn + sep + "search_path=reopen_test"
 	defer func() {
 		if st, err := OpenPostgres(dsn); err == nil {
-			st.DB.Exec(`DROP SCHEMA reopen_test CASCADE`)
+			st.SystemQ("test: drop the schema").Exec(`DROP SCHEMA reopen_test CASCADE`)
 			st.Close()
 		}
 	}()
