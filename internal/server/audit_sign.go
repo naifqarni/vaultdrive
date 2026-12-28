@@ -984,12 +984,14 @@ func (s *Server) RunAuditChain(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		if _, err := s.SignAuditHeads(ctx); err != nil && ctx.Err() == nil {
-			s.log.Error("audit chain: signing", "err", err)
-		}
-		if _, err := s.CheckpointAudit(ctx, s.checkpointInterval()); err != nil && ctx.Err() == nil {
-			s.log.Error("audit chain: checkpoints", "err", err)
-		}
+		s.exclusive(ctx, "audit-chain", func(ctx context.Context) {
+			if _, err := s.SignAuditHeads(ctx); err != nil && ctx.Err() == nil {
+				s.log.Error("audit chain: signing", "err", err)
+			}
+			if _, err := s.CheckpointAudit(ctx, s.checkpointInterval()); err != nil && ctx.Err() == nil {
+				s.log.Error("audit chain: checkpoints", "err", err)
+			}
+		})
 		select {
 		case <-ctx.Done():
 			return

@@ -619,7 +619,7 @@ func (s *Server) RunCalendarSubscriptions(ctx context.Context, interval time.Dur
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		s.syncDueSubscriptions(ctx)
+		s.exclusive(ctx, "calendar-subscriptions", s.syncDueSubscriptions)
 		select {
 		case <-ctx.Done():
 			return
