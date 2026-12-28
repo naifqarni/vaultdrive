@@ -439,6 +439,9 @@ function t(s, vars) {
   return out;
 }
 
+// The accent once signed in (web/ledger/ledger-accents.css): the web apps' default.
+const OPERATOR_ACCENT = "graphite";
+
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 darkQuery.addEventListener("change", () => { if (prefs.theme === "auto") applyPrefs(); });
 
@@ -643,6 +646,8 @@ function showForm(id) {
 }
 
 async function showSignin() {
+  // The sign-in screen keeps the brand teal; Graphite (ledger-accents.css) once signed in.
+  delete document.documentElement.dataset.accent;
   $("app").hidden = true;
   $("signin").hidden = false;
   showForm("signin-form");
@@ -713,6 +718,7 @@ $("signout").addEventListener("click", async () => {
 
 function start() {
   $("signin").hidden = true;
+  document.documentElement.dataset.accent = OPERATOR_ACCENT;
   $("app").hidden = false;
   api("GET", "api/me").then((me) => {
     $("whoami").textContent = t("Signed in as {name}", { name: me.Name });

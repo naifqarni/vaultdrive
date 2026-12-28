@@ -92,6 +92,7 @@ func (s *Server) AdminHandler() (http.Handler, error) {
 	mux.Handle("GET /app.js", files)
 	mux.Handle("GET /app.css", files)
 	mux.Handle("GET /ledger-themes.css", files)
+	mux.Handle("GET /ledger-accents.css", files)
 	// The Ledger fonts, one route each, so that the folder itself is never listed.
 	fonts, err := fs.Glob(static, "fonts/*.woff2")
 	if err != nil {
