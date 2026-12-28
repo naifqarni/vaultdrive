@@ -19,28 +19,14 @@ func TestPgQuery(t *testing.T) {
 WHERE x=?`, `SELECT '?', "a?" FROM t -- what?
 WHERE x=$1`},
 		{`INSERT OR IGNORE INTO t(a) VALUES(?)`, `INSERT INTO t(a) VALUES($1) ON CONFLICT DO NOTHING`},
-		{`UPDATE t SET a=MAX(t.a, excluded.a), b=MIN(b,c), n=(SELECT MAX(x) FROM u)`, `UPDATE t SET a=GREATEST(t.a, excluded.a), b=LEAST(b,c), n=(SELECT MAX(x) FROM u)`},
-		{`SELECT 1 FROM r WHERE MAX(r.created, COALESCE(a.at, 0)) < ? AND max (x) > MIN(MAX(1,2), (3))`,
-			`SELECT 1 FROM r WHERE GREATEST(r.created, COALESCE(a.at, 0)) < $1 AND max (x) > LEAST(GREATEST(1,2), (3))`},
-		{`SELECT MAX(',') , xmax(a,b)`, `SELECT MAX(',') , xmax(a,b)`},
 		{`SELECT 1 WHERE lower(a) LIKE ? ESCAPE '\' OR b NOT like ?`, `SELECT 1 WHERE lower(a) COLLATE "C" ILIKE $1 ESCAPE '\' OR b COLLATE "C" NOT ILIKE $2`},
 		{`SELECT 1`, `SELECT 1`},
+		// No longer rewritten: written for Postgres everywhere (TestSQLiteDialectRatchet).
+		{`UPDATE t SET a=MAX(a, b)`, `UPDATE t SET a=MAX(a, b)`},
+		{`INSERT OR REPLACE INTO t(a) VALUES(?)`, `INSERT OR REPLACE INTO t(a) VALUES($1)`},
 	} {
 		if got := pgQuery(c[0]); got != c[1] {
 			t.Errorf("pgQuery(%q)\n got %q\nwant %q", c[0], got, c[1])
-		}
-	}
-	for q, want := range map[string]string{
-		`INSERT OR REPLACE INTO meta(k, v) VALUES(?,?)`:              `INSERT INTO meta(k, v) VALUES($1,$2) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-		`INSERT OR REPLACE INTO photo_tags(link_id,tag) VALUES(?,?)`: `INSERT INTO photo_tags(link_id,tag) VALUES($1,$2) ON CONFLICT(link_id, tag) DO NOTHING`,
-	} {
-		if got := pgQuery(q); got != want {
-			t.Errorf("pgQuery(%q)\n got %q\nwant %q", q, got, want)
-		}
-	}
-	for _, q := range []string{`INSERT OR REPLACE INTO meta VALUES(?,?)`, `INSERT OR REPLACE INTO nosuch(a) VALUES(?)`} {
-		if got := pgQuery(q); !strings.Contains(got, "::int") {
-			t.Errorf("%q translated to %q", q, got)
 		}
 	}
 }

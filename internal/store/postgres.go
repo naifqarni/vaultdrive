@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -95,13 +94,7 @@ func OpenPostgresReadOnly(dsn string) (*Store, error) {
 var (
 	reNotLike = regexp.MustCompile(`(?i)\bNOT\s+LIKE\b`)
 	reLike    = regexp.MustCompile(`(?i)(^|[^I])\bLIKE\b`)
-	reMinMax  = regexp.MustCompile(`(?i)\b(MAX|MIN)\s*\(`)
 	reOrIgn   = regexp.MustCompile(`(?i)^(\s*INSERT)\s+OR\s+IGNORE\b`)
-	reOrRepl  = regexp.MustCompile(`(?i)^\s*INSERT\s+OR\s+REPLACE\b`)
-	reReplace = regexp.MustCompile(`(?is)^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+(\w+)\s*\(([^)]*)\)(.*?);?\s*$`)
-	reTable   = regexp.MustCompile(`(?is)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\((.*?)\n\);`)
-	reColPK   = regexp.MustCompile(`(?im)^\s*(\w+)\s+[^,\n]*\bPRIMARY\s+KEY\b`)
-	reTablePK = regexp.MustCompile(`(?i)\bPRIMARY\s+KEY\s*\(([^)]*)\)`)
 )
 
 // pgCache keeps translations: 4 MiB of statement text, about the 900
@@ -111,9 +104,6 @@ var pgCache = newStmtCache(4<<20, func(v string) int { return len(v) })
 // pgQuery translates one statement:
 //   - ? and ?NNN placeholders become $1, $2, ... (outside quotes and comments);
 //   - INSERT OR IGNORE becomes INSERT ... ON CONFLICT DO NOTHING;
-//   - INSERT OR REPLACE INTO t(cols) becomes an upsert on t's primary key
-//     (other unique constraints still fail instead of replacing rows);
-//   - the scalar MAX(a, b) and MIN(a, b) become GREATEST and LEAST;
 //   - x LIKE y becomes x COLLATE "C" ILIKE y: SQLite's LIKE ignores case,
 //     and Postgres refuses LIKE on the case-insensitive collation.
 //
@@ -123,81 +113,13 @@ func pgQuery(q string) string { return pgCache.get(q, translate) }
 
 func translate(q string) string {
 	out := placeholders(q)
-	out = scalarMinMax(out)
 	out = reNotLike.ReplaceAllString(out, `COLLATE "C" NOT ILIKE`)
 	out = reLike.ReplaceAllString(out, `${1}COLLATE "C" ILIKE`)
 	if reOrIgn.MatchString(out) {
 		out = reOrIgn.ReplaceAllString(out, "$1")
 		out = strings.TrimRight(strings.TrimSpace(out), ";") + " ON CONFLICT DO NOTHING"
 	}
-	if reOrRepl.MatchString(out) {
-		out = orReplace(out)
-	}
 	return out
-}
-
-var (
-	pkOnce sync.Once
-	pkCols map[string][]string // table -> primary key columns, from the migrations
-)
-
-func primaryKeys() map[string][]string {
-	pkOnce.Do(func() {
-		pkCols = map[string][]string{}
-		all, _ := Migrations()
-		var schema strings.Builder
-		for _, m := range all {
-			schema.WriteString(m.SQL + "\n")
-		}
-		for _, m := range reTable.FindAllStringSubmatch(schema.String(), -1) {
-			if t := reTablePK.FindStringSubmatch(m[2]); t != nil {
-				pkCols[m[1]] = splitCols(t[1])
-			} else if c := reColPK.FindStringSubmatch(m[2]); c != nil {
-				pkCols[m[1]] = []string{c[1]}
-			}
-		}
-	})
-	return pkCols
-}
-
-func splitCols(s string) []string {
-	var out []string
-	for _, c := range strings.Split(s, ",") {
-		if c = strings.TrimSpace(c); c != "" {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// orReplace turns INSERT OR REPLACE into an upsert on the table's primary
-// key. A statement it cannot read fails with an explanation instead of
-// running something different.
-func orReplace(q string) string {
-	m := reReplace.FindStringSubmatch(q)
-	if m == nil {
-		return "SELECT 'INSERT OR REPLACE needs a column list on Postgres'::int"
-	}
-	pk := primaryKeys()[m[1]]
-	if pk == nil {
-		return "SELECT 'INSERT OR REPLACE into a table without a primary key is not supported on Postgres'::int"
-	}
-	isPK := map[string]bool{}
-	for _, c := range pk {
-		isPK[c] = true
-	}
-	var set []string
-	for _, c := range splitCols(m[2]) {
-		if !isPK[c] {
-			set = append(set, c+"=excluded."+c)
-		}
-	}
-	action := "DO NOTHING"
-	if len(set) > 0 {
-		action = "DO UPDATE SET " + strings.Join(set, ", ")
-	}
-	return "INSERT INTO " + m[1] + "(" + m[2] + ")" + strings.TrimRight(m[3], " \t\n") +
-		" ON CONFLICT(" + strings.Join(pk, ", ") + ") " + action
 }
 
 func placeholders(q string) string {
@@ -258,65 +180,6 @@ func pgArg(v any) any {
 		return int64(0)
 	}
 	return v
-}
-
-// scalarMinMax renames MAX and MIN calls with more than one argument (the
-// scalar functions of SQLite) to GREATEST and LEAST. The aggregates take one
-// argument and are left alone.
-func scalarMinMax(q string) string {
-	locs := reMinMax.FindAllStringIndex(q, -1)
-	if locs == nil {
-		return q
-	}
-	var b strings.Builder
-	last := 0
-	for _, loc := range locs {
-		name := strings.ToUpper(q[loc[0] : loc[0]+3])
-		if (loc[0] > 0 && isWord(q[loc[0]-1])) || !topLevelComma(q[loc[1]:]) {
-			continue
-		}
-		b.WriteString(q[last:loc[0]])
-		if name == "MAX" {
-			b.WriteString("GREATEST")
-		} else {
-			b.WriteString("LEAST")
-		}
-		last = loc[0] + 3
-	}
-	b.WriteString(q[last:])
-	return b.String()
-}
-
-func isWord(c byte) bool {
-	return c == '_' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-// topLevelComma reports whether the argument list that s starts (just after
-// its opening parenthesis) has a comma outside nested parentheses and quotes.
-func topLevelComma(s string) bool {
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; c {
-		case '\'', '"':
-			j := strings.IndexByte(s[i+1:], c)
-			if j < 0 {
-				return false
-			}
-			i += j + 1
-		case '(':
-			depth++
-		case ')':
-			if depth == 0 {
-				return false
-			}
-			depth--
-		case ',':
-			if depth == 0 {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 type pgConnector struct{ inner driver.Connector }
