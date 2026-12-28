@@ -202,66 +202,30 @@ type scopePath struct{ via string }
 // caller) does not cover.
 var guardOnly = scopePath{via: "guard"}
 
-// reTableRef finds the clauses that name tables: FROM, JOIN, UPDATE, INTO,
-// USING (DELETE ... USING) and TRUNCATE. FROM and USING take a list (FROM
-// a x, b y), which reTableItem reads one entry at a time.
-var (
-	reTableRef  = regexp.MustCompile(`(?i)\b(FROM|JOIN|UPDATE|INTO|USING|TRUNCATE(?:\s+TABLE)?)\s+`)
-	reTableItem = regexp.MustCompile(`(?i)^(?:ONLY\s+)?(?:"?[A-Za-z_][A-Za-z0-9_]*"?\s*\.\s*)?"?([A-Za-z_][A-Za-z0-9_]*)"?(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?`)
-	reListNext  = regexp.MustCompile(`^\s*,\s*`)
-)
+// reWord finds every word of a statement. A statement names a scoped table
+// when any word is one, wherever it stands: in a FROM list, after USING,
+// TRUNCATE, TABLE or COPY, in parentheses, after a comment, quoted or
+// schema-qualified. Reading the grammar instead would miss shapes it does
+// not know, and a miss runs the statement unchecked; reading every word can
+// only ask for a scope where none was needed, which fails loudly (in tests)
+// instead of quietly. Over the 3,536 statements of a full test run it asks
+// for no scope beyond the schema setup, which runs with a system scope.
+var reWord = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_$]*`)
 
 // tablesCache keeps the scoped tables of each statement (see stmtcache.go).
 var tablesCache = newStmtCache(4<<20, func(v []string) int { return 16 * len(v) })
 
-// scopedTablesOf returns the scoped tables a statement names, from its FROM
-// (each entry of the list), JOIN, UPDATE, INTO, USING and TRUNCATE clauses,
-// subqueries and CTE bodies included; a name may be schema-qualified or
-// quoted. The result is cached per statement text and shared: callers must
-// not change it.
+// scopedTablesOf returns the scoped tables a statement names (see reWord).
+// The result is cached per statement text and shared: callers must not
+// change it.
 func scopedTablesOf(q string) []string { return tablesCache.get(q, findScopedTables) }
-
-// sqlKeywords may follow a table where an alias could stand; they are not
-// aliases, so a list does not continue after them.
-var sqlKeywords = map[string]bool{
-	"where": true, "join": true, "on": true, "set": true, "left": true, "right": true, "inner": true,
-	"outer": true, "full": true, "cross": true, "natural": true, "group": true, "order": true,
-	"limit": true, "offset": true, "union": true, "except": true, "intersect": true, "using": true,
-	"returning": true, "values": true, "select": true, "default": true, "having": true, "window": true,
-	"for": true, "lateral": true, "as": true, "do": true,
-}
 
 func findScopedTables(q string) []string {
 	var out []string
-	add := func(name string) {
-		t := strings.ToLower(name)
+	for _, w := range reWord.FindAllString(q, -1) {
+		t := strings.ToLower(w)
 		if _, ok := ScopedTables[t]; ok && !slices.Contains(out, t) {
 			out = append(out, t)
-		}
-	}
-	for _, loc := range reTableRef.FindAllStringSubmatchIndex(q, -1) {
-		kw := strings.ToUpper(q[loc[2]:loc[3]])
-		list := kw == "FROM" || kw == "USING"
-		rest := q[loc[1]:]
-		for {
-			m := reTableItem.FindStringSubmatch(rest)
-			if m == nil {
-				break
-			}
-			add(m[1])
-			n := len(m[0])
-			if m[2] != "" && sqlKeywords[strings.ToLower(m[2])] {
-				// Not an alias: the entry ends at the table name.
-				n = strings.Index(rest, m[1]) + len(m[1])
-				if strings.HasPrefix(rest[n:], `"`) {
-					n++
-				}
-			}
-			next := reListNext.FindString(rest[n:])
-			if !list || next == "" {
-				break
-			}
-			rest = rest[n+len(next):]
 		}
 	}
 	return slices.Clip(out)
