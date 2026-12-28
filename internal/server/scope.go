@@ -45,7 +45,7 @@ func (s *Server) scopeFor(ctx context.Context, userID, tenant, urlID string) (st
 	if err != nil {
 		return store.Scope{}, err
 	}
-	return store.TenantScope(tenant, others...), nil
+	return store.TenantScope(tenant, others...).ForPerson(userID), nil
 }
 
 // actingQ runs statements with the scope a request of userID, or of a
