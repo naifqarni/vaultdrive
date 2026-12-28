@@ -554,7 +554,7 @@ test('f. on the organization\'s own address the sign-in page offers single sign-
                 }
                 if (lang === 'ar') {
                     await page.locator('button[aria-expanded]').filter({ hasText: 'English' }).first().click();
-                    await page.locator('button[title="عربي"], [role=option][title="عربي"]').first().click();
+                    await page.locator('button[lang^="ar"]').first().click();
                     await expect(page.locator('html')).toHaveAttribute('lang', /^ar/, { timeout: 30_000 });
                 }
                 const name = `org-signin-${lang}-${theme}`;
