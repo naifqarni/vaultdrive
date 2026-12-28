@@ -29,7 +29,7 @@ func TestOperatorCommandsAreAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, action := range []string{"operator.user_2fa_disable", "operator.user_delete"} {
-		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM operator_audit WHERE action=? AND operator_name LIKE 'cli%'`, action).Scan(&n); err != nil || n != 1 {
+		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM operator_audit WHERE action=? AND operator_name COLLATE "C" ILIKE 'cli%'`, action).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("operator log entries for %s: %d %v", action, n, err)
 		}
 	}

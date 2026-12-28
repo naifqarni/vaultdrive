@@ -93,7 +93,7 @@ func TestOrganizationLegalHold(t *testing.T) {
 	}
 
 	// Placing and releasing are audited with the hold's name and member.
-	rows, err := st.SystemQ("test").Query(`SELECT action, target FROM audit_events WHERE tenant_id=? AND action LIKE 'organization.legal_hold_%' ORDER BY seq`, orgID)
+	rows, err := st.SystemQ("test").Query(`SELECT action, target FROM audit_events WHERE tenant_id=? AND action COLLATE "C" ILIKE 'organization.legal_hold_%' ORDER BY seq`, orgID)
 	if err != nil {
 		t.Fatal(err)
 	}

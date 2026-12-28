@@ -175,7 +175,7 @@ func (s *Server) placeLegalHold(c *ctx) (J, error) {
 		if n >= maxActiveHolds {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "An organization can have up to 100 legal holds at once")
 		}
-		_, err := tx.Exec(`INSERT OR IGNORE INTO legal_holds(id, org_id, name, member_user_id, created, created_by) VALUES(?,?,?,?,?,?)`,
+		_, err := tx.Exec(`INSERT INTO legal_holds(id, org_id, name, member_user_id, created, created_by) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
 			id, m.id, req.Name, userID, now, c.userID)
 		return err
 	})

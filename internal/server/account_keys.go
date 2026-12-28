@@ -138,7 +138,7 @@ func (s *Server) updateActiveAddressKeys(c *ctx) (J, error) {
 		for _, k := range req.Keys {
 			q := `DELETE FROM inactive_address_keys WHERE key_id=?`
 			if k.Active == 0 {
-				q = `INSERT OR IGNORE INTO inactive_address_keys(key_id) VALUES(?)`
+				q = `INSERT INTO inactive_address_keys(key_id) VALUES(?) ON CONFLICT DO NOTHING`
 			}
 			if _, err := tx.Exec(q, k.AddressKeyID); err != nil {
 				return err

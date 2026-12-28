@@ -363,7 +363,7 @@ func TestCalendarModelEventsAlarmsPersonalByMember(t *testing.T) {
 		t.Fatalf("alice's entries: %+v", got)
 	}
 	// The other member's own reminder is theirs.
-	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_model_events WHERE calendar_id=? AND kind=4 AND member_id=? AND object_id LIKE '% -PT1H'`,
+	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_model_events WHERE calendar_id=? AND kind=4 AND member_id=? AND object_id COLLATE "C" ILIKE '% -PT1H'`,
 		cal, other); n != 2 {
 		t.Fatalf("%d entries for the other member's reminder", n)
 	}

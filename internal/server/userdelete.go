@@ -175,7 +175,7 @@ func PruneUsers(st *store.Store, prefix string, olderThan time.Duration) ([]stri
 	}
 	cutoff := store.Now() - int64(olderThan/time.Second)
 	pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
-	rows, err := st.DB.Query(`SELECT name FROM users WHERE name LIKE ? ESCAPE '\' AND created<=? ORDER BY name`, pattern, cutoff)
+	rows, err := st.DB.Query(`SELECT name FROM users WHERE name COLLATE "C" ILIKE ? ESCAPE '\' AND created<=? ORDER BY name`, pattern, cutoff)
 	if err != nil {
 		return nil, err
 	}
