@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -277,8 +276,8 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 	// An administrator's session as a managed member is a child of a
 	// session of another user.
 	if uid != "" {
-		var parentUser string
-		if err := s.st.DB.QueryRowContext(ctx, `SELECT p.user_id FROM session_info i JOIN sessions p ON p.uid=i.parent_uid WHERE i.uid=?`, uid).Scan(&parentUser); ignoreNoRows(err) != nil {
+		parentUser, err := store.ParentSessionUser(ctx, s.st.DB, uid)
+		if err != nil {
 			return "", err
 		}
 		if parentUser != "" && parentUser != userID {
@@ -314,8 +313,8 @@ func (s *Server) effectiveLimit(ctx context.Context, uid string) (string, error)
 	if kind, err := s.sessionLimit(uid); err != nil || kind != "" {
 		return kind, err
 	}
-	var userID string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&userID); ignoreNoRows(err) != nil {
+	userID, err := store.SessionUser(ctx, s.st.DB, uid)
+	if err != nil {
 		return "", err
 	}
 	if userID == "" {
@@ -353,8 +352,7 @@ func (s *Server) resetMemberTwoFactorGrace(c *ctx) (J, error) {
 		if r.id == org.memberID {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Another administrator has to give you a new grace period")
 		}
-		_, err := tx.Exec(`UPDATE org_members SET two_factor_grace_from=? WHERE id=?`, s.now().Unix(), r.id)
-		return err
+		return store.StartTwoFactorGrace(c.Context(), tx, r.id, s.now().Unix())
 	})
 }
 
@@ -416,13 +414,13 @@ func (s *Server) auditTwoFactorRefusal(c *ctx) {
 func GrantTwoFactorGrace(st *store.Store, userName string) error {
 	var userID, orgID string
 	err := st.Tx(func(tx *sql.Tx) error {
-		if err := tx.QueryRow(`SELECT m.user_id, m.org_id FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, userName).Scan(&userID, &orgID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("no organization member %q", userName)
-			}
+		cx := context.Background()
+		var memberID string
+		var err error
+		if userID, orgID, memberID, err = store.MemberByUserName(cx, tx, userName); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE org_members SET two_factor_grace_from=? WHERE user_id=?`, time.Now().Unix(), userID); err != nil {
+		if err := store.StartTwoFactorGrace(cx, tx, memberID, time.Now().Unix()); err != nil {
 			return err
 		}
 		return appendAuditTx(tx, auditRecord{tenant: orgID, user: "operator", action: "operator.member_2fa_grace", target: "user=" + userID})

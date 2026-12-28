@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -71,7 +70,7 @@ func (s *Server) networkPolicyOf(ctx context.Context, tenant string) (networkPol
 		return e.p, nil
 	}
 	nc.mu.Unlock()
-	p, err := s.loadNetworkPolicy(ctx, s.st.DB, tenant)
+	p, err := s.loadNetworkPolicy(ctx, tenant)
 	if err != nil {
 		return p, err
 	}
@@ -97,24 +96,16 @@ func (s *Server) dropNetworkPolicy(tenant string) {
 	s.networks.mu.Unlock()
 }
 
-type queryRowContexter interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func (s *Server) loadNetworkPolicy(ctx context.Context, q queryRowContexter, tenant string) (networkPolicy, error) {
+func (s *Server) loadNetworkPolicy(ctx context.Context, tenant string) (networkPolicy, error) {
 	var p networkPolicy
-	var enabled, guests int
-	var raw string
-	err := q.QueryRowContext(ctx, `SELECT enabled, include_guests, networks FROM org_network_policies WHERE org_id=?`, tenant).
-		Scan(&enabled, &guests, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return p, nil
-	}
-	if err != nil {
+	row, found, err := store.GetNetworkPolicy(ctx, s.st.DB, tenant)
+	if err != nil || !found {
 		return p, err
 	}
+	enabled, guests := row.Enabled, row.IncludeGuests
 	var list []orgNetwork
-	json.Unmarshal([]byte(raw), &list)
+	// A list that does not parse allows no network: on, it refuses everyone.
+	json.Unmarshal([]byte(row.Networks), &list)
 	for _, n := range list {
 		if pr, err := netip.ParsePrefix(n.CIDR); err == nil {
 			p.prefixes = append(p.prefixes, pr)
@@ -142,8 +133,8 @@ func (s *Server) checkNetwork(r *http.Request, userID, tenant string) error {
 		return nil
 	}
 	if !p.includeGuests {
-		var guestOf string
-		if err := s.st.DB.QueryRowContext(r.Context(), `SELECT guest_of FROM users WHERE id=?`, userID).Scan(&guestOf); ignoreNoRows(err) != nil {
+		guestOf, err := store.GuestHost(r.Context(), s.st.DB, userID)
+		if err != nil {
 			return err
 		}
 		if guestOf != "" {
@@ -158,10 +149,8 @@ func (s *Server) checkNetwork(r *http.Request, userID, tenant string) error {
 // was issued to. Public-link sessions have no account and pass. A database
 // error refuses the transfer rather than let it through.
 func (s *Server) storageNetworkCheck(r *http.Request, uid string) error {
-	var userID, tenant string
-	err := s.st.DB.QueryRowContext(r.Context(), `SELECT s.user_id, u.tenant_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, uid).
-		Scan(&userID, &tenant)
-	if errors.Is(err, sql.ErrNoRows) {
+	userID, tenant, err := store.SessionAccount(r.Context(), s.st.DB, uid)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -201,14 +190,11 @@ func (s *Server) orgNetworkRoutes() {
 }
 
 func (s *Server) orgNetworksJSON(c *ctx, orgID string) (J, error) {
-	var enabled, guests int
-	var raw string
-	var updated int64
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT enabled, include_guests, networks, updated FROM org_network_policies WHERE org_id=?`, orgID).
-		Scan(&enabled, &guests, &raw, &updated)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	row, _, err := store.GetNetworkPolicy(c.Context(), s.st.DB, orgID)
+	if err != nil {
 		return nil, err
 	}
+	enabled, guests, raw, updated := row.Enabled, row.IncludeGuests, row.Networks, row.Updated
 	list := []orgNetwork{}
 	if raw != "" {
 		json.Unmarshal([]byte(raw), &list)
@@ -301,9 +287,7 @@ func (s *Server) putOrgNetworks(c *ctx) (J, error) {
 		}
 	}
 	raw, _ := json.Marshal(list)
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO org_network_policies(org_id,enabled,include_guests,networks,updated,updated_by) VALUES(?,?,?,?,?,?)
-		ON CONFLICT(org_id) DO UPDATE SET enabled=excluded.enabled, include_guests=excluded.include_guests, networks=excluded.networks,
-		updated=excluded.updated, updated_by=excluded.updated_by`, org.id, req.Enabled, req.IncludeGuests, string(raw), store.Now(), c.userID); err != nil {
+	if err := store.PutNetworkPolicy(c.Context(), s.st.DB, org.id, req.Enabled, req.IncludeGuests, string(raw), store.Now(), c.userID); err != nil {
 		return nil, err
 	}
 	s.forgetNetworkPolicy(org.id)
@@ -314,19 +298,16 @@ func (s *Server) putOrgNetworks(c *ctx) (J, error) {
 // list (an administrator who locked themselves out).
 func (a *adminAPI) orgNetworks(r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	var enabled, guests int
-	var raw string
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT enabled, include_guests, networks FROM org_network_policies WHERE org_id=?`, id).
-		Scan(&enabled, &guests, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return J{"Enabled": 0, "IncludeGuests": 0, "Networks": []orgNetwork{}}, nil
-	}
+	row, found, err := store.GetNetworkPolicy(r.Context(), a.s.st.DB, id)
 	if err != nil {
 		return nil, err
 	}
+	if !found {
+		return J{"Enabled": 0, "IncludeGuests": 0, "Networks": []orgNetwork{}}, nil
+	}
 	list := []orgNetwork{}
-	json.Unmarshal([]byte(raw), &list)
-	return J{"Enabled": enabled, "IncludeGuests": guests, "Networks": list}, nil
+	json.Unmarshal([]byte(row.Networks), &list)
+	return J{"Enabled": row.Enabled, "IncludeGuests": row.IncludeGuests, "Networks": list}, nil
 }
 
 // disableOrgNetworks turns an organization's list off, keeping it, for
@@ -341,13 +322,12 @@ func (a *adminAPI) disableOrgNetworks(r *http.Request) (any, error) {
 		return nil, err
 	}
 	id := r.PathValue("id")
-	res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_network_policies SET enabled=0, updated=?, updated_by=? WHERE org_id=? AND enabled=1`,
-		store.Now(), "operator", id)
+	err := store.DisableNetworkPolicy(r.Context(), a.s.st.DB, id, store.Now(), "operator")
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, &adminError{http.StatusNotFound, "This organization's network list is not on"}
+	}
 	if err != nil {
 		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, &adminError{http.StatusNotFound, "This organization's network list is not on"}
 	}
 	a.s.forgetNetworkPolicy(id)
 	a.record(r, id, "operator.org_networks_off", "")
@@ -361,15 +341,13 @@ func (s *Server) notifyNetworksOff(ctx context.Context, orgID string) {
 	if s.cfg.Mailer == nil {
 		return
 	}
-	admins, err := queryStrings(ctx, s.st.DB, `SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id
-		WHERE m.org_id=? AND m.role=? AND m.state=? AND a.ord=(SELECT MIN(ord) FROM addresses b WHERE b.user_id=m.user_id)`,
-		orgID, memberRoleAdmin, memberStateEnabled)
+	admins, err := store.OrgAdminEmails(ctx, s.st.DB, orgID, memberRoleAdmin, memberStateEnabled)
 	if err != nil {
 		s.log.Error("network list: administrator addresses", "org", orgID, "err", err)
 		return
 	}
-	var name string
-	s.st.DB.QueryRowContext(ctx, `SELECT name FROM organizations WHERE id=?`, orgID).Scan(&name)
+	// For the email's wording only: without it, the email names the ID.
+	name, _ := store.OrgName(ctx, s.st.DB, orgID)
 	if name == "" {
 		name = orgID
 	}
