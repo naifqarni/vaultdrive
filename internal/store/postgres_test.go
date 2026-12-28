@@ -54,7 +54,7 @@ func TestPostgresReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`CREATE SCHEMA IF NOT EXISTS reopen_test`); err != nil {
+	if _, err := st.SystemQ("test: make a schema").Exec(`CREATE SCHEMA IF NOT EXISTS reopen_test`); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

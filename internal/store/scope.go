@@ -202,21 +202,30 @@ type scopePath struct{ via string }
 // caller) does not cover.
 var guardOnly = scopePath{via: "guard"}
 
-var reTableRef = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+// reWord finds every word of a statement. A statement names a scoped table
+// when any word is one, wherever it stands: in a FROM list, after USING,
+// TRUNCATE, TABLE or COPY, in parentheses, after a comment, quoted or
+// schema-qualified. Reading the grammar instead would miss shapes it does
+// not know, and a miss runs the statement unchecked; reading every word can
+// only ask for a scope where none was needed, which fails loudly (in tests)
+// instead of quietly. Over the 3,536 statements of a full test run it asks
+// for no scope beyond the schema setup, which runs with a system scope.
+// So don't name a column or alias after a scoped table. Triggers that write
+// scoped tables are not seen here; row-level security covers them.
+var reWord = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_$]*`)
 
 // tablesCache keeps the scoped tables of each statement (see stmtcache.go).
 var tablesCache = newStmtCache(4<<20, func(v []string) int { return 16 * len(v) })
 
-// scopedTablesOf returns the scoped tables a statement names, from its FROM,
-// JOIN, UPDATE and INTO clauses, subqueries and CTE bodies included. The
-// result is cached per statement text and shared: callers must not change
-// it.
+// scopedTablesOf returns the scoped tables a statement names (see reWord).
+// The result is cached per statement text and shared: callers must not
+// change it.
 func scopedTablesOf(q string) []string { return tablesCache.get(q, findScopedTables) }
 
 func findScopedTables(q string) []string {
 	var out []string
-	for _, m := range reTableRef.FindAllStringSubmatch(q, -1) {
-		t := strings.ToLower(m[1])
+	for _, w := range reWord.FindAllString(q, -1) {
+		t := strings.ToLower(w)
 		if _, ok := ScopedTables[t]; ok && !slices.Contains(out, t) {
 			out = append(out, t)
 		}

@@ -310,7 +310,9 @@ nothing below the handler enforces them. That is the gap.
   more per statement. System-scoped statements and migrations run as the
   owner. Trigger functions run as their owner (`SECURITY DEFINER`, fixed
   `search_path`), so tenant moves still update every volume. If the user
-  may not create roles, RLS stays off and `Store.RLS()` says why.
+  may not create or take on the role, or the role bypasses RLS, the store
+  does not open and the server does not start (fail closed; the error
+  names the statements an administrator runs).
   `TestPostgresRowLevelSecurity` shows a query without any filter seeing
   only its tenant's rows. Not yet done from item 8: running the sweep with
   the application's own filters stubbed out.
@@ -409,8 +411,10 @@ partition `events` by month so deleting is dropping a partition.
 
 - Identifiers stay text (the clients see them); primary keys are B-tree on
   text, which is fine at this size.
-- Connection pool: 4 x CPU per node, behind PgBouncer in transaction mode at
-  larger deployments.
+- Connections: direct, or through a session-mode pooler only. Transaction-mode
+  pooling breaks the guard's per-connection RLS settings, session advisory
+  locks and `LISTEN` (storage.md, "Connection poolers"; sizing in
+  multiple-servers.md, "Database connections").
 - Read replicas are not needed at the target scale; the design keeps them
   possible by routing read-only store methods through a separate `Querier`.
 

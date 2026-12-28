@@ -138,7 +138,9 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The whole server suite on one connection took about 25 min locally
+    # (PR 507); the go test limit in the Makefile is 45 min.
+    timeout-minutes: 50
     services:
       postgres:
         image: postgres:16
