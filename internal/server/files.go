@@ -168,10 +168,10 @@ func (s *Server) insertDraftFile(ctx context.Context, tx *sql.Tx, volumeID strin
 	if req.MIMEType == "" {
 		req.MIMEType = "application/octet-stream"
 	}
-	if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
+	if _, err := activeFolder(ctx, tx, volumeID, req.ParentLinkID); err != nil {
 		return "", "", err
 	}
-	if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
+	if err := nameConflict(ctx, tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
 		return "", "", err
 	}
 	if err := s.checkFolderLimits(ctx, tx, volumeID, req.ParentLinkID, "", 0); err != nil {
