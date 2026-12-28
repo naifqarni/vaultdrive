@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -123,19 +124,13 @@ func (s *Server) useChallenge(purpose, userID string, ch []byte) bool {
 	if exp.Before(now) {
 		return false
 	}
-	key := string(ch)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k, v := range s.usedChallenges {
-		if v.Before(now) {
-			delete(s.usedChallenges, k)
-		}
-	}
-	if _, used := s.usedChallenges[key]; used {
+	ctx, q := s.authQ(context.Background())
+	fresh, err := store.UseChallenge(ctx, q, ch, exp.Unix())
+	if err != nil {
+		s.log.Error("webauthn: mark challenge used", "err", err)
 		return false
 	}
-	s.usedChallenges[key] = exp
-	return true
+	return fresh
 }
 
 type registeredKey struct {

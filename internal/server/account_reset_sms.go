@@ -6,14 +6,15 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/sms"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Password reset by text message, and the recovery phone it needs. It works
@@ -128,12 +129,13 @@ func (s *Server) verifiedRecoveryEmail(q querier, userID string) (string, error)
 	return addr, nil
 }
 
-// smsBudget counts the server's text messages in the current hour.
-type smsBudget struct {
-	mu    sync.Mutex
-	start time.Time
-	n     int
-}
+// The server's hourly budgets of text messages (store.TakeSMS). Reset
+// codes and phone verification codes have separate budgets, so that
+// spending one doesn't stop the other.
+const (
+	smsBudgetReset  = "reset"
+	smsBudgetVerify = "verify"
+)
 
 func (s *Server) smsMaxPerHour() int {
 	if s.cfg.SMSMaxPerHour > 0 {
@@ -142,21 +144,20 @@ func (s *Server) smsMaxPerHour() int {
 	return defaultSMSMaxPerHour
 }
 
-// takeSMS takes one message from this hour's budget for b, or says it is
-// used up. Reset codes and phone verification codes have separate budgets
-// (smsHour, smsVerifyHour), so that spending one doesn't stop the other.
-func (s *Server) takeSMS(b *smsBudget) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if now := s.now(); now.Sub(b.start) >= time.Hour {
-		b.start, b.n = now, 0
-	}
-	if b.n >= s.smsMaxPerHour() {
-		s.log.Warn("sms: the hourly cap is reached; no more text messages this hour", "max", s.smsMaxPerHour())
+// takeSMS takes one message from this hour's budget, or says it is used
+// up. The budget is kept in the database, so a restart does not refill it;
+// when it cannot be read, nothing is sent.
+func (s *Server) takeSMS(budget string) bool {
+	ctx, q := s.authQ(context.Background())
+	ok, err := store.TakeSMS(ctx, q, budget, s.smsMaxPerHour(), s.now().Unix())
+	if err != nil {
+		s.log.Error("sms: read the hourly budget", "err", err)
 		return false
 	}
-	b.n++
-	return true
+	if !ok {
+		s.log.Warn("sms: the hourly cap is reached; no more text messages this hour", "max", s.smsMaxPerHour())
+	}
+	return ok
 }
 
 // sendSMS sends a text message in the background, so that how long the
@@ -177,12 +178,6 @@ func (s *Server) sendSMS(kind, to, text string) {
 	}()
 }
 
-// phoneCode is a code that verifies an account's recovery phone.
-type phoneCode struct {
-	hash    []byte
-	expires time.Time
-}
-
 func (s *Server) phoneCodeHash(userID, phone, code string) []byte {
 	m := hmac.New(sha256.New, s.secret)
 	m.Write([]byte("phone-code\x00" + userID + "\x00" + phone + "\x00" + strings.TrimSpace(code)))
@@ -190,9 +185,10 @@ func (s *Server) phoneCodeHash(userID, phone, code string) []byte {
 }
 
 func (s *Server) forgetPhoneCode(userID string) {
-	s.mu.Lock()
-	delete(s.phoneCodes, userID)
-	s.mu.Unlock()
+	ctx, q := s.authQ(context.Background())
+	if err := store.DeleteCode(ctx, q, store.CodePhone, userID); err != nil {
+		s.log.Error("sms: forget phone code", "err", err)
+	}
 }
 
 // sendPhoneCode serves POST core/v4/users/code with Type "sms": a code to
@@ -227,7 +223,7 @@ func (s *Server) sendPhoneCode(c *ctx, dest string) (J, error) {
 	if !s.reserveAll(limits) {
 		return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many codes sent. Please try again later")
 	}
-	if !s.takeSMS(&s.smsVerifyHour) {
+	if !s.takeSMS(smsBudgetVerify) {
 		for _, l := range limits {
 			s.unreserve(l.key)
 		}
@@ -238,18 +234,10 @@ func (s *Server) sendPhoneCode(c *ctx, dest string) (J, error) {
 		return nil, err
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
-	s.mu.Lock()
-	if s.phoneCodes == nil {
-		s.phoneCodes = map[string]*phoneCode{}
+	ctx, q := s.authQ(c.Context())
+	if err := store.PutCode(ctx, q, store.CodePhone, c.userID, s.phoneCodeHash(c.userID, phone, code), time.Now().Add(phoneCodeTTL).Unix()); err != nil {
+		return nil, err
 	}
-	now := time.Now()
-	for k, v := range s.phoneCodes {
-		if v.expires.Before(now) {
-			delete(s.phoneCodes, k)
-		}
-	}
-	s.phoneCodes[c.userID] = &phoneCode{hash: s.phoneCodeHash(c.userID, phone, code), expires: now.Add(phoneCodeTTL)}
-	s.mu.Unlock()
 	s.sendSMS(smsPhoneCode, phone, fmt.Sprintf("Your %s code to verify your recovery phone is %s. Don't share it with anyone.", s.brand(), code))
 	return J{}, nil
 }
@@ -273,13 +261,21 @@ func (s *Server) checkPhoneCode(userID, phone, token string) error {
 		s.forgetPhoneCode(userID)
 		return errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many wrong codes. Ask for a new code later")
 	}
-	s.mu.Lock()
-	e := s.phoneCodes[userID]
-	ok := e != nil && !e.expires.Before(time.Now()) && hmac.Equal(e.hash, s.phoneCodeHash(userID, phone, code))
-	if ok {
-		delete(s.phoneCodes, userID)
+	ctx, q := s.authQ(context.Background())
+	want := s.phoneCodeHash(userID, phone, code)
+	have, err := store.CodeHash(ctx, q, store.CodePhone, userID, time.Now().Unix())
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.unreserve(key)
+		return err
 	}
-	s.mu.Unlock()
+	ok := err == nil && hmac.Equal(have, want)
+	if ok {
+		// Spent once: a parallel request with the same code loses.
+		if ok, err = store.SpendCode(ctx, q, store.CodePhone, userID, have); err != nil {
+			s.unreserve(key)
+			return err
+		}
+	}
 	if !ok {
 		return wrong
 	}

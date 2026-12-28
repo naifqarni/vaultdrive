@@ -391,33 +391,18 @@ type Server struct {
 	// that was answered successfully. Tests use it to measure coverage.
 	OnSuccess func(pattern string)
 
-	mu  sync.Mutex
-	srp map[string]*srpSession
-	// srpPruned is when expired SRP challenges were last removed.
-	srpPruned time.Time
+	mu sync.Mutex
 	// retentionRan is when the retention run last started (retention.go).
 	retentionRan time.Time
 	// sweepRan is when the collector's last full sweep started (gc.go).
 	sweepRan time.Time
-	// fails holds the failed sign-in counters (limit_srp.go), anon the
-	// anonymous rate-limit buckets (limit_client.go); each has its own locks.
-	fails *failTable
-	anon  *anonTable
+	// anon holds the anonymous rate-limit buckets (limit_client.go), with
+	// its own locks. Sign-in state (SRP challenges, failed attempts, used
+	// WebAuthn challenges, codes, the text message budget) is in the
+	// database: store/auth_state.go.
+	anon *anonTable
 	// proxyHosts holds the addresses of Config.TrustedProxyHosts.
 	proxyHosts *proxyHosts
-	// twoFAFails counts wrong second factors per session.
-	twoFAFails map[string]*failCount
-	// usedChallenges holds WebAuthn challenges that were already answered,
-	// until they expire.
-	usedChallenges map[string]time.Time
-	// emailCodes holds sign-up email verification codes by address
-	// (email_verify.go).
-	emailCodes map[string]*emailCode
-	// phoneCodes holds the codes that verify a recovery phone, by account,
-	// and smsHour the server's text messages this hour (account_reset_sms.go).
-	phoneCodes    map[string]*phoneCode
-	smsHour       smsBudget
-	smsVerifyHour smsBudget
 	// blockBuffers holds a token per block held in memory (files.go).
 	blockBuffers chan struct{}
 	// answered keeps recently accepted or rejected invitations readable for
@@ -437,14 +422,9 @@ type srpSession struct {
 	// mnemonic marks a challenge for the recovery phrase verifier, which
 	// only the recovery phrase routes accept.
 	mnemonic bool
-}
-
-type failCount struct {
-	n     int
-	since time.Time
-	// limit is the most attempts the counter's key allows (failTable): a
-	// counter at it is not dropped to make room.
-	limit int
+	// secret and verifier rebuild server from the stored challenge
+	// (limit_srp.go).
+	secret, verifier []byte
 }
 
 // J is a JSON object.
@@ -494,8 +474,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
-		srp: map[string]*srpSession{}, fails: newFailTable(), anon: newAnonTable(maxBuckets),
-		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
+		anon:       newAnonTable(maxBuckets),
 		proxyHosts: newProxyHosts(cfg.TrustedProxyHosts),
 	}
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
