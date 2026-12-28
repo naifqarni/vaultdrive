@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -435,6 +436,14 @@ func (s *Server) acceptOrgLink(c *ctx) (J, error) {
 		}
 		if from == m.id {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Give this code to the administrator of the other organization")
+		}
+		// One accept at a time per pair of organizations, so that two codes
+		// accepted at once cannot leave two active links between them
+		// (removeOrgLink relies on there being one).
+		pair := []string{from, m.id}
+		slices.Sort(pair)
+		if err := store.LockContext(c.Context(), tx, "orglink:"+pair[0]+":"+pair[1]); err != nil {
+			return err
 		}
 		if ok, err := orgsLinked(tx, from, m.id); err != nil {
 			return err
