@@ -103,6 +103,7 @@ A server whose listening connection drops closes its office connections;
 the editors reconnect to the same room. A server refuses office
 connections (503) until it listens. Presence too large for one message
 (about 5.9 KB) reaches only the editors on the same server.
+
 ## Keys
 
 Every server needs the same two keys. Mount them as secret files (or set
@@ -196,4 +197,4 @@ Then, through the other server:
 ## Still missing
 
 - nothing known. The two-server test (`TestTwoServersBehindLoadBalancer`)
-  runs the whole set-up: see "Proof" below.
+  runs the whole set-up: see "Proof" above.
