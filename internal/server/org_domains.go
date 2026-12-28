@@ -851,7 +851,7 @@ func (s *Server) RunDomainChecks(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		s.CheckPendingDomains(ctx)
+		s.exclusive(ctx, "domain-checks", s.CheckPendingDomains)
 		select {
 		case <-ctx.Done():
 			return
