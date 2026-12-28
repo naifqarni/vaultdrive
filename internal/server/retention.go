@@ -443,6 +443,10 @@ func (s *Server) pruneExpired(ctx context.Context) (int64, error) {
 	for _, q := range []string{
 		`DELETE FROM share_url_codes WHERE expires < ?`,  // public_email.go
 		`DELETE FROM share_url_grants WHERE expires < ?`, // public_email.go
+		// public.go: a visitor's session past its time is refused. Opening
+		// a link prunes its own organization's only, and a session that
+		// lost its link shows to none, so this is what removes those.
+		`DELETE FROM public_sessions WHERE expires < ?`,
 		// org_member_invite.go: "invalid or has expired". An invitation the
 		// operator has not sent yet (sent_at 0) waits for them however long.
 		`DELETE FROM org_join_tokens WHERE expires < ? AND sent_at <> 0`,

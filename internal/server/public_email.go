@@ -223,13 +223,16 @@ func (s *Server) setURLEmails(c *ctx) (J, error) {
 		for _, q := range []string{
 			`DELETE FROM share_url_codes WHERE share_url_id=? AND email NOT IN (` + in + `)`,
 			`DELETE FROM share_url_grants WHERE share_url_id=? AND email NOT IN (` + in + `)`,
-			`UPDATE public_sessions SET share_url_id='' WHERE share_url_id=? AND email NOT IN (` + in + `)`,
 		} {
 			if _, err := tx.Exec(q, args...); err != nil {
 				return err
 			}
 		}
-		return nil
+		// A session with no link shows to no organization, so only a system
+		// scope may make one (as in public.go); u is the caller's own link.
+		_, err := tx.ExecContext(store.System(c.Context(), "public link: end the sessions of a changed link"),
+			`UPDATE public_sessions SET share_url_id='' WHERE share_url_id=? AND email NOT IN (`+in+`)`, args...)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -599,7 +602,7 @@ func (s *Server) tokenGate(c *ctx, u *shareURL) error {
 // link passed the gate when it was opened, and counts; so does a grant or a
 // signed-in user who passes. Anyone else is asked for a code.
 func (s *Server) visitorGate(c *ctx, u *shareURL) error {
-	restricted, err := urlRestricted(s.st.DB, u.ID)
+	restricted, err := urlRestricted(s.st.With(c.Context()), u.ID)
 	if err != nil || !restricted {
 		return err
 	}

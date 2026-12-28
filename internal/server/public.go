@@ -72,7 +72,9 @@ func (s *Server) authenticateAny(c *ctx) error {
 	uid := c.r.Header.Get("x-pm-uid")
 	var urlID, accessHash string
 	var expires int64
-	err := c.db().QueryRow(`SELECT share_url_id, access_hash, expires FROM public_sessions WHERE uid=?`, uid).Scan(&urlID, &accessHash, &expires)
+	// Before the session is known there is no organization to scope to.
+	err := s.st.SystemQ("public link session: find the session").QueryRowContext(c.Context(),
+		`SELECT share_url_id, access_hash, expires FROM public_sessions WHERE uid=?`, uid).Scan(&urlID, &accessHash, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.authenticate(c)
 	}
@@ -413,7 +415,11 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 			// Visitors who signed in with the old password lose access. The
 			// session stays so that it answers 2501 rather than 401: a 401
 			// makes clients try a token refresh that public sessions lack.
-			_, err := tx.Exec(`UPDATE public_sessions SET share_url_id='' WHERE share_url_id=?`, u.ID)
+			// Such a session belongs to no link, and so to no
+			// organization: row-level security lets only a system scope
+			// make one. u is the caller's own link (checked above).
+			_, err := tx.ExecContext(store.System(c.Context(), "public link: end the sessions of a changed link"),
+				`UPDATE public_sessions SET share_url_id='' WHERE share_url_id=?`, u.ID)
 			return err
 		}
 		return nil
@@ -430,13 +436,15 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 // removeShareURL deletes a public link and what hangs off it.
 func removeShareURL(tx *sql.Tx, shareID, urlID string) error {
 	// Open sessions stay until they expire and answer 2501 from then on.
-	if err := changed(tx.Exec(`DELETE FROM share_urls WHERE id=? AND share_id=?`, urlID, shareID)); err != nil {
-		return err
-	}
+	// What hangs off the link goes first: row-level security shows those
+	// rows through the link, so once it is gone a tenant cannot reach them.
 	for _, t := range []string{"share_url_emails", "share_url_codes", "share_url_grants"} {
-		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE share_url_id=?`, urlID); err != nil {
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE share_url_id=? AND share_url_id IN (SELECT id FROM share_urls WHERE share_id=?)`, urlID, shareID); err != nil {
 			return err
 		}
+	}
+	if err := changed(tx.Exec(`DELETE FROM share_urls WHERE id=? AND share_id=?`, urlID, shareID)); err != nil {
+		return err
 	}
 	// The shared item no longer has a link (Sharing.ShareURLID): clients
 	// refetch it, as they do when the link is created.

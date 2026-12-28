@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,18 @@ func seedTenant(t testing.TB, st *Store, tenant string) (volume, link, share str
 		{`INSERT INTO links(id, volume_id, type, state, name, node_key, node_passphrase, node_passphrase_sig, created, modified) VALUES(?,?,1,1,'n','k','p','s',0,0)`, []any{link, volume}},
 		{`INSERT INTO shares(id, volume_id, type, link_id, creator, address_id, address_key_id, key, passphrase, passphrase_sig, created) VALUES(?,?,1,?,'c','a','ak','k','p','s',0)`, []any{share, volume, link}},
 		{`INSERT INTO photo_tags(link_id, tag) VALUES(?, 1)`, []any{link}},
+		// One row in each table reached through a public link, a document
+		// thread, a revision or an account.
+		{`INSERT INTO share_urls(id, share_id, token, creator_email, permissions, flags, url_password_salt, share_password_salt, srp_verifier, srp_modulus_id, share_passphrase_key_packet, password, created) VALUES(?,?,?,'c',4,0,'','','','','','',0)`, []any{"su-" + tenant, share, "tok-" + tenant}},
+		{`INSERT INTO share_url_emails(share_url_id, email, created) VALUES(?, 'x@example.com', 0)`, []any{"su-" + tenant}},
+		{`INSERT INTO share_url_codes(share_url_id, email, code_hash, expires) VALUES(?, 'x@example.com', 'h', 0)`, []any{"su-" + tenant}},
+		{`INSERT INTO share_url_grants(token_hash, share_url_id, email, expires) VALUES(?, ?, 'x@example.com', 0)`, []any{"g-" + tenant, "su-" + tenant}},
+		{`INSERT INTO public_sessions(uid, share_url_id, access_hash, expires) VALUES(?, ?, 'h', 0)`, []any{"ps-" + tenant, "su-" + tenant}},
+		{`INSERT INTO bookmarks(user_id, share_url_id, address_id, address_key_id, created, modified) VALUES(?, ?, 'a', 'ak', 0, 0)`, []any{user, "su-" + tenant}},
+		{`INSERT INTO doc_threads(id, volume_id, link_id, mark, type, state, created, modified) VALUES(?,?,?,'m',1,1,0,0)`, []any{"th-" + tenant, volume, link}},
+		{`INSERT INTO doc_comments(id, thread_id, type, content, created, modified) VALUES(?,?,1,'c',0,0)`, []any{"cm-" + tenant, "th-" + tenant}},
+		{`INSERT INTO revisions(id, link_id, volume_id, state, created) VALUES(?,?,?,0,0)`, []any{"r-" + tenant, link, volume}},
+		{`INSERT INTO upload_activity(revision_id, at) VALUES(?, 0)`, []any{"r-" + tenant}},
 	} {
 		if _, err := q.Exec(s.q, s.args...); err != nil {
 			t.Fatalf("seed %s: %s: %v", tenant, s.q, err)
@@ -149,25 +162,52 @@ func TestTenantScope(t *testing.T) {
 	}
 }
 
-// Every table that holds a volume's, share's or link's rows is listed in
-// ScopedTables. A new table with such a column fails here until it is
-// listed (and so guarded, and on Postgres given a policy) or exempted.
+// driveRefs are the columns that point at an organization's drive data:
+// a table with one of them, or with a column ending in "_" and one of them
+// (cover_link_id, active_revision_id), holds rows of that data.
+var driveRefs = []string{
+	"volume_id", "share_id", "link_id", "share_url_id", "revision_id",
+	"thread_id", "album_id", "commit_id", "block_id", "photo_id", "device_id",
+}
+
+// notDriveData are columns named like a driveRefs column that point at
+// something else, with the reason. Keep it short: a table here is not
+// guarded.
+var notDriveData = map[string]string{}
+
+// Every table that holds drive data is listed in ScopedTables: one with a
+// column that points at a volume, share, link, public link, revision,
+// document thread or the like (driveRefs), and one with a foreign key to a
+// scoped table. A new such table fails here until it is listed (and so
+// guarded, and on Postgres given a policy) or its column is exempted in
+// notDriveData. Tables are read from the migrated schema, not from a list,
+// so a migration cannot add one quietly.
 func TestScopedTablesCoverVolumeData(t *testing.T) {
 	st := openTest(t)
 	q := st.SystemQ("test")
-	rows, err := q.Query(`SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema()`)
+	rows, err := q.Query(`SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var tables []string
 	for rows.Next() {
 		var n string
-		rows.Scan(&n)
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
 		tables = append(tables, n)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
+	}
+	isRef := func(c string) bool {
+		for _, r := range driveRefs {
+			if c == r || strings.HasSuffix(c, "_"+r) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, table := range tables {
 		cols, err := q.Query(`SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=?`, table)
@@ -176,8 +216,10 @@ func TestScopedTablesCoverVolumeData(t *testing.T) {
 		}
 		for cols.Next() {
 			var c string
-			cols.Scan(&c)
-			if c != "volume_id" && c != "share_id" && c != "link_id" {
+			if err := cols.Scan(&c); err != nil {
+				t.Fatal(err)
+			}
+			if !isRef(c) || notDriveData[table+"."+c] != "" {
 				continue
 			}
 			if _, ok := ScopedTables[table]; !ok {
@@ -187,6 +229,34 @@ func TestScopedTablesCoverVolumeData(t *testing.T) {
 		cols.Close()
 		if err := cols.Err(); err != nil {
 			t.Fatal(err)
+		}
+	}
+	// Foreign keys into scoped tables, whatever the column is called.
+	fks, err := q.Query(`SELECT c.conrelid::regclass::text, c.confrelid::regclass::text FROM pg_constraint c
+		WHERE c.contype = 'f' AND c.connamespace = current_schema()::regnamespace`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for fks.Next() {
+		var from, to string
+		if err := fks.Scan(&from, &to); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := ScopedTables[to]; !ok {
+			continue
+		}
+		if _, ok := ScopedTables[from]; !ok {
+			t.Errorf("table %s has a foreign key to scoped table %s but is not in ScopedTables", from, to)
+		}
+	}
+	fks.Close()
+	if err := fks.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for c := range notDriveData {
+		table, _, _ := strings.Cut(c, ".")
+		if !slices.Contains(tables, table) {
+			t.Errorf("notDriveData names %s, whose table is gone", c)
 		}
 	}
 	for _, table := range tables {
@@ -240,7 +310,9 @@ func TestPostgresRowLevelSecurity(t *testing.T) {
 			if p == guardOnly {
 				continue // no row-level security
 			}
-			want := map[string]int{"volumes": 1, "links": 1, "shares": 1, "photo_tags": 1}[table]
+			want := map[string]int{"volumes": 1, "links": 1, "shares": 1, "photo_tags": 1,
+				"share_urls": 1, "share_url_emails": 1, "share_url_codes": 1, "share_url_grants": 1, "public_sessions": 1,
+				"bookmarks": 1, "doc_threads": 1, "doc_comments": 1, "revisions": 1, "upload_activity": 1}[table]
 			if got := count(a, table); got != want {
 				t.Errorf("%s: tenant a sees %d rows, want %d", table, got, want)
 			}
@@ -283,6 +355,25 @@ func TestPostgresRowLevelSecurity(t *testing.T) {
 	}
 	if _, err := a.Exec(`UPDATE volumes SET tenant_id='b' WHERE id='v-a'`); err == nil {
 		t.Error("tenant a moved its volume into b")
+	}
+	// Rows reached through a public link, thread, revision or account
+	// cannot be planted in, or moved into, another organization's.
+	for _, w := range []string{
+		`INSERT INTO share_url_emails(share_url_id, email, created) VALUES('su-b', 'y@example.com', 0)`,
+		`INSERT INTO public_sessions(uid, share_url_id, access_hash, expires) VALUES('planted', 'su-b', 'h', 0)`,
+		`UPDATE public_sessions SET share_url_id='su-b' WHERE uid='ps-a'`,
+		`INSERT INTO doc_comments(id, thread_id, type, content, created, modified) VALUES('planted', 'th-b', 1, 'c', 0, 0)`,
+		`INSERT INTO upload_activity(revision_id, at) VALUES('r-b', 1) ON CONFLICT(revision_id) DO NOTHING`,
+		`INSERT INTO bookmarks(user_id, share_url_id, address_id, address_key_id, created, modified) VALUES('u-b', 'su-a', 'a', 'ak', 0, 0)`,
+	} {
+		if _, err := a.Exec(w); err == nil {
+			t.Errorf("tenant a wrote into b's rows: %s", w)
+		}
+	}
+	// A session that lost its link (share_url_id '', public.go) shows to
+	// no tenant, and a tenant cannot make one: that takes a system scope.
+	if _, err := a.Exec(`UPDATE public_sessions SET share_url_id='' WHERE uid='ps-a'`); err == nil {
+		t.Error("tenant a ended its link's session without a system scope")
 	}
 	// A transaction keeps its scope, and the next statement on the same
 	// connection gets its own.

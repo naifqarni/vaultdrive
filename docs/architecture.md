@@ -290,8 +290,8 @@ nothing below the handler enforces them. That is the gap.
   system crossing, carried by the context of the statement or of its
   transaction (`internal/store/scope.go`). The driver wrapper
   (`internal/store/guard.go`) fails any statement that names a table in
-  `store.ScopedTables` (every table holding a volume's, share's or link's
-  rows) without a scope, with `store.ErrNoScope`. Handlers query through
+  `store.ScopedTables` (every table holding a volume's, share's, link's or
+  public link's rows) without a scope, with `store.ErrNoScope`. Handlers query through
   `c.db()` and `c.bg()`, which carry the request's scope: the caller's
   tenant plus, on Postgres, the tenants of shares they are a member of or
   invited to; for a public link, the link owner's tenant. Every crossing is
