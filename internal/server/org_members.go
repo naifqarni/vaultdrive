@@ -64,9 +64,9 @@ func (s *Server) memberRoutes() {
 		put("name", s.setMemberName),
 		put("quota", s.setMemberQuota),
 		put("role", s.setMemberRole),
-		put("vpn", s.setMemberLimit("max_vpn", "MaxVPN")),
-		put("ai", s.setMemberLimit("max_ai", "MaxAI")),
-		put("lumo", s.setMemberLimit("max_lumo", "MaxLumo")),
+		put("vpn", s.setMemberLimit(store.LimitVPN, "MaxVPN")),
+		put("ai", s.setMemberLimit(store.LimitAI, "MaxAI")),
+		put("lumo", s.setMemberLimit(store.LimitLumo, "MaxLumo")),
 		put("disable", s.setMemberState(memberStateDisabled)),
 		put("enable", s.setMemberState(memberStateEnabled)),
 		put("privatize", s.privatizeMember),
@@ -410,10 +410,8 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		if err := endSessionsOpenedAsMembers(tx, c.userID); err != nil {
 			return err
 		}
-		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
-			if _, err := tx.Exec(q, m.memberID); err != nil {
-				return err
-			}
+		if err := store.LeaveOrg(c.Context(), tx, m.memberID); err != nil {
+			return err
 		}
 		if err := s.notifyOrg(tx, m.id); err != nil {
 			return err
@@ -1193,7 +1191,7 @@ func (s *Server) setMemberName(c *ctx) (J, error) {
 		if !r.userID.Valid {
 			return errNotFound
 		}
-		_, err := tx.Exec(`UPDATE users SET display_name=? WHERE id=?`, name, r.userID.String)
+		err := store.SetDisplayName(c.Context(), tx, r.userID.String, name)
 		return err
 	})
 }
@@ -1216,10 +1214,10 @@ func (s *Server) setMemberQuota(c *ctx) (J, error) {
 			return err
 		}
 		if !r.userID.Valid {
-			_, err := tx.Exec(`UPDATE org_members SET invite_max_space=? WHERE id=?`, req.MaxSpace, r.id)
+			err := store.SetInviteMaxSpace(c.Context(), tx, r.id, req.MaxSpace)
 			return err
 		}
-		_, err := tx.Exec(`UPDATE users SET max_space=? WHERE id=?`, req.MaxSpace, r.userID.String)
+		err := store.SetUserMaxSpace(c.Context(), tx, r.userID.String, req.MaxSpace)
 		return err
 	})
 }
@@ -1235,8 +1233,7 @@ func (s *Server) setMemberLimit(column, field string) handler {
 			return nil, errBadInput
 		}
 		return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
-			_, err := tx.Exec(`UPDATE org_members SET `+column+`=? WHERE id=?`, v, r.id)
-			return err
+			return store.SetMemberLimit(c.Context(), tx, r.id, column, v)
 		})
 	}
 }
@@ -1264,7 +1261,7 @@ func (s *Server) setMemberState(state int) handler {
 			if !r.userID.Valid {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
 			}
-			if _, err := tx.Exec(`UPDATE org_members SET state=? WHERE id=?`, state, r.id); err != nil {
+			if err := store.SetOrgMemberState(c.Context(), tx, r.id, state); err != nil {
 				return err
 			}
 			// Disabled, the member is signed out everywhere and cannot sign
@@ -1336,7 +1333,7 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 			}
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE org_members SET role=2, org_key_state=? WHERE id=?`, orgKeyMissing, r.id); err != nil {
+		if err := store.MakeAdmin(c.Context(), tx, r.id, orgKeyMissing); err != nil {
 			return err
 		}
 		t, state := req.OrganizationKeyActivation, orgKeyActive
@@ -1347,8 +1344,8 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Another administrator who holds the organization key has to give it to you")
 		}
 		if t != nil {
-			var token sql.NullString
-			if err := tx.QueryRow(`SELECT token FROM organizations WHERE id=?`, org.id).Scan(&token); err != nil {
+			token, err := store.OrgToken(c.Context(), tx, org.id)
+			if err != nil {
 				return err
 			}
 			msg, err := crypto.NewPGPMessageFromArmored(token.String)
@@ -1439,11 +1436,8 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 		}
 		// The link in an invitation email no longer signs in a user who
 		// was removed before joining.
-		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`,
-			`DELETE FROM org_role_assignments WHERE member_id=?`, `DELETE FROM org_join_tokens WHERE member_id=?`} {
-			if _, err := tx.Exec(q, r.id); err != nil {
-				return err
-			}
+		if err := store.ForgetMemberRecords(c.Context(), tx, r.id); err != nil {
+			return err
 		}
 		if r.userID.Valid && invited {
 			// A member who joined with their own account keeps it: they are
@@ -1470,34 +1464,15 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			if err := closeAccountCalendars(c.Context(), tx, uid); err != nil {
 				return err
 			}
-			for _, q := range []string{
-				`DELETE FROM sessions WHERE user_id=?`,
-				`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,
-				`DELETE FROM address_keys WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
-				`DELETE FROM address_settings WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
-				`DELETE FROM signed_key_lists WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
-				`DELETE FROM kt_verified_epochs WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
-				`DELETE FROM addresses WHERE user_id=?`,
-				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
-				// No recovery phrase either: a closed account must not open
-				// again, or its shares would count as the organization's
-				// (org_share_succession.go).
-				`DELETE FROM mnemonic_keys WHERE user_id=?`,
-				`DELETE FROM mnemonics WHERE user_id=?`,
-			} {
-				if _, err := tx.Exec(q, uid); err != nil {
-					return err
-				}
-			}
-			// The account can no longer sign in: its name is freed and its
-			// verifier replaced with one no password matches.
-			// closed_org keeps the organization's say over the shares the
-			// account held (org_share_succession.go).
-			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=?, closed_org=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), org.id, uid); err != nil {
+			// No recovery phrase either: a closed account must not open
+			// again, or its shares would count as the organization's
+			// (org_share_succession.go). closed_org keeps the
+			// organization's say over the shares the account held.
+			if err := store.CloseMemberAccount(c.Context(), tx, org.id, uid); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`DELETE FROM org_members WHERE id=?`, r.id); err != nil {
+		if err := store.DeleteOrgMember(c.Context(), tx, r.id); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, org.id)
