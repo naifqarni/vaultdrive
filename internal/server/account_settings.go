@@ -447,7 +447,7 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 	}
 	if _, err := c.db().Exec(`UPDATE users SET name=? WHERE id=?`, req.Username, c.userID); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if store.IsUniqueViolation(err) {
 			return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 		}
 		return nil, err

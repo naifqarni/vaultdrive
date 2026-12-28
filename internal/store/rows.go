@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Small helpers for the area files.
@@ -47,4 +50,20 @@ func affected(res sql.Result, err error) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// IsUniqueViolation reports an insert or update refused by a unique index
+// or constraint.
+func IsUniqueViolation(err error) bool {
+	return UniqueViolation(err) != ""
+}
+
+// UniqueViolation is the name of the unique index or constraint that
+// refused an insert or update, or "" for any other error.
+func UniqueViolation(err error) string {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		return pe.ConstraintName
+	}
+	return ""
 }
