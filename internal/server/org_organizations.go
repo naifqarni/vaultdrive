@@ -65,13 +65,21 @@ func (s *Server) orgOf(q querier, userID string) (orgMembership, error) {
 	if _, err := q.Exec(`INSERT INTO organizations(id,created) VALUES(?,?)`, orgID, now); err != nil {
 		return m, err
 	}
-	if _, err := q.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,created) VALUES(?,?,?,?,1,1,1,?,?)`,
-		memberID, orgID, userID, memberRoleAdmin, planMaxVPN, now); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			// Another request created it first.
-			return s.findOrg(q, userID)
-		}
+	// ON CONFLICT rather than catching the error: inside a transaction a
+	// failed statement would abort everything after it.
+	res, err := q.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,created) VALUES(?,?,?,?,1,1,1,?,?)
+		ON CONFLICT (user_id) DO NOTHING`, memberID, orgID, userID, memberRoleAdmin, planMaxVPN, now)
+	if err != nil {
 		return m, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return m, err
+	} else if n == 0 {
+		// Another request created it first: drop the unused organization.
+		if _, err := q.Exec(`DELETE FROM organizations WHERE id=?`, orgID); err != nil {
+			return m, err
+		}
+		return s.findOrg(q, userID)
 	}
 	// A guest stays in the organization that hosts it (org_guests.go): the
 	// organization of one the apps need does not become its tenant.

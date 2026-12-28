@@ -406,7 +406,7 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 		return err
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if store.IsUniqueViolation(err) {
 			return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 		}
 		return nil, err
@@ -447,7 +447,7 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 		return err
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if store.IsUniqueViolation(err) {
 			return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 		}
 		return nil, err

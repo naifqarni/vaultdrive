@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // Concurrent edits of the same items, as two tabs, two devices or an owner
@@ -512,5 +514,33 @@ func TestOwnerAndEditorTakeOneName(t *testing.T) {
 		for _, i := range lost {
 			expectAPIError(t, "losing request", answers[i].status, answers[i].body, 422, 2500)
 		}
+	}
+}
+
+// A user without an organization gets their own one on first use. Requests
+// racing to create it must all succeed and leave one organization.
+func TestConcurrentOwnOrganization(t *testing.T) {
+	c, st := newAliceWith(t, server.Config{Plan: "visionary2022", PlanMaxMembers: 6, OrgMaxSpace: 3 << 40})
+	q := st.SystemQ("test")
+	var uid string
+	if err := q.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Exec(`DELETE FROM org_members WHERE user_id=?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Exec(`DELETE FROM organizations o WHERE NOT EXISTS (SELECT 1 FROM org_members m WHERE m.org_id=o.id)`); err != nil {
+		t.Fatal(err)
+	}
+	won, _ := split(t, "organizations", race(c, 8, func(int) (string, string, any) { return "GET", "/core/v4/organizations", nil }))
+	if len(won) != 8 {
+		t.Fatalf("%d of 8 requests succeeded", len(won))
+	}
+	var members, orgs int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=?`, uid).Scan(&members); err != nil || members != 1 {
+		t.Fatalf("%d memberships: %v", members, err)
+	}
+	if err := q.QueryRow(`SELECT COUNT(*) FROM organizations o WHERE NOT EXISTS (SELECT 1 FROM org_members m WHERE m.org_id=o.id)`).Scan(&orgs); err != nil || orgs != 0 {
+		t.Fatalf("%d organizations left without members: %v", orgs, err)
 	}
 }

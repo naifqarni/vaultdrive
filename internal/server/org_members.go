@@ -1056,7 +1056,7 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 		}
 		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,?,?)`, addrID, uid, email, ord,
 			boolInt(!vouched)); err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") {
+			if store.IsUniqueViolation(err) {
 				return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 			}
 			return err
