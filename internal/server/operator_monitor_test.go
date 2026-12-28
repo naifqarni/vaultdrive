@@ -115,7 +115,8 @@ func TestMonitorInternalErrors(t *testing.T) {
 	}
 	// A broken database: the settings route and the totals both fail.
 	for _, table := range []string{"drive_settings", "share_urls"} {
-		if _, err := st.SystemQ("test").Exec(`DROP TABLE ` + table); err != nil {
+		// Renamed, not dropped: row-level security policies on other tables refer to these.
+		if _, err := st.SystemQ("test").Exec(`ALTER TABLE ` + table + ` RENAME TO ` + table + `_broken`); err != nil {
 			t.Fatal(err)
 		}
 	}
