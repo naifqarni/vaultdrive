@@ -120,7 +120,14 @@ func (s *Server) sessionPolicyOf(ctx context.Context, tenant string) (orgSession
 	return p, nil
 }
 
+// forgetSessionPolicy drops the organization's session rules here and on
+// every other server (cache_sync.go).
 func (s *Server) forgetSessionPolicy(tenant string) {
+	s.dropSessionPolicy(tenant)
+	s.announceCacheDrop(cacheSession, tenant)
+}
+
+func (s *Server) dropSessionPolicy(tenant string) {
 	s.sessionPolicies.mu.Lock()
 	delete(s.sessionPolicies.policies, tenant)
 	s.sessionPolicies.mu.Unlock()

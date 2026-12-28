@@ -39,6 +39,16 @@ before it is sent. Key transparency epochs are made by one server at a time
 already. The Certificate Transparency log list is fetched by every server;
 storing it only ever moves forward, so a second fetch changes nothing.
 
+## Settings each server keeps a copy of
+
+Organizations' network allow-lists and session rules (10 s) and the
+verified custom domains (30 s) are kept by each server for a moment. The
+server that changes one tells the others over Postgres `NOTIFY`
+(`vaultdrive_cache`), and each drops its copy at once (`RunCacheSync`, one
+listening connection per server). The time limits stay as a backstop for
+a message missed while a server was reconnecting; a server that reconnects
+drops every copy it has.
+
 ## Keys
 
 Every server needs the same two keys. Mount them as secret files (or set
@@ -79,6 +89,5 @@ accordingly if that matters.
 
 Until these land, run one server:
 
-- a settings change reaches other servers' caches only after up to 10 s;
 - live document editing works only when everyone editing a document is on
   the same server.

@@ -84,7 +84,14 @@ func (s *Server) networkPolicyOf(ctx context.Context, tenant string) (networkPol
 	return p, nil
 }
 
+// forgetNetworkPolicy drops the organization's allow-list here and on
+// every other server (cache_sync.go).
 func (s *Server) forgetNetworkPolicy(tenant string) {
+	s.dropNetworkPolicy(tenant)
+	s.announceCacheDrop(cacheNetwork, tenant)
+}
+
+func (s *Server) dropNetworkPolicy(tenant string) {
 	s.networks.mu.Lock()
 	delete(s.networks.policies, tenant)
 	s.networks.mu.Unlock()
