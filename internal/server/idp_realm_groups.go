@@ -452,7 +452,7 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 				continue
 			}
 			keep[t.key] = true
-			added, removed, changed, err := upsertRealmTeam(tx, owner, t)
+			added, removed, changed, err := upsertRealmTeam(ctx, tx, owner, t)
 			if err != nil {
 				return err
 			}
@@ -486,7 +486,7 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 			return err
 		}
 		for _, g := range drop {
-			if err := notifyGroup(tx, g.id); err != nil {
+			if err := notifyGroup(ctx, tx, g.id); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`DELETE FROM labels WHERE id=?`, g.id); err != nil {
@@ -530,12 +530,12 @@ func realmTeamName(raw string) (string, bool) {
 
 // upsertRealmTeam stores one team from the realm, and reports who joined
 // and left it and whether anything changed.
-func upsertRealmTeam(tx *sql.Tx, owner string, t realmTeam) (added, removed []string, changed bool, err error) {
-	changed, err = upsertRealmTeamRow(tx, owner, t, &added, &removed)
+func upsertRealmTeam(ctx context.Context, tx *sql.Tx, owner string, t realmTeam) (added, removed []string, changed bool, err error) {
+	changed, err = upsertRealmTeamRow(ctx, tx, owner, t, &added, &removed)
 	return
 }
 
-func upsertRealmTeamRow(tx *sql.Tx, owner string, t realmTeam, added, removed *[]string) (bool, error) {
+func upsertRealmTeamRow(ctx context.Context, tx *sql.Tx, owner string, t realmTeam, added, removed *[]string) (bool, error) {
 	var id, user, name string
 	err := tx.QueryRow(`SELECT id, user_id, name FROM labels WHERE realm_group=? AND type=?`, t.key, contactGroupLabelType).Scan(&id, &user, &name)
 	created := false
@@ -554,7 +554,7 @@ func upsertRealmTeamRow(tx *sql.Tx, owner string, t realmTeam, added, removed *[
 	case err != nil:
 		return false, err
 	}
-	old, err := groupMembers(tx, id)
+	old, err := store.GroupMembers(ctx, tx, id)
 	if err != nil {
 		return false, err
 	}
@@ -600,5 +600,5 @@ func upsertRealmTeamRow(tx *sql.Tx, owner string, t realmTeam, added, removed *[
 		}
 	}
 	// The people who left are told too, so their apps drop the team.
-	return true, notifyGroupOf(tx, id, owner, old...)
+	return true, notifyGroupOf(ctx, tx, id, owner, old...)
 }
