@@ -765,13 +765,10 @@ func (s *Server) createMember(c *ctx) (J, error) {
 		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, ""); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
-			userID, "member-"+memberID, name, salt, verifier, req.MaxSpace, store.Now()); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,temporary_password,created)
-			VALUES(?,?,?,?,?,1,0,?,?,?,?,?)`, memberID, org.id, userID, memberRoleMember, req.Private, max(req.MaxVPN, 0), max(req.MaxAI, 0), max(req.MaxLumo, 0),
-			boolInt(req.TemporaryPassword), store.Now()); err != nil {
+		if err := store.CreateMemberAccount(c.Context(), tx, store.NewMemberAccount{MemberID: memberID, UserID: userID, OrgID: org.id,
+			DisplayName: name, SRPSalt: salt, SRPVerifier: verifier, MaxSpace: req.MaxSpace, Role: memberRoleMember, Private: req.Private,
+			MaxVPN: max(req.MaxVPN, 0), MaxAI: max(req.MaxAI, 0), MaxLumo: max(req.MaxLumo, 0), TemporaryPassword: req.TemporaryPassword},
+			store.Now()); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, org.id)
@@ -970,15 +967,14 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 	}
 	addrID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?1`, email).Scan(&n); err != nil || n > 0 {
-			if err == nil {
-				err = errf(http.StatusConflict, codeEmailTaken, "Email address already used")
-			}
+		cx := c.Context()
+		if taken, err := store.LoginNameTaken(cx, tx, email); err != nil {
 			return err
+		} else if taken {
+			return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 		}
-		var ord int
-		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM addresses WHERE user_id=?`, uid).Scan(&ord); err != nil {
+		ord, err := store.NextAddressOrd(cx, tx, uid)
+		if err != nil {
 			return err
 		}
 		vouched := s.addressVouched(tx, org.id, email)
@@ -989,8 +985,7 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,?,?)`, addrID, uid, email, ord,
-			boolInt(!vouched)); err != nil {
+		if err := store.AddMemberAddress(cx, tx, addrID, uid, email, ord, !vouched); err != nil {
 			if store.IsUniqueViolation(err) {
 				return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 			}
@@ -999,7 +994,7 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 		// A new member signs in with their first address; their login
 		// name becomes that address too.
 		if ord == 1 {
-			if _, err := tx.Exec(`UPDATE users SET name=? WHERE id=? AND name=?`, email, uid, "member-"+r.id); err != nil {
+			if err := store.RenameLogin(cx, tx, uid, email, "member-"+r.id); err != nil {
 				return err
 			}
 		}
@@ -1028,12 +1023,10 @@ func (s *Server) orderMemberAddresses(c *ctx) (J, error) {
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		for i, id := range req.AddressIDs {
-			res, err := tx.Exec(`UPDATE addresses SET ord=? WHERE id=? AND user_id=?`, i+1, id, r.userID.String)
-			if err != nil {
-				return err
-			}
-			if n, _ := res.RowsAffected(); n != 1 {
+			if err := store.SetAddressOrd(c.Context(), tx, r.userID.String, id, i+1); errors.Is(err, store.ErrNotFound) {
 				return errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
+			} else if err != nil {
+				return err
 			}
 		}
 		return addUserEvent(tx, r.userID.String, userEventUser)
@@ -1090,32 +1083,30 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 	}
 	uid := r.userID.String
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, uid).Scan(&n); err != nil {
+		cx := c.Context()
+		n, err := store.UserKeyCount(cx, tx, uid)
+		if err != nil {
 			return err
 		}
 		if n > 0 {
 			return errf(http.StatusUnprocessableEntity, codeKeysAlreadySet, "Keys are already set up")
 		}
-		var private int
-		if err := tx.QueryRow(`SELECT private FROM org_members WHERE id=?`, r.id).Scan(&private); err != nil {
+		private, err := store.MemberPrivate(cx, tx, r.id)
+		if err != nil {
 			return err
 		}
 		if private == 1 {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Keys of this user are set up by the user")
 		}
 		keyID := store.NewID()
-		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary) VALUES(?,?,?,1)`, keyID, uid, req.UserKey.PrivateKey); err != nil {
+		if err := store.AddMemberUserKey(cx, tx, keyID, uid, req.UserKey.PrivateKey, req.UserKey.OrgPrivateKey, req.UserKey.OrgToken); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO org_member_keys(key_id,org_private_key,org_token) VALUES(?,?,?)`, keyID, req.UserKey.OrgPrivateKey, req.UserKey.OrgToken); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE users SET key_salt=? WHERE id=?`, req.KeySalt, uid); err != nil {
+		if err := store.SetKeySalt(cx, tx, uid, req.KeySalt); err != nil {
 			return err
 		}
 		if verifier != nil {
-			if _, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, srpSalt, verifier, uid); err != nil {
+			if err := store.SetSRPVerifier(cx, tx, uid, srpSalt, verifier); err != nil {
 				return err
 			}
 		}
@@ -1128,7 +1119,7 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 				return err
 			}
 			if ak.OrgSignature != "" {
-				if _, err := tx.Exec(`INSERT INTO org_address_keys(key_id,org_signature) VALUES(?,?)`, id, ak.OrgSignature); err != nil {
+				if err := store.AddOrgAddressSignature(cx, tx, id, ak.OrgSignature); err != nil {
 					return err
 				}
 			}
@@ -1174,7 +1165,7 @@ func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
 			return err
 		}
 		if req.OrgSignature != "" {
-			if _, err := tx.Exec(`INSERT INTO org_address_keys(key_id,org_signature) VALUES(?,?)`, id, req.OrgSignature); err != nil {
+			if err := store.AddOrgAddressSignature(c.Context(), tx, id, req.OrgSignature); err != nil {
 				return err
 			}
 		}
