@@ -290,7 +290,7 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 			PrivateKey: req.PrivateKey, Flags: calKeyActive | calKeyPrimary}, now); err != nil {
 			return err
 		}
-		if err := store.SetCalendarFlags(cx, tx, calID, calFlagActive); err != nil {
+		if err := store.SetAllCalendarMemberFlags(cx, tx, calID, calFlagActive); err != nil {
 			return err
 		}
 		if err := addCalendarModelEvent(cx, tx, calID, calModelKey, keyID, calActionCreate, ""); err != nil {

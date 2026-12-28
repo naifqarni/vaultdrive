@@ -92,7 +92,7 @@ func TestCalendars(t *testing.T) {
 	if err := UpdateCalendarMemberLook(ctx, q, &owner); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetCalendarFlags(ctx, q, "c1", 1); err != nil {
+	if err := SetAllCalendarMemberFlags(ctx, q, "c1", 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := SetCalendarMemberFlags(ctx, q, "m2", 16); err != nil {

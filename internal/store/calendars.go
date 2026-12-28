@@ -6,6 +6,9 @@ import (
 	"errors"
 )
 
+// Functions that take a member or key ID alone trust it: the caller has
+// already tied it to a calendar the user may change.
+
 // Calendars: the calendars, their members (one per user address that has
 // the calendar), each member's settings for it, the account's Calendar
 // settings, and the calendar's own event loop. Who may do what is the
@@ -113,8 +116,8 @@ func SetCalendarMemberFlags(ctx context.Context, q Querier, id string, flags int
 	return err
 }
 
-// SetCalendarFlags changes the flags of every member of a calendar.
-func SetCalendarFlags(ctx context.Context, q Querier, calendarID string, flags int) error {
+// SetAllCalendarMemberFlags changes the flags of every member of a calendar.
+func SetAllCalendarMemberFlags(ctx context.Context, q Querier, calendarID string, flags int) error {
 	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE calendar_members SET flags=? WHERE calendar_id=?`, flags, calendarID)
 	return err
 }
