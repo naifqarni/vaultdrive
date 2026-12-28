@@ -105,11 +105,12 @@ func TestRLSFailsClosed(t *testing.T) {
 	}
 }
 
-// The scope check reads table names from the statement's text and misses a
-// table named after a comma (FROM a, links) or in DELETE ... USING. Such a
-// statement still runs as the role its scope calls for, never as the owner
-// a system statement left the connection as, so row-level security still
-// keeps other organizations' rows out.
+// The scope check reads table names from the statement's text, so it misses
+// a table spelled another way, such as a Unicode-escaped identifier
+// (U&"\006Cinks" is links). Such a statement still runs as the role its
+// scope calls for, never as the owner a system statement left the
+// connection as, so row-level security still keeps other organizations'
+// rows out.
 func TestRLSAppliesToTablesTheCheckMisses(t *testing.T) {
 	st := openTest(t)
 	seedTenant(t, st, "a")
@@ -120,8 +121,9 @@ func TestRLSAppliesToTablesTheCheckMisses(t *testing.T) {
 	sys := st.SystemQ("test")
 	a := st.With(WithScope(bg, TenantScope("a")))
 	none := st.With(bg)
-	// users is not a scoped table, so the check sees nothing scoped here.
-	const q = `SELECT COUNT(*) FROM users u, links l WHERE l.id <> u.id`
+	// users is not a scoped table and links is spelled escaped, so the check
+	// sees nothing scoped here.
+	const q = `SELECT COUNT(*) FROM users u, U&"\006Cinks" l WHERE l.id <> u.id`
 	if got := scopedTablesOf(q); len(got) != 0 {
 		t.Fatalf("the check now sees %v; pick a statement it misses", got)
 	}
@@ -131,7 +133,7 @@ func TestRLSAppliesToTablesTheCheckMisses(t *testing.T) {
 		if err := sys.QueryRow(`SELECT COUNT(*) FROM links`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		if err := qq.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT l.id FROM users u, links l) x`).Scan(&n); err != nil {
+		if err := qq.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT l.id FROM users u, U&"\006Cinks" l) x`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -147,7 +149,7 @@ func TestRLSAppliesToTablesTheCheckMisses(t *testing.T) {
 	if _, err := sys.Exec(`SELECT 1 FROM links`); err != nil {
 		t.Fatal(err)
 	}
-	res, err := a.Exec(`UPDATE users SET name = 'x' FROM users u2, links l WHERE l.id = ? AND users.id = 'u-a' AND u2.id = users.id`, lb)
+	res, err := a.Exec(`UPDATE users SET name = 'x' FROM users u2, U&"\006Cinks" l WHERE l.id = ? AND users.id = 'u-a' AND u2.id = users.id`, lb)
 	if err != nil {
 		t.Fatal(err)
 	}
