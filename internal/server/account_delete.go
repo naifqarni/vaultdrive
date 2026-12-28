@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Account deletion from the apps: Settings → Delete account on the web, and
@@ -118,7 +120,13 @@ func (s *Server) deleteOwnAccount(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return deleteAccountTx(tx, c.userID) }); err != nil {
+	// The account's rows reach into other organizations (comments in their
+	// documents, their people's bookmarks of its links), which the caller's
+	// scope may not, and row-level security would hide them from the
+	// delete. Every row it removes is keyed by this account's own ids, as
+	// for an operator's or an administrator's delete (org_guests.go).
+	sys := store.System(c.Context(), "account: delete own account")
+	if err := s.st.TxContext(sys, func(tx *sql.Tx) error { return deleteAccountTx(tx, c.userID) }); err != nil {
 		if errors.Is(err, errInOrganization) {
 			// Someone joined the organization since the check above.
 			if err := s.canDeleteAccount(c.userID); err != nil {

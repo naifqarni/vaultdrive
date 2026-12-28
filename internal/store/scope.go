@@ -163,6 +163,20 @@ var ScopedTables = map[string]scopePath{
 	"photo_tags":     {via: "link_id"},
 	"public_created": {via: "link_id"},
 
+	// A public link's allowed emails, their codes and grants, and the
+	// sessions of its visitors belong to the link.
+	"public_sessions":  {via: "share_url_id"},
+	"share_url_codes":  {via: "share_url_id"},
+	"share_url_emails": {via: "share_url_id"},
+	"share_url_grants": {via: "share_url_id"},
+
+	"doc_comments":    {via: "thread_id"},
+	"upload_activity": {via: "revision_id"},
+
+	// A bookmark belongs to the person who saved it, whoever's the link:
+	// it is visible to the bookmarker's organization, not the link's.
+	"bookmarks": {via: "user_id"},
+
 	// Guarded without row-level security (see guardOnly): calendars and
 	// contacts.
 	"calendars":                    guardOnly,
@@ -190,8 +204,9 @@ var ScopedTables = map[string]scopePath{
 }
 
 // scopePath says how a scoped table's rows reach their organization: by
-// their own tenant_id (volumes), or by the volume, share or link they
-// belong to.
+// their own tenant_id (volumes), by the volume, share, link, public link,
+// document thread or revision they belong to, or by the account
+// (users.tenant_id) that owns them.
 type scopePath struct{ via string }
 
 // guardOnly marks a table whose statements need a scope, like any scoped

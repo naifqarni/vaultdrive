@@ -65,6 +65,20 @@ func rlsExpr(table string, p scopePath) (using, check string) {
 	case "link_id":
 		using = `EXISTS (SELECT 1 FROM links l WHERE l.id = ` + table + `.link_id)`
 		check = using
+	case "share_url_id":
+		using = `EXISTS (SELECT 1 FROM share_urls su WHERE su.id = ` + table + `.share_url_id)`
+		check = using
+	case "thread_id":
+		using = `EXISTS (SELECT 1 FROM doc_threads t WHERE t.id = ` + table + `.thread_id)`
+		check = using
+	case "revision_id":
+		using = `EXISTS (SELECT 1 FROM revisions r WHERE r.id = ` + table + `.revision_id)`
+		check = using
+	case "user_id":
+		// users has no policy of its own; its tenant_id is the
+		// organization (or, outside one, the account itself).
+		using = `EXISTS (SELECT 1 FROM users u WHERE u.id = ` + table + `.user_id AND u.tenant_id = ANY (` + rlsTenants + `))`
+		check = using
 	default:
 		panic("store: unknown scope path " + p.via)
 	}

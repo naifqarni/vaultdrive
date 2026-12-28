@@ -73,6 +73,11 @@ func VolumeUsers(ctx context.Context, q Querier, volumeID string) ([]string, err
 func DeleteOrgVolume(ctx context.Context, q Querier, volumeID, shareID string, deletedState int, now int64) error {
 	w := ctxWrite(ctx)
 	for _, query := range []string{
+		// A link's allowed emails, codes and grants before the link:
+		// row-level security reaches them through it.
+		`DELETE FROM share_url_emails WHERE share_url_id IN (SELECT id FROM share_urls WHERE share_id=?)`,
+		`DELETE FROM share_url_codes WHERE share_url_id IN (SELECT id FROM share_urls WHERE share_id=?)`,
+		`DELETE FROM share_url_grants WHERE share_url_id IN (SELECT id FROM share_urls WHERE share_id=?)`,
 		`DELETE FROM share_urls WHERE share_id=?`,
 		`DELETE FROM members WHERE share_id=?`,
 		`DELETE FROM invitations WHERE share_id=?`,
