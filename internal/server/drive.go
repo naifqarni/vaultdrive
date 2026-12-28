@@ -547,10 +547,14 @@ func (s *Server) volumeJSON(q querier, id string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	vType, err := volumeType(context.TODO(), q, id)
+	if err != nil {
+		return nil, err
+	}
 	return J{
 		"ID": id, "VolumeID": id, "CreationTime": created, "CreateTime": created, "ModifyTime": modified,
 		"MaxSpace": maxSpace, "UsedSpace": used, "DownloadedBytes": 0, "UploadedBytes": used,
-		"State": state, "Type": volumeType(q, id), "RestoreStatus": nil,
+		"State": state, "Type": vType, "RestoreStatus": nil,
 		"Share": J{"ShareID": shareID, "ID": shareID, "LinkID": linkID},
 	}, nil
 }
@@ -761,7 +765,11 @@ func (s *Server) shareJSON(q querier, userID, shareID string) (J, error) {
 		}
 		rootLinkRecovery = rootPass
 	}
-	vType, state := volumeType(q, volumeID), shareStateActive
+	vType, err := volumeType(context.TODO(), q, volumeID)
+	if err != nil {
+		return nil, err
+	}
+	state := shareStateActive
 	if typ == shareTypePhotos && vType == volumeTypePhotos && shareID != volumeShareID {
 		state = shareStateRestored
 	}

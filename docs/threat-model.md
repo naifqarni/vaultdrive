@@ -388,7 +388,7 @@ in an open pull request.
 | 3 | Host binding | Sign-in on a custom domain only for that organization's people (`mayUseHost`); sessions are not bound to the host afterwards | `org_domains.go` |
 | 4 | Per-handler access checks | Every route checks volume ownership, share membership or link session; cross-tenant IDs answer as not found | `perms` in `drive.go` and each handler; contract tests |
 | 5 | Reach rules | Key lookups, invitations and calendar shares only reach the same organization, linked organizations and their guests; sharing policy on both sides | `org_links.go`, `org_guests.go`, `userReachable` |
-| 6 | Tenant column | `users.tenant_id` and `volumes.tenant_id`, kept by database triggers; the request carries its tenant | migration 0008 |
+| 6 | Tenant column | `users.tenant_id` and `volumes.tenant_id`, kept by database triggers; the request carries its tenant | `internal/store/migrations/20261227000000_schema.sql` |
 | 7 | Cross-organization route sweep | Calls every registered route as tenant A with tenant B's IDs and expects the not-found answer | `isolation_sweep_test.go` (#185) |
 | 8 | Scope guard and Postgres row-level security | A query on a Drive, Calendar or contacts table that carries no organization scope fails; on Postgres, a Drive query that forgets its tenant filter returns nothing of other organizations. Calendar and contacts tables have the scope check only, and account, organization and audit tables neither | `internal/store/scope.go`, `guard.go`, `rls.go` (#196) |
 | 9 | Per-tenant limits | Pool and seat limits per organization; per-tenant rate limit; relay memory caps | `limit_client.go`, `org_members.go`, `officerelay` |

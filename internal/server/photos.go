@@ -90,17 +90,23 @@ func (s *Server) photoRoutes() {
 // Helpers
 
 // volumeType is 2 for a photos volume and 1 for a regular one.
-func volumeType(q querier, volumeID string) int {
-	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM photo_volumes WHERE volume_id=?`, volumeID).Scan(&n)
-	if n > 0 {
-		return volumeTypePhotos
+func volumeType(cx context.Context, q querier, volumeID string) (int, error) {
+	photos, org, err := store.VolumeKind(cx, q, volumeID)
+	switch {
+	case err != nil:
+		return 0, err
+	case photos:
+		return volumeTypePhotos, nil
+	case org != "":
+		return volumeTypeOrganization, nil
 	}
-	var orgID string
-	if q.QueryRow(`SELECT org_id FROM volumes WHERE id=?`, volumeID).Scan(&orgID); orgID != "" {
-		return volumeTypeOrganization
-	}
-	return volumeTypeRegular
+	return volumeTypeRegular, nil
+}
+
+// isPhotoVolume reports whether a volume is a photos volume.
+func isPhotoVolume(cx context.Context, q querier, volumeID string) (bool, error) {
+	t, err := volumeType(cx, q, volumeID)
+	return t == volumeTypePhotos, err
 }
 
 // ownVolume checks that the caller owns the volume in the path. Photos and
@@ -128,7 +134,9 @@ func (c *ctx) photoAccess() (*access, error) {
 	if err != nil {
 		return nil, err
 	}
-	if volumeType(c.db(), a.volumeID) != volumeTypePhotos {
+	if ok, err := isPhotoVolume(c.Context(), c.db(), a.volumeID); err != nil {
+		return nil, err
+	} else if !ok {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist, or is not photo volume")
 	}
 	return a, nil
@@ -140,28 +148,26 @@ func (c *ctx) photoVolume() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if volumeType(c.db(), volumeID) != volumeTypePhotos {
+	if ok, err := isPhotoVolume(c.Context(), c.db(), volumeID); err != nil {
+		return "", err
+	} else if !ok {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist, or is not photo volume")
 	}
 	return volumeID, nil
 }
 
 // userPhotoVolume returns the caller's active photos volume.
-func (s *Server) userPhotoVolume(q querier, userID string) (string, error) {
-	var id string
-	err := q.QueryRow(`SELECT p.volume_id FROM photo_volumes p JOIN volumes v ON v.id=p.volume_id
-		WHERE p.user_id=? AND v.state=1 AND v.locked=0 ORDER BY v.created LIMIT 1`, userID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+func (s *Server) userPhotoVolume(cx context.Context, q querier, userID string) (string, error) {
+	id, err := store.UserPhotoVolume(cx, q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Photo volume does not exist")
 	}
 	return id, err
 }
 
 // volumeRoot returns the root folder of a volume.
-func volumeRoot(q querier, volumeID string) (string, error) {
-	var root string
-	err := q.QueryRow(`SELECT s.link_id FROM volumes v JOIN shares s ON s.id=v.share_id WHERE v.id=?`, volumeID).Scan(&root)
-	return root, err
+func volumeRoot(cx context.Context, q querier, volumeID string) (string, error) {
+	return store.VolumeRoot(cx, q, volumeID)
 }
 
 // optBody decodes an optional JSON body; an empty body leaves v untouched.
@@ -214,22 +220,6 @@ func validTags(tags []int) error {
 	return nil
 }
 
-func scanStrings(rows *sql.Rows, err error) ([]string, error) {
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
-
 // ---------------------------------------------------------------------------
 // Photo metadata
 
@@ -242,17 +232,11 @@ type photoCommit struct {
 	Tags            []int
 }
 
-type photoRow struct {
-	CaptureTime int64
-	ContentHash string
-	Main        sql.NullString
-}
+type photoRow = store.Photo
 
-func getPhoto(q querier, linkID string) (*photoRow, error) {
-	p := &photoRow{}
-	err := q.QueryRow(`SELECT capture_time, content_hash, main_link_id FROM photos WHERE link_id=?`, linkID).
-		Scan(&p.CaptureTime, &p.ContentHash, &p.Main)
-	if errors.Is(err, sql.ErrNoRows) {
+func getPhoto(cx context.Context, q querier, linkID string) (*photoRow, error) {
+	p, err := store.GetPhoto(cx, q, linkID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	return p, err
@@ -260,14 +244,16 @@ func getPhoto(q querier, linkID string) (*photoRow, error) {
 
 // savePhoto stores the photo metadata of a revision being committed. It is
 // called by commit for every volume and does nothing outside photos volumes.
-func savePhoto(tx *sql.Tx, volumeID string, l *link, p *photoCommit) error {
-	if volumeType(tx, volumeID) != volumeTypePhotos {
-		return nil
+func savePhoto(cx context.Context, tx *sql.Tx, volumeID string, l *link, p *photoCommit) error {
+	if ok, err := isPhotoVolume(cx, tx, volumeID); err != nil || !ok {
+		return err
 	}
 	if p == nil {
 		// A new revision of an existing photo keeps the photo's metadata.
-		if _, err := getPhoto(tx, l.ID); err == nil {
+		if _, err := getPhoto(cx, tx, l.ID); err == nil {
 			return nil
+		} else if !errors.Is(err, errNotFound) {
+			return err
 		}
 		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Files on a photos volume need photo metadata")
 	}
@@ -277,91 +263,56 @@ func savePhoto(tx *sql.Tx, volumeID string, l *link, p *photoCommit) error {
 	if err := validTags(p.Tags); err != nil {
 		return err
 	}
-	main := optStr(p.MainPhotoLinkID)
-	if main != nil {
-		mainID := main.(string)
-		m, err := getLink(context.TODO(), tx, volumeID, mainID)
+	main := optNull(p.MainPhotoLinkID)
+	if main.Valid {
+		mainID := main.String
+		m, err := getLink(cx, tx, volumeID, mainID)
 		if err != nil || m.Type != linkFile || m.ID == l.ID {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The main photo does not exist")
 		}
-		mp, err := getPhoto(tx, mainID)
+		mp, err := getPhoto(cx, tx, mainID)
 		if err != nil || mp.Main.Valid {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The main photo is not a main photo")
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO photos(link_id,volume_id,capture_time,content_hash,main_link_id) VALUES(?,?,?,?,?)
-		ON CONFLICT(link_id) DO UPDATE SET capture_time=excluded.capture_time, content_hash=excluded.content_hash,
-		main_link_id=excluded.main_link_id`, l.ID, volumeID, p.CaptureTime, p.ContentHash, main); err != nil {
+	if err := store.SavePhoto(cx, tx, l.ID, volumeID, store.Photo{CaptureTime: p.CaptureTime, ContentHash: p.ContentHash, Main: main}, p.Tags); err != nil {
 		return err
 	}
-	if p.Tags != nil {
-		if _, err := tx.Exec(`DELETE FROM photo_tags WHERE link_id=?`, l.ID); err != nil {
-			return err
-		}
-		for _, t := range p.Tags {
-			if _, err := tx.Exec(`INSERT INTO photo_tags(link_id,tag) VALUES(?,?) ON CONFLICT DO NOTHING`, l.ID, t); err != nil {
-				return err
-			}
-		}
-	}
-	return touchAlbum(tx, l.ParentID.String)
+	return touchAlbum(cx, tx, l.ParentID.String)
 }
 
 // touchAlbum records activity on an album; other IDs are ignored.
-func touchAlbum(q querier, id string) error {
-	_, err := q.Exec(`UPDATE albums SET last_activity=? WHERE link_id=?`, store.Now(), id)
-	return err
+func touchAlbum(cx context.Context, q querier, id string) error {
+	return store.TouchAlbum(cx, q, id, store.Now())
 }
 
-func photoTags(q querier, linkID string) ([]int, error) {
-	rows, err := q.Query(`SELECT tag FROM photo_tags WHERE link_id=? ORDER BY tag`, linkID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []int{}
-	for rows.Next() {
-		var t int
-		if err := rows.Scan(&t); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+func photoTags(cx context.Context, q querier, linkID string) ([]int, error) {
+	return store.PhotoTags(cx, q, linkID)
 }
 
 // relatedPhotoIDs lists the active secondary photos of a main photo.
-func relatedPhotoIDs(q querier, mainID string) ([]string, error) {
-	return scanStrings(q.Query(`SELECT l.id FROM photos p JOIN links l ON l.id=p.link_id
-		WHERE p.main_link_id=? AND l.state=1 ORDER BY l.seq`, mainID))
+func relatedPhotoIDs(cx context.Context, q querier, mainID string) ([]string, error) {
+	return store.RelatedPhotoIDs(cx, q, mainID)
 }
 
 // relatedItems renders the secondary photos of a main photo for listings.
 // Inside an album the name and content hashes are the album copy's when there
 // is one: added photos carry hashes keyed with the album's NodeHashKey.
-func relatedItems(q querier, mainID, albumID string) ([]J, error) {
-	rows, err := q.Query(`SELECT l.id, p.capture_time, COALESCE(ap.content_hash, p.content_hash), COALESCE(ap.name_hash, l.name_hash, '')
-		FROM photos p JOIN links l ON l.id=p.link_id LEFT JOIN album_photos ap ON ap.link_id=l.id AND ap.album_id=?
-		WHERE p.main_link_id=? AND l.state=1 ORDER BY l.seq`, albumID, mainID)
+func relatedItems(cx context.Context, q querier, mainID, albumID string) ([]J, error) {
+	list, err := store.RelatedPhotos(cx, q, mainID, albumID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var id, contentHash, hash string
-		var capture int64
-		if err := rows.Scan(&id, &capture, &contentHash, &hash); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"LinkID": id, "CaptureTime": capture, "Hash": hash, "ContentHash": contentHash})
+	for _, r := range list {
+		out = append(out, J{"LinkID": r.LinkID, "CaptureTime": r.CaptureTime, "Hash": r.Hash, "ContentHash": r.ContentHash})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // missingRelated reports the secondary photos of a main photo that a batch left out.
-func missingRelated(q querier, l *link, batch map[string]bool) error {
-	related, err := relatedPhotoIDs(q, l.ID)
+func missingRelated(cx context.Context, q querier, l *link, batch map[string]bool) error {
+	related, err := relatedPhotoIDs(cx, q, l.ID)
 	if err != nil {
 		return err
 	}
@@ -379,15 +330,15 @@ func missingRelated(q querier, l *link, batch map[string]bool) error {
 }
 
 // photoLink loads a photo file link on the volume.
-func photoLink(q querier, volumeID, linkID string) (*link, *photoRow, error) {
-	l, err := getLink(context.TODO(), q, volumeID, linkID)
+func photoLink(cx context.Context, q querier, volumeID, linkID string) (*link, *photoRow, error) {
+	l, err := getLink(cx, q, volumeID, linkID)
 	if err != nil {
 		return nil, nil, err
 	}
 	if l.Type != linkFile {
 		return nil, nil, errNotFound
 	}
-	p, err := getPhoto(q, l.ID)
+	p, err := getPhoto(cx, q, l.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -397,60 +348,52 @@ func photoLink(q querier, volumeID, linkID string) (*link, *photoRow, error) {
 // ---------------------------------------------------------------------------
 // Albums
 
-type albumRow struct {
-	Locked       bool
-	Cover        sql.NullString
-	LastActivity int64
-}
+type albumRow = store.Album
 
-func getAlbum(q querier, volumeID, id string) (*link, *albumRow, error) {
-	l, err := getLink(context.TODO(), q, volumeID, id)
+func getAlbum(cx context.Context, q querier, volumeID, id string) (*link, *albumRow, error) {
+	l, err := getLink(cx, q, volumeID, id)
 	if errors.Is(err, errNotFound) || (err == nil && l.Type != linkAlbum) {
 		return nil, nil, errf(http.StatusUnprocessableEntity, codeNotExists, "The album does not exist")
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	a := &albumRow{}
-	if err := q.QueryRow(`SELECT locked, cover_link_id, last_activity FROM albums WHERE link_id=?`, id).
-		Scan(&a.Locked, &a.Cover, &a.LastActivity); err != nil {
+	a, err := store.GetAlbum(cx, q, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, errNotFound
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	return l, a, nil
 }
 
 // albumPhotoCount counts the main photos in an album, added or uploaded.
-func albumPhotoCount(q querier, albumID string) (int, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM (
-		SELECT ap.link_id FROM album_photos ap JOIN links l ON l.id=ap.link_id JOIN photos p ON p.link_id=l.id
-			WHERE ap.album_id=?1 AND l.state=1 AND p.main_link_id IS NULL
-		UNION
-		SELECT l.id FROM links l JOIN photos p ON p.link_id=l.id WHERE l.parent_id=?1 AND l.state=1 AND p.main_link_id IS NULL)`,
-		albumID).Scan(&n)
-	return n, err
+func albumPhotoCount(cx context.Context, q querier, albumID string) (int, error) {
+	return store.AlbumPhotoCount(cx, q, albumID)
 }
 
 // inAlbum reports whether a photo was added to or uploaded into an album.
-func inAlbum(q querier, albumID string, l *link) (bool, error) {
+func inAlbum(cx context.Context, q querier, albumID string, l *link) (bool, error) {
 	if l.ParentID.String == albumID {
 		return true, nil
 	}
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM album_photos WHERE album_id=? AND link_id=?`, albumID, l.ID).Scan(&n)
-	return n > 0, err
+	return store.AddedToAlbum(cx, q, albumID, l.ID)
 }
 
 // albumSummary is the album entry of album listings.
-func albumSummary(q querier, l *link, a *albumRow) (J, error) {
-	count, err := albumPhotoCount(q, l.ID)
+func albumSummary(cx context.Context, q querier, l *link, a *albumRow) (J, error) {
+	count, err := albumPhotoCount(cx, q, l.ID)
 	if err != nil {
 		return nil, err
 	}
 	var shareID any
-	var id string
-	if err := q.QueryRow(`SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type=2`, l.VolumeID, l.ID).Scan(&id); err == nil {
+	id, err := store.AlbumShareID(cx, q, l.VolumeID, l.ID)
+	switch {
+	case err == nil:
 		shareID = id
+	case !errors.Is(err, store.ErrNotFound):
+		return nil, err
 	}
 	return J{"Locked": a.Locked, "LastActivityTime": a.LastActivity, "PhotoCount": count, "LinkID": l.ID,
 		"VolumeID": l.VolumeID, "ShareID": shareID, "CoverLinkID": nullStr(a.Cover)}, nil
@@ -460,27 +403,21 @@ func albumSummary(q querier, l *link, a *albumRow) (J, error) {
 // Link details
 
 // photoAlbumsOf lists the albums a photo belongs to.
-func photoAlbumsOf(q querier, l *link, contentHash string) ([]J, error) {
-	rows, err := q.Query(`SELECT album_id, name_hash, content_hash, added FROM album_photos WHERE link_id=? ORDER BY added`, l.ID)
+func photoAlbumsOf(cx context.Context, q querier, l *link, contentHash string) ([]J, error) {
+	entries, err := store.PhotoAlbumEntries(cx, q, l.ID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var album, hash, ch string
-		var added int64
-		if err := rows.Scan(&album, &hash, &ch, &added); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"AlbumLinkID": album, "Hash": hash, "ContentHash": ch, "AddedTime": added})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, e := range entries {
+		out = append(out, J{"AlbumLinkID": e.AlbumID, "Hash": e.Hash, "ContentHash": e.ContentHash, "AddedTime": e.Added})
 	}
 	if l.ParentID.Valid {
-		var parentType int
-		if err := q.QueryRow(`SELECT type FROM links WHERE id=?`, l.ParentID.String).Scan(&parentType); err == nil && parentType == linkAlbum {
+		parentType, err := store.LinkType(cx, q, l.ParentID.String)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		if err == nil && parentType == linkAlbum {
 			out = append(out, J{"AlbumLinkID": l.ParentID.String, "Hash": l.NameHash.String, "ContentHash": contentHash, "AddedTime": l.Created})
 		}
 	}
@@ -493,7 +430,7 @@ func photoAlbumsOf(q querier, l *link, contentHash string) ([]J, error) {
 // the name and passphrase that were encrypted to the album's key when it was
 // added, so that the client unlocks it through the album (Photo.Albums).
 // Albums the member is not in are left out of the list.
-func (s *Server) memberPhotoView(q querier, a *access, l *link, link J, albums []J) ([]J, error) {
+func (s *Server) memberPhotoView(cx context.Context, q querier, a *access, l *link, link J, albums []J) ([]J, error) {
 	parentVisible := false
 	if l.ParentID.Valid {
 		p, err := a.perms(q, l.ParentID.String)
@@ -522,13 +459,11 @@ func (s *Server) memberPhotoView(q querier, a *access, l *link, link J, albums [
 	if parentVisible || len(shared) == 0 {
 		return visible, nil
 	}
-	var name, hash, pass string
-	var passSig, sigEmail, nameSigEmail sql.NullString
-	if err := q.QueryRow(`SELECT name, name_hash, node_passphrase, node_passphrase_sig, signature_email, name_signature_email
-		FROM album_photos WHERE album_id=? AND link_id=?`, shared[0], l.ID).
-		Scan(&name, &hash, &pass, &passSig, &sigEmail, &nameSigEmail); err != nil {
+	cp, err := store.GetAlbumPhotoCopy(cx, q, shared[0], l.ID)
+	if err != nil {
 		return nil, err
 	}
+	name, hash, pass, passSig, sigEmail, nameSigEmail := cp.Name, cp.Hash, cp.Passphrase, cp.PassphraseSig, cp.SigEmail, cp.NameSig
 	link["ParentLinkID"], link["Name"], link["NameHash"], link["NodePassphrase"] = nil, name, hash, pass
 	link["NameSignatureEmail"] = nullStr(nameSigEmail)
 	// Re-encrypting the passphrase to the album's key keeps its plaintext, so
@@ -556,11 +491,11 @@ func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, 
 			return nil, err
 		}
 		out["Link"].(J)["Type"] = linkAlbum
-		_, al, err := getAlbum(q, l.VolumeID, l.ID)
+		_, al, err := getAlbum(context.TODO(), q, l.VolumeID, l.ID)
 		if err != nil {
 			return nil, err
 		}
-		count, err := albumPhotoCount(q, l.ID)
+		count, err := albumPhotoCount(context.TODO(), q, l.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -581,7 +516,7 @@ func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, 
 		if rev, ok := photo["ActiveRevision"].(J); ok {
 			delete(rev, "Photo")
 		}
-		p, err := getPhoto(q, l.ID)
+		p, err := getPhoto(context.TODO(), q, l.ID)
 		if errors.Is(err, errNotFound) {
 			// A draft: the photo metadata arrives with the first commit.
 			photo["CaptureTime"], photo["MainPhotoLinkID"], photo["ContentHash"] = nil, nil, nil
@@ -592,20 +527,20 @@ func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, 
 		if err != nil {
 			return nil, err
 		}
-		related, err := relatedPhotoIDs(q, l.ID)
+		related, err := relatedPhotoIDs(context.TODO(), q, l.ID)
 		if err != nil {
 			return nil, err
 		}
-		albums, err := photoAlbumsOf(q, l, p.ContentHash)
+		albums, err := photoAlbumsOf(context.TODO(), q, l, p.ContentHash)
 		if err != nil {
 			return nil, err
 		}
-		tags, err := photoTags(q, l.ID)
+		tags, err := photoTags(context.TODO(), q, l.ID)
 		if err != nil {
 			return nil, err
 		}
 		if !a.owner {
-			if albums, err = s.memberPhotoView(q, a, l, out["Link"].(J), albums); err != nil {
+			if albums, err = s.memberPhotoView(context.TODO(), q, a, l, out["Link"].(J), albums); err != nil {
 				return nil, err
 			}
 		}
@@ -630,11 +565,11 @@ const albumMIMEType = "Album"
 // legacyAlbumProperties fills the album fields of a flat (legacy) link:
 // AlbumProperties and the album MIME type, with no file or folder properties.
 func legacyAlbumProperties(q querier, l *link, out J) error {
-	_, al, err := getAlbum(q, l.VolumeID, l.ID)
+	_, al, err := getAlbum(context.TODO(), q, l.VolumeID, l.ID)
 	if err != nil {
 		return err
 	}
-	count, err := albumPhotoCount(q, l.ID)
+	count, err := albumPhotoCount(context.TODO(), q, l.ID)
 	if err != nil {
 		return err
 	}
@@ -648,24 +583,24 @@ func legacyAlbumProperties(q querier, l *link, out J) error {
 // on a photos volume: PhotoProperties and the Photo of the active revision.
 // Files without photo metadata (drafts, regular volumes) are left as they are.
 func legacyPhotoProperties(q querier, l *link, out, fileProps J) error {
-	p, err := getPhoto(q, l.ID)
+	p, err := getPhoto(context.TODO(), q, l.ID)
 	if errors.Is(err, errNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	albums, err := photoAlbumsOf(q, l, p.ContentHash)
+	albums, err := photoAlbumsOf(context.TODO(), q, l, p.ContentHash)
 	if err != nil {
 		return err
 	}
-	tags, err := photoTags(q, l.ID)
+	tags, err := photoTags(context.TODO(), q, l.ID)
 	if err != nil {
 		return err
 	}
 	out["PhotoProperties"] = J{"Albums": albums, "Tags": tags}
 	if rev, ok := fileProps["ActiveRevision"].(J); ok {
-		related, err := relatedPhotoIDs(q, l.ID)
+		related, err := relatedPhotoIDs(context.TODO(), q, l.ID)
 		if err != nil {
 			return err
 		}
@@ -723,7 +658,7 @@ func (s *Server) loadPhotoLinks(c *ctx) (J, error) {
 // Volume and share
 
 func (s *Server) getPhotoShare(c *ctx) (J, error) {
-	volumeID, err := s.userPhotoVolume(c.db(), c.userID)
+	volumeID, err := s.userPhotoVolume(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -732,11 +667,11 @@ func (s *Server) getPhotoShare(c *ctx) (J, error) {
 		return nil, err
 	}
 	shareID := vol["Share"].(J)["ShareID"].(string)
-	var creator, addressID, key, pass, passSig, linkID string
-	if err := c.db().QueryRow(`SELECT creator, address_id, key, passphrase, passphrase_sig, link_id FROM shares WHERE id=?`, shareID).
-		Scan(&creator, &addressID, &key, &pass, &passSig, &linkID); err != nil {
+	sk, err := store.GetShareKeys(c.Context(), c.db(), shareID)
+	if err != nil {
 		return nil, err
 	}
+	creator, addressID, key, pass, passSig, linkID := sk.Creator, sk.AddressID, sk.Key, sk.Passphrase, sk.PassphraseSig, sk.LinkID
 	root, err := getLink(c.Context(), c.db(), volumeID, linkID)
 	if err != nil {
 		return nil, err
@@ -780,11 +715,9 @@ func (s *Server) createPhotoVolume(c *ctx) (J, error) {
 	if err := s.requireDriveKeys(c, sh.Key, ln.NodeKey); err != nil {
 		return nil, err
 	}
-	var email, keyID string
-	err := c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, sh.AddressID, c.userID).Scan(&email, &keyID)
+	email, keyID, err := store.PrimaryAddressKey(c.Context(), c.db(), sh.AddressID, c.userID)
 	email = publicEmail(email) // a guest's address, as the clients know it (org_guests.go)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}
 	if err != nil {
@@ -795,30 +728,17 @@ func (s *Server) createPhotoVolume(c *ctx) (J, error) {
 	}
 	volumeID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM photo_volumes p JOIN volumes v ON v.id=p.volume_id WHERE p.user_id=? AND v.state=1 AND v.locked=0`,
-			c.userID).Scan(&n); err != nil {
+		n, err := store.ActivePhotoVolumes(c.Context(), tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if n > 0 {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "A volume is already active")
 		}
-		if _, err := tx.Exec(`INSERT INTO volumes(id,user_id,state,share_id,created,modified) VALUES(?,?,1,?,?,?)`,
-			volumeID, c.userID, shareID, now, now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO photo_volumes(volume_id,user_id) VALUES(?,?)`, volumeID, c.userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, shareID, volumeID, shareTypePhotos, linkID, email, sh.AddressID, keyID,
-			sh.Key, sh.Passphrase, sh.PassphraseSignature, now); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,node_key,node_passphrase,node_passphrase_sig,
-			signature_email,name_signature_email,node_hash_key,created,modified) VALUES(?,?,NULL,1,1,?,?,?,?,?,?,?,?,?)`,
-			linkID, volumeID, ln.Name, ln.NodeKey, ln.NodePassphrase, ln.NodePassphraseSignature, email, email, ln.NodeHashKey, now, now)
-		return err
+		return store.AddPhotoVolume(c.Context(), tx, store.NewPhotoVolume{VolumeID: volumeID, ShareID: shareID, LinkID: linkID,
+			UserID: c.userID, Email: email, AddressID: sh.AddressID, AddressKeyID: keyID, ShareKey: sh.Key, SharePass: sh.Passphrase,
+			SharePassSig: sh.PassphraseSignature, Name: ln.Name, NodeKey: ln.NodeKey, NodePass: ln.NodePassphrase,
+			NodePassSig: ln.NodePassphraseSignature, NodeHashKey: ln.NodeHashKey, ShareType: shareTypePhotos, Now: now})
 	})
 	if err != nil {
 		return nil, err
@@ -846,23 +766,21 @@ func (s *Server) deleteLegacyPhotoShare(c *ctx) (J, error) {
 	}
 	shareID := c.r.PathValue("shareID")
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var linkID string
-		err := tx.QueryRow(`SELECT s.link_id FROM shares s JOIN volumes v ON v.id=s.volume_id
-			WHERE s.id=? AND s.volume_id=? AND s.type=? AND v.share_id<>s.id`, shareID, volumeID, shareTypePhotos).Scan(&linkID)
-		if errors.Is(err, sql.ErrNoRows) {
+		linkID, err := store.ExtraShareRoot(c.Context(), tx, shareID, volumeID, shareTypePhotos)
+		if errors.Is(err, store.ErrNotFound) {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Share not found")
 		}
 		if err != nil {
 			return err
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=? AND parent_id=? AND state IN (0,1)`, volumeID, linkID).Scan(&n); err != nil {
+		n, err := store.LiveChildren(c.Context(), tx, volumeID, linkID)
+		if err != nil {
 			return err
 		}
 		if n > 0 {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The share still holds photos")
 		}
-		if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, shareID); err != nil {
+		if err := store.DeleteShare(c.Context(), tx, shareID); err != nil {
 			return err
 		}
 		root, err := getLink(c.Context(), tx, volumeID, linkID)
@@ -887,7 +805,7 @@ func (s *Server) legacyMigrationStatus(c *ctx) (J, error) {
 		return nil, err
 	}
 	var newID any
-	if id, err := s.userPhotoVolume(c.db(), c.userID); err == nil {
+	if id, err := s.userPhotoVolume(c.Context(), c.db(), c.userID); err == nil {
 		newID = id
 	}
 	return J{"OldVolumeID": oldID, "NewVolumeID": newID}, nil
@@ -897,7 +815,7 @@ func (s *Server) legacyMigrationStatus(c *ctx) (J, error) {
 // volumes, so there is nothing to migrate. Once a photos volume exists the
 // migration counts as done.
 func (s *Server) startLegacyMigration(c *ctx) (J, error) {
-	if _, err := s.userPhotoVolume(c.db(), c.userID); err != nil {
+	if _, err := s.userPhotoVolume(c.Context(), c.db(), c.userID); err != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Share not found")
 	}
 	return J{}, nil
@@ -911,7 +829,7 @@ func (s *Server) listTimeline(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := volumeRoot(c.db(), volumeID)
+	root, err := volumeRoot(c.Context(), c.db(), volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -921,91 +839,64 @@ func (s *Server) listTimeline(c *ctx) (J, error) {
 	if size <= 0 || size > timelinePageSize {
 		size = timelinePageSize
 	}
-	sqlq := `SELECT l.id, COALESCE(l.active_revision_id,''), COALESCE(l.name_hash,''), p.capture_time, p.content_hash
-		FROM links l JOIN photos p ON p.link_id=l.id
-		WHERE l.volume_id=? AND l.parent_id=? AND l.state=1 AND p.main_link_id IS NULL`
-	args := []any{volumeID, root}
+	tq := store.TimelineQuery{VolumeID: volumeID, Root: root, Desc: desc, Limit: size}
 	if v := q.Get("MinimumCaptureTime"); v != "" {
 		t, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
 			return nil, errBadInput
 		}
-		sqlq += ` AND p.capture_time>=?`
-		args = append(args, t)
+		tq.MinCapture = &t
 	}
 	if v := q.Get("Tag"); v != "" {
 		t, err := strconv.Atoi(v)
 		if err != nil || validTags([]int{t}) != nil {
 			return nil, errBadInput
 		}
-		sqlq += ` AND EXISTS (SELECT 1 FROM photo_tags t WHERE t.link_id=l.id AND t.tag=?)`
-		args = append(args, t)
-	}
-	cmp, order := ">", "ASC"
-	if desc {
-		cmp, order = "<", "DESC"
+		tq.Tag = &t
 	}
 	if a := q.Get("PreviousPageLastLinkID"); a != "" {
-		var capture, seq int64
-		if err := c.db().QueryRow(`SELECT p.capture_time, l.seq FROM links l JOIN photos p ON p.link_id=l.id WHERE l.volume_id=? AND l.id=?`,
-			volumeID, a).Scan(&capture, &seq); err != nil {
+		after, err := store.TimelineAnchor(c.Context(), c.db(), volumeID, a)
+		if err != nil {
 			return nil, errBadInput
 		}
-		sqlq += ` AND (p.capture_time, l.seq) ` + cmp + ` (?, ?)`
-		args = append(args, capture, seq)
+		tq.After = &after
 	}
-	sqlq += ` ORDER BY p.capture_time ` + order + `, l.seq ` + order + ` LIMIT ?`
-	args = append(args, size)
-	rows, err := c.db().Query(sqlq, args...)
+	items, err := store.Timeline(c.Context(), c.db(), tq)
 	if err != nil {
-		return nil, err
-	}
-	type item struct {
-		id, rev, hash, contentHash string
-		capture                    int64
-	}
-	var items []item
-	for rows.Next() {
-		var it item
-		if err := rows.Scan(&it.id, &it.rev, &it.hash, &it.capture, &it.contentHash); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		items = append(items, it)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	photos := []J{}
 	for _, it := range items {
-		tags, err := photoTags(c.db(), it.id)
+		tags, err := photoTags(c.Context(), c.db(), it.LinkID)
 		if err != nil {
 			return nil, err
 		}
-		related, err := relatedItems(c.db(), it.id, "")
+		related, err := relatedItems(c.Context(), c.db(), it.LinkID, "")
 		if err != nil {
 			return nil, err
 		}
-		photos = append(photos, J{"LinkID": it.id, "RevisionID": it.rev, "CaptureTime": it.capture, "Hash": it.hash,
-			"ContentHash": it.contentHash, "Tags": tags, "RelatedPhotos": related})
+		photos = append(photos, J{"LinkID": it.LinkID, "RevisionID": it.RevisionID, "CaptureTime": it.CaptureTime, "Hash": it.Hash,
+			"ContentHash": it.ContentHash, "Tags": tags, "RelatedPhotos": related})
 	}
 	return J{"Photos": photos}, nil
 }
 
 // duplicateJSON describes an existing link that holds a name hash.
-func duplicateJSON(q querier, l *link, hash string, contentHash sql.NullString) J {
+func duplicateJSON(cx context.Context, q querier, l *link, hash string, contentHash sql.NullString) (J, error) {
 	rev := nullStr(l.ActiveRevisionID)
 	var clientUID any
 	if l.State == stateDraft {
-		var draft string
-		if q.QueryRow(`SELECT id FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, l.ID).Scan(&draft) == nil {
+		draft, _, err := store.FileDraft(cx, q, l.ID)
+		switch {
+		case err == nil:
 			rev = draft
+		case !errors.Is(err, store.ErrNotFound):
+			return nil, err
 		}
 		clientUID = nullStr(l.ClientUID)
 	}
 	return J{"Hash": hash, "ContentHash": nullStr(contentHash), "LinkState": l.State, "ClientUID": clientUID,
-		"LinkID": l.ID, "RevisionID": rev}
+		"LinkID": l.ID, "RevisionID": rev}, nil
 }
 
 func (c *ctx) nameHashes() ([]string, error) {
@@ -1020,20 +911,28 @@ func (c *ctx) nameHashes() ([]string, error) {
 }
 
 // findDuplicatesIn looks up name hashes among the children of a folder or album.
-func findDuplicatesIn(q querier, volumeID, parentID string, hashes []string) ([]J, error) {
+func findDuplicatesIn(cx context.Context, q querier, volumeID, parentID string, hashes []string) ([]J, error) {
 	out := []J{}
 	for _, h := range hashes {
-		l, err := scanLink(q.QueryRow(`SELECT `+linkCols+` FROM links WHERE volume_id=? AND parent_id=? AND name_hash=? ORDER BY state LIMIT 1`,
-			volumeID, parentID, h))
-		if errors.Is(err, sql.ErrNoRows) {
+		l, err := store.NameHashHolder(cx, q, volumeID, parentID, h)
+		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
 		var ch sql.NullString
-		q.QueryRow(`SELECT content_hash FROM photos WHERE link_id=?`, l.ID).Scan(&ch)
-		out = append(out, duplicateJSON(q, l, h, ch))
+		switch p, err := store.GetPhoto(cx, q, l.ID); {
+		case err == nil:
+			ch = sql.NullString{String: p.ContentHash, Valid: true}
+		case !errors.Is(err, store.ErrNotFound):
+			return nil, err
+		}
+		d, err := duplicateJSON(cx, q, l, h, ch)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
 	}
 	return out, nil
 }
@@ -1047,11 +946,11 @@ func (s *Server) findTimelineDuplicates(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := volumeRoot(c.db(), volumeID)
+	root, err := volumeRoot(c.Context(), c.db(), volumeID)
 	if err != nil {
 		return nil, err
 	}
-	dups, err := findDuplicatesIn(c.db(), volumeID, root, hashes)
+	dups, err := findDuplicatesIn(c.Context(), c.db(), volumeID, root, hashes)
 	return J{"DuplicateHashes": dups}, err
 }
 
@@ -1070,7 +969,7 @@ type photoMove struct {
 
 // movePhoto moves a photo under a new parent (the timeline root or an album).
 // A trashed photo is restored when restore is set.
-func movePhoto(tx *sql.Tx, volumeID, parentID string, l *link, m *photoMove, restore bool) error {
+func movePhoto(cx context.Context, tx *sql.Tx, volumeID, parentID string, l *link, m *photoMove, restore bool) error {
 	if m.Name == "" || m.NodePassphrase == "" || m.Hash == "" {
 		return errBadInput
 	}
@@ -1083,7 +982,7 @@ func movePhoto(tx *sql.Tx, volumeID, parentID string, l *link, m *photoMove, res
 	if m.OriginalHash != nil && *m.OriginalHash != l.NameHash.String {
 		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 	}
-	if err := nameConflict(context.TODO(), tx, volumeID, parentID, m.Hash, l.ID); err != nil {
+	if err := nameConflict(cx, tx, volumeID, parentID, m.Hash, l.ID); err != nil {
 		return err
 	}
 	sig, sigEmail, nameSigEmail := l.NodePassSig, nullStr(l.SigEmail), nullStr(l.NameSigEmail)
@@ -1097,39 +996,38 @@ func movePhoto(tx *sql.Tx, volumeID, parentID string, l *link, m *photoMove, res
 		nameSigEmail = *m.NameSignatureEmail
 	}
 	now := store.Now()
-	if _, err := tx.Exec(`UPDATE links SET parent_id=?, name=?, name_hash=?, node_passphrase=?, node_passphrase_sig=?, signature_email=?,
-		name_signature_email=?, state=1, trashed=NULL, modified=? WHERE id=?`,
-		parentID, m.Name, m.Hash, m.NodePassphrase, sig, sigEmail, nameSigEmail, now, l.ID); err != nil {
+	if err := store.MovePhoto(cx, tx, store.PhotoMove{LinkID: l.ID, ParentID: parentID, Name: m.Name, Hash: m.Hash,
+		Passphrase: m.NodePassphrase, PassphraseSig: sig, SigEmail: sigEmail, NameSigEmail: nameSigEmail}, now); err != nil {
 		return err
 	}
 	if m.ContentHash != nil && *m.ContentHash != "" {
-		if _, err := tx.Exec(`UPDATE photos SET content_hash=? WHERE link_id=?`, *m.ContentHash, l.ID); err != nil {
+		if err := store.SetPhotoContentHash(cx, tx, l.ID, *m.ContentHash); err != nil {
 			return err
 		}
 	}
 	// A photo uploaded into an album is no longer also "added" to it.
-	if _, err := tx.Exec(`DELETE FROM album_photos WHERE album_id=? AND link_id=?`, parentID, l.ID); err != nil {
+	if _, err := store.RemoveFromAlbum(cx, tx, parentID, l.ID); err != nil {
 		return err
 	}
-	if err := touchAlbum(tx, parentID); err != nil {
+	if err := touchAlbum(cx, tx, parentID); err != nil {
 		return err
 	}
-	if err := touchAlbum(tx, l.ParentID.String); err != nil {
+	if err := touchAlbum(cx, tx, l.ParentID.String); err != nil {
 		return err
 	}
-	return addEvent(context.TODO(), tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: parentID, Valid: true}, State: stateActive})
+	return addEvent(cx, tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: parentID, Valid: true}, State: stateActive})
 }
 
 // photoTarget loads the timeline root or an album that photos can move into.
 func photoTarget(q querier, volumeID, id string) error {
-	root, err := volumeRoot(q, volumeID)
+	root, err := volumeRoot(context.TODO(), q, volumeID)
 	if err != nil {
 		return err
 	}
 	if id == root {
 		return nil
 	}
-	l, _, err := getAlbum(q, volumeID, id)
+	l, _, err := getAlbum(context.TODO(), q, volumeID, id)
 	if err != nil {
 		return err
 	}
@@ -1174,16 +1072,16 @@ func (s *Server) transferPhotos(c *ctx, restore bool) (J, error) {
 		}
 		m.SignatureEmail, m.NameSignatureEmail = req.SignatureEmail, &req.NameSignatureEmail
 		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-			l, p, err := photoLink(tx, volumeID, m.LinkID)
+			l, p, err := photoLink(c.Context(), tx, volumeID, m.LinkID)
 			if err != nil {
 				return err
 			}
 			if !p.Main.Valid {
-				if err := missingRelated(tx, l, batch); err != nil {
+				if err := missingRelated(c.Context(), tx, l, batch); err != nil {
 					return err
 				}
 			}
-			return movePhoto(tx, volumeID, req.ParentLinkID, l, m, restore)
+			return movePhoto(c.Context(), tx, volumeID, req.ParentLinkID, l, m, restore)
 		})
 		r, err := perLinkResult(m.LinkID, err)
 		if err != nil {
@@ -1210,11 +1108,11 @@ func (s *Server) setCaptureTime(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		l, _, err := photoLink(tx, volumeID, c.r.PathValue("linkID"))
+		l, _, err := photoLink(c.Context(), tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE photos SET capture_time=? WHERE link_id=?`, *req.CaptureTime, l.ID); err != nil {
+		if err := store.SetCaptureTime(c.Context(), tx, l.ID, *req.CaptureTime); err != nil {
 			return err
 		}
 		return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
@@ -1237,16 +1135,12 @@ func (s *Server) changeTags(c *ctx, add bool) (J, error) {
 		return nil, err
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		l, _, err := photoLink(tx, volumeID, c.r.PathValue("linkID"))
+		l, _, err := photoLink(c.Context(), tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
 		}
 		for _, t := range req.Tags {
-			q := `DELETE FROM photo_tags WHERE link_id=? AND tag=?`
-			if add {
-				q = `INSERT INTO photo_tags(link_id,tag) VALUES(?,?) ON CONFLICT DO NOTHING`
-			}
-			if _, err := tx.Exec(q, l.ID, t); err != nil {
+			if err := store.SetPhotoTag(c.Context(), tx, l.ID, t, add); err != nil {
 				return err
 			}
 		}
@@ -1275,7 +1169,7 @@ func (s *Server) favoritePhoto(c *ctx) (J, error) {
 	var related []J
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		related = []J{} // a retry starts again
-		l, p, err := photoLink(tx, volumeID, linkID)
+		l, p, err := photoLink(c.Context(), tx, volumeID, linkID)
 		if err != nil {
 			return err
 		}
@@ -1285,11 +1179,11 @@ func (s *Server) favoritePhoto(c *ctx) (J, error) {
 		if l.State != stateActive {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The photo is not active")
 		}
-		root, err := volumeRoot(tx, volumeID)
+		root, err := volumeRoot(c.Context(), tx, volumeID)
 		if err != nil {
 			return err
 		}
-		relatedIDs, err := relatedPhotoIDs(tx, l.ID)
+		relatedIDs, err := relatedPhotoIDs(c.Context(), tx, l.ID)
 		if err != nil {
 			return err
 		}
@@ -1304,10 +1198,10 @@ func (s *Server) favoritePhoto(c *ctx) (J, error) {
 				batch[pd.RelatedPhotos[i].LinkID] = true
 				moves[pd.RelatedPhotos[i].LinkID] = &pd.RelatedPhotos[i]
 			}
-			if err := missingRelated(tx, l, batch); err != nil {
+			if err := missingRelated(c.Context(), tx, l, batch); err != nil {
 				return err
 			}
-			if err := movePhoto(tx, volumeID, root, l, &pd.photoMove, false); err != nil {
+			if err := movePhoto(c.Context(), tx, volumeID, root, l, &pd.photoMove, false); err != nil {
 				return err
 			}
 			for _, id := range relatedIDs {
@@ -1315,12 +1209,12 @@ func (s *Server) favoritePhoto(c *ctx) (J, error) {
 				if err != nil {
 					return err
 				}
-				if err := movePhoto(tx, volumeID, root, rl, moves[id], false); err != nil {
+				if err := movePhoto(c.Context(), tx, volumeID, root, rl, moves[id], false); err != nil {
 					return err
 				}
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO photo_tags(link_id,tag) VALUES(?,?) ON CONFLICT DO NOTHING`, l.ID, tagFavorite); err != nil {
+		if err := store.SetPhotoTag(c.Context(), tx, l.ID, tagFavorite, true); err != nil {
 			return err
 		}
 		for _, id := range relatedIDs {
@@ -1364,7 +1258,7 @@ func (s *Server) updatePhotoXAttr(c *ctx) (J, error) {
 		if rev.SigEmail.String != req.SignatureEmail {
 			return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The signature email of a revision cannot change")
 		}
-		if _, err := tx.Exec(`UPDATE revisions SET xattr=? WHERE id=?`, req.XAttr, rev.ID); err != nil {
+		if err := store.SetRevisionXAttr(c.Context(), tx, rev.ID, req.XAttr); err != nil {
 			return err
 		}
 		return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
@@ -1379,13 +1273,8 @@ func (s *Server) getTagMigration(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var finished bool
-	var lastLink string
-	var lastCapture, lastTS int64
-	var client sql.NullString
-	err = c.db().QueryRow(`SELECT finished, last_link_id, last_capture_time, last_timestamp, client_uid FROM photo_tag_migrations WHERE volume_id=?`,
-		volumeID).Scan(&finished, &lastLink, &lastCapture, &lastTS, &client)
-	if errors.Is(err, sql.ErrNoRows) {
+	m, err := store.GetTagMigration(c.Context(), c.db(), volumeID)
+	if errors.Is(err, store.ErrNotFound) {
 		// Photos uploaded here always carry their tags, so there is nothing to migrate.
 		return J{"Finished": true, "Anchor": nil}, nil
 	}
@@ -1393,11 +1282,11 @@ func (s *Server) getTagMigration(c *ctx) (J, error) {
 		return nil, err
 	}
 	var clientUID any
-	if client.Valid && store.Now()-lastTS < tagMigrationClientLife {
-		clientUID = client.String
+	if m.ClientUID.Valid && store.Now()-m.LastTimestamp < tagMigrationClientLife {
+		clientUID = m.ClientUID.String
 	}
-	return J{"Finished": finished, "Anchor": J{"LastProcessedLinkID": lastLink, "LastProcessedCaptureTime": lastCapture,
-		"LastMigrationTimestamp": lastTS, "LastClientUID": clientUID}}, nil
+	return J{"Finished": m.Finished, "Anchor": J{"LastProcessedLinkID": m.LastLinkID, "LastProcessedCaptureTime": m.LastCaptureTime,
+		"LastMigrationTimestamp": m.LastTimestamp, "LastClientUID": clientUID}}, nil
 }
 
 func (s *Server) setTagMigration(c *ctx) (J, error) {
@@ -1421,10 +1310,8 @@ func (s *Server) setTagMigration(c *ctx) (J, error) {
 	if a.LastProcessedLinkID == "" || a.ClientUID == "" {
 		return nil, errBadInput
 	}
-	_, err = c.db().Exec(`INSERT INTO photo_tag_migrations(volume_id,finished,last_link_id,last_capture_time,last_timestamp,client_uid)
-		VALUES(?,?,?,?,?,?) ON CONFLICT(volume_id) DO UPDATE SET finished=excluded.finished, last_link_id=excluded.last_link_id,
-		last_capture_time=excluded.last_capture_time, last_timestamp=excluded.last_timestamp, client_uid=excluded.client_uid`,
-		volumeID, req.Finished, a.LastProcessedLinkID, a.LastProcessedCaptureTime, a.CurrentTimestamp, a.ClientUID)
+	err = store.SetTagMigration(c.Context(), c.db(), volumeID, store.TagMigration{Finished: req.Finished, LastLinkID: a.LastProcessedLinkID,
+		LastCaptureTime: a.LastProcessedCaptureTime, LastTimestamp: a.CurrentTimestamp, ClientUID: sql.NullString{String: a.ClientUID, Valid: true}})
 	return J{}, err
 }
 
@@ -1438,12 +1325,13 @@ func (s *Server) listAlbums(c *ctx) (J, error) {
 	}
 	var after int64
 	if a := c.r.URL.Query().Get("AnchorID"); a != "" {
-		if err := c.db().QueryRow(`SELECT seq FROM links WHERE volume_id=? AND id=?`, volumeID, a).Scan(&after); err != nil {
+		seq, err := store.LinkSeq(c.Context(), c.db(), volumeID, a)
+		if err != nil {
 			return nil, errBadInput
 		}
+		after = seq
 	}
-	ids, err := scanStrings(c.db().Query(`SELECT l.id FROM links l JOIN albums a ON a.link_id=l.id
-		WHERE l.volume_id=? AND l.state=1 AND l.seq>? ORDER BY l.seq LIMIT ?`, volumeID, after, childrenPageSize+1))
+	ids, err := store.AlbumIDs(c.Context(), c.db(), volumeID, after, childrenPageSize+1)
 	if err != nil {
 		return nil, err
 	}
@@ -1455,11 +1343,11 @@ func (s *Server) listAlbums(c *ctx) (J, error) {
 	}
 	albums := []J{}
 	for _, id := range ids {
-		l, a, err := getAlbum(c.db(), volumeID, id)
+		l, a, err := getAlbum(c.Context(), c.db(), volumeID, id)
 		if err != nil {
 			return nil, err
 		}
-		j, err := albumSummary(c.db(), l, a)
+		j, err := albumSummary(c.Context(), c.db(), l, a)
 		if err != nil {
 			return nil, err
 		}
@@ -1477,33 +1365,29 @@ type newAlbum struct {
 func (s *Server) insertAlbum(ctx context.Context, volumeID, parentID string, a *newAlbum) (J, error) {
 	id, now := store.NewID(), store.Now()
 	err := s.st.TxContext(store.WithLocks(ctx, "volume:"+volumeID), func(tx *sql.Tx) error {
-		root, err := volumeRoot(tx, volumeID)
+		root, err := volumeRoot(ctx, tx, volumeID)
 		if err != nil {
 			return err
 		}
 		if parentID != root {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Albums are created in the photos root folder")
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM albums WHERE volume_id=?`, volumeID).Scan(&n); err != nil {
+		n, err := store.AlbumCount(ctx, tx, volumeID)
+		if err != nil {
 			return err
 		}
 		if n >= maxAlbumsPerVolume {
 			return errf(http.StatusUnprocessableEntity, codeAlbumLimit, "Limit of albums per volume reached")
 		}
-		if err := albumLinkNameConflict(tx, volumeID, root, a.Hash, ""); err != nil {
+		if err := albumLinkNameConflict(ctx, tx, volumeID, root, a.Hash, ""); err != nil {
 			return err
 		}
 		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
-			signature_email,name_signature_email,node_hash_key,xattr,created,modified) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?)`,
-			id, volumeID, root, linkAlbum, a.Name, a.Hash, a.NodeKey, a.NodePassphrase, a.NodePassphraseSig,
-			a.SignatureEmail, a.SignatureEmail, a.NodeHashKey, a.XAttr, now, now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO albums(link_id,volume_id,locked,last_activity) VALUES(?,?,?,?)`, id, volumeID, a.Locked, now); err != nil {
+		if err := store.AddAlbum(ctx, tx, store.NewAlbum{ID: id, VolumeID: volumeID, ParentID: root, Type: linkAlbum, Name: a.Name,
+			Hash: a.Hash, NodeKey: a.NodeKey, NodePassphrase: a.NodePassphrase, NodePassphraseSig: a.NodePassphraseSig,
+			SignatureEmail: a.SignatureEmail, NodeHashKey: a.NodeHashKey, XAttr: a.XAttr, Locked: a.Locked, Now: now}); err != nil {
 			return err
 		}
 		return addEvent(ctx, tx, volumeID, evCreate, &link{ID: id, ParentID: sql.NullString{String: root, Valid: true}, State: stateActive})
@@ -1537,7 +1421,7 @@ func (s *Server) createAlbum(c *ctx) (J, error) {
 	if err := s.requireDriveKeysIn(c, volumeID, l.NodeKey); err != nil {
 		return nil, err
 	}
-	root, err := volumeRoot(c.db(), volumeID)
+	root, err := volumeRoot(c.Context(), c.db(), volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -1585,22 +1469,22 @@ func (s *Server) updateAlbum(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		l, _, err := getAlbum(tx, volumeID, c.r.PathValue("linkID"))
+		l, _, err := getAlbum(c.Context(), tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
 		}
 		now := store.Now()
 		if req.CoverLinkID != nil && *req.CoverLinkID != "" {
-			cover, _, err := photoLink(tx, volumeID, *req.CoverLinkID)
+			cover, _, err := photoLink(c.Context(), tx, volumeID, *req.CoverLinkID)
 			if err != nil {
 				return err
 			}
-			if ok, err := inAlbum(tx, l.ID, cover); err != nil {
+			if ok, err := inAlbum(c.Context(), tx, l.ID, cover); err != nil {
 				return err
 			} else if !ok {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The cover photo is not in the album")
 			}
-			if _, err := tx.Exec(`UPDATE albums SET cover_link_id=? WHERE link_id=?`, cover.ID, l.ID); err != nil {
+			if err := store.SetAlbumCover(c.Context(), tx, l.ID, cover.ID); err != nil {
 				return err
 			}
 		}
@@ -1612,28 +1496,27 @@ func (s *Server) updateAlbum(c *ctx) (J, error) {
 				if ln.OriginalHash == nil || *ln.OriginalHash != l.NameHash.String {
 					return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 				}
-				if err := albumLinkNameConflict(tx, volumeID, l.ParentID.String, *ln.Hash, l.ID); err != nil {
+				if err := albumLinkNameConflict(c.Context(), tx, volumeID, l.ParentID.String, *ln.Hash, l.ID); err != nil {
 					return err
 				}
 				nameSig := nullStr(l.NameSigEmail)
 				if ln.NameSignatureEmail != nil && *ln.NameSignatureEmail != "" {
 					nameSig = *ln.NameSignatureEmail
 				}
-				if _, err := tx.Exec(`UPDATE links SET name=?, name_hash=?, name_signature_email=? WHERE id=?`,
-					*ln.Name, *ln.Hash, nameSig, l.ID); err != nil {
+				if err := store.RenameAlbum(c.Context(), tx, l.ID, *ln.Name, *ln.Hash, nameSig); err != nil {
 					return err
 				}
 			}
 			if ln.XAttr != nil && *ln.XAttr != "" {
-				if _, err := tx.Exec(`UPDATE links SET xattr=? WHERE id=?`, *ln.XAttr, l.ID); err != nil {
+				if err := store.SetLinkXAttr(c.Context(), tx, l.ID, *ln.XAttr); err != nil {
 					return err
 				}
 			}
 		}
-		if _, err := tx.Exec(`UPDATE links SET modified=? WHERE id=?`, now, l.ID); err != nil {
+		if err := store.TouchLink(c.Context(), tx, l.ID, now); err != nil {
 			return err
 		}
-		if err := touchAlbum(tx, l.ID); err != nil {
+		if err := touchAlbum(c.Context(), tx, l.ID); err != nil {
 			return err
 		}
 		return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
@@ -1650,11 +1533,11 @@ func (s *Server) deleteAlbum(c *ctx) (J, error) {
 	}
 	force := queryBool(c.r.URL.Query().Get("DeleteAlbumPhotos"), false)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		l, _, err := getAlbum(tx, volumeID, c.r.PathValue("linkID"))
+		l, _, err := getAlbum(c.Context(), tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
 		}
-		children, err := scanStrings(tx.Query(`SELECT id FROM links WHERE volume_id=? AND parent_id=? AND state IN (0,1,2) ORDER BY seq`, volumeID, l.ID))
+		children, err := store.LinkChildren(c.Context(), tx, volumeID, l.ID)
 		if err != nil {
 			return err
 		}
@@ -1682,7 +1565,7 @@ func (s *Server) listAlbumChildren(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	album, _, err := getAlbum(c.db(), volumeID, c.r.PathValue("linkID"))
+	album, _, err := getAlbum(c.Context(), c.db(), volumeID, c.r.PathValue("linkID"))
 	if err != nil {
 		return nil, err
 	}
@@ -1702,14 +1585,7 @@ func (s *Server) listAlbumChildren(c *ctx) (J, error) {
 		}
 		tag = t
 	}
-	rows, err := c.db().Query(`
-		SELECT l.id, COALESCE(l.active_revision_id,''), l.state, p.capture_time, ap.content_hash, ap.name_hash, ap.added, 0, l.seq
-		FROM album_photos ap JOIN links l ON l.id=ap.link_id JOIN photos p ON p.link_id=l.id
-		WHERE ap.album_id=?1 AND p.main_link_id IS NULL AND l.state IN (1,2)
-		UNION ALL
-		SELECT l.id, COALESCE(l.active_revision_id,''), l.state, p.capture_time, p.content_hash, COALESCE(l.name_hash,''), l.created, 1, l.seq
-		FROM links l JOIN photos p ON p.link_id=l.id
-		WHERE l.volume_id=?2 AND l.parent_id=?1 AND p.main_link_id IS NULL AND l.state IN (1,2)`, album.ID, volumeID)
+	all, err := store.AlbumItems(c.Context(), c.db(), album.ID, volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -1720,20 +1596,13 @@ func (s *Server) listAlbumChildren(c *ctx) (J, error) {
 		child                      bool
 	}
 	var items []item
-	for rows.Next() {
-		var it item
-		if err := rows.Scan(&it.id, &it.rev, &it.state, &it.capture, &it.contentHash, &it.hash, &it.added, &it.child, &it.seq); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for _, a := range all {
+		it := item{id: a.LinkID, rev: a.RevisionID, contentHash: a.ContentHash, hash: a.Hash, state: a.State,
+			capture: a.CaptureTime, added: a.Added, seq: a.Seq, child: a.Child}
 		if (it.state == stateTrashed && !includeTrashed) || (onlyChildren && !it.child) {
 			continue
 		}
 		items = append(items, it)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	key := func(it item) int64 {
 		if byAdded {
@@ -1764,7 +1633,7 @@ func (s *Server) listAlbumChildren(c *ctx) (J, error) {
 	var anchor any
 	more := false
 	for _, it := range items {
-		tags, err := photoTags(c.db(), it.id)
+		tags, err := photoTags(c.Context(), c.db(), it.id)
 		if err != nil {
 			return nil, err
 		}
@@ -1775,7 +1644,7 @@ func (s *Server) listAlbumChildren(c *ctx) (J, error) {
 			more = true
 			break
 		}
-		related, err := relatedItems(c.db(), it.id, album.ID)
+		related, err := relatedItems(c.Context(), c.db(), it.id, album.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -1810,7 +1679,7 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 	if len(req.AlbumData) == 0 || len(req.AlbumData) > maxBatch {
 		return nil, errBadInput
 	}
-	album, _, err := getAlbum(c.db(), volumeID, c.r.PathValue("linkID"))
+	album, _, err := getAlbum(c.Context(), c.db(), volumeID, c.r.PathValue("linkID"))
 	if err != nil {
 		return nil, err
 	}
@@ -1825,7 +1694,7 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 			if d.Hash == "" || d.Name == "" || d.NodePassphrase == "" || d.ContentHash == nil || *d.ContentHash == "" {
 				return errBadInput
 			}
-			l, p, err := photoLink(tx, volumeID, d.LinkID)
+			l, p, err := photoLink(c.Context(), tx, volumeID, d.LinkID)
 			if err != nil {
 				return err
 			}
@@ -1833,10 +1702,10 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The photo is not active")
 			}
 			if !p.Main.Valid {
-				if err := missingRelated(tx, l, batch); err != nil {
+				if err := missingRelated(c.Context(), tx, l, batch); err != nil {
 					return err
 				}
-				n, err := albumPhotoCount(tx, album.ID)
+				n, err := albumPhotoCount(c.Context(), tx, album.ID)
 				if err != nil {
 					return err
 				}
@@ -1844,20 +1713,20 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 					return errf(http.StatusUnprocessableEntity, codeAlbumLimit, "Album has reached the limit of photos")
 				}
 			}
-			if ok, err := inAlbum(tx, album.ID, l); err != nil {
+			if ok, err := inAlbum(c.Context(), tx, album.ID, l); err != nil {
 				return err
 			} else if ok {
 				return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The photo is already in the album")
 			}
-			if err := albumNameConflict(tx, volumeID, album.ID, d.Hash); err != nil {
+			if err := albumNameConflict(c.Context(), tx, volumeID, album.ID, d.Hash); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO album_photos(album_id,link_id,name,name_hash,content_hash,node_passphrase,node_passphrase_sig,
-				signature_email,name_signature_email,added) VALUES(?,?,?,?,?,?,?,?,?,?)`, album.ID, l.ID, d.Name, d.Hash, *d.ContentHash,
-				d.NodePassphrase, optStr(d.NodePassphraseSignature), optStr(d.SignatureEmail), optStr(d.NameSignatureEmail), store.Now()); err != nil {
+			if err := store.AddToAlbum(c.Context(), tx, store.AlbumPhotoAdd{AlbumID: album.ID, LinkID: l.ID, Name: d.Name, Hash: d.Hash,
+				ContentHash: *d.ContentHash, Passphrase: d.NodePassphrase, PassphraseSig: optNull(d.NodePassphraseSignature),
+				SigEmail: optNull(d.SignatureEmail), NameSigEmail: optNull(d.NameSignatureEmail), Now: store.Now()}); err != nil {
 				return err
 			}
-			if err := touchAlbum(tx, album.ID); err != nil {
+			if err := touchAlbum(c.Context(), tx, album.ID); err != nil {
 				return err
 			}
 			return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
@@ -1876,11 +1745,9 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 // duplicate album names are allowed, and Proton's API lists no 2500 for
 // creating or updating an album. An album still may not take the name of a
 // photo or folder beside it in the photos root.
-func albumLinkNameConflict(q querier, volumeID, parentID, hash, exceptID string) error {
-	var id string
-	err := q.QueryRow(`SELECT id FROM links WHERE volume_id=? AND parent_id=? AND name_hash=? AND state IN (0,1) AND id<>? AND type<>? LIMIT 1`,
-		volumeID, parentID, hash, exceptID, linkAlbum).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+func albumLinkNameConflict(cx context.Context, q querier, volumeID, parentID, hash, exceptID string) error {
+	id, err := store.NonAlbumNameHolder(cx, q, volumeID, parentID, hash, exceptID, linkAlbum)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -1892,17 +1759,16 @@ func albumLinkNameConflict(q querier, volumeID, parentID, hash, exceptID string)
 
 // albumNameConflict reports a name hash already used in an album, by an
 // added photo or by one uploaded into it.
-func albumNameConflict(q querier, volumeID, albumID, hash string) error {
-	var id string
-	err := q.QueryRow(`SELECT link_id FROM album_photos WHERE album_id=? AND name_hash=? LIMIT 1`, albumID, hash).Scan(&id)
+func albumNameConflict(cx context.Context, q querier, volumeID, albumID, hash string) error {
+	id, _, err := store.AlbumCopyByHash(cx, q, albumID, hash)
 	if err == nil {
 		return &apiError{Status: http.StatusUnprocessableEntity, Code: codeAlreadyExists,
 			Message: "A photo with that name already exists in the album", Details: J{"ConflictLinkID": id}}
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	return nameConflict(context.TODO(), q, volumeID, albumID, hash, "")
+	return nameConflict(cx, q, volumeID, albumID, hash, "")
 }
 
 func (s *Server) removeFromAlbum(c *ctx) (J, error) {
@@ -1914,7 +1780,7 @@ func (s *Server) removeFromAlbum(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	album, _, err := getAlbum(c.db(), volumeID, c.r.PathValue("linkID"))
+	album, _, err := getAlbum(c.Context(), c.db(), volumeID, c.r.PathValue("linkID"))
 	if err != nil {
 		return nil, err
 	}
@@ -1928,26 +1794,26 @@ func (s *Server) removeFromAlbum(c *ctx) (J, error) {
 			if l.ParentID.String == album.ID {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "A photo uploaded into the album must be moved to the timeline or deleted")
 			}
-			related, err := relatedPhotoIDs(tx, l.ID)
+			related, err := relatedPhotoIDs(c.Context(), tx, l.ID)
 			if err != nil {
 				return err
 			}
-			res, err := tx.Exec(`DELETE FROM album_photos WHERE album_id=? AND link_id=?`, album.ID, l.ID)
+			removed, err := store.RemoveFromAlbum(c.Context(), tx, album.ID, l.ID)
 			if err != nil {
 				return err
 			}
-			if n, _ := res.RowsAffected(); n == 0 {
+			if !removed {
 				return errf(http.StatusUnprocessableEntity, codeNotExists, "The photo is not in the album")
 			}
 			for _, r := range related {
-				if _, err := tx.Exec(`DELETE FROM album_photos WHERE album_id=? AND link_id=?`, album.ID, r); err != nil {
+				if _, err := store.RemoveFromAlbum(c.Context(), tx, album.ID, r); err != nil {
 					return err
 				}
 			}
-			if _, err := tx.Exec(`UPDATE albums SET cover_link_id=NULL WHERE link_id=? AND cover_link_id=?`, album.ID, l.ID); err != nil {
+			if err := store.DropAlbumCover(c.Context(), tx, album.ID, l.ID); err != nil {
 				return err
 			}
-			if err := touchAlbum(tx, album.ID); err != nil {
+			if err := touchAlbum(c.Context(), tx, album.ID); err != nil {
 				return err
 			}
 			return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
@@ -1970,17 +1836,15 @@ func (s *Server) findAlbumDuplicates(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	album, _, err := getAlbum(c.db(), volumeID, c.r.PathValue("linkID"))
+	album, _, err := getAlbum(c.Context(), c.db(), volumeID, c.r.PathValue("linkID"))
 	if err != nil {
 		return nil, err
 	}
 	out := []J{}
 	rest := []string{}
 	for _, h := range hashes {
-		var linkID, contentHash string
-		err := c.db().QueryRow(`SELECT link_id, content_hash FROM album_photos WHERE album_id=? AND name_hash=? LIMIT 1`, album.ID, h).
-			Scan(&linkID, &contentHash)
-		if errors.Is(err, sql.ErrNoRows) {
+		linkID, contentHash, err := store.AlbumCopyByHash(c.Context(), c.db(), album.ID, h)
+		if errors.Is(err, store.ErrNotFound) {
 			rest = append(rest, h)
 			continue
 		}
@@ -1991,9 +1855,13 @@ func (s *Server) findAlbumDuplicates(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, duplicateJSON(c.db(), l, h, sql.NullString{String: contentHash, Valid: true}))
+		d, err := duplicateJSON(c.Context(), c.db(), l, h, sql.NullString{String: contentHash, Valid: true})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
 	}
-	children, err := findDuplicatesIn(c.db(), volumeID, album.ID, rest)
+	children, err := findDuplicatesIn(c.Context(), c.db(), volumeID, album.ID, rest)
 	if err != nil {
 		return nil, err
 	}
@@ -2008,53 +1876,32 @@ func (s *Server) findAlbumDuplicates(c *ctx) (J, error) {
 func (s *Server) albumsSharedWithMe(c *ctx) (J, error) {
 	var after int64
 	if anchor := c.r.URL.Query().Get("AnchorID"); anchor != "" {
-		if err := c.db().QueryRow(`SELECT m.rowid FROM members m JOIN shares sh ON sh.id=m.share_id
-			WHERE m.user_id=? AND sh.link_id=? ORDER BY m.rowid LIMIT 1`, c.userID, anchor).Scan(&after); err != nil {
+		seq, err := store.SharedAlbumAnchor(c.Context(), c.db(), c.userID, anchor)
+		if err != nil {
 			return nil, errBadInput
 		}
+		after = seq
 	}
-	rows, err := c.db().Query(`SELECT l.volume_id, l.id, MIN(m.rowid) FROM members m
-		JOIN shares sh ON sh.id=m.share_id
-		JOIN links l ON l.id=sh.link_id AND l.volume_id=sh.volume_id
-		JOIN albums al ON al.link_id=l.id
-		JOIN volumes v ON v.id=l.volume_id
-		WHERE m.user_id=? AND v.user_id<>? AND v.state=1 AND l.state=1
-		GROUP BY l.volume_id, l.id HAVING MIN(m.rowid)>? ORDER BY MIN(m.rowid) LIMIT ?`,
-		c.userID, c.userID, after, childrenPageSize+1)
+	refs, err := store.SharedAlbums(c.Context(), c.db(), c.userID, after, childrenPageSize+1)
 	if err != nil {
-		return nil, err
-	}
-	type ref struct{ volumeID, linkID string }
-	var refs []ref
-	for rows.Next() {
-		var r ref
-		var seq int64
-		if err := rows.Scan(&r.volumeID, &r.linkID, &seq); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		refs = append(refs, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	more := len(refs) > childrenPageSize
 	var anchor any
 	if more {
 		refs = refs[:childrenPageSize]
-		anchor = refs[len(refs)-1].linkID
+		anchor = refs[len(refs)-1].LinkID
 	}
 	albums := []J{}
 	for _, r := range refs {
-		l, al, err := getAlbum(c.db(), r.volumeID, r.linkID)
+		l, al, err := getAlbum(c.Context(), c.db(), r.VolumeID, r.LinkID)
 		if errors.Is(err, errNotFound) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		j, err := albumSummary(c.db(), l, al)
+		j, err := albumSummary(c.Context(), c.db(), l, al)
 		if err != nil {
 			return nil, err
 		}

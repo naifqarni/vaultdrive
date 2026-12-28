@@ -602,7 +602,11 @@ func (s *Server) listActivity(c *ctx) (J, error) {
 	for _, r := range rows {
 		vt, ok := types[r.VolumeID]
 		if !ok {
-			vt = volumeType(c.db(), r.VolumeID)
+			t, err := volumeType(c.Context(), c.db(), r.VolumeID)
+			if err != nil {
+				return nil, err
+			}
+			vt = t
 			types[r.VolumeID] = vt
 		}
 		actor, err := s.activityActor(actors, r.Actor)

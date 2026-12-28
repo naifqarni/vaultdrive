@@ -26,7 +26,7 @@ WORKDIR /src
 COPY e2e/webclients.lock e2e/
 COPY e2e/scripts/prune-internal-deps.mjs e2e/scripts/patched-deps.mjs e2e/scripts/replace-unpublished-deps.mjs e2e/scripts/
 COPY e2e/packages e2e/packages
-COPY web/scripts/crypto-profile.mjs web/scripts/
+COPY web/scripts/crypto-profile.mjs web/scripts/patch-check.mjs web/scripts/
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/build-deps.sh web/
 ENV WEB_BUILD_CACHE=/webclients
@@ -36,6 +36,7 @@ RUN web/build-deps.sh && rm -rf web/openpgp/.cache
 FROM drive-deps AS drive
 COPY e2e/scripts e2e/scripts
 COPY web/build.sh web/build-steps.sh web/
+COPY web/expected-skips.txt web/
 COPY web/scripts web/scripts
 COPY web/locales web/locales
 COPY web/activity web/activity

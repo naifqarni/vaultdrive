@@ -27,7 +27,7 @@ const e2eClient = code('e2e/scripts/build-client.sh');
 const e2eDocs = code('e2e/scripts/build-docs.sh');
 
 // Scripts in web/scripts that are not patches of the checkout: checks and their tests.
-const notPatches = new Set(['csp-inline.mjs']);
+const notPatches = new Set(['csp-inline.mjs', 'patch-check.mjs']);
 
 // Every `node .../<dir>/<name>.mjs` a shell file runs.
 const runs = (text, dir) => [...text.matchAll(new RegExp(`node "\\$(?:repo|here)(?:/\\.\\.)?/${dir}/([\\w.-]+\\.mjs)"`, 'g'))].map((m) => m[1]);
@@ -82,6 +82,25 @@ test('every patch script in web/scripts is applied by the shared steps', () => {
         if (!name.endsWith('.mjs') || name.endsWith('.test.mjs') || notPatches.has(name)) continue;
         assert.ok(applied.has(name), `web/scripts/${name} is not applied by web/build-steps.sh; add it there (or to notPatches here if it is no patch)`);
     }
+});
+
+// A patch that no longer matches Proton's code stops the build unless web/expected-skips.txt
+// lists it (web/scripts/patch-check.mjs): every patch runs through patch_step.
+test('every web/scripts patch runs through patch_step', () => {
+    for (const [file, text] of [
+        ['web/build-steps.sh', steps],
+        ['web/build-deps.sh', deps],
+    ]) {
+        for (const line of text.split('\n')) {
+            const m = line.match(/node "\$repo\/web\/scripts\/([\w.-]+\.mjs)"/);
+            if (!m || notPatches.has(m[1])) continue;
+            assert.match(line, /^\s*(?:[^\s]+\)\s*)?patch_step (?:env (?:-u \w+|\w+=\S+) )?node "\$repo\/web\/scripts\//, `${file}: ${m[1]} runs outside patch_step: ${line.trim()}`);
+        }
+    }
+    // The image's two stages have the check and its list.
+    const dockerfile = read('web/Dockerfile');
+    assert.match(dockerfile, /^COPY web\/scripts\/crypto-profile\.mjs web\/scripts\/patch-check\.mjs web\/scripts\/$/m);
+    assert.match(dockerfile, /^COPY web\/expected-skips\.txt web\/$/m);
 });
 
 test('web/Dockerfile builds with web/build.sh and has the shared steps in its context', () => {
