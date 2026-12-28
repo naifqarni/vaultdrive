@@ -107,10 +107,8 @@ var errNotInvitable = errf(http.StatusUnprocessableEntity, codeNotExists,
 // addresses ("guest:<organization>:<email>") are not addresses of their
 // own: they exist only for the organization that invited the guest.
 func userByEmail(q querier, email string) (string, error) {
-	var uid string
-	err := q.QueryRow(`SELECT a.user_id FROM addresses a JOIN users u ON u.id=a.user_id
-		WHERE lower(a.email)=lower(?) AND a.email COLLATE "C" NOT ILIKE 'guest:%' AND u.guest_of=''`, strings.TrimSpace(email)).Scan(&uid)
-	if errors.Is(err, sql.ErrNoRows) {
+	uid, err := store.InvitableUserID(context.TODO(), q, email)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", errNotInvitable
 	}
 	return uid, err
@@ -127,8 +125,8 @@ func (s *Server) joinableOrg(q querier, userID string) (orgMembership, bool, err
 	if err != nil {
 		return m, false, err
 	}
-	var others int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND id<>?`, m.id, m.memberID).Scan(&others); err != nil {
+	others, err := store.OtherOrgMembers(context.TODO(), q, m.id, m.memberID)
+	if err != nil {
 		return m, false, err
 	}
 	return m, m.owner && others == 0, nil
@@ -166,11 +164,11 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 		if uid == c.userID {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot invite yourself")
 		}
-		var dup int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND (user_id=? OR lower(invite_email)=lower(?))`, org.id, uid, email).Scan(&dup); err != nil {
+		dup, err := store.MemberOrInvited(c.Context(), tx, org.id, uid, email)
+		if err != nil {
 			return err
 		}
-		if dup > 0 {
+		if dup {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "That account is already a member or invited")
 		}
 		if _, ok, err := s.joinableOrg(tx, uid); err != nil {
@@ -178,9 +176,9 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 		} else if !ok {
 			return errNotInvitable
 		}
-		if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,invite_email,invite_max_space,created)
-			VALUES(?,?,NULL,?,1,?,0,?,?,?,?,?,?)`, memberID, org.id, memberRoleMember, memberStateInvited,
-			max(req.MaxVPN, 0), max(req.MaxAI, 0), max(req.MaxLumo, 0), email, req.MaxSpace, store.Now()); err != nil {
+		if err := store.AddInvitation(c.Context(), tx, store.NewInvitation{ID: memberID, OrgID: org.id, Email: email, Role: memberRoleMember,
+			State: memberStateInvited, MaxVPN: max(req.MaxVPN, 0), MaxAI: max(req.MaxAI, 0), MaxLumo: max(req.MaxLumo, 0), MaxSpace: req.MaxSpace},
+			store.Now()); err != nil {
 			return err
 		}
 		if err := addUserEvent(tx, uid, userEventOrg); err != nil {
@@ -206,8 +204,7 @@ func (s *Server) editMemberInvitation(c *ctx) (J, error) {
 		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, r.id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE org_members SET invite_max_space=?, max_vpn=? WHERE id=?`, req.MaxSpace, max(req.MaxVPN, 0), r.id)
-		return err
+		return store.EditInvitation(c.Context(), tx, r.id, req.MaxSpace, max(req.MaxVPN, 0))
 	})
 }
 
@@ -219,32 +216,22 @@ type invitationRow struct {
 // pendingInvitations lists the invitations sent to any of a user's
 // addresses.
 func (s *Server) pendingInvitations(q querier, userID, id string) ([]invitationRow, error) {
-	query := `SELECT m.id, m.org_id, o.name, COALESCE(m.invite_max_space,0) FROM org_members m JOIN organizations o ON o.id=m.org_id
-		WHERE m.user_id IS NULL AND m.state=? AND lower(m.invite_email) IN (SELECT lower(email) FROM addresses WHERE user_id=?)`
-	args := []any{memberStateInvited, userID}
-	if id != "" {
-		query += ` AND m.id=?`
-		args = append(args, id)
-	}
-	rows, err := q.Query(query+` ORDER BY m.created`, args...)
+	list, err := store.PendingInvitations(context.TODO(), q, userID, memberStateInvited, id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []invitationRow
-	for rows.Next() {
-		var r invitationRow
-		if err := rows.Scan(&r.id, &r.orgID, &r.orgName, &r.maxSpace); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+	for _, r := range list {
+		out = append(out, invitationRow{id: r.ID, orgID: r.OrgID, orgName: r.OrgName, maxSpace: r.MaxSpace})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Server) invitationJSON(q querier, userID string, r invitationRow) (J, error) {
-	var inviter string
-	q.QueryRow(`SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=? AND m.owner=1 ORDER BY a.ord LIMIT 1`, r.orgID).Scan(&inviter)
+	inviter, err := store.OrgOwnerEmail(context.TODO(), q, r.orgID)
+	if err != nil {
+		return nil, err
+	}
 	_, joinable, err := s.joinableOrg(q, userID)
 	if err != nil {
 		return nil, err
@@ -323,29 +310,19 @@ func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
 		// Shared drives belong to the organization, not to the account, and
 		// the organization is about to go: they would be left without one,
 		// while the tenant triggers moved them into the organization joined.
-		var drives int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE org_id=? AND state=1`, own.id).Scan(&drives); err != nil {
+		cx := c.Context()
+		drives, err := store.ActiveOrgVolumeCount(cx, tx, own.id)
+		if err != nil {
 			return err
 		}
 		if drives > 0 {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Delete your organization's shared drives before joining another organization")
 		}
 		// The account's own organization had nobody else in it: it goes.
-		if _, err := tx.Exec(`DELETE FROM org_role_assignments WHERE member_id=?`, own.memberID); err != nil {
+		if err := store.DissolveOrg(cx, tx, own.id, own.memberID); err != nil {
 			return err
 		}
-		for _, q := range []string{`DELETE FROM org_members WHERE org_id=?`, `DELETE FROM organizations WHERE id=?`} {
-			if _, err := tx.Exec(q, own.id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`UPDATE org_members SET user_id=?, state=?, private=1, invite_email=NULL WHERE id=?`, c.userID, memberStateEnabled, inv.id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE users SET max_space=? WHERE id=?`, inv.maxSpace, c.userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO org_invited_members(member_id) VALUES(?) ON CONFLICT DO NOTHING`, inv.id); err != nil {
+		if err := store.AcceptInvitation(cx, tx, inv.id, c.userID, memberStateEnabled, inv.maxSpace); err != nil {
 			return err
 		}
 		if err := addUserEvent(tx, c.userID, userEventUser); err != nil {
@@ -367,7 +344,7 @@ func (s *Server) rejectUserInvitation(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM org_members WHERE id=?`, inv.id); err != nil {
+		if err := store.DeleteOrgMember(c.Context(), tx, inv.id); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, inv.orgID)
@@ -380,10 +357,8 @@ func (s *Server) rejectUserInvitation(c *ctx) (J, error) {
 
 // joinedByInvitation reports whether a member joined with an account of
 // their own.
-func joinedByInvitation(q querier, memberID string) bool {
-	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM org_invited_members WHERE member_id=?`, memberID).Scan(&n)
-	return n > 0
+func joinedByInvitation(q querier, memberID string) (bool, error) {
+	return store.JoinedByInvitation(context.TODO(), q, memberID)
 }
 
 // ---- Unprivatization ----
