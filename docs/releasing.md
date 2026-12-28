@@ -205,7 +205,10 @@ Not covered by Dependabot, and bumped by hand:
   the signal to bump it. Keep to a supported Go release (the two newest).
 - **Proton's web apps** (`e2e/webclients.lock`, `e2e/docs-webclients.lock`,
   and the Node images in `web/Dockerfile`). A bump needs the e2e rig to pass,
-  because the tests' selectors are tied to the client version.
+  because the tests' selectors are tied to the client version, and every
+  `web/scripts` patch to apply: the build stops on a patch that no longer
+  matches unless `web/expected-skips.txt` lists it for that build, with the
+  reason. Run the build with `WEB_PATCH_SKIPS=warn` to see every miss at once.
 - **Release branches.** Dependabot only targets `main`; cherry-pick security
   updates to `release/*`.
 
