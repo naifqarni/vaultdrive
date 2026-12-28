@@ -117,10 +117,10 @@ func (s *Server) authenticate(c *ctx) error {
 	if !ok {
 		return unauthorized
 	}
-	// An organization's own host serves only its accounts: a session of
-	// another account is refused there on every request, not only at
-	// sign-in (mayUseHost).
-	if org, onOrgHost := s.hostOrg(c.r); onOrgHost && org != tenantID {
+	// An organization's own host serves only its accounts, and once it
+	// works they are served there only: a session elsewhere is refused on
+	// every request, not only at sign-in (mayUseHost, org_home.go).
+	if !s.tenantMayUseHost(c.r, tenantID) {
 		return unauthorized
 	}
 	// Suspending or disabling ends the account's sessions; one made in
@@ -177,6 +177,13 @@ func (s *Server) authenticate(c *ctx) error {
 			s.auditTwoFactorRefusal(c)
 		}
 		return err
+	}
+	// A full session of one of the organization's own accounts on its
+	// address: the address works (org_home.go). Only after every check
+	// above, so a suspended member, a blocked network or a sign-in still
+	// waiting for its second factor cannot close the main address.
+	if tenantID != "" && limit == "" {
+		s.noteOrgHomeUsed(c, tenantID)
 	}
 	return nil
 }
@@ -484,6 +491,17 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	}
 	if n > 0 {
 		table = "guest_sessions"
+	} else {
+		// A session is renewed only where it may be used (authenticate):
+		// left as it is, so that it still works on its own address.
+		var tenant string
+		err := c.db().QueryRowContext(c.Context(), `SELECT u.tenant_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, req.UID).Scan(&tenant)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil && !s.tenantMayUseHost(c.r, tenant) {
+			return nil, errInvalidRefresh
+		}
 	}
 	access, refresh, result, err := s.rotateSession(c.Context(), table, req.UID, req.RefreshToken)
 	if err != nil {

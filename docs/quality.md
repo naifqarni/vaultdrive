@@ -132,7 +132,7 @@ README's coverage table.
 
 ### Fuzzing
 
-14 fuzz targets cover the code that reads untrusted bytes:
+16 fuzz targets cover the code that reads untrusted bytes:
 
 | Target | Package | Input |
 |---|---|---|
@@ -145,6 +145,7 @@ README's coverage table.
 | FuzzOriginAllowed | server | WebAuthn origin check: an allowed origin must be the RP or a subdomain |
 | FuzzStorageToken | server | Block URL tokens: only the token minted for that block and operation passes |
 | FuzzUnmarshalClientMessage, FuzzUnmarshalServerMessage, FuzzUnmarshalCommit, FuzzUnmarshalEvent, FuzzVerifyToken | rts | The Docs relay's protobuf frames and connection tokens |
+| FuzzOccurrences, FuzzParseTrigger | calrecur | Calendar repeat rules (RRULE) and alarm trigger durations |
 
 The HTTP targets assert that no input gets a 5xx answer. They found two bugs,
 both fixed with the targets:

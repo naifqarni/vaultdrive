@@ -114,7 +114,7 @@ func lockedVolume(tx *sql.Tx, userID, volumeID string) (photos bool, err error) 
 	if locked != 1 || orgID != "" {
 		return false, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The volume is not locked")
 	}
-	return volumeType(tx, volumeID) == volumeTypePhotos, nil
+	return isPhotoVolume(context.TODO(), tx, volumeID)
 }
 
 // signingKey is the address key a restore re-encrypts and signs with.
@@ -456,7 +456,7 @@ func (s *Server) restoreInto(ctx context.Context, tx *sql.Tx, userID, from strin
 	}
 	var into string
 	if photos {
-		into, err = s.userPhotoVolume(tx, userID)
+		into, err = s.userPhotoVolume(ctx, tx, userID)
 	} else {
 		into, err = s.mainVolume(tx, userID)
 	}
@@ -466,7 +466,7 @@ func (s *Server) restoreInto(ctx context.Context, tx *sql.Tx, userID, from strin
 	if err := lockVolume(ctx, tx, into); err != nil {
 		return "", err
 	}
-	intoRoot, err := volumeRoot(tx, into)
+	intoRoot, err := volumeRoot(ctx, tx, into)
 	if err != nil {
 		return "", err
 	}

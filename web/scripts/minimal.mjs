@@ -880,9 +880,6 @@ patch('applications/account/src/app/public-app/layout/LayoutFooter.tsx', 'no Ter
 patch('applications/account/src/app/public-app/layout/Layout.tsx', 'no version on phones', [
     [/<p\s+data-testid="layout-footer:version-text"[\s\S]*?<\/p>/, ''],
 ]);
-patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'no terms sentence on sign-up', [
-    [/const terms = \(\s*<div className="mt-4 text-sm text-center">[\s\S]*?<\/div>\s*\);/, 'const terms = null;'],
-]);
 hide('packages/components/components/version/AppVersion.tsx', 'no version in the sidebars', /const AppVersion = \([^)]*\) => \{/);
 // 7d. The logo on the sign-in pages linked to <domain>/<app>, Proton's product pages; it is a plain logo.
 patch('applications/account/src/app/public-app/layout/Layout.tsx', 'logo is not a link', [

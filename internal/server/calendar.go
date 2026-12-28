@@ -100,18 +100,6 @@ func (s *Server) calendarRoutes() {
 // calMember is one row of calendar_members.
 type calMember = store.CalendarMember
 
-const calMemberCols = `id, calendar_id, user_id, address_id, email, permissions, name, description, color, display, priority, flags`
-
-func scanCalMember(row interface{ Scan(...any) error }) (*calMember, error) {
-	var m calMember
-	err := row.Scan(&m.ID, &m.CalendarID, &m.UserID, &m.AddressID, &m.Email, &m.Permissions,
-		&m.Name, &m.Description, &m.Color, &m.Display, &m.Priority, &m.Flags)
-	if err != nil {
-		return nil, err
-	}
-	return &m, nil
-}
-
 // calendarMember returns the signed-in user's member of a calendar. A user
 // with no member there gets errCalendarNotFound, as if the calendar did not exist;
 // one whose member lacks any bit of perm gets errCalendarPermission. A user

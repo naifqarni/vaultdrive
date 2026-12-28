@@ -137,6 +137,11 @@
 #     every sign-up is Drive's, QR sign-in, the version number and the Terms and Privacy links go,
 #     and Docs leaves the app switcher (documents are made in the office suite).
 #     WEB_FULL_UI=1 skips it.
+# Every patch above is a text replacement, so one can stop matching when e2e/webclients.lock
+# moves. That stops the build: patch_step (web/build-deps.sh) fails on any line a patch prints on
+# stderr ("... not found, skipped") unless web/expected-skips.txt lists it for this build
+# (web/scripts/patch-check.mjs). When bumping the pin, WEB_PATCH_SKIPS=warn lists every miss in
+# one run; never ship such a build.
 # The http-only patches the e2e rig applies (SDK and websocket protocol) are not applied: a
 # production deployment is https.
 #

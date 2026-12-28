@@ -11,8 +11,10 @@
 # web/openpgp/build.sh skips an OpenPGP.js it has already built.
 #
 # Reads only: this file, e2e/webclients.lock, e2e/scripts/{prune-internal-deps,patched-deps,
-# replace-unpublished-deps}.mjs, e2e/packages, web/scripts/crypto-profile.mjs (its --deps half) and
-# web/openpgp. Keep the drive-deps stage of web/Dockerfile in step with this list.
+# replace-unpublished-deps}.mjs, e2e/packages, web/scripts/crypto-profile.mjs (its --deps half),
+# web/scripts/patch-check.mjs and web/openpgp. Keep the drive-deps stage of web/Dockerfile in step
+# with this list. web/expected-skips.txt is not on it on purpose: patch_step finds no list there, so
+# the --deps half may not skip anything, and editing the list never rebuilds this layer.
 set -euo pipefail
 
 checkout() { # <dir> <commit>
@@ -27,6 +29,22 @@ checkout() { # <dir> <commit>
     # Start from the pristine commit every time, so the patches below apply exactly once.
     git -C "$src" checkout -q -f "$commit"
     git -C "$src" clean -q -fdx -e node_modules -e '**/node_modules'
+}
+
+# Runs one web/scripts patch and stops the build when it skips something web/expected-skips.txt
+# does not list for this build (web/scripts/patch-check.mjs). The patch's stderr is kept aside,
+# then shown. The scope is patch_scope (drive_patches and docs_source set it, deps otherwise), plus
+# "+brand" when BRAND_DOMAIN rebrands the build.
+patch_step() { # <command...>
+    local err status=0 scope="${patch_scope:-deps}${BRAND_DOMAIN:++brand}"
+    err="$(mktemp)"
+    "$@" 2>"$err" || status=$?
+    cat "$err" >&2
+    if [ "$status" -eq 0 ]; then
+        node "$repo/web/scripts/patch-check.mjs" "$repo/web/expected-skips.txt" "$scope" "$err" || status=$?
+    fi
+    rm -f "$err"
+    return "$status"
 }
 
 check_node() { # <version>
@@ -61,7 +79,7 @@ drive_deps() {
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...' --filter 'proton-verify...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
-    node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
+    patch_step node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
