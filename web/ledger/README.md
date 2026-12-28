@@ -27,16 +27,17 @@ What it does:
 4. **Global stylesheet** `ledger.scss` (copied to `packages/styles/scss/_ledger.scss` and
    `@use`d by each app's `app.scss`): the non-colour tokens, Arabic metrics, page-title rule,
    lockup and host chip.
-5. **Accent colour.** Teal is the default; a signed-in person can pick Graphite, Plum, Clay or
-   Rose in Settings > Appearance (`accent/VdAccentSection.tsx`, under the themes). The accents are
+5. **Accent colour.** Graphite is the brand (`VD_BRAND_ACCENT` in `accent/vdAccent.ts`) and the
+   default; a signed-in person can pick Teal (the base palette), Plum, Clay or Rose in Settings > Appearance (`accent/VdAccentSection.tsx`, under the themes). The accents are
    defined once, in `ledger-accents.css` (accent tokens only, light and dark; generated with its
    contrast report by `node web/ledger/accent-gen.cjs`, which fails below the minimums). ledger.mjs
    writes, into the light and dark theme files, one `:root[data-fss-accent='<id>']` block per
    accent with every Ledger and Proton variable that changes. The choice is the `fss-accent`
    cookie on the parent domain (path /, a year, SameSite=Lax, Secure on https), so it follows the
    person across the apps in that browser; it is not saved on the server. `StandardPrivateApp`
-   sets `data-fss-accent` on `<html>` as each signed-in app loads; the sign-in and sign-up pages
-   never do, and the high contrast themes keep teal.
+   sets `data-fss-accent` on `<html>` as each signed-in app loads; the signed-out pages (the
+   Account app's public entry, Drive's public links) always set the brand, whatever the cookie
+   says, and the high contrast themes keep teal.
 
 ## Tokens you can use (final names)
 

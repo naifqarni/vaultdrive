@@ -263,20 +263,21 @@ input[autocomplete='username'] {
 
 // ---------------------------------------------------------------------------------------------
 // Journey: every signed-out page and every sign-up step share one side panel on wide screens
-// (LedgerAuthAside). A deep teal sheet with the lockup, one sentence, and a field of sheets drawn
+// (LedgerAuthAside). A Graphite sheet (the brand: Graphite's light ink, #32353d, in
+// web/ledger/ledger-accents.css) with the lockup, one sentence, and a field of sheets drawn
 // from the mark, one of them sealed. No gradient, no picture. On narrow screens the panel goes
-// and a thin teal edge at the top of the page keeps the thread.
+// and a thin edge in the brand ink at the top of the page keeps the thread.
 .ledger-auth-aside {
 	display: none;
 }
 
 .ledger-auth-split {
 	--auth-aside-w: clamp(22rem, 38vw, 36rem);
-	--auth-aside-bg: oklch(0.33 0.055 189);
+	--auth-aside-bg: oklch(0.33 0.014 265); // #32353d
 	--auth-aside-line: oklch(1 0 0 / 0.14);
-	--auth-aside-text: oklch(0.98 0.01 189);
-	--auth-aside-weak: oklch(0.86 0.03 189);
-	--auth-aside-seal: oklch(0.86 0.09 189);
+	--auth-aside-text: oklch(0.98 0.003 265);
+	--auth-aside-weak: oklch(0.86 0.01 265);
+	--auth-aside-seal: oklch(0.82 0.014 265);
 
 	border-block-start: 3px solid var(--ink);
 }

@@ -14,7 +14,8 @@
 @font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 600; font-display: swap; size-adjust: 104%; src: url(fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; }
 @font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url(fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
 
-/* ---------- Tokens: the Ledger values (web/ledger/ledger-themes.css, light and dark). */
+/* ---------- Tokens: the Ledger values (web/ledger/ledger-themes.css, light and dark). The ink (buttons)
+   is the brand, Graphite (web/ledger/ledger-accents.css). */
 :root {
   --bg: #ffffff;
   --panel: #f8f5f1;
@@ -26,9 +27,9 @@
   --text: #1b1916;
   --text-weak: #62605d;
   --text-hint: #7b7875;
-  --ink: #1b1916;
-  --ink-hover: #44423f;
-  --ink-press: #0f0d0a;
+  --ink: #32353d;
+  --ink-hover: #23262d;
+  --ink-press: #1a1d24;
   --text-on-ink: #ffffff;
   --signal: #2f64d6;
   --signal-text: #2858bf;
@@ -72,9 +73,9 @@
   --text: #ece9e5;
   --text-weak: #b3b1ad;
   --text-hint: #8e8c88;
-  --ink: #ece9e5;
-  --ink-hover: #ffffff;
-  --ink-press: #d3d0cd;
+  --ink: #d4d7e0;
+  --ink-hover: #e5e8ee;
+  --ink-press: #c0c4cc;
   --text-on-ink: #111111;
   --signal: #6392f1;
   --signal-text: #8fb4fb;

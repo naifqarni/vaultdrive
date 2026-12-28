@@ -828,10 +828,12 @@ patch(
 );
 
 // ---------------------------------------------------------------------------------------------
-// 12. The accent colour (web/ledger/accent): teal by default, or one of ledger-accents.css, picked in
-// Settings > Appearance and remembered in a cookie on the parent domain (vdAccent.ts). Each signed-in
-// app sets data-fss-accent on <html> as StandardPrivateApp loads, before its first render; the theme
-// files (section 1) carry the variables per accent. The sign-in and sign-up pages never set it.
+// 12. The accent colour (web/ledger/accent): Graphite, the brand, by default, or another of
+// ledger-accents.css (Teal is the base palette), picked in Settings > Appearance and remembered in a
+// cookie on the parent domain (vdAccent.ts). Each signed-in app sets data-fss-accent on <html> as
+// StandardPrivateApp loads, before its first render; the theme files (section 1) carry the variables
+// per accent. The signed-out pages (the Account app's public entry: sign-in, sign-up, forgot
+// password, invitations; Drive's public links) always set the brand, VD_BRAND_ACCENT.
 {
     const themesDir = 'packages/components/containers/themes';
     if (!has(themesDir)) {
@@ -858,6 +860,29 @@ patch(
     "import StorageListener from './StorageListener';\nimport { applyStoredAccent } from '../themes/vdAccent';\n\n// vaultdrive: the person's accent colour, as soon as a signed-in app loads (web/scripts/ledger.mjs, section 12).\napplyStoredAccent();\n",
     'accent colour in the signed-in apps'
 );
+// The public entries import vdAccent from @proton/components, which lists every importable path
+// in its package.json "exports".
+{
+    const pkgFile = 'packages/components/package.json';
+    if (has(pkgFile)) {
+        const pkg = JSON.parse(read(pkgFile));
+        if (pkg.exports && typeof pkg.exports === 'object' && !pkg.exports['./containers/themes/vdAccent']) {
+            pkg.exports['./containers/themes/vdAccent'] = './containers/themes/vdAccent.ts';
+            write(pkgFile, JSON.stringify(pkg, null, 4) + '\n');
+        }
+    }
+}
+for (const [entry, anchor, what] of [
+    ['applications/account/src/app/public-app/index.tsx', "import './style';\n", 'brand colour on the signed-out pages'],
+    ['applications/drive/src/app/urls.tsx', "import './style';\n", "brand colour on Drive's public links"],
+]) {
+    patch(
+        entry,
+        anchor,
+        `${anchor}import { applyBrandAccent } from '@proton/components/containers/themes/vdAccent';\n\n// vaultdrive: signed-out pages show the brand colour, whatever accent this browser picked (web/scripts/ledger.mjs, section 12).\napplyBrandAccent();\n`,
+        what
+    );
+}
 const themesSection = 'packages/components/containers/themes/ThemesSection.tsx';
 patch(
     themesSection,
