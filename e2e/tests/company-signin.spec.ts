@@ -598,6 +598,12 @@ test('f. on the organization\'s own address the sign-in page offers single sign-
             await button(b.page).click();
             await b.page.waitForURL((u) => u.origin === new URL(keycloakURL).origin, { timeout: 30_000 });
             await keycloakSignIn(b.page, staff);
+            // A browser the account has not used: the keys open with the backup password.
+            const device = b.page.getByRole('button', { name: 'Use backup password instead' });
+            await expect(device).toBeVisible({ timeout: 60_000 });
+            await device.click();
+            await b.page.locator('input[type=password]').first().fill(staff.backup);
+            await b.page.keyboard.press('Enter');
             await b.page.waitForURL((u) => /^\/u\/\d+\//.test(u.pathname), { timeout: 90_000 });
             await shot(b.page, 'org-signin-button-done');
         } finally {
