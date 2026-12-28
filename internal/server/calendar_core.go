@@ -494,7 +494,7 @@ func calendarPassphrases(cx context.Context, q dbQuerier, calendarID string, mem
 			}
 			mps = append(mps, J{"MemberID": memberID, "Passphrase": armored, "Signature": sig})
 		}
-		invs, err := calendarPassphraseInvitationsJSON(q, p.ID)
+		invs, err := calendarPassphraseInvitationsJSON(cx, q, p.ID)
 		if err != nil {
 			return nil, err
 		}

@@ -519,7 +519,7 @@ func (s *Server) removeOrgLink(c *ctx) (J, error) {
 			}
 			revoked += n
 			// Calendars shared across the link go the same way.
-			if n, err = revokeCalendarsAcross(tx, pair[0], pair[1]); err != nil {
+			if n, err = revokeCalendarsAcross(context.TODO(), tx, pair[0], pair[1]); err != nil {
 				return err
 			}
 			revoked += n
