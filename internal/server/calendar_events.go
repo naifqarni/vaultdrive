@@ -1225,7 +1225,7 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	if err := alarms.flush(tx); err != nil {
 		return nil, err
 	}
-	if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, id, calActionCreate, ""); err != nil {
+	if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, id, calActionCreate, ""); err != nil {
 		return nil, err
 	}
 	hook := calendarEventHook{CalendarID: m.CalendarID, EventID: id, SharedEventID: sharedID, UID: meta.UID,
@@ -1356,7 +1356,7 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err := alarms.flush(tx); err != nil {
 		return nil, err
 	}
-	if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
+	if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
 		return nil, err
 	}
 	hook := calendarEventHook{CalendarID: m.CalendarID, EventID: e.ID, SharedEventID: e.SharedEventID, UID: meta.UID,
@@ -1388,7 +1388,7 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err := alarms.flush(tx); err != nil {
 		return err
 	}
-	return addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, "")
+	return addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, "")
 }
 
 // ---- The calendar's own event loop (modelevents) ----
@@ -1495,7 +1495,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 		res["CalendarModelEventID"], res["Refresh"] = latest, calRefreshAll
 		return res, nil
 	}
-	members, err := calendarMembers(c.db(), calID)
+	members, err := calendarMembersCtx(c.Context(), c.db(), calID)
 	if err != nil {
 		return nil, err
 	}

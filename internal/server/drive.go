@@ -116,6 +116,14 @@ type querier interface {
 	Exec(string, ...any) (sql.Result, error)
 }
 
+// dbQuerier runs statements both ways: a *sql.Tx, a *sql.DB or the
+// request's c.db(). Code moving to internal/store takes it while some of
+// what it calls still runs without a context.
+type dbQuerier interface {
+	querier
+	store.Querier
+}
+
 // ctxQuerier is what reads with a context need: *sql.DB, *sql.Tx and the
 // request's c.db().
 type ctxQuerier interface {

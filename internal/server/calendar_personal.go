@@ -15,11 +15,11 @@ import (
 // table hold (store migration 20261211083240).
 
 func init() {
-	calendarDeleteHooks = append(calendarDeleteHooks, func(q querier, calendarID string) error {
+	calendarDeleteHooks = append(calendarDeleteHooks, func(q dbQuerier, calendarID string) error {
 		_, err := q.Exec(`DELETE FROM calendar_event_personal WHERE calendar_id=?`, calendarID)
 		return err
 	})
-	calendarMemberDeleteHooks = append(calendarMemberDeleteHooks, func(q querier, memberID string) error {
+	calendarMemberDeleteHooks = append(calendarMemberDeleteHooks, func(q dbQuerier, memberID string) error {
 		_, err := q.Exec(`DELETE FROM calendar_event_personal WHERE member_id=?`, memberID)
 		return err
 	})

@@ -181,7 +181,7 @@ type heldInvite struct {
 // longer be delivered (expired, event gone, address gone, sharing no
 // longer allowed) is dropped. A series goes before its single edits, so
 // that the edits go to the calendar holding the series.
-func (s *Server) deliverHeldInvites(c *ctx, q querier) error {
+func (s *Server) deliverHeldInvites(c *ctx, q dbQuerier) error {
 	rows, err := q.Query(`SELECT h.id, h.invitee_address_id, h.sender_user_id, h.address_key_packet, h.expires,
 		COALESCE(se.organizer_event_id,''), COALESCE(se.organizer_calendar_id,'')
 		FROM calendar_held_invites h LEFT JOIN calendar_shared_events se ON se.shared_event_id=h.shared_event_id

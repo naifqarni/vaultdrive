@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -431,7 +432,7 @@ func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
 // Its calendar members name its addresses, so this runs before they are
 // deleted.
 func closeAccountCalendars(tx *sql.Tx, userID string) error {
-	if err := deleteUserCalendars(tx, userID); err != nil {
+	if err := deleteUserCalendars(context.TODO(), tx, userID); err != nil {
 		return err
 	}
 	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE user_id=? ORDER BY created, id`, userID)
@@ -452,7 +453,7 @@ func closeAccountCalendars(tx *sql.Tx, userID string) error {
 		return err
 	}
 	for _, m := range gone {
-		if err := deleteCalendarMemberRows(tx, m.ID); err != nil {
+		if err := deleteCalendarMemberRows(context.TODO(), tx, m.ID); err != nil {
 			return err
 		}
 	}

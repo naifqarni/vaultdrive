@@ -44,13 +44,6 @@ const userEventContacts = 4 // contacts or a contact group changed (target: labe
 var errTeamReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"Only the team's owner or an organization admin in it can change this team")
 
-// groupQuerier is what the contact group checks run on: a *sql.Tx or the
-// request's c.db().
-type groupQuerier interface {
-	querier
-	store.Querier
-}
-
 // colleagues maps the user IDs of the other enabled, unsuspended members of
 // userID's organization to their primary address (lower case).
 func colleagues(cx context.Context, q store.Querier, userID string) (map[string]string, error) {
@@ -170,7 +163,7 @@ func hasLabel(j J, id string) bool {
 
 // manageGroup checks that userID may change the contact group id, and
 // returns it.
-func manageGroup(cx context.Context, q groupQuerier, userID, id string) (store.ContactGroup, error) {
+func manageGroup(cx context.Context, q dbQuerier, userID, id string) (store.ContactGroup, error) {
 	if strings.HasPrefix(id, orgGroupPrefix) {
 		return store.ContactGroup{}, errOrgContactReadOnly
 	}
@@ -209,7 +202,7 @@ func manageGroup(cx context.Context, q groupQuerier, userID, id string) (store.C
 
 // notifyGroup announces a change of contact group id to its owner and to the
 // members of the owner's organization in it.
-func notifyGroup(cx context.Context, q groupQuerier, id string, extraEmails ...string) error {
+func notifyGroup(cx context.Context, q dbQuerier, id string, extraEmails ...string) error {
 	l, err := store.GetLabel(cx, q, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -220,7 +213,7 @@ func notifyGroup(cx context.Context, q groupQuerier, id string, extraEmails ...s
 	return notifyGroupOf(cx, q, id, l.UserID, extraEmails...)
 }
 
-func notifyGroupOf(cx context.Context, q groupQuerier, id, owner string, extraEmails ...string) error {
+func notifyGroupOf(cx context.Context, q dbQuerier, id, owner string, extraEmails ...string) error {
 	members, err := store.GroupMembers(cx, q, id)
 	if err != nil {
 		return err

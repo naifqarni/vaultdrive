@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"sort"
 	"strconv"
@@ -100,7 +101,7 @@ func newAlarmTracker(q querier, t *alarmTracker) (*alarmTracker, error) {
 // runs out, every two days, or on a reload; the calendar loop's Refresh is
 // not read for alarms), so the changes past the bound are left for that
 // refetch: the reminders about to fire are the ones kept up to date.
-func (t *alarmTracker) flush(q querier) error {
+func (t *alarmTracker) flush(q dbQuerier) error {
 	if t == nil {
 		return nil
 	}
@@ -121,7 +122,7 @@ func (t *alarmTracker) flush(q querier) error {
 	}
 	for _, ch := range limitAlarmChanges(changes) {
 		member, _, _ := strings.Cut(ch.key, " ")
-		if err := addCalendarModelEvent(q, t.calID, calModelAlarm, ch.key, ch.action, member); err != nil {
+		if err := addCalendarModelEvent(context.TODO(), q, t.calID, calModelAlarm, ch.key, ch.action, member); err != nil {
 			return err
 		}
 	}
@@ -372,7 +373,7 @@ func calendarAlarmEntries(calID string, self *calMember, co *coalesced) []J {
 
 // withEventAlarms runs fn, a change to the events with these UIDs in a
 // calendar, and writes the alarm entries it caused.
-func withEventAlarms(q querier, calID string, uids []string, fn func() error) error {
+func withEventAlarms(q dbQuerier, calID string, uids []string, fn func() error) error {
 	t, err := trackEventAlarms(q, calID, uids...)
 	if err != nil {
 		return err

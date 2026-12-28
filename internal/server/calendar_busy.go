@@ -310,11 +310,11 @@ func alarmID(memberID, eventID string, fire int64, trigger string) string {
 
 // alarmViewerTZ is the time zone full-day reminders are read in: the
 // Timezone the request names, else the account's primary time zone.
-func alarmViewerTZ(q querier, userID, requested string) (string, error) {
+func alarmViewerTZ(q dbQuerier, userID, requested string) (string, error) {
 	if requested != "" {
 		return requested, nil
 	}
-	set, err := calendarUserSettingsJSON(q, userID)
+	set, err := calendarUserSettingsJSON(context.TODO(), q, userID)
 	if err != nil {
 		return "", err
 	}

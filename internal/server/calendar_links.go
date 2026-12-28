@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -72,7 +73,7 @@ func init() {
 		}
 		return J{"CalendarUrl": u.json()}, nil
 	}}
-	calendarDeleteHooks = append(calendarDeleteHooks, func(q querier, calendarID string) error {
+	calendarDeleteHooks = append(calendarDeleteHooks, func(q dbQuerier, calendarID string) error {
 		_, err := q.Exec(`DELETE FROM calendar_urls WHERE calendar_id=?`, calendarID)
 		return err
 	})
@@ -128,7 +129,7 @@ func calendarLinkByID(q querier, calendarID, id string) (*calLink, error) {
 
 // calendarLinkOwner checks that the caller administers a personal calendar,
 // the only kind that has links.
-func (c *ctx) calendarLinkOwner(q querier, calID string) (*calMember, error) {
+func (c *ctx) calendarLinkOwner(q dbQuerier, calID string) (*calMember, error) {
 	m, err := c.calendarMember(q, calID, calPermAdmin)
 	if err != nil {
 		return nil, err
@@ -249,7 +250,7 @@ func (s *Server) createCalendarLink(c *ctx) (J, error) {
 			id, calID, *req.AccessLevel, req.CacheKeySalt, req.CacheKeyHash, req.EncryptedCacheKey, encPass, passID, purpose, now); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, calID, calModelURL, id, calActionCreate, ""); err != nil {
+		if err := addCalendarModelEvent(c.Context(), tx, calID, calModelURL, id, calActionCreate, ""); err != nil {
 			return err
 		}
 		var err error
@@ -286,7 +287,7 @@ func (s *Server) updateCalendarLink(c *ctx) (J, error) {
 		if _, err := tx.Exec(`UPDATE calendar_urls SET encrypted_purpose=? WHERE id=? AND calendar_id=?`, purpose, urlID, calID); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, calID, calModelURL, urlID, calActionUpdate, ""); err != nil {
+		if err := addCalendarModelEvent(c.Context(), tx, calID, calModelURL, urlID, calActionUpdate, ""); err != nil {
 			return err
 		}
 		var err error
@@ -319,7 +320,7 @@ func removeCalendarURL(tx *sql.Tx, calID, urlID string) error {
 	if _, err := tx.Exec(`DELETE FROM calendar_urls WHERE id=? AND calendar_id=?`, urlID, calID); err != nil {
 		return err
 	}
-	return addCalendarModelEvent(tx, calID, calModelURL, urlID, calActionDelete, "")
+	return addCalendarModelEvent(context.TODO(), tx, calID, calModelURL, urlID, calActionDelete, "")
 }
 
 // ---- The feed ----

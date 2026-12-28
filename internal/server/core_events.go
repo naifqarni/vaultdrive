@@ -459,7 +459,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		}
 	}
 	if len(p.calTargets) > 0 {
-		if err := s.calendarCoreEvents(c.db(), c.userID, p.calTargets, res); err != nil {
+		if err := s.calendarCoreEvents(c.Context(), c.db(), c.userID, p.calTargets, res); err != nil {
 			return nil, err
 		}
 	}
