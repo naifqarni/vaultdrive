@@ -207,6 +207,17 @@ const AR = {
   "Name": "الاسم",
   "Save": "حفظ",
   "Check now": "تحقق الآن",
+  "Where its people sign in": "أين يسجّل موظفوها الدخول",
+  "Until someone in the organization uses this address, its people can also sign in at the main address. After that they sign in here only, and the main address treats their accounts as unknown.": "إلى أن يستخدم أحد في المؤسسة هذا العنوان، يستطيع موظفوها أيضًا تسجيل الدخول من العنوان الرئيسي. بعد ذلك يسجّلون الدخول من هنا فقط، ويعامل العنوان الرئيسي حساباتهم كأنها غير موجودة.",
+  "Its people sign in at this address only. The main address treats their accounts as unknown.": "يسجّل موظفوها الدخول من هذا العنوان فقط. ويعامل العنوان الرئيسي حساباتهم كأنها غير موجودة.",
+  "If this address stops working, let them use the main address for a while. It is recorded in the audit log.": "إذا توقف هذا العنوان عن العمل، اسمح لهم باستخدام العنوان الرئيسي لفترة. ويُسجَّل ذلك في سجل التدقيق.",
+  "Allow the main address": "السماح بالعنوان الرئيسي",
+  "for {n} hours": "لمدة {n} ساعة",
+  "Its people can also sign in at the main address until {when}.": "يستطيع موظفوها أيضًا تسجيل الدخول من العنوان الرئيسي حتى {when}.",
+  "Close the main address now": "إغلاق العنوان الرئيسي الآن",
+  "Main address allowed": "العنوان الرئيسي مسموح",
+  "This address only": "هذا العنوان فقط",
+  "Not used yet": "لم يُستخدم بعد",
   "Remove": "إزالة",
   "People use {drive} and sign in at {account}.": "يستخدم الأشخاص {drive} ويسجّلون الدخول عبر {account}.",
   "Give the organization its own address under {domain}. Its people then use drive.<name>.{domain} and see only their company's sign-in.": "امنح المؤسسة عنوانًا خاصًا تحت {domain}. يستخدم موظفوها عندها drive.<name>.{domain} ولا يرون إلا صفحة دخول شركتهم.",
@@ -949,6 +960,7 @@ async function addressSection(o, box, reload) {
         state.overview.SingleSignOnService ? t("Their sign-in realm sends people back to this address.") : t("Without our sign-in, people sign in with a password at this address.")];
       body.push(el("ol", { class: "steps" }, [dns, certStep, signinStep].map(([k, n, title, text]) =>
         el("li", {}, el("span", { class: "dot " + k }, n), el("div", {}, el("b", {}, title), el("span", { class: "sub" }, text))))));
+      if (cur.Verified) body.push(homeOnlyBlock(o, box, reload, cur, path));
       if (cur.Verified && cert && cert.State === "valid") {
         body.push(el("div", { class: "callout ok" }, el("p", {}, rich("People use {drive} and sign in at {account}.", {
           drive: el("a", { href: cur.DriveURL, target: "_blank", rel: "noopener" }, cur.DriveURL),
@@ -957,6 +969,35 @@ async function addressSection(o, box, reload) {
     }
   }
   fill(box, card(t("Web address"), status, ...body));
+}
+
+// Where the organization's people sign in (internal/server/org_home.go): the
+// main address too until its own address is first used, then its own only,
+// unless the operator opens the main address again for a few hours.
+function homeOnlyBlock(o, box, reload, cur, path) {
+  const again = () => addressSection(o, box, reload);
+  const now = Date.now() / 1000;
+  let chipEl, text, controls = null;
+  if (!cur.HomeUsed) {
+    chipEl = chip(t("Not used yet"), "warn");
+    text = t("Until someone in the organization uses this address, its people can also sign in at the main address. After that they sign in here only, and the main address treats their accounts as unknown.");
+  } else if (cur.MainUntil > now) {
+    chipEl = chip(t("Main address allowed"), "warn");
+    text = t("Its people can also sign in at the main address until {when}.", { when: when(cur.MainUntil) });
+    controls = el("div", { class: "row" }, action(t("Close the main address now"), async () => { await api("DELETE", path + "/main-address"); await again(); }));
+  } else {
+    chipEl = chip(t("This address only"), "ok");
+    text = t("Its people sign in at this address only. The main address treats their accounts as unknown.") + " " +
+      t("If this address stops working, let them use the main address for a while. It is recorded in the audit log.");
+    const hours = el("select", { "aria-label": t("Allow the main address") },
+      [4, 24, 72, 168].map((n) => el("option", { value: String(n) }, t("for {n} hours", { n }))));
+    hours.value = "24";
+    controls = el("div", { class: "row" }, hours, action(t("Allow the main address"), async () => {
+      await api("PUT", path + "/main-address", { Hours: Number(hours.value) });
+      await again();
+    }));
+  }
+  return el("div", { class: "callout", "data-testid": "home-only" }, el("p", {}, el("b", {}, t("Where its people sign in")), " ", chipEl), el("p", { class: "sub" }, text), controls);
 }
 
 function slug(s) {

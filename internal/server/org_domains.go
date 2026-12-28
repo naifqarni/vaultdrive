@@ -150,7 +150,8 @@ type orgHostCache struct {
 	mu      sync.Mutex
 	loaded  time.Time
 	loading bool
-	byBase  map[string]string // verified base domain -> organization ID
+	byBase  map[string]string  // verified base domain -> organization ID
+	home    map[string]orgHome // organization ID -> its address's state (org_home.go)
 }
 
 func (h *orgHostCache) get() map[string]string {
@@ -183,22 +184,29 @@ func (s *Server) reloadOrgHosts(ctx context.Context) {
 		s.log.Error("custom domains: cannot read them", "err", err)
 		return // keep the old list; try again at the next request
 	}
-	h.byBase, h.loaded = m, time.Now()
+	h.byBase, h.home, h.loaded = m.byBase, m.home, time.Now()
 }
 
-func (s *Server) loadOrgHosts(ctx context.Context) (map[string]string, error) {
-	rows, err := s.st.DB.QueryContext(context.WithoutCancel(ctx), `SELECT domain, org_id FROM org_domains WHERE verified=1`)
+type orgHosts struct {
+	byBase map[string]string
+	home   map[string]orgHome
+}
+
+func (s *Server) loadOrgHosts(ctx context.Context) (orgHosts, error) {
+	m := orgHosts{byBase: map[string]string{}, home: map[string]orgHome{}}
+	rows, err := s.st.DB.QueryContext(context.WithoutCancel(ctx), `SELECT domain, org_id, home_used, main_until FROM org_domains WHERE verified=1`)
 	if err != nil {
-		return nil, err
+		return m, err
 	}
 	defer rows.Close()
-	m := map[string]string{}
 	for rows.Next() {
 		var d, org string
-		if err := rows.Scan(&d, &org); err != nil {
-			return nil, err
+		var h orgHome
+		if err := rows.Scan(&d, &org, &h.used, &h.mainUntil); err != nil {
+			return m, err
 		}
-		m[d] = org
+		m.byBase[d] = org
+		m.home[org] = h
 	}
 	return m, rows.Err()
 }
@@ -241,14 +249,10 @@ func (s *Server) hostOrgBase(r *http.Request) (orgID, base string, ok bool) {
 }
 
 // mayUseHost reports whether userID may sign in on the host the request
-// came to: anywhere outside an organization's custom domain, and on one only
-// for the organization's own accounts. Members of an organization with a
-// custom domain can still use the server's main host.
+// came to: on an organization's own address only the organization's own
+// accounts, and elsewhere every account but those of an organization whose
+// own address works (orgHomeOnly).
 func (s *Server) mayUseHost(r *http.Request, userID string) (bool, error) {
-	org, ok := s.hostOrg(r)
-	if !ok {
-		return true, nil
-	}
 	var tenant string
 	err := s.st.DB.QueryRowContext(r.Context(), `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -257,7 +261,16 @@ func (s *Server) mayUseHost(r *http.Request, userID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return tenant == org, nil
+	return s.tenantMayUseHost(r, tenant), nil
+}
+
+// tenantMayUseHost is mayUseHost for an account of the organization tenant
+// ("" for a personal account).
+func (s *Server) tenantMayUseHost(r *http.Request, tenant string) bool {
+	if org, ok := s.hostOrg(r); ok {
+		return tenant == org
+	}
+	return !s.orgHomeOnly(tenant)
 }
 
 // loginHostRefusal decides what POST /auth/v4/info answers for an account
@@ -543,6 +556,8 @@ func (a *adminAPI) domainRoutes(mux *adminMux) {
 	a.handle(mux, "PUT /api/organizations/{id}/domain", a.setOrgDomain)
 	a.handle(mux, "DELETE /api/organizations/{id}/domain", a.deleteOrgDomain)
 	a.handle(mux, "POST /api/organizations/{id}/domain/check", a.checkOrgDomain)
+	a.handle(mux, "PUT /api/organizations/{id}/domain/main-address", a.allowMainAddress)
+	a.handle(mux, "DELETE /api/organizations/{id}/domain/main-address", a.closeMainAddress)
 	a.handle(mux, "GET /api/domains", a.listDomains)
 }
 
@@ -607,10 +622,10 @@ func (a *adminAPI) orgDomain(r *http.Request) (any, error) {
 	out := J{"Domain": nil, "Target": a.s.ownHost(), "CustomerParent": a.s.customerParent()}
 	var d string
 	var verified bool
-	var checked, created int64
+	var checked, created, homeUsed, mainUntil int64
 	var checkErr string
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT domain, verified, checked, check_error, created FROM org_domains WHERE org_id=?`, id).
-		Scan(&d, &verified, &checked, &checkErr, &created)
+	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT domain, verified, checked, check_error, created, home_used, main_until FROM org_domains WHERE org_id=?`, id).
+		Scan(&d, &verified, &checked, &checkErr, &created, &homeUsed, &mainUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -631,7 +646,12 @@ func (a *adminAPI) orgDomain(r *http.Request) (any, error) {
 		"SSOCallbackURL": ssoRedirectURI(scheme + "://account." + d),
 		// Ours: a name under the server's own domain, which our DNS and
 		// certificates cover; otherwise the customer's own domain.
-		"Ours": parent != "" && strings.HasSuffix(d, "."+parent), "Certificate": nil}
+		"Ours": parent != "" && strings.HasSuffix(d, "."+parent), "Certificate": nil,
+		// Where its accounts sign in (org_home.go): HomeUsed is when the
+		// address was first used, MainUntil the end of the operator's leave
+		// to use the main address, HomeOnly whether the main address is
+		// closed to them now.
+		"HomeUsed": homeUsed, "MainUntil": mainUntil, "HomeOnly": verified && homeUsed != 0 && a.s.now().Unix() >= mainUntil}
 	if verified && r.URL.Query().Get("certificate") != "0" {
 		dom["Certificate"] = a.s.certStatus(r.Context(), d)
 	}
@@ -721,6 +741,8 @@ func (a *adminAPI) assignOrgDomain(ctx context.Context, id, raw string) (string,
 			ON CONFLICT(org_id) DO UPDATE SET verified=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.verified ELSE 0 END,
 			checked=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.checked ELSE 0 END,
 			check_error=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.check_error ELSE '' END,
+			home_used=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.home_used ELSE 0 END,
+			main_until=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.main_until ELSE 0 END,
 			domain=excluded.domain`, id, domain, store.Now())
 		return err
 	})

@@ -550,13 +550,14 @@ func TestOrgDomainMailLinks(t *testing.T) {
 			"Invitation": J{"Email": email, "Data": `{"Address":"` + email + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
 		return s.mails.next(t)
 	}
-	if m := invite(onHost(s.alice, "drive.acme.vault.test"), "ali@company.example"); !strings.Contains(m.body, "https://account.acme.vault.test/join#token=") {
-		t.Fatalf("invitation from Acme's host: %s", m.body)
-	}
 	// The invitee joins Acme, so their link is Acme's whichever host the
-	// administrator used.
+	// administrator used: the main one (before Acme's own address is used,
+	// which closes the main one to Acme, org_home.go), then Acme's.
 	if m := invite(s.alice, "bo@company.example"); !strings.Contains(m.body, "https://account.acme.vault.test/join#token=") {
 		t.Fatalf("invitation from the main host: %s", m.body)
+	}
+	if m := invite(onHost(s.alice, "drive.acme.vault.test"), "ali@company.example"); !strings.Contains(m.body, "https://account.acme.vault.test/join#token=") {
+		t.Fatalf("invitation from Acme's host: %s", m.body)
 	}
 	// A customer's own domain from before is not checked again once
 	// verified, so links with tokens do not go there.
@@ -608,8 +609,9 @@ func TestOrgDomainEveryMailLink(t *testing.T) {
 	carol.ok("POST", "/calendar/v1/"+calID+"/members", shareCalendarBody(carol.firstAddressID(), 96, "erin@mail.test"))
 	expect("calendar share", s.mails.next(t), "https://calendar.vault.test/share?CalendarID=")
 
-	// Inviting a member, from Acme's host and from the main one.
-	for i, c := range []*client{onHost(alice, "drive.acme.vault.test"), alice} {
+	// Inviting a member, from the main host and from Acme's (which, once
+	// used, closes the main one to Acme's accounts, org_home.go).
+	for i, c := range []*client{alice, onHost(alice, "drive.acme.vault.test")} {
 		email := fmt.Sprintf("ali%d@company.example", i)
 		c.ok("POST", "/core/v4/members", J{"Name": "Ali", "MaxSpace": 1 << 20, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false,
 			"Invitation": J{"Email": email, "Data": `{"Address":"` + email + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
@@ -617,7 +619,7 @@ func TestOrgDomainEveryMailLink(t *testing.T) {
 	}
 
 	// Reminders to the organization's members.
-	sent := alice.ok("POST", "/core/v4/organizations/2fa/remind", nil)["Sent"].(float64)
+	sent := onHost(alice, "drive.acme.vault.test").ok("POST", "/core/v4/organizations/2fa/remind", nil)["Sent"].(float64)
 	if sent < 1 {
 		t.Fatal("no reminder sent")
 	}
@@ -639,7 +641,7 @@ func TestOrgDomainEveryMailLink(t *testing.T) {
 	}
 
 	// The SSO callback the organization gives its identity provider.
-	if got := alice.ok("GET", "/core/v4/organizations/sso", nil)["CallbackURL"]; got != "https://account.acme.vault.test/api/auth/sso/callback" {
+	if got := onHost(alice, "drive.acme.vault.test").ok("GET", "/core/v4/organizations/sso", nil)["CallbackURL"]; got != "https://account.acme.vault.test/api/auth/sso/callback" {
 		t.Errorf("SSO callback: %v", got)
 	}
 
