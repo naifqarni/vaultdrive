@@ -1,8 +1,10 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -34,16 +36,63 @@ func TestDocsRelayLocksTheDocumentNotTheVolume(t *testing.T) {
 	dp := "/docs/volumes/" + v + "/documents/" + doc
 	ed := connect(t, c.base, token(t, c, dp, nil))
 	ed.joined(0)
+	// Whether an update is stored: pending, or folded into the newest
+	// commit once old enough.
+	stored := func(du []byte) bool {
+		t.Helper()
+		rows, err := st.SystemQ("test").Query(`SELECT data FROM doc_updates WHERE volume_id=? AND link_id=?`, v, doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all [][]byte
+		for rows.Next() {
+			var u []byte
+			if err := rows.Scan(&u); err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, u)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+		var data []byte
+		err = st.SystemQ("test").QueryRow(`SELECT data FROM doc_commits WHERE volume_id=? AND link_id=? ORDER BY rowid DESC LIMIT 1`, v, doc).Scan(&data)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			t.Fatal(err)
+		default:
+			commit, err := rts.UnmarshalCommit(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, commit.Updates...)
+		}
+		for _, u := range all {
+			if bytes.Equal(u, du) {
+				return true
+			}
+		}
+		return false
+	}
 
 	// hold runs fn in a transaction that stays open until the returned
 	// function is called. With VAULTDRIVE_TEST_TX_REPLAY the first run is
 	// rolled back: it does not wait, so the one held is the one that commits.
+	// It runs on a pool of its own, as another server would: the server's
+	// pool may have one connection only (VAULTDRIVE_TEST_ONE_CONN).
+	other, err := st.Another()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	other.ReplayTx = st.ReplayTx
 	hold := func(fn func(tx *sql.Tx) error) (release func()) {
 		in, out := make(chan error), make(chan struct{})
 		done := make(chan error, 1)
 		go func() {
-			replay, held := st.ReplayTx, false
-			done <- st.TxContext(store.System(context.Background(), "test"), func(tx *sql.Tx) error {
+			replay, held := other.ReplayTx, false
+			done <- other.TxContext(store.System(context.Background(), "test"), func(tx *sql.Tx) error {
 				err := fn(tx)
 				if replay {
 					replay = false
@@ -85,6 +134,7 @@ func TestDocsRelayLocksTheDocumentNotTheVolume(t *testing.T) {
 	// Another write to the volume is in progress.
 	release := hold(func(tx *sql.Tx) error { return store.Lock(tx, "volume:"+v) })
 	du, id := newUpdate("alice@example.test")
+	first := du
 	ed.send(rts.MarshalClientUpdates([][]byte{du}))
 	if !acked(id, 3*time.Second) {
 		t.Fatal("an edit waited for another write to its volume")
@@ -97,18 +147,18 @@ func TestDocsRelayLocksTheDocumentNotTheVolume(t *testing.T) {
 		return err
 	})
 	du, _ = newUpdate("alice@example.test")
+	refused := du
 	ed.send(rts.MarshalClientUpdates([][]byte{du}))
 	time.Sleep(300 * time.Millisecond) // the update is waiting for the folder's row
 	release()
 	if code := closeCode(t, ed); code != rts.CloseInternalError {
 		t.Fatalf("an edit stored while its folder was trashed (closed with %d)", code)
 	}
-	var n int
-	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM doc_updates WHERE volume_id=? AND link_id=?`, v, doc).Scan(&n); err != nil {
-		t.Fatal(err)
+	if !stored(first) {
+		t.Fatal("the update before the trash was not stored")
 	}
-	if n != 1 {
-		t.Fatalf("%d updates stored, want 1 (the one before the trash)", n)
+	if stored(refused) {
+		t.Fatal("an update was stored while its folder was trashed")
 	}
 }
 

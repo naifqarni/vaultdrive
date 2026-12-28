@@ -89,7 +89,7 @@ func OpenPostgresReadOnly(dsn string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	return &Store{DB: db, Dialect: "postgres", rls: rls}, nil
+	return &Store{DB: db, Dialect: "postgres", rls: rls, listenCfg: cfg}, nil
 }
 
 var (
