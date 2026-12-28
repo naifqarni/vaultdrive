@@ -180,7 +180,7 @@ func (s *Server) legacyTrash(c *ctx) (J, error) {
 				if x.parent && (x.id == "" || parents[x.id] != nil) {
 					continue
 				}
-				l, err := getLink(c.db(), a.volumeID, x.id)
+				l, err := getLink(c.Context(), c.db(), a.volumeID, x.id)
 				if errors.Is(err, errNotFound) {
 					continue
 				}

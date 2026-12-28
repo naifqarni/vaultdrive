@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -46,7 +47,7 @@ func (s *Server) viaToken(h handler) handler {
 // tokenJSON describes the item behind a public link with the keys a visitor
 // needs to open it (TokenResponseDto).
 func (s *Server) tokenJSON(q querier, u *shareURL) (J, error) {
-	l, err := getLink(q, u.VolumeID, u.LinkID)
+	l, err := getLink(context.TODO(), q, u.VolumeID, u.LinkID)
 	if err != nil {
 		return nil, err
 	}

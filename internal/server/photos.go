@@ -280,7 +280,7 @@ func savePhoto(tx *sql.Tx, volumeID string, l *link, p *photoCommit) error {
 	main := optStr(p.MainPhotoLinkID)
 	if main != nil {
 		mainID := main.(string)
-		m, err := getLink(tx, volumeID, mainID)
+		m, err := getLink(context.TODO(), tx, volumeID, mainID)
 		if err != nil || m.Type != linkFile || m.ID == l.ID {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The main photo does not exist")
 		}
@@ -380,7 +380,7 @@ func missingRelated(q querier, l *link, batch map[string]bool) error {
 
 // photoLink loads a photo file link on the volume.
 func photoLink(q querier, volumeID, linkID string) (*link, *photoRow, error) {
-	l, err := getLink(q, volumeID, linkID)
+	l, err := getLink(context.TODO(), q, volumeID, linkID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -404,7 +404,7 @@ type albumRow struct {
 }
 
 func getAlbum(q querier, volumeID, id string) (*link, *albumRow, error) {
-	l, err := getLink(q, volumeID, id)
+	l, err := getLink(context.TODO(), q, volumeID, id)
 	if errors.Is(err, errNotFound) || (err == nil && l.Type != linkAlbum) {
 		return nil, nil, errf(http.StatusUnprocessableEntity, codeNotExists, "The album does not exist")
 	}
@@ -693,7 +693,7 @@ func (s *Server) loadPhotoLinks(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		l, err := getLink(c.db(), volumeID, id)
+		l, err := getLink(c.Context(), c.db(), volumeID, id)
 		if errors.Is(err, errNotFound) {
 			continue
 		}
@@ -737,7 +737,7 @@ func (s *Server) getPhotoShare(c *ctx) (J, error) {
 		Scan(&creator, &addressID, &key, &pass, &passSig, &linkID); err != nil {
 		return nil, err
 	}
-	root, err := getLink(c.db(), volumeID, linkID)
+	root, err := getLink(c.Context(), c.db(), volumeID, linkID)
 	if err != nil {
 		return nil, err
 	}
@@ -865,7 +865,7 @@ func (s *Server) deleteLegacyPhotoShare(c *ctx) (J, error) {
 		if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, shareID); err != nil {
 			return err
 		}
-		root, err := getLink(tx, volumeID, linkID)
+		root, err := getLink(c.Context(), tx, volumeID, linkID)
 		if errors.Is(err, errNotFound) {
 			return nil
 		}
@@ -1117,7 +1117,7 @@ func movePhoto(tx *sql.Tx, volumeID, parentID string, l *link, m *photoMove, res
 	if err := touchAlbum(tx, l.ParentID.String); err != nil {
 		return err
 	}
-	return addEvent(tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: parentID, Valid: true}, State: stateActive})
+	return addEvent(context.TODO(), tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: parentID, Valid: true}, State: stateActive})
 }
 
 // photoTarget loads the timeline root or an album that photos can move into.
@@ -1217,7 +1217,7 @@ func (s *Server) setCaptureTime(c *ctx) (J, error) {
 		if _, err := tx.Exec(`UPDATE photos SET capture_time=? WHERE link_id=?`, *req.CaptureTime, l.ID); err != nil {
 			return err
 		}
-		return addEvent(tx, volumeID, evUpdateMeta, l)
+		return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
 	})
 }
 
@@ -1250,7 +1250,7 @@ func (s *Server) changeTags(c *ctx, add bool) (J, error) {
 				return err
 			}
 		}
-		return addEvent(tx, volumeID, evUpdateMeta, l)
+		return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
 	})
 }
 
@@ -1311,7 +1311,7 @@ func (s *Server) favoritePhoto(c *ctx) (J, error) {
 				return err
 			}
 			for _, id := range relatedIDs {
-				rl, err := getLink(tx, volumeID, id)
+				rl, err := getLink(c.Context(), tx, volumeID, id)
 				if err != nil {
 					return err
 				}
@@ -1326,7 +1326,7 @@ func (s *Server) favoritePhoto(c *ctx) (J, error) {
 		for _, id := range relatedIDs {
 			related = append(related, J{"LinkID": id})
 		}
-		return addEvent(tx, volumeID, evUpdateMeta, l)
+		return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
 	})
 	if err != nil {
 		return nil, err
@@ -1347,7 +1347,7 @@ func (s *Server) updatePhotoXAttr(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		l, err := getLink(tx, volumeID, c.r.PathValue("linkID"))
+		l, err := getLink(c.Context(), tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
 		}
@@ -1367,7 +1367,7 @@ func (s *Server) updatePhotoXAttr(c *ctx) (J, error) {
 		if _, err := tx.Exec(`UPDATE revisions SET xattr=? WHERE id=?`, req.XAttr, rev.ID); err != nil {
 			return err
 		}
-		return addEvent(tx, volumeID, evUpdateMeta, l)
+		return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
 	})
 }
 
@@ -1506,7 +1506,7 @@ func (s *Server) insertAlbum(ctx context.Context, volumeID, parentID string, a *
 		if _, err := tx.Exec(`INSERT INTO albums(link_id,volume_id,locked,last_activity) VALUES(?,?,?,?)`, id, volumeID, a.Locked, now); err != nil {
 			return err
 		}
-		return addEvent(tx, volumeID, evCreate, &link{ID: id, ParentID: sql.NullString{String: root, Valid: true}, State: stateActive})
+		return addEvent(ctx, tx, volumeID, evCreate, &link{ID: id, ParentID: sql.NullString{String: root, Valid: true}, State: stateActive})
 	})
 	if err != nil {
 		return nil, err
@@ -1636,7 +1636,7 @@ func (s *Server) updateAlbum(c *ctx) (J, error) {
 		if err := touchAlbum(tx, l.ID); err != nil {
 			return err
 		}
-		return addEvent(tx, volumeID, evUpdateMeta, l)
+		return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
 	})
 }
 
@@ -1860,7 +1860,7 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 			if err := touchAlbum(tx, album.ID); err != nil {
 				return err
 			}
-			return addEvent(tx, volumeID, evUpdateMeta, l)
+			return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
 		})
 		r, err := perLinkResult(d.LinkID, err)
 		if err != nil {
@@ -1921,7 +1921,7 @@ func (s *Server) removeFromAlbum(c *ctx) (J, error) {
 	responses := []J{}
 	for _, id := range ids {
 		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-			l, err := getLink(tx, volumeID, id)
+			l, err := getLink(c.Context(), tx, volumeID, id)
 			if err != nil {
 				return err
 			}
@@ -1950,7 +1950,7 @@ func (s *Server) removeFromAlbum(c *ctx) (J, error) {
 			if err := touchAlbum(tx, album.ID); err != nil {
 				return err
 			}
-			return addEvent(tx, volumeID, evUpdateMeta, l)
+			return addEvent(c.Context(), tx, volumeID, evUpdateMeta, l)
 		})
 		r, err := perLinkResult(id, err)
 		if err != nil {
@@ -1987,7 +1987,7 @@ func (s *Server) findAlbumDuplicates(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, err := getLink(c.db(), volumeID, linkID)
+		l, err := getLink(c.Context(), c.db(), volumeID, linkID)
 		if err != nil {
 			return nil, err
 		}
