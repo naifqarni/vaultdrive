@@ -29,6 +29,10 @@ type stmtCache[V any] struct {
 	entries map[string]*list.Element
 }
 
+// entryOverhead is what one entry costs beyond its text: the map slot, the
+// list element and the entry itself.
+const entryOverhead = 160
+
 type stmtEntry[V any] struct {
 	key  string
 	val  V
@@ -62,7 +66,7 @@ func (c *stmtCache[V]) get(q string, compute func(string) V) V {
 	if len(q) > c.maxStmt {
 		return v
 	}
-	cost := len(q)
+	cost := entryOverhead + len(q)
 	if c.size != nil {
 		cost += c.size(v)
 	}

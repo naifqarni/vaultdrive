@@ -8,7 +8,7 @@ import (
 
 func TestStmtCacheKeepsAndEvicts(t *testing.T) {
 	calls := 0
-	c := newStmtCache[string](64*10, nil) // budget 640 bytes; statements up to 10 bytes kept
+	c := newStmtCache[string](64*10, nil) // statements up to 10 bytes kept
 	upper := func(q string) string { calls++; return strings.ToUpper(q) }
 	if got := c.get("select 1", upper); got != "SELECT 1" {
 		t.Fatalf("got %q", got)
@@ -29,14 +29,13 @@ func TestStmtCacheKeepsAndEvicts(t *testing.T) {
 }
 
 func TestStmtCacheLeastRecentlyUsedGoesFirst(t *testing.T) {
-	c := newStmtCache[string](64*3, nil) // 192 bytes, statements up to 3 bytes
+	c := newStmtCache[string](2*(entryOverhead+3), nil) // room for two 3-byte statements
 	id := func(q string) string { return q }
 	for _, q := range []string{"aaa", "bbb"} {
 		c.get(q, id)
 	}
-	c.used, c.budget = 6, 6 // room for exactly two
-	c.get("aaa", id)        // aaa is now the most recent
-	c.get("ccc", id)        // evicts bbb
+	c.get("aaa", id) // aaa is now the most recent
+	c.get("ccc", id) // evicts bbb
 	if _, ok := c.entries["bbb"]; ok {
 		t.Error("bbb kept, want it evicted as least recently used")
 	}

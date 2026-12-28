@@ -209,7 +209,8 @@ var tablesCache = newStmtCache(4<<20, func(v []string) int { return 16 * len(v) 
 
 // scopedTablesOf returns the scoped tables a statement names, from its FROM,
 // JOIN, UPDATE and INTO clauses, subqueries and CTE bodies included. The
-// result is cached per statement text.
+// result is cached per statement text and shared: callers must not change
+// it.
 func scopedTablesOf(q string) []string { return tablesCache.get(q, findScopedTables) }
 
 func findScopedTables(q string) []string {
@@ -220,7 +221,7 @@ func findScopedTables(q string) []string {
 			out = append(out, t)
 		}
 	}
-	return out
+	return slices.Clip(out)
 }
 
 // checkScope fails a statement that names scoped tables without a scope.
