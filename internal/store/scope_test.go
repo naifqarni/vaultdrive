@@ -45,6 +45,8 @@ func seedTenant(t testing.TB, st *Store, tenant string) (volume, link, share str
 		{`INSERT INTO doc_comments(id, thread_id, type, content, created, modified) VALUES(?,?,1,'c',0,0)`, []any{"cm-" + tenant, "th-" + tenant}},
 		{`INSERT INTO revisions(id, link_id, volume_id, state, created) VALUES(?,?,?,0,0)`, []any{"r-" + tenant, link, volume}},
 		{`INSERT INTO upload_activity(revision_id, at) VALUES(?, 0)`, []any{"r-" + tenant}},
+		{`INSERT INTO contacts(id, user_id, name, cards, created, modified) VALUES(?,?,'n','[]',0,0)`, []any{"c-" + tenant, user}},
+		{`INSERT INTO contact_emails(id, contact_id, user_id, name, email, ord) VALUES(?,?,?,'n','friend@example.com',0)`, []any{"ce-" + tenant, "c-" + tenant, user}},
 	} {
 		if _, err := q.Exec(s.q, s.args...); err != nil {
 			t.Fatalf("seed %s: %s: %v", tenant, s.q, err)
@@ -258,7 +260,7 @@ func TestScopedTablesCoverVolumeData(t *testing.T) {
 	// match every organization's rows. users is the one parent without a
 	// policy, and the user_id path filters on its tenant_id itself.
 	parents := map[string]string{"volume_id": "volumes", "share_id": "shares", "link_id": "links",
-		"share_url_id": "share_urls", "thread_id": "doc_threads", "revision_id": "revisions", "user_id": "users"}
+		"share_url_id": "share_urls", "thread_id": "doc_threads", "revision_id": "revisions", "user_id": "users", "person": "users"}
 	for table, p := range ScopedTables {
 		if p.via == "" || p == guardOnly {
 			continue
@@ -292,8 +294,12 @@ func TestScopedTablesCoverVolumeData(t *testing.T) {
 		if p.via == "" || p == guardOnly {
 			continue
 		}
+		col := p.via
+		if col == "person" {
+			col = "user_id"
+		}
 		var n int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=? AND column_name=?`, table, p.via).Scan(&n); err != nil || n != 1 {
+		if err := q.QueryRow(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=? AND column_name=?`, table, col).Scan(&n); err != nil || n != 1 {
 			t.Errorf("ScopedTables[%s] goes by %s, which the table lacks", table, p.via)
 		}
 	}
@@ -331,6 +337,18 @@ func TestPostgresRowLevelSecurity(t *testing.T) {
 		for table, p := range ScopedTables {
 			if p == guardOnly {
 				continue // no row-level security
+			}
+			if p.via == "person" {
+				// No scope here acts for a person: none sees these rows.
+				for _, q := range []Q{a, b, ab} {
+					if got := count(q, table); got != 0 {
+						t.Errorf("%s: %v sees %d rows without acting for a person", table, ScopeOf(q.Context()), got)
+					}
+				}
+				if got := count(sys, table); got != 2 {
+					t.Errorf("%s: system scope sees %d rows, want 2", table, got)
+				}
+				continue
 			}
 			want := map[string]int{"volumes": 1, "links": 1, "shares": 1, "photo_tags": 1,
 				"share_urls": 1, "share_url_emails": 1, "share_url_codes": 1, "share_url_grants": 1, "public_sessions": 1,
@@ -470,5 +488,90 @@ func BenchmarkScopedQuery(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// A person's contacts show only to a scope acting for that person, within
+// the scope's organizations: not to a colleague in the same organization,
+// not to a scope that names the person but not their organization, and no
+// one can write contacts into another person's.
+func TestPostgresContactsArePerPerson(t *testing.T) {
+	st := scopeTestPostgres(t)
+	if st == nil {
+		t.Skip("VAULTDRIVE_TEST_POSTGRES is not set")
+	}
+	seedTenant(t, st, "a")
+	seedTenant(t, st, "b")
+	sys := st.SystemQ("test")
+	if _, err := sys.Exec(`INSERT INTO users(id, name, srp_salt, srp_verifier, key_salt, max_space, created, tenant_id) VALUES('u-a2','u-a2','','','',0,0,'a')`); err != nil {
+		t.Fatal(err)
+	}
+	st.DB.SetMaxOpenConns(1)
+	bg := context.Background()
+	as := func(scope Scope) Q { return st.With(WithScope(bg, scope)) }
+	count := func(q Q, table string) int {
+		t.Helper()
+		var n int
+		if err := q.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatalf("count %s under %v: %v", table, ScopeOf(q.Context()), err)
+		}
+		return n
+	}
+	for _, c := range []struct {
+		scope Scope
+		want  int
+	}{
+		{TenantScope("a").ForPerson("u-a"), 1},
+		{TenantScope("a", "b").ForPerson("u-a"), 1},
+		{TenantScope("a").ForPerson("u-a2"), 0}, // a colleague
+		{TenantScope("b").ForPerson("u-a"), 0},  // the person, outside their organization
+		{TenantScope("a"), 0},                   // the organization, for no one
+		{TenantScope("b").ForPerson("u-b"), 1},
+	} {
+		for _, table := range []string{"contacts", "contact_emails"} {
+			if got := count(as(c.scope), table); got != c.want {
+				t.Errorf("%s under %v: %d rows, want %d", table, c.scope, got, c.want)
+			}
+		}
+	}
+	// Switching person on one connection takes effect at once, inside
+	// transactions too.
+	if err := st.TxContext(WithScope(bg, TenantScope("a").ForPerson("u-a2")), func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM contact_emails`).Scan(&n); err != nil || n != 0 {
+			return fmt.Errorf("colleague's transaction sees %d: %v", n, err)
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+	if got := count(as(TenantScope("a").ForPerson("u-a")), "contacts"); got != 1 {
+		t.Errorf("after a colleague's transaction, u-a sees %d contacts", got)
+	}
+	me := as(TenantScope("a").ForPerson("u-a2"))
+	for _, w := range []string{
+		`INSERT INTO contacts(id, user_id, name, cards, created, modified) VALUES('planted','u-a','n','[]',0,0)`,
+		`INSERT INTO contact_emails(id, contact_id, user_id, name, email, ord) VALUES('planted','c-a','u-a','n','x@example.com',0)`,
+		`UPDATE contacts SET user_id='u-a' WHERE id='mine'`,
+	} {
+		if _, err := me.Exec(`INSERT INTO contacts(id, user_id, name, cards, created, modified) VALUES('mine','u-a2','n','[]',0,0) ON CONFLICT DO NOTHING`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := me.Exec(w); err == nil {
+			t.Errorf("a colleague wrote another person's contacts: %s", w)
+		}
+	}
+	for _, w := range []string{`UPDATE contacts SET name='x' WHERE id='c-a'`, `DELETE FROM contact_emails WHERE id='ce-a'`} {
+		res, err := me.Exec(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := res.RowsAffected(); n != 0 {
+			t.Errorf("a colleague changed %d of another person's rows: %s", n, w)
+		}
+	}
+	// A system scope stays one: ForPerson does not narrow it.
+	if got := count(st.With(WithScope(bg, SystemScope("test").ForPerson("u-a"))), "contacts"); got != 3 {
+		t.Errorf("system scope with a person sees %d contacts, want 3", got)
 	}
 }

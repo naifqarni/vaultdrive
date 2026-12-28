@@ -74,6 +74,12 @@ func rlsExpr(table string, p scopePath) (using, check string) {
 	case "revision_id":
 		using = `EXISTS (SELECT 1 FROM revisions r WHERE r.id = ` + table + `.revision_id)`
 		check = using
+	case "person":
+		// The person the statement acts for (app.user, set by the guard
+		// from Scope.User), and only within the scope's organizations: a
+		// scope with no person sees none of these rows.
+		using = table + `.user_id = current_setting('app.user', true) AND EXISTS (SELECT 1 FROM users u WHERE u.id = ` + table + `.user_id AND u.tenant_id = ANY (` + rlsTenants + `))`
+		check = using
 	case "user_id":
 		// users has no policy of its own; its tenant_id is the
 		// organization (or, outside one, the account itself).
