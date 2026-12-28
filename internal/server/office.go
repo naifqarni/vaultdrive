@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -63,8 +64,12 @@ func (s *Server) officeToken(c *ctx) (J, error) {
 // officeRights is what a user may do with a file in the office editor right
 // now: open it (else an error), and change it.
 func (s *Server) officeRights(userID, volumeID, linkID string) (*link, bool, error) {
-	// The relay asks outside any request; the user's own access decides.
-	q := s.st.SystemQ("office editor: rights")
+	// The relay asks outside any request; the user's own access decides,
+	// with their own scope (actingQ).
+	q, err := s.actingQ(context.Background(), userID, "")
+	if err != nil {
+		return nil, false, err
+	}
 	a, err := s.volumeAccessIn(q, userID, volumeID)
 	if err != nil {
 		return nil, false, err

@@ -24,11 +24,15 @@ import (
 // The organizations that shared with the user are what row-level security
 // lets the request read besides its own.
 func (s *Server) requestScope(c *ctx) (store.Scope, error) {
-	if c.publicURL != "" {
+	return s.scopeFor(c.Context(), c.userID, c.tenantID, c.publicURL)
+}
+
+func (s *Server) scopeFor(ctx context.Context, userID, tenant, urlID string) (store.Scope, error) {
+	if urlID != "" {
 		var tenant string
-		err := s.st.SystemQ("public link session: owner of the link").QueryRowContext(c.Context(),
+		err := s.st.SystemQ("public link session: owner of the link").QueryRowContext(ctx,
 			`SELECT v.tenant_id FROM share_urls u JOIN shares sh ON sh.id=u.share_id JOIN volumes v ON v.id=sh.volume_id WHERE u.id=?`,
-			c.publicURL).Scan(&tenant)
+			urlID).Scan(&tenant)
 		if errors.Is(err, sql.ErrNoRows) {
 			return store.Scope{}, errf(422, codeNotExists, "The link is no longer available")
 		}
@@ -37,17 +41,40 @@ func (s *Server) requestScope(c *ctx) (store.Scope, error) {
 		}
 		return store.TenantScope(tenant), nil
 	}
-	others, err := s.sharedTenants(c, c.userID, c.tenantID)
+	others, err := s.sharedTenants(ctx, userID, tenant)
 	if err != nil {
 		return store.Scope{}, err
 	}
-	return store.TenantScope(c.tenantID, others...), nil
+	return store.TenantScope(tenant, others...), nil
+}
+
+// actingQ runs statements with the scope a request of userID, or of a
+// visitor of the public link urlID, would have (requestScope): for checks
+// made for them outside a request, such as those of open live-editing
+// connections, so that row-level security bounds them as it bounds the
+// person's requests. A user who has gone answers errNotFound.
+func (s *Server) actingQ(ctx context.Context, userID, urlID string) (store.Q, error) {
+	var tenant string
+	if urlID == "" {
+		err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.Q{}, errNotFound
+		}
+		if err != nil {
+			return store.Q{}, err
+		}
+	}
+	scope, err := s.scopeFor(ctx, userID, tenant, urlID)
+	if err != nil {
+		return store.Q{}, err
+	}
+	return s.st.With(store.WithScope(ctx, scope)), nil
 }
 
 // sharedTenants are the organizations other than tenant that hold a share
 // userID is a member of or invited to.
-func (s *Server) sharedTenants(c *ctx, userID, tenant string) ([]string, error) {
-	rows, err := s.st.SystemQ("request scope: organizations that shared with the caller").QueryContext(c.Context(),
+func (s *Server) sharedTenants(ctx context.Context, userID, tenant string) ([]string, error) {
+	rows, err := s.st.SystemQ("request scope: organizations that shared with the caller").QueryContext(ctx,
 		`SELECT v.tenant_id FROM members m JOIN shares sh ON sh.id=m.share_id JOIN volumes v ON v.id=sh.volume_id
 			WHERE m.user_id=?1 AND v.tenant_id<>?2
 		UNION SELECT v.tenant_id FROM invitations i JOIN shares sh ON sh.id=i.share_id JOIN volumes v ON v.id=sh.volume_id
