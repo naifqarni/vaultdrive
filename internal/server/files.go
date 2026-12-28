@@ -47,27 +47,15 @@ func (s *Server) fileRoutes() {
 	s.mux.HandleFunc("GET /storage/blocks/{blockID}", s.downloadBlock)
 }
 
-type revision struct {
-	ID, LinkID                   string
-	State                        int
-	ManifestSig, XAttr, SigEmail sql.NullString
-	Size                         int64
-	ChecksumVerified             bool
-	ClientUID                    sql.NullString
-	Created                      int64
-}
+type revision = store.Revision
 
-const revCols = `id, link_id, state, manifest_sig, xattr, signature_email, size, checksum_verified, client_uid, created`
+const revCols = store.RevisionCols
 
-func scanRevision(r scanner) (*revision, error) {
-	v := &revision{}
-	err := r.Scan(&v.ID, &v.LinkID, &v.State, &v.ManifestSig, &v.XAttr, &v.SigEmail, &v.Size, &v.ChecksumVerified, &v.ClientUID, &v.Created)
-	return v, err
-}
+func scanRevision(r scanner) (*revision, error) { return store.ScanRevision(r) }
 
-func getRevision(q querier, linkID, revisionID string) (*revision, error) {
-	v, err := scanRevision(q.QueryRow(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND id=?`, linkID, revisionID))
-	if errors.Is(err, sql.ErrNoRows) {
+func getRevision(cx context.Context, q querier, linkID, revisionID string) (*revision, error) {
+	v, err := store.GetRevision(cx, q, linkID, revisionID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	return v, err
@@ -75,27 +63,20 @@ func getRevision(q querier, linkID, revisionID string) (*revision, error) {
 
 // thumbnailsJSON lists the uploaded thumbnails of a revision. The size field
 // has a different name in link and revision responses.
-func (s *Server) thumbnailsJSON(q querier, revisionID, sizeField string) ([]J, error) {
-	rows, err := q.Query(`SELECT id, idx, hash, size FROM blocks WHERE revision_id=? AND kind=1 AND uploaded=1 ORDER BY idx`, revisionID)
+func (s *Server) thumbnailsJSON(cx context.Context, q querier, revisionID, sizeField string) ([]J, error) {
+	thumbs, err := store.Thumbnails(cx, q, revisionID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var id, hash string
-		var typ int
-		var size int64
-		if err := rows.Scan(&id, &typ, &hash, &size); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"ThumbnailID": id, "Type": typ, "Hash": hash, sizeField: size})
+	for _, t := range thumbs {
+		out = append(out, J{"ThumbnailID": t.ID, "Type": t.Type, "Hash": t.Hash, sizeField: t.Size})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
-func (s *Server) revisionJSON(q querier, v *revision) (J, error) {
-	thumbs, err := s.thumbnailsJSON(q, v.ID, "Size")
+func (s *Server) revisionJSON(cx context.Context, q querier, v *revision) (J, error) {
+	thumbs, err := s.thumbnailsJSON(cx, q, v.ID, "Size")
 	if err != nil {
 		return nil, err
 	}
@@ -182,16 +163,10 @@ func (s *Server) insertDraftFile(ctx context.Context, tx *sql.Tx, volumeID strin
 	}
 	linkID, revisionID = store.NewID(), store.NewID()
 	now := store.Now()
-	if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
-		signature_email,name_signature_email,mime,content_key_packet,content_key_packet_sig,client_uid,created,modified)
-		VALUES(?,?,?,2,0,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		linkID, volumeID, req.ParentLinkID, req.Name, req.Hash, req.NodeKey, req.NodePassphrase, req.NodePassphraseSignature,
-		optStr(req.SignatureAddress), optStr(req.SignatureAddress), req.MIMEType, req.ContentKeyPacket,
-		optStr(req.ContentKeyPacketSignature), optStr(req.ClientUID), now, now); err != nil {
-		return "", "", err
-	}
-	_, err = tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,client_uid,created) VALUES(?,?,?,0,?,?)`,
-		revisionID, linkID, volumeID, optStr(req.ClientUID), now)
+	err = store.AddDraftFile(ctx, tx, store.NewDraftFile{LinkID: linkID, RevisionID: revisionID, VolumeID: volumeID,
+		ParentID: req.ParentLinkID, Name: req.Name, Hash: req.Hash, NodeKey: req.NodeKey, NodePass: req.NodePassphrase,
+		NodePassSig: req.NodePassphraseSignature, MIME: req.MIMEType, ContentKeyPacket: req.ContentKeyPacket,
+		SigAddress: optNull(req.SignatureAddress), ContentKeySig: optNull(req.ContentKeyPacketSignature), ClientUID: optNull(req.ClientUID), Now: now})
 	return linkID, revisionID, err
 }
 
@@ -227,26 +202,23 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 
 // insertDraftRevision adds a draft revision to an existing active file.
 // publicUID is the public-link session that starts it, if any.
-func insertDraftRevision(tx *sql.Tx, volumeID string, l *link, currentRevisionID string, clientUID *string, publicUID string) (string, error) {
+func insertDraftRevision(cx context.Context, tx *sql.Tx, volumeID string, l *link, currentRevisionID string, clientUID *string, publicUID string) (string, error) {
 	if l.State != stateActive || !l.ActiveRevisionID.Valid {
 		return "", errf(422, codeInvalidRequirements, "The file is not active")
 	}
 	if currentRevisionID != "" && currentRevisionID != l.ActiveRevisionID.String {
 		return "", errf(422, codeInvalidRequirements, "The file was changed in the meantime")
 	}
-	var draftID string
-	var draftClient sql.NullString
-	err := tx.QueryRow(`SELECT id, client_uid FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, l.ID).Scan(&draftID, &draftClient)
+	draftID, draftClient, err := store.FileDraft(cx, tx, l.ID)
 	if err == nil {
 		return "", &apiError{Status: 422, Code: codeAlreadyExists, Message: "An upload of a new version is already in progress",
 			Details: J{"ConflictLinkID": l.ID, "ConflictDraftRevisionID": draftID, "ConflictDraftClientUID": nullStr(draftClient)}}
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
 	id := store.NewID()
-	_, err = tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,client_uid,public_uid,created) VALUES(?,?,?,0,?,?,?)`,
-		id, l.ID, volumeID, optStr(clientUID), publicUID, store.Now())
+	err = store.AddDraftRevision(cx, tx, id, l.ID, volumeID, optNull(clientUID), publicUID, store.Now())
 	return id, err
 }
 
@@ -268,7 +240,7 @@ func (s *Server) createDraftRevision(c *ctx) (J, error) {
 		if err := s.intendedSizeFits(tx, volumeID, req.IntendedUploadSize); err != nil {
 			return err
 		}
-		id, err = insertDraftRevision(tx, volumeID, l, req.CurrentRevisionID, req.ClientUID, c.publicUID())
+		id, err = insertDraftRevision(c.Context(), tx, volumeID, l, req.CurrentRevisionID, req.ClientUID, c.publicUID())
 		return err
 	})
 	if err != nil {
@@ -292,7 +264,7 @@ func (s *Server) getVerification(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := getRevision(c.db(), l.ID, c.r.PathValue("revisionID")); err != nil {
+	if _, err := getRevision(c.Context(), c.db(), l.ID, c.r.PathValue("revisionID")); err != nil {
 		return nil, err
 	}
 	code, err := verificationCode(l.ContentKeyPacket.String)
@@ -361,7 +333,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	var uploadLinks, thumbLinks []J
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		uploadLinks, thumbLinks = []J{}, []J{} // a retry starts again
-		rev, err := getRevision(tx, req.LinkID, req.RevisionID)
+		rev, err := getRevision(c.Context(), tx, req.LinkID, req.RevisionID)
 		if err != nil {
 			return err
 		}
@@ -787,10 +759,10 @@ type commitReq struct {
 
 // commit makes a fully uploaded draft revision the active one. actor is the
 // user who uploaded it, for the activity feed ("" for a public-link visitor).
-func commit(tx *sql.Tx, volumeID, actor string, l *link, rev *revision, req *commitReq) error {
+func commit(cx context.Context, tx *sql.Tx, volumeID, actor string, l *link, rev *revision, req *commitReq) error {
 	// Upload attempts swap a block's data under this lock
 	// (attachBlockData): the blocks counted here stay the blocks committed.
-	if err := store.Lock(tx, "rev:"+rev.ID); err != nil {
+	if err := store.LockContext(cx, tx, "rev:"+rev.ID); err != nil {
 		return err
 	}
 	if rev.State != revDraft {
@@ -799,38 +771,24 @@ func commit(tx *sql.Tx, volumeID, actor string, l *link, rev *revision, req *com
 	if req.ManifestSignature == "" {
 		return errBadInput
 	}
-	var missing int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM blocks WHERE revision_id=? AND uploaded=0`, rev.ID).Scan(&missing); err != nil {
+	blocks, err := store.RevisionDraftBlocks(cx, tx, rev.ID)
+	if err != nil {
 		return err
 	}
-	if missing > 0 {
+	if blocks.Missing > 0 {
 		return errf(422, codeInvalidRequirements, "Some blocks were not uploaded")
 	}
 	// Content block indexes must be consecutive, starting at 1.
-	var n, maxIdx sql.NullInt64
-	var size int64
-	if err := tx.QueryRow(`SELECT COUNT(*), MAX(idx) FROM blocks WHERE revision_id=? AND kind=0`, rev.ID).Scan(&n, &maxIdx); err != nil {
-		return err
-	}
-	if n.Int64 != maxIdx.Int64 {
+	if blocks.Content != blocks.MaxIndex {
 		return errf(422, codeInvalidRequirements, "Block indexes are not consecutive")
-	}
-	if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blocks WHERE revision_id=?`, rev.ID).Scan(&size); err != nil {
-		return err
 	}
 	email := req.SignatureEmail
 	if email == nil {
 		email = req.SignatureAddress
 	}
 	now := store.Now()
-	if _, err := tx.Exec(`UPDATE revisions SET state=2 WHERE link_id=? AND state=1`, l.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE revisions SET state=1, manifest_sig=?, xattr=?, signature_email=?, size=?, checksum_verified=?, created=? WHERE id=?`,
-		req.ManifestSignature, optStr(req.XAttr), optStr(email), size, req.ChecksumVerified, now, rev.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE links SET state=1, active_revision_id=?, modified=? WHERE id=?`, rev.ID, now, l.ID); err != nil {
+	if err := store.CommitRevision(cx, tx, l.ID, rev.ID, store.CommittedRevision{ManifestSig: req.ManifestSignature,
+		XAttr: optNull(req.XAttr), SigEmail: optNull(email), Size: blocks.Size, ChecksumVerified: req.ChecksumVerified}, now); err != nil {
 		return err
 	}
 	typ := evUpdateContent
@@ -842,7 +800,7 @@ func commit(tx *sql.Tx, volumeID, actor string, l *link, rev *revision, req *com
 	}
 	committed := *l
 	committed.State = stateActive
-	if err := addEvent(context.TODO(), tx, volumeID, typ, &committed); err != nil {
+	if err := addEvent(cx, tx, volumeID, typ, &committed); err != nil {
 		return err
 	}
 	action := actFileEdit
@@ -865,11 +823,11 @@ func (s *Server) commitRevision(c *ctx) (J, error) {
 		if l.State == stateTrashed {
 			return errf(422, codeInvalidRequirements, "The file is in the trash")
 		}
-		rev, err := getRevision(tx, l.ID, c.r.PathValue("revisionID"))
+		rev, err := getRevision(c.Context(), tx, l.ID, c.r.PathValue("revisionID"))
 		if err != nil {
 			return err
 		}
-		return commit(tx, volumeID, c.userID, l, rev, &req)
+		return commit(c.Context(), tx, volumeID, c.userID, l, rev, &req)
 	})
 }
 
@@ -881,26 +839,13 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 	// The active revision first: Proton's clients (web RevisionsModal, the SDK) take the first
 	// entry as the current version. After a restore the active one is older than the
 	// revision it replaced, so creation order alone would show the wrong one as current.
-	rows, err := c.db().Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND state IN (1,2) ORDER BY CASE WHEN state=1 THEN 0 ELSE 1 END, created DESC, rowid DESC`, l.ID)
+	revs, err := store.Revisions(c.Context(), c.db(), l.ID)
 	if err != nil {
-		return nil, err
-	}
-	var revs []*revision
-	for rows.Next() {
-		v, err := scanRevision(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		revs = append(revs, v)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, v := range revs {
-		j, err := s.revisionJSON(c.db(), v)
+		j, err := s.revisionJSON(c.Context(), c.db(), v)
 		if err != nil {
 			return nil, err
 		}
@@ -914,11 +859,11 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rev, err := getRevision(c.db(), l.ID, c.r.PathValue("revisionID"))
+	rev, err := getRevision(c.Context(), c.db(), l.ID, c.r.PathValue("revisionID"))
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.revisionJSON(c.db(), rev)
+	out, err := s.revisionJSON(c.Context(), c.db(), rev)
 	if err != nil {
 		return nil, err
 	}
@@ -932,22 +877,15 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 		size = 500
 	}
 	noURLs := q.Get("NoBlockUrls") == "true" || q.Get("NoBlockUrls") == "1"
-	rows, err := c.db().Query(`SELECT id, idx, hash, enc_signature, signature_email FROM blocks
-		WHERE revision_id=? AND kind=0 AND uploaded=1 AND idx>=? ORDER BY idx LIMIT ?`, rev.ID, from, size)
+	list, err := store.RevisionBlocks(c.Context(), c.db(), rev.ID, from, size)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	base := c.baseURL()
 	blocks := []J{}
-	for rows.Next() {
-		var id, hash string
-		var idx int
-		var encSig, email sql.NullString
-		if err := rows.Scan(&id, &idx, &hash, &encSig, &email); err != nil {
-			return nil, err
-		}
-		b := J{"Index": idx, "Hash": hash, "Token": nil, "URL": nil, "BareURL": nil, "EncSignature": nullStr(encSig), "SignatureEmail": nullStr(email)}
+	for _, rb := range list {
+		id := rb.ID
+		b := J{"Index": rb.Index, "Hash": rb.Hash, "Token": nil, "URL": nil, "BareURL": nil, "EncSignature": nullStr(rb.EncSignature), "SignatureEmail": nullStr(rb.SigEmail)}
 		if !noURLs {
 			// The SDK and web send Token in pm-storage-token to BareURL. The
 			// legacy Swift downloader GETs URL verbatim with no storage header,
@@ -958,7 +896,7 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 		blocks = append(blocks, b)
 	}
 	out["Blocks"] = blocks
-	return J{"Revision": out}, rows.Err()
+	return J{"Revision": out}, nil
 }
 
 func (s *Server) deleteRevision(c *ctx) (J, error) {
@@ -967,7 +905,7 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		rev, err := getRevision(tx, l.ID, c.r.PathValue("revisionID"))
+		rev, err := getRevision(c.Context(), tx, l.ID, c.r.PathValue("revisionID"))
 		if err != nil {
 			return err
 		}
@@ -982,12 +920,11 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 			if rev.State != revDraft {
 				return errf(422, codeNotAllowed, "Only unfinished uploads can be deleted through a public link")
 			}
-			var n int
-			if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM revisions WHERE id=? AND public_uid=?)
-				+ (SELECT COUNT(*) FROM public_created WHERE link_id=? AND uid=?)`, rev.ID, c.uid, l.ID, c.uid).Scan(&n); err != nil {
+			ok, err := store.PublicUploadOf(c.Context(), tx, rev.ID, l.ID, c.uid)
+			if err != nil {
 				return err
 			}
-			if n == 0 {
+			if !ok {
 				return errf(422, codeNotAllowed, "Only uploads you started can be deleted through a public link")
 			}
 		}
@@ -996,11 +933,7 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 				return err
 			}
 		}
-		if _, err := tx.Exec(detachBlocks+`revision_id=?`, rev.ID); err != nil {
-			return err
-		}
-		_, err = tx.Exec(`DELETE FROM revisions WHERE id=?`, rev.ID)
-		return err
+		return store.DeleteRevision(c.Context(), tx, rev.ID)
 	})
 	s.removeOrphanBlocks()
 	return J{}, err
@@ -1013,20 +946,14 @@ func (s *Server) restoreRevision(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		rev, err := getRevision(tx, l.ID, c.r.PathValue("revisionID"))
+		rev, err := getRevision(c.Context(), tx, l.ID, c.r.PathValue("revisionID"))
 		if err != nil {
 			return err
 		}
 		if rev.State != revObsolete || l.State != stateActive {
 			return errf(422, codeInvalidRequirements, "Only an older revision of an active file can be restored")
 		}
-		if _, err := tx.Exec(`UPDATE revisions SET state=2 WHERE link_id=? AND state=1`, l.ID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE revisions SET state=1 WHERE id=?`, rev.ID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE links SET active_revision_id=?, modified=? WHERE id=?`, rev.ID, store.Now(), l.ID); err != nil {
+		if err := store.RestoreRevision(c.Context(), tx, l.ID, rev.ID, store.Now()); err != nil {
 			return err
 		}
 		if err := addEvent(c.Context(), tx, volumeID, evUpdateContent, l); err != nil {
@@ -1196,7 +1123,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			if l.Type != linkFile {
 				return errBadInput
 			}
-			if revisionID, err = insertDraftRevision(tx, volumeID, l, meta.CurrentRevisionID, nil, c.publicUID()); err != nil {
+			if revisionID, err = insertDraftRevision(c.Context(), tx, volumeID, l, meta.CurrentRevisionID, nil, c.publicUID()); err != nil {
 				return err
 			}
 		}
@@ -1222,11 +1149,11 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 				return err
 			}
 		}
-		rev, err := getRevision(tx, linkID, revisionID)
+		rev, err := getRevision(c.Context(), tx, linkID, revisionID)
 		if err != nil {
 			return err
 		}
-		return commit(tx, volumeID, c.userID, l, rev, &commitReq{ManifestSignature: meta.ManifestSignature, SignatureEmail: meta.SignatureEmail,
+		return commit(c.Context(), tx, volumeID, c.userID, l, rev, &commitReq{ManifestSignature: meta.ManifestSignature, SignatureEmail: meta.SignatureEmail,
 			XAttr: meta.XAttr, ChecksumVerified: meta.ChecksumVerified, Photo: meta.Photo})
 	})
 	if err != nil {

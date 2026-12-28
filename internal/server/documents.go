@@ -58,11 +58,11 @@ func (s *Server) createDocument(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		rev, err := getRevision(tx, linkID, revisionID)
+		rev, err := getRevision(c.Context(), tx, linkID, revisionID)
 		if err != nil {
 			return err
 		}
-		return commit(tx, a.volumeID, c.userID, l, rev, &commitReq{ManifestSignature: req.ManifestSignature, SignatureAddress: req.SignatureAddress})
+		return commit(c.Context(), tx, a.volumeID, c.userID, l, rev, &commitReq{ManifestSignature: req.ManifestSignature, SignatureAddress: req.SignatureAddress})
 	})
 	if err != nil {
 		return nil, err

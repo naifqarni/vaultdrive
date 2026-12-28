@@ -1354,7 +1354,7 @@ func (s *Server) updatePhotoXAttr(c *ctx) (J, error) {
 		if l.Type != linkFile {
 			return errBadInput
 		}
-		rev, err := getRevision(tx, l.ID, c.r.PathValue("revisionID"))
+		rev, err := getRevision(c.Context(), tx, l.ID, c.r.PathValue("revisionID"))
 		if err != nil {
 			return err
 		}
