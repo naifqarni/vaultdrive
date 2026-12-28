@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -64,24 +65,7 @@ const (
 )
 
 // calEvent is one row of calendar_events.
-type calEvent struct {
-	ID, CalendarID, SharedEventID, UID, Author           string
-	Permissions, IsOrganizer, IsProtonProtonInvite       int
-	IsPersonalSingleEdit                                 int
-	StartTime                                            int64
-	StartTimezone                                        string
-	EndTime                                              int64
-	EndTimezone                                          string
-	FullDay                                              int
-	RRule                                                sql.NullString
-	RecurrenceID                                         sql.NullInt64
-	Exdates                                              string
-	SeriesEnd                                            sql.NullInt64
-	CalendarKeyPacket, SharedKeyPacket, AddressKeyPacket sql.NullString
-	AddressID, Color, Notifications                      sql.NullString
-	CalendarCards, SharedCards, AttendeesCards           string
-	CreateTime, ModifyTime                               int64
-}
+type calEvent = store.CalendarEvent
 
 const calEventCols = `id, calendar_id, shared_event_id, uid, author, permissions, is_organizer, is_proton_proton_invite,
 	is_personal_single_edit, start_time, start_timezone, end_time, end_timezone, full_day, rrule, recurrence_id, exdates,
@@ -101,7 +85,8 @@ func scanCalEvent(row interface{ Scan(...any) error }) (*calEvent, error) {
 	return &e, nil
 }
 
-// queryCalEvents runs a query selecting calEventCols and reads every row
+// queryCalEvents (for the calendar files not moved to internal/store yet)
+// runs a query selecting calEventCols and reads every row
 // before returning, so the caller may query again with the same querier.
 func queryCalEvents(q querier, query string, args ...any) ([]*calEvent, error) {
 	rows, err := q.Query(query, args...)
@@ -121,12 +106,9 @@ func queryCalEvents(q querier, query string, args ...any) ([]*calEvent, error) {
 }
 
 // loadCalEvent returns one event of a calendar, or errNotFound.
-func loadCalEvent(q querier, calendarID, eventID string) (*calEvent, error) {
-	e, err := scanCalEvent(q.QueryRow(`SELECT `+calEventCols+` FROM calendar_events WHERE id=? AND calendar_id=?`, eventID, calendarID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
-	}
-	return e, err
+func loadCalEvent(cx context.Context, q store.Querier, calendarID, eventID string) (*calEvent, error) {
+	e, err := store.GetCalendarEvent(cx, q, calendarID, eventID)
+	return e, apiNotFound(err)
 }
 
 // rawJSON returns stored JSON as is, or fallback when it is empty.
@@ -181,8 +163,8 @@ func calendarEventJSON(q querier, e *calEvent) (J, error) {
 
 // calendarEventsJSON gives events as userID sees them, with their own
 // reminders and colour.
-func calendarEventsJSON(q querier, userID string, events []*calEvent, metaOnly bool) ([]J, error) {
-	if err := personalizeEvents(q, userID, events...); err != nil {
+func calendarEventsJSON(q dbQuerier, userID string, events []*calEvent, metaOnly bool) ([]J, error) {
+	if err := personalizeEvents(context.TODO(), q, userID, events...); err != nil {
 		return nil, err
 	}
 	out := make([]J, 0, len(events))
@@ -695,21 +677,17 @@ func (s *Server) listCalendarEvents(c *ctx) (J, error) {
 	}
 	q := c.r.URL.Query()
 	metaOnly := q.Get("MetaDataOnly") == "1"
-	var where string
-	var args []any
-	order := "start_time, id"
+	var f store.EventQuery
 	switch {
 	case q.Get("UID") != "":
-		where, args = "uid=?", []any{q.Get("UID")}
+		f.UID = q.Get("UID")
 		if q.Get("RecurrenceID") != "" {
 			rid, err := queryInt(c, "RecurrenceID", 0)
 			if err != nil {
 				return nil, err
 			}
-			where += " AND recurrence_id=?"
-			args = append(args, rid)
+			f.RecurrenceID = &rid
 		}
-		order = "COALESCE(recurrence_id, 0), id"
 	case q.Get("Start") != "" || q.Get("Type") != "":
 		start, err := queryInt(c, "Start", 0)
 		if err != nil {
@@ -737,23 +715,12 @@ func (s *Server) listCalendarEvents(c *ctx) (J, error) {
 			fullDay = 1
 			start, end = floatingTime(start, loc), floatingTime(end, loc)
 		}
-		if typ == calQueryPartDayInside || typ == calQueryFullDayInside {
-			where = `full_day=? AND ((start_time>=? AND start_time<?)
-				OR (recurrence_id IS NOT NULL AND recurrence_id>=? AND recurrence_id<?))`
-			args = []any{fullDay, start, end, start, end}
-		} else {
-			where = `full_day=? AND start_time<? AND (end_time>?
-				OR (rrule IS NOT NULL AND (series_end IS NULL OR series_end>?)))`
-			args = []any{fullDay, start, start, start}
-		}
+		f.Window = &store.EventWindow{FullDay: fullDay, Start: start, End: end,
+			Before: typ == calQueryPartDayBefore || typ == calQueryFullDayBefore}
 	default:
-		where, args, order = "1=1", nil, "id"
-		if b := q.Get("BeginID"); b != "" {
-			where, args = "id>=?", []any{b}
-		}
+		f.BeginID = q.Get("BeginID")
 	}
-	events, err := queryCalEvents(c.db(), `SELECT `+calEventCols+` FROM calendar_events WHERE calendar_id=? AND `+where+
-		` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(append([]any{calID}, args...), size+1, page*size)...)
+	events, err := store.CalendarEventsPage(c.Context(), c.db(), calID, f, size+1, page*size)
 	if err != nil {
 		return nil, err
 	}
@@ -773,11 +740,11 @@ func (s *Server) getCalendarEvent(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, calPermRead); err != nil {
 		return nil, err
 	}
-	e, err := loadCalEvent(c.db(), calID, c.r.PathValue("eventID"))
+	e, err := loadCalEvent(c.Context(), c.db(), calID, c.r.PathValue("eventID"))
 	if err != nil {
 		return nil, err
 	}
-	if err := personalizeEvents(c.db(), c.userID, e); err != nil {
+	if err := personalizeEvents(c.Context(), c.db(), c.userID, e); err != nil {
 		return nil, err
 	}
 	out, err := calendarEventJSON(c.db(), e)
@@ -794,8 +761,8 @@ func (s *Server) countCalendarEvents(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, calPermRead); err != nil {
 		return nil, err
 	}
-	var n int64
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM calendar_events WHERE calendar_id=?`, calID).Scan(&n); err != nil {
+	n, err := store.CountCalendarEvents(c.Context(), c.db(), calID)
+	if err != nil {
 		return nil, err
 	}
 	return J{"Total": n}, nil
@@ -815,22 +782,12 @@ func (s *Server) calendarEventIDs(c *ctx) (J, error) {
 	if limit < 1 || limit > calEventsMaxPageSize {
 		return nil, errBadInput
 	}
-	rows, err := c.db().Query(`SELECT id FROM calendar_events WHERE calendar_id=? AND id>? ORDER BY id LIMIT ?`,
-		calID, c.r.URL.Query().Get("AfterID"), limit)
+	ids, err := store.CalendarEventIDsAfter(c.Context(), c.db(), calID, c.r.URL.Query().Get("AfterID"), limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if ids == nil {
+		ids = []string{}
 	}
 	return J{"IDs": ids}, nil
 }
@@ -886,15 +843,15 @@ func (s *Server) syncCalendarEvents(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	var responses []J
-	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
+	cx := c.Context()
+	err := s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
 		responses = make([]J, 0, len(req.Events))
 		c.heldMails = nil
 		if _, err := c.calendarMember(tx, calID, calPermWrite); err != nil {
 			return err
 		}
-		m, err := scanCalMember(tx.QueryRow(`SELECT `+calMemberCols+` FROM calendar_members WHERE id=? AND calendar_id=? AND user_id=?`,
-			req.MemberID, calID, c.userID))
-		if errors.Is(err, sql.ErrNoRows) {
+		m, err := store.CalendarMemberIn(cx, tx, calID, req.MemberID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && m.UserID != c.userID) {
 			return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Member not found")
 		}
 		if err != nil {
@@ -904,7 +861,7 @@ func (s *Server) syncCalendarEvents(c *ctx) (J, error) {
 			return errCalendarPermission
 		}
 		for i, raw := range req.Events {
-			if _, err := tx.Exec(`SAVEPOINT calendar_sync_op`); err != nil {
+			if err := store.Savepoint(cx, tx, "calendar_sync_op"); err != nil {
 				return err
 			}
 			mails := len(c.heldMails)
@@ -912,10 +869,7 @@ func (s *Server) syncCalendarEvents(c *ctx) (J, error) {
 			var ae *apiError
 			if errors.As(err, &ae) {
 				c.heldMails = c.heldMails[:mails]
-				if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT calendar_sync_op`); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(`RELEASE SAVEPOINT calendar_sync_op`); err != nil {
+				if err := store.RollbackToSavepoint(cx, tx, "calendar_sync_op"); err != nil {
 					return err
 				}
 				responses = append(responses, J{"Index": i, "Response": J{"Code": ae.Code, "Error": ae.Message}})
@@ -924,7 +878,7 @@ func (s *Server) syncCalendarEvents(c *ctx) (J, error) {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`RELEASE SAVEPOINT calendar_sync_op`); err != nil {
+			if err := store.ReleaseSavepoint(cx, tx, "calendar_sync_op"); err != nil {
 				return err
 			}
 			res := J{"Code": codeOK}
@@ -1082,20 +1036,8 @@ func (d *syncEventData) changesAttendees() bool {
 
 // findDuplicate returns the ID of the calendar's event with the same UID
 // and RecurrenceID, or "".
-func findDuplicate(q querier, calendarID string, m *calEventMeta) (string, error) {
-	var id string
-	var err error
-	if m.RecurrenceID.Valid {
-		err = q.QueryRow(`SELECT id FROM calendar_events WHERE calendar_id=? AND uid=? AND recurrence_id=? LIMIT 1`,
-			calendarID, m.UID, m.RecurrenceID.Int64).Scan(&id)
-	} else {
-		err = q.QueryRow(`SELECT id FROM calendar_events WHERE calendar_id=? AND uid=? AND recurrence_id IS NULL LIMIT 1`,
-			calendarID, m.UID).Scan(&id)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return id, err
+func findDuplicate(cx context.Context, q store.Querier, calendarID string, m *calEventMeta) (string, error) {
+	return store.CalendarEventByUID(cx, q, calendarID, m.UID, m.RecurrenceID)
 }
 
 func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwrite bool, d *syncEventData, raw json.RawMessage) (J, error) {
@@ -1120,15 +1062,8 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 		// invitee's own copy). Reading a shared calendar is not enough:
 		// otherwise a viewer could make their own event the organizer's
 		// copy and change or delete the invitations in other calendars.
-		where, args := "", []any{d.SharedEventID, c.userID, calPermWrite}
-		if d.SourceCalendarID != "" {
-			where, args = " AND e.calendar_id=?", append(args, d.SourceCalendarID)
-		}
-		err := tx.QueryRow(`SELECT e.shared_cards FROM calendar_events e WHERE e.shared_event_id=?
-			AND EXISTS (SELECT 1 FROM calendar_members cm WHERE cm.calendar_id=e.calendar_id AND cm.user_id=?
-				AND cm.permissions & ? <> 0)`+where+
-			` ORDER BY e.create_time LIMIT 1`, args...).Scan(&sharedJSON)
-		if errors.Is(err, sql.ErrNoRows) {
+		sharedJSON, err = store.LinkableSharedCards(c.Context(), tx, d.SharedEventID, c.userID, calPermWrite, d.SourceCalendarID)
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Linked event not found")
 		}
 		if err != nil {
@@ -1181,7 +1116,7 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	if err != nil {
 		return nil, err
 	}
-	if dup, err := findDuplicate(tx, m.CalendarID, meta); err != nil {
+	if dup, err := findDuplicate(c.Context(), tx, m.CalendarID, meta); err != nil {
 		return nil, err
 	} else if dup != "" {
 		if !overwrite {
@@ -1209,17 +1144,16 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO calendar_events(id, calendar_id, shared_event_id, uid, author, permissions, is_organizer,
-		is_personal_single_edit, start_time, start_timezone, end_time, end_timezone, full_day, rrule, recurrence_id, exdates,
-		series_end, calendar_key_packet, shared_key_packet, calendar_cards, shared_cards, attendees_cards,
-		create_time, modify_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		id, m.CalendarID, sharedID, meta.UID, m.Email, perms, isOrganizer, single, meta.StartTime, meta.StartTimezone,
-		meta.EndTime, meta.EndTimezone, meta.FullDay, meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd,
-		ptrNull(d.CalendarKeyPacket), *d.SharedKeyPacket, calJSON, sharedJSON, attJSON, now, now); err != nil {
+	if err := store.AddCalendarEvent(c.Context(), tx, &calEvent{ID: id, CalendarID: m.CalendarID, SharedEventID: sharedID,
+		UID: meta.UID, Author: m.Email, Permissions: perms, IsOrganizer: isOrganizer, IsPersonalSingleEdit: single,
+		StartTime: meta.StartTime, StartTimezone: meta.StartTimezone, EndTime: meta.EndTime, EndTimezone: meta.EndTimezone,
+		FullDay: meta.FullDay, RRule: meta.RRule, RecurrenceID: meta.RecurrenceID, Exdates: meta.Exdates, SeriesEnd: meta.SeriesEnd,
+		CalendarKeyPacket: ptrNull(d.CalendarKeyPacket), SharedKeyPacket: sql.NullString{String: *d.SharedKeyPacket, Valid: true},
+		CalendarCards: calJSON, SharedCards: sharedJSON, AttendeesCards: attJSON, CreateTime: now, ModifyTime: now}); err != nil {
 		return nil, err
 	}
 	// The reminders and colour sent are the creator's own.
-	if err := savePersonalPart(tx, m, &calEvent{ID: id}, setN, notif, setC, color); err != nil {
+	if err := savePersonalPart(c.Context(), tx, m, &calEvent{ID: id}, setN, notif, setC, color); err != nil {
 		return nil, err
 	}
 	if err := alarms.flush(tx); err != nil {
@@ -1253,18 +1187,18 @@ func (s *Server) afterCalendarEventSaved(c *ctx, tx *sql.Tx, hook calendarEventH
 			return nil, err
 		}
 	}
-	e, err := loadCalEvent(tx, hook.CalendarID, hook.EventID)
+	e, err := loadCalEvent(c.Context(), tx, hook.CalendarID, hook.EventID)
 	if err != nil {
 		return nil, err
 	}
-	if err := personalizeEvents(tx, c.userID, e); err != nil {
+	if err := personalizeEvents(c.Context(), tx, c.userID, e); err != nil {
 		return nil, err
 	}
 	return calendarEventJSON(tx, e)
 }
 
 func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id string, d *syncEventData, raw json.RawMessage) (J, error) {
-	e, err := loadCalEvent(tx, m.CalendarID, id)
+	e, err := loadCalEvent(c.Context(), tx, m.CalendarID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1341,16 +1275,16 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`UPDATE calendar_events SET uid=?, author=?, permissions=?, is_organizer=?, is_personal_single_edit=?,
-		start_time=?, start_timezone=?, end_time=?, end_timezone=?, full_day=?, rrule=?, recurrence_id=?, exdates=?, series_end=?,
-		calendar_key_packet=?, shared_key_packet=?, color=?, notifications=?, calendar_cards=?, shared_cards=?, attendees_cards=?,
-		modify_time=? WHERE id=?`,
-		meta.UID, m.Email, e.Permissions, e.IsOrganizer, e.IsPersonalSingleEdit, meta.StartTime, meta.StartTimezone,
-		meta.EndTime, meta.EndTimezone, meta.FullDay, meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd,
-		calKey, sharedKey, e.Color, e.Notifications, calJSON, sharedJSON, attJSON, store.Now(), e.ID); err != nil {
+	saved := *e
+	saved.UID, saved.Author = meta.UID, m.Email
+	saved.StartTime, saved.StartTimezone, saved.EndTime, saved.EndTimezone = meta.StartTime, meta.StartTimezone, meta.EndTime, meta.EndTimezone
+	saved.FullDay, saved.RRule, saved.RecurrenceID, saved.Exdates, saved.SeriesEnd = meta.FullDay, meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd
+	saved.CalendarKeyPacket, saved.SharedKeyPacket = calKey, sharedKey
+	saved.CalendarCards, saved.SharedCards, saved.AttendeesCards, saved.ModifyTime = calJSON, sharedJSON, attJSON, store.Now()
+	if err := store.UpdateCalendarEvent(c.Context(), tx, &saved); err != nil {
 		return nil, err
 	}
-	if err := savePersonalPart(tx, m, e, setN, notif, setC, color); err != nil {
+	if err := savePersonalPart(c.Context(), tx, m, e, setN, notif, setC, color); err != nil {
 		return nil, err
 	}
 	if err := alarms.flush(tx); err != nil {
@@ -1365,7 +1299,7 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 }
 
 func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id string) error {
-	e, err := loadCalEvent(tx, m.CalendarID, id)
+	e, err := loadCalEvent(c.Context(), tx, m.CalendarID, id)
 	if err != nil {
 		return err
 	}
@@ -1379,10 +1313,10 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 			return err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM calendar_events WHERE id=?`, e.ID); err != nil {
+	if err := store.DeleteCalendarEvent(c.Context(), tx, e.ID); err != nil {
 		return err
 	}
-	if err := deletePersonalParts(tx, e.ID); err != nil {
+	if err := deletePersonalParts(c.Context(), tx, e.ID); err != nil {
 		return err
 	}
 	if err := alarms.flush(tx); err != nil {
@@ -1410,9 +1344,8 @@ func eventCursor(v string, newest int64) (since int64, ok bool) {
 	return since, err == nil && since >= 0 && since <= newest
 }
 
-func (s *Server) latestCalendarModelEvent(q querier, calendarID string) (string, error) {
-	var id int64
-	err := q.QueryRow(`SELECT COALESCE(MAX(id),0) FROM calendar_model_events WHERE calendar_id=?`, calendarID).Scan(&id)
+func (s *Server) latestCalendarModelEvent(cx context.Context, q store.Querier, calendarID string) (string, error) {
+	id, err := store.LatestCalendarModelEvent(cx, q, calendarID)
 	return strconv.FormatInt(id, 10), err
 }
 
@@ -1421,7 +1354,7 @@ func (s *Server) calendarModelLatest(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	id, err := s.latestCalendarModelEvent(c.db(), calID)
+	id, err := s.latestCalendarModelEvent(c.Context(), c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -1451,22 +1384,14 @@ func (co *coalesced) add(id string, action int) {
 
 // calendarModelSettingsJSON is a member's settings of a calendar
 // (CalendarSettings), looked up by the settings' or the member's ID.
-func calendarModelSettingsJSON(q querier, calendarID, id string) (memberID string, out J, err error) {
-	var sid, calID string
-	var duration, busy int
-	var part, full string
-	err = q.QueryRow(`SELECT id, member_id, calendar_id, default_event_duration, default_part_day_notifications,
-		default_full_day_notifications, makes_user_busy FROM calendar_settings WHERE calendar_id=? AND (id=? OR member_id=?)`,
-		calendarID, id, id).Scan(&sid, &memberID, &calID, &duration, &part, &full, &busy)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, errNotFound
-	}
+func calendarModelSettingsJSON(cx context.Context, q store.Querier, calendarID, id string) (memberID string, out J, err error) {
+	st, err := store.CalendarSettingsOf(cx, q, calendarID, id)
 	if err != nil {
-		return "", nil, err
+		return "", nil, apiNotFound(err)
 	}
-	return memberID, J{"ID": sid, "CalendarID": calID, "MemberID": memberID, "DefaultEventDuration": duration,
-		"DefaultPartDayNotifications": rawJSON(part, "[]"), "DefaultFullDayNotifications": rawJSON(full, "[]"),
-		"MakesUserBusy": busy}, nil
+	return st.MemberID, J{"ID": st.ID, "CalendarID": st.CalendarID, "MemberID": st.MemberID, "DefaultEventDuration": st.EventDuration,
+		"DefaultPartDayNotifications": rawJSON(st.PartDay, "[]"), "DefaultFullDayNotifications": rawJSON(st.FullDay, "[]"),
+		"MakesUserBusy": st.MakesUserBusy}, nil
 }
 
 // calendarModelEvents answers one page of a calendar's own event loop
@@ -1481,13 +1406,14 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	latest, err := s.latestCalendarModelEvent(c.db(), calID)
+	cx := c.Context()
+	latest, err := s.latestCalendarModelEvent(cx, c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
 	res := J{"CalendarEvents": []J{}, "CalendarKeys": []J{}, "CalendarSettings": []J{}, "More": 0, "Refresh": 0}
-	var newest int64
-	if err := c.db().QueryRow(`SELECT COALESCE(MAX(id),0) FROM calendar_model_events`).Scan(&newest); err != nil {
+	newest, err := store.NewestCalendarModelEvent(cx, c.db())
+	if err != nil {
 		return nil, err
 	}
 	since, ok := eventCursor(c.r.PathValue("eventID"), newest)
@@ -1512,43 +1438,29 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	own[self.ID] = self
 	// Other members' entries (their settings and alarms) are left out in
 	// the query, so that they never take up the caller's page.
-	args := []any{calID, since}
+	ownIDs := make([]string, 0, len(own))
 	for id := range own {
-		args = append(args, id)
+		ownIDs = append(ownIDs, id)
 	}
-	args = append(args, calModelEventsPage+1)
-	rows, err := c.db().Query(`SELECT id, kind, object_id, action, member_id FROM calendar_model_events
-		WHERE calendar_id=? AND id>? AND (member_id='' OR member_id IN (?`+strings.Repeat(",?", len(own)-1)+`))
-		ORDER BY id LIMIT ?`, args...)
+	entries, err := store.CalendarModelEntries(cx, c.db(), calID, since, ownIDs, calModelEventsPage+1)
 	if err != nil {
 		return nil, err
 	}
 	last, n, more := since, 0, 0
 	kinds := map[int]*coalesced{}
 	var order []int
-	for rows.Next() {
-		var id int64
-		var kind, action int
-		var object, member string
-		if err := rows.Scan(&id, &kind, &object, &action, &member); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for _, en := range entries {
 		if n == calModelEventsPage {
 			more = 1
 			break
 		}
 		n++
-		last = id
-		if kinds[kind] == nil {
-			kinds[kind] = &coalesced{}
-			order = append(order, kind)
+		last = en.ID
+		if kinds[en.Kind] == nil {
+			kinds[en.Kind] = &coalesced{}
+			order = append(order, en.Kind)
 		}
-		kinds[kind].add(object, action)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+		kinds[en.Kind].add(en.ObjectID, en.Action)
 	}
 	// Retention deleted entries after this cursor (retention.go): reload.
 	// Read after the page, so a deletion meanwhile is noticed.
@@ -1572,7 +1484,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 		case calModelEvent:
 			out := []J{}
 			for _, id := range co.ids {
-				e, err := loadCalEvent(c.db(), calID, id)
+				e, err := loadCalEvent(c.Context(), c.db(), calID, id)
 				if errors.Is(err, errNotFound) || co.actions[id] == calActionDelete {
 					out = append(out, J{"ID": id, "Action": calActionDelete})
 					continue
@@ -1580,7 +1492,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 				if err != nil {
 					return nil, err
 				}
-				if err := personalizeEvents(c.db(), c.userID, e); err != nil {
+				if err := personalizeEvents(cx, c.db(), c.userID, e); err != nil {
 					return nil, err
 				}
 				out = append(out, J{"ID": id, "Action": co.actions[id], "Event": calendarEventMetaJSON(e)})
@@ -1589,11 +1501,8 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 		case calModelKey:
 			out := []J{}
 			for _, id := range co.ids {
-				var passID, key string
-				var flags int
-				err := c.db().QueryRow(`SELECT passphrase_id, private_key, flags FROM calendar_keys WHERE id=? AND calendar_id=?`,
-					id, calID).Scan(&passID, &key, &flags)
-				if errors.Is(err, sql.ErrNoRows) || co.actions[id] == calActionDelete {
+				k, err := store.GetCalendarKey(cx, c.db(), calID, id)
+				if errors.Is(err, store.ErrNotFound) || co.actions[id] == calActionDelete {
 					out = append(out, J{"ID": id, "Action": calActionDelete})
 					continue
 				}
@@ -1601,13 +1510,13 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 					return nil, err
 				}
 				out = append(out, J{"ID": id, "Action": co.actions[id], "Key": J{"ID": id, "CalendarID": calID,
-					"PrivateKey": key, "PassphraseID": passID, "Flags": flags}})
+					"PrivateKey": k.PrivateKey, "PassphraseID": k.PassphraseID, "Flags": k.Flags}})
 			}
 			res["CalendarKeys"] = out
 		case calModelSettings:
 			out := []J{}
 			for _, id := range co.ids {
-				member, set, err := calendarModelSettingsJSON(c.db(), calID, id)
+				member, set, err := calendarModelSettingsJSON(cx, c.db(), calID, id)
 				if errors.Is(err, errNotFound) {
 					continue // settings go with their member
 				}
@@ -1674,8 +1583,9 @@ func (s *Server) calendarV6Events(c *ctx) (J, error) {
 		return nil, err
 	}
 	res := J{"Calendars": []J{}, "CalendarMembers": []J{}, "CalendarUserSettings": []J{}, "More": 0, "Refresh": 0}
-	var newest int64
-	if err := c.db().QueryRow(`SELECT COALESCE(MAX(id),0) FROM user_events`).Scan(&newest); err != nil {
+	cx := c.Context()
+	newest, err := store.NewestUserEvent(cx, c.db())
+	if err != nil {
 		return nil, err
 	}
 	cursor := c.r.PathValue("id")
@@ -1689,38 +1599,26 @@ func (s *Server) calendarV6Events(c *ctx) (J, error) {
 		res["EventID"], res["Refresh"] = latest, 1
 		return res, nil
 	}
-	rows, err := c.db().Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? AND kind IN (?,?,?)
-		ORDER BY id LIMIT ?`, c.userID, since, userEventCalendar, userEventCalendarMember, userEventCalendarUserSettings,
-		coreEventsPage+1)
+	events, err := store.UserEventsOfKinds(cx, c.db(), c.userID, since,
+		[]int{userEventCalendar, userEventCalendarMember, userEventCalendarUserSettings}, coreEventsPage+1)
 	if err != nil {
 		return nil, err
 	}
 	last, n, more := since, 0, 0
 	kinds := map[int]*coalesced{userEventCalendar: {}, userEventCalendarMember: {}, userEventCalendarUserSettings: {}}
-	for rows.Next() {
-		var id int64
-		var kind int
-		var target string
-		if err := rows.Scan(&id, &kind, &target); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for _, ev := range events {
 		if n == coreEventsPage {
 			more = 1
 			break
 		}
 		n++
-		last = id
-		a, obj, ok := strings.Cut(target, ":")
+		last = ev.ID
+		a, obj, ok := strings.Cut(ev.Target, ":")
 		if !ok {
 			continue
 		}
 		action, _ := strconv.Atoi(a)
-		kinds[kind].add(obj, action)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+		kinds[ev.Kind].add(obj, action)
 	}
 	res["EventID"], res["More"] = strconv.FormatInt(last, 10), more
 	markers := func(co *coalesced, gone func(id string) (bool, error)) ([]J, error) {
@@ -1740,21 +1638,16 @@ func (s *Server) calendarV6Events(c *ctx) (J, error) {
 		}
 		return out, nil
 	}
-	exists := func(query string) func(string) (bool, error) {
-		return func(id string) (bool, error) {
-			var n int
-			if err := c.db().QueryRow(query, id, c.userID).Scan(&n); err != nil {
-				return false, err
-			}
-			return n == 0, nil
-		}
-	}
-	if res["Calendars"], err = markers(kinds[userEventCalendar],
-		exists(`SELECT COUNT(*) FROM calendar_members WHERE calendar_id=? AND user_id=?`)); err != nil {
+	if res["Calendars"], err = markers(kinds[userEventCalendar], func(id string) (bool, error) {
+		n, err := store.CountUserCalendarMembers(cx, c.db(), id, c.userID)
+		return n == 0, err
+	}); err != nil {
 		return nil, err
 	}
-	if res["CalendarMembers"], err = markers(kinds[userEventCalendarMember],
-		exists(`SELECT COUNT(*) FROM calendar_members WHERE id=? AND user_id=?`)); err != nil {
+	if res["CalendarMembers"], err = markers(kinds[userEventCalendarMember], func(id string) (bool, error) {
+		ok, err := store.HasCalendarMember(cx, c.db(), id, c.userID)
+		return !ok, err
+	}); err != nil {
 		return nil, err
 	}
 	if res["CalendarUserSettings"], err = markers(kinds[userEventCalendarUserSettings],

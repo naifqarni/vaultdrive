@@ -283,7 +283,7 @@ func calendarAttendeesSaved(_ *ctx, q dbQuerier, ev calendarEventHook) error {
 	if err != nil {
 		return err
 	}
-	e, err := loadCalEvent(q, ev.CalendarID, ev.EventID)
+	e, err := loadCalEvent(context.TODO(), q, ev.CalendarID, ev.EventID)
 	if err != nil {
 		return err
 	}
@@ -353,7 +353,7 @@ func calendarAttendeesChanged(c *ctx, q dbQuerier, ev calendarEventHook) error {
 	if err != nil {
 		return err
 	}
-	e, err := loadCalEvent(q, ev.CalendarID, ev.EventID)
+	e, err := loadCalEvent(c.Context(), q, ev.CalendarID, ev.EventID)
 	if err != nil {
 		return err
 	}
@@ -520,7 +520,7 @@ func deleteInviteCopies(q dbQuerier, copies []*calEvent) error {
 			if _, err := q.Exec(`DELETE FROM calendar_events WHERE id=?`, d.ID); err != nil {
 				return err
 			}
-			if err := deletePersonalParts(q, d.ID); err != nil {
+			if err := deletePersonalParts(context.TODO(), q, d.ID); err != nil {
 				return err
 			}
 			if err := addCalendarModelEvent(context.TODO(), q, d.CalendarID, calModelEvent, d.ID, calActionDelete, ""); err != nil {
@@ -566,7 +566,7 @@ func calendarOrganizerDeleted(c *ctx, q dbQuerier, ev calendarEventHook) error {
 	if err != nil || !ok || orgID != ev.EventID {
 		return err
 	}
-	e, err := loadCalEvent(q, ev.CalendarID, ev.EventID)
+	e, err := loadCalEvent(c.Context(), q, ev.CalendarID, ev.EventID)
 	if err != nil {
 		return err
 	}
@@ -587,7 +587,7 @@ func calendarOrganizerDeleted(c *ctx, q dbQuerier, ev calendarEventHook) error {
 
 // cancelCalendarInvites is the calendar delete hook: the invitations of
 // the events the calendar organized are cancelled.
-func cancelCalendarInvites(q dbQuerier, calendarID string) error {
+func cancelCalendarInvites(_ context.Context, q dbQuerier, calendarID string) error {
 	events, err := queryCalEvents(q, `SELECT `+calEventCols+` FROM calendar_events WHERE id IN
 		(SELECT organizer_event_id FROM calendar_shared_events WHERE organizer_calendar_id=?)`, calendarID)
 	if err != nil {
@@ -661,17 +661,17 @@ func (c *ctx) eventForWrite(q dbQuerier) (*calMember, *calEvent, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	e, err := loadCalEvent(q, m.CalendarID, c.r.PathValue("eventID"))
+	e, err := loadCalEvent(c.Context(), q, m.CalendarID, c.r.PathValue("eventID"))
 	return m, e, err
 }
 
 // eventResult answers a write with the event as it now is ({Event}).
-func eventResult(q querier, userID, calendarID, eventID string) (J, error) {
-	e, err := loadCalEvent(q, calendarID, eventID)
+func eventResult(q dbQuerier, userID, calendarID, eventID string) (J, error) {
+	e, err := loadCalEvent(context.TODO(), q, calendarID, eventID)
 	if err != nil {
 		return nil, err
 	}
-	if err := personalizeEvents(q, userID, e); err != nil {
+	if err := personalizeEvents(context.TODO(), q, userID, e); err != nil {
 		return nil, err
 	}
 	out, err := calendarEventJSON(q, e)
@@ -692,7 +692,7 @@ func (s *Server) calendarEventAttendees(c *ctx) (J, error) {
 	if err != nil || page < 0 || page > calAttendeesMax {
 		return nil, errBadInput
 	}
-	e, err := loadCalEvent(c.db(), calID, c.r.PathValue("eventID"))
+	e, err := loadCalEvent(c.Context(), c.db(), calID, c.r.PathValue("eventID"))
 	if err != nil {
 		return nil, err
 	}
@@ -875,7 +875,7 @@ func (s *Server) attendeeDeleteSingleEdit(c *ctx) (J, error) {
 		if _, err := tx.Exec(`DELETE FROM calendar_events WHERE id=?`, e.ID); err != nil {
 			return err
 		}
-		if err := deletePersonalParts(tx, e.ID); err != nil {
+		if err := deletePersonalParts(c.Context(), tx, e.ID); err != nil {
 			return err
 		}
 		if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, ""); err != nil {
@@ -920,7 +920,7 @@ func (s *Server) updatePersonalEventPart(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		if err := savePersonalPart(tx, m, e, setN, notif, setC, color); err != nil {
+		if err := savePersonalPart(c.Context(), tx, m, e, setN, notif, setC, color); err != nil {
 			return err
 		}
 		if err := alarms.flush(tx); err != nil {

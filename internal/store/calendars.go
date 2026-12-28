@@ -296,7 +296,8 @@ func AddCalendarModelEvent(ctx context.Context, q Querier, calendarID string, ki
 
 // CalendarSettings is a member's settings for a calendar.
 type CalendarSettings struct {
-	ID               string
+	ID, MemberID     string
+	CalendarID       string
 	EventDuration    int
 	PartDay, FullDay string // default notifications, as JSON
 	MakesUserBusy    int
@@ -305,9 +306,9 @@ type CalendarSettings struct {
 // GetCalendarSettings returns a member's settings, or ErrNotFound when it
 // has no row.
 func GetCalendarSettings(ctx context.Context, q Querier, memberID string) (CalendarSettings, error) {
-	var s CalendarSettings
-	err := q.QueryRowContext(ctx, `SELECT id, default_event_duration, default_part_day_notifications, default_full_day_notifications, makes_user_busy
-		FROM calendar_settings WHERE member_id=?`, memberID).Scan(&s.ID, &s.EventDuration, &s.PartDay, &s.FullDay, &s.MakesUserBusy)
+	s := CalendarSettings{MemberID: memberID}
+	err := q.QueryRowContext(ctx, `SELECT id, calendar_id, default_event_duration, default_part_day_notifications, default_full_day_notifications, makes_user_busy
+		FROM calendar_settings WHERE member_id=?`, memberID).Scan(&s.ID, &s.CalendarID, &s.EventDuration, &s.PartDay, &s.FullDay, &s.MakesUserBusy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ErrNotFound
 	}

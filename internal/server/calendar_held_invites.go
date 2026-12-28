@@ -221,7 +221,7 @@ func (s *Server) deliverHeldInvites(c *ctx, q dbQuerier) error {
 		if r.expires <= now || r.eventID == "" {
 			continue
 		}
-		e, err := loadCalEvent(q, r.calendarID, r.eventID)
+		e, err := loadCalEvent(c.Context(), q, r.calendarID, r.eventID)
 		if errors.Is(err, errNotFound) {
 			continue
 		}
