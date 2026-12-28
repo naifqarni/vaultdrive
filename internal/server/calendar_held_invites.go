@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"slices"
@@ -71,27 +72,22 @@ var errHeldInvitesSender = errf(422, codeNotAllowed, "You have too many invitati
 // holdInvite holds the invitation to the organizer's event e for the
 // attendee userID, who has no calendar yet. Holding it again (the
 // organizer adds them back) refreshes it.
-func (s *Server) holdInvite(c *ctx, q querier, e *calEvent, userID, addressID, email, keyPacket string) error {
+func (s *Server) holdInvite(c *ctx, q dbQuerier, e *calEvent, userID, addressID, email, keyPacket string) error {
+	cx := c.Context()
 	if len(keyPacket) > heldInviteKeyPacketMax {
 		return errf(422, codeInvalidValue, "Invalid key packet")
 	}
-	var exists int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM calendar_held_invites WHERE shared_event_id=? AND invitee_user_id=?`,
-		e.SharedEventID, userID).Scan(&exists); err != nil {
+	exists, err := store.HeldInviteExists(cx, q, e.SharedEventID, userID)
+	if err != nil {
 		return err
 	}
 	now := s.now()
 	expires := now.Add(heldInviteTTL).Unix()
-	if exists > 0 {
-		_, err := q.Exec(`UPDATE calendar_held_invites SET invitee_address_id=?, address_key_packet=?, sender_user_id=?, expires=?
-			WHERE shared_event_id=? AND invitee_user_id=?`, addressID, keyPacket, c.userID, expires, e.SharedEventID, userID)
-		return err
+	if exists {
+		return store.RefreshHeldInvite(cx, q, e.SharedEventID, userID, addressID, keyPacket, c.userID, expires)
 	}
-	var forInvitee, bySender, pair int
-	if err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM calendar_held_invites WHERE invitee_user_id=?1 AND expires>?3),
-		(SELECT COUNT(*) FROM calendar_held_invites WHERE sender_user_id=?2 AND expires>?3),
-		(SELECT COUNT(*) FROM calendar_held_invites WHERE invitee_user_id=?1 AND sender_user_id=?2 AND expires>?3)`,
-		userID, c.userID, now.Unix()).Scan(&forInvitee, &bySender, &pair); err != nil {
+	forInvitee, bySender, pair, err := store.HeldInviteCounts(cx, q, userID, c.userID, now.Unix())
+	if err != nil {
 		return err
 	}
 	if bySender >= heldInvitesPerSender {
@@ -100,9 +96,8 @@ func (s *Server) holdInvite(c *ctx, q querier, e *calEvent, userID, addressID, e
 	if forInvitee >= heldInvitesPerInvitee || pair >= heldInvitesPerPair {
 		return nil
 	}
-	if _, err := q.Exec(`INSERT INTO calendar_held_invites(id,shared_event_id,invitee_user_id,invitee_address_id,sender_user_id,
-		address_key_packet,created,expires) VALUES(?,?,?,?,?,?,?,?)`,
-		store.NewID(), e.SharedEventID, userID, addressID, c.userID, keyPacket, now.Unix(), expires); err != nil {
+	if err := store.AddHeldInvite(cx, q, &store.HeldInvite{ID: store.NewID(), SharedEventID: e.SharedEventID, InviteeUserID: userID,
+		AddressID: addressID, SenderID: c.userID, KeyPacket: keyPacket, Created: now.Unix(), Expires: expires}); err != nil {
 		return err
 	}
 	return s.mailHeldInvite(c, q, e, addressID)
@@ -116,10 +111,9 @@ type heldMail struct{ to, organizer string }
 // details are encrypted, so the message names only the organizer. It goes
 // to the attendee's address as stored, not as the organizer's app spelled
 // it. The sync sends it once committed (sendHeldMails).
-func (s *Server) mailHeldInvite(c *ctx, q querier, e *calEvent, addressID string) error {
-	var email string
-	err := q.QueryRow(`SELECT email FROM addresses WHERE id=?`, addressID).Scan(&email)
-	if errors.Is(err, sql.ErrNoRows) {
+func (s *Server) mailHeldInvite(c *ctx, q store.Querier, e *calEvent, addressID string) error {
+	email, err := store.AddressEmail(c.Context(), q, addressID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -128,9 +122,8 @@ func (s *Server) mailHeldInvite(c *ctx, q querier, e *calEvent, addressID string
 	if !s.mailable(c, email) {
 		return nil
 	}
-	var organizer string
-	err = q.QueryRow(`SELECT email FROM calendar_members WHERE calendar_id=? AND user_id=?`, e.CalendarID, c.userID).Scan(&organizer)
-	if errors.Is(err, sql.ErrNoRows) {
+	organizer, err := store.CalendarMemberEmail(c.Context(), q, e.CalendarID, c.userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -182,10 +175,7 @@ type heldInvite struct {
 // longer allowed) is dropped. A series goes before its single edits, so
 // that the edits go to the calendar holding the series.
 func (s *Server) deliverHeldInvites(c *ctx, q dbQuerier) error {
-	rows, err := q.Query(`SELECT h.id, h.invitee_address_id, h.sender_user_id, h.address_key_packet, h.expires,
-		COALESCE(se.organizer_event_id,''), COALESCE(se.organizer_calendar_id,'')
-		FROM calendar_held_invites h LEFT JOIN calendar_shared_events se ON se.shared_event_id=h.shared_event_id
-		WHERE h.invitee_user_id=? ORDER BY h.created, h.id`, c.userID)
+	held, err := store.UserHeldInvites(c.Context(), q, c.userID)
 	if err != nil {
 		return err
 	}
@@ -193,23 +183,15 @@ func (s *Server) deliverHeldInvites(c *ctx, q dbQuerier) error {
 		heldInvite
 		eventID, calendarID string
 	}
-	var list []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.addressID, &r.senderID, &r.keyPacket, &r.expires, &r.eventID, &r.calendarID); err != nil {
-			rows.Close()
-			return err
-		}
-		list = append(list, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
+	list := make([]row, 0, len(held))
+	for _, h := range held {
+		list = append(list, row{heldInvite: heldInvite{id: h.ID, addressID: h.AddressID, senderID: h.SenderID, keyPacket: h.KeyPacket,
+			expires: h.Expires}, eventID: h.OrganizerEventID, calendarID: h.OrganizerCalendarID})
 	}
 	if len(list) == 0 {
 		return nil
 	}
-	if _, err := q.Exec(`DELETE FROM calendar_held_invites WHERE invitee_user_id=?`, c.userID); err != nil {
+	if err := store.DeleteUserHeldInvites(c.Context(), q, c.userID); err != nil {
 		return err
 	}
 	if g, err := guestHost(q, c.userID); err != nil || g != "" {
@@ -228,7 +210,7 @@ func (s *Server) deliverHeldInvites(c *ctx, q dbQuerier) error {
 		if err != nil {
 			return err
 		}
-		ok, err := s.heldInviteAllowed(q, c.userID, r.addressID, r.senderID, e)
+		ok, err := s.heldInviteAllowed(c.Context(), q, c.userID, r.addressID, r.senderID, e)
 		if err != nil {
 			return err
 		}
@@ -259,19 +241,16 @@ func (s *Server) deliverHeldInvites(c *ctx, q dbQuerier) error {
 // among the event's attendees (its token), and the sender and the owner of
 // the organizer's calendar may still reach them (the calendar sharing
 // rule).
-func (s *Server) heldInviteAllowed(q querier, inviteeID, addressID, senderID string, e *calEvent) (bool, error) {
+func (s *Server) heldInviteAllowed(cx context.Context, q dbQuerier, inviteeID, addressID, senderID string, e *calEvent) (bool, error) {
 	calendarID := e.CalendarID
-	var email string
-	err := q.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, addressID, inviteeID).Scan(&email)
-	if errors.Is(err, sql.ErrNoRows) {
+	email, err := store.UserAddressEmail(cx, q, inviteeID, addressID)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	var n int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM calendar_event_attendees WHERE shared_event_id=? AND token=?`,
-		e.SharedEventID, attendeeToken(e.UID, email)).Scan(&n); err != nil || n == 0 {
+	if ok, err := store.HasAttendeeToken(cx, q, e.SharedEventID, attendeeToken(e.UID, email)); err != nil || !ok {
 		return false, err
 	}
 	sender, err := tenantOf(q, senderID)
@@ -282,10 +261,8 @@ func (s *Server) heldInviteAllowed(q querier, inviteeID, addressID, senderID str
 		return false, err
 	}
 	tenants := []string{sender}
-	var owner string
-	err = q.QueryRow(`SELECT u.tenant_id FROM calendar_members m JOIN users u ON u.id=m.user_id
-		WHERE m.calendar_id=? AND m.permissions & ? <> 0`, calendarID, calPermSuperOwner).Scan(&owner)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	owner, err := store.CalendarOwnerTenant(cx, q, calendarID, calPermSuperOwner)
+	if err != nil {
 		return false, err
 	}
 	if owner != "" && owner != sender {
@@ -303,6 +280,5 @@ func (s *Server) heldInviteAllowed(q querier, inviteeID, addressID, senderID str
 
 // pruneHeldInvites drops the invitations that waited too long (RunGC).
 func (s *Server) pruneHeldInvites() error {
-	_, err := s.st.SystemQ("expired calendar held invitations").Exec(`DELETE FROM calendar_held_invites WHERE expires<=?`, s.now().Unix())
-	return err
+	return store.PruneHeldInvites(store.System(context.Background(), "expired calendar held invitations"), s.st.DB, s.now().Unix())
 }
