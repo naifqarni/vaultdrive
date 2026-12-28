@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
+	"fmt"
 )
 
 // StoredRoles are the roles stored for a member, by role id, with when
@@ -35,26 +35,27 @@ type MemberRoleInfo struct {
 	AdminByIdP     bool
 }
 
-// GetMemberRoleInfo reads a member's role facts; ErrNotFound if there is
-// no such member.
+// GetMemberRoleInfo reads a member's role facts. Its callers have the
+// member already, so a missing one is an internal error (sql.ErrNoRows,
+// wrapped), not ErrNotFound.
 func GetMemberRoleInfo(ctx context.Context, q Querier, memberID string) (MemberRoleInfo, error) {
 	var m MemberRoleInfo
 	err := q.QueryRowContext(ctx, `SELECT role, created, org_key_state, user_id, admin_by_idp FROM org_members WHERE id=?`, memberID).
 		Scan(&m.Role, &m.Created, &m.KeyState, &m.UserID, &m.AdminByIdP)
-	if errors.Is(err, sql.ErrNoRows) {
-		return m, ErrNotFound
+	if err != nil {
+		return m, fmt.Errorf("org member %s: %w", memberID, err)
 	}
-	return m, err
+	return m, nil
 }
 
-// OrgCreated is when an organization was created; ErrNotFound if none.
+// OrgCreated is when an organization was created. A missing one is an
+// internal error, as for GetMemberRoleInfo.
 func OrgCreated(ctx context.Context, q Querier, orgID string) (int64, error) {
 	var created int64
-	err := q.QueryRowContext(ctx, `SELECT created FROM organizations WHERE id=?`, orgID).Scan(&created)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
+	if err := q.QueryRowContext(ctx, `SELECT created FROM organizations WHERE id=?`, orgID).Scan(&created); err != nil {
+		return 0, fmt.Errorf("organization %s: %w", orgID, err)
 	}
-	return created, err
+	return created, nil
 }
 
 // JoinedOrgMembers are the ids of an organization's members who have an

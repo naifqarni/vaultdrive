@@ -23,14 +23,14 @@ func TestOrgRoles(t *testing.T) {
 	if c, err := OrgCreated(ctx, q, "o1"); err != nil || c != 3 {
 		t.Fatalf("created: %d %v", c, err)
 	}
-	if _, err := OrgCreated(ctx, q, "nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := OrgCreated(ctx, q, "nope"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing org: %v", err)
 	}
 	m, err := GetMemberRoleInfo(ctx, q, "m1")
 	if err != nil || m.Role != 2 || m.KeyState != 1 || m.Created != 9 || m.UserID.String != "u1" || !m.AdminByIdP {
 		t.Fatalf("member: %+v %v", m, err)
 	}
-	if _, err := GetMemberRoleInfo(ctx, q, "nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := GetMemberRoleInfo(ctx, q, "nope"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing member: %v", err)
 	}
 	if ids, err := JoinedOrgMembers(ctx, q, "o1"); err != nil || len(ids) != 1 || ids[0] != "m1" {
