@@ -569,7 +569,7 @@ func (s *Server) scopeToVolume(c *ctx, volumeID string) error {
 	}
 	// A signed-in caller keeps their own organizations and adds the link's:
 	// the link's token is what lets them in.
-	c.r = c.r.WithContext(store.WithScope(c.r.Context(), store.TenantScope(tenant, cur.Tenants()...)))
+	c.r = c.r.WithContext(store.WithScope(c.r.Context(), store.TenantScope(tenant, cur.Tenants()...).ForPerson(cur.User())))
 	return nil
 }
 

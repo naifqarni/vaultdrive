@@ -37,6 +37,9 @@ type Scope struct {
 	tenants []string
 	// system names the reason for a scope that crosses organizations.
 	system string
+	// user is the signed-in person a tenant scope acts for, if any: the
+	// rows that are one person's own (contacts) show only to them.
+	user string
 }
 
 // TenantScope is the scope of a request made for tenant, which may also
@@ -52,6 +55,19 @@ func TenantScope(tenant string, others ...string) Scope {
 	slices.Sort(all)
 	return Scope{tenants: slices.Compact(all)}
 }
+
+// ForPerson returns s acting for the signed-in person userID: their own
+// rows (the "person" tables of ScopedTables, contacts) show only under such
+// a scope. A system scope is returned as it is: it sees every row.
+func (s Scope) ForPerson(userID string) Scope {
+	if s.system == "" && !s.IsZero() {
+		s.user = userID
+	}
+	return s
+}
+
+// User is the person a tenant scope acts for, or "" for none.
+func (s Scope) User() string { return s.user }
 
 // SystemScope is the scope of work that crosses organizations on purpose.
 // reason says why, in a few words; it shows in errors and in reviews.
@@ -77,6 +93,9 @@ func (s Scope) String() string {
 	}
 	if len(s.tenants) == 0 {
 		return "none"
+	}
+	if s.user != "" {
+		return "tenants(" + strings.Join(s.tenants, ",") + ") for " + s.user
 	}
 	return "tenants(" + strings.Join(s.tenants, ",") + ")"
 }
@@ -177,8 +196,16 @@ var ScopedTables = map[string]scopePath{
 	// it is visible to the bookmarker's organization, not the link's.
 	"bookmarks": {via: "user_id"},
 
-	// Guarded without row-level security (see guardOnly): calendars and
-	// contacts.
+	// A person's own contacts and their addresses, in plain text: only
+	// that person sees them, and only under a scope that acts for them
+	// (Scope.ForPerson). A colleague, a visitor of their public link or an
+	// organization-wide scope does not; an administrator only by signing in
+	// as the member (org_admin.go authAsMember), which acts as the member.
+	"contacts":       {via: "person"},
+	"contact_emails": {via: "person"},
+
+	// Guarded without row-level security (see guardOnly): calendars, and
+	// contact groups and teams (labels), which colleagues share.
 	"calendars":                    guardOnly,
 	"calendar_event_attendees":     guardOnly,
 	"calendar_event_personal":      guardOnly,
@@ -197,16 +224,15 @@ var ScopedTables = map[string]scopePath{
 	"calendar_subscriptions":       guardOnly,
 	"calendar_urls":                guardOnly,
 	"calendar_user_settings":       guardOnly,
-	"contacts":                     guardOnly,
-	"contact_emails":               guardOnly,
 	"contact_group_members":        guardOnly,
 	"labels":                       guardOnly,
 }
 
 // scopePath says how a scoped table's rows reach their organization: by
 // their own tenant_id (volumes), by the volume, share, link, public link,
-// document thread or revision they belong to, or by the account
-// (users.tenant_id) that owns them.
+// document thread or revision they belong to, by the account
+// (users.tenant_id) that owns them, or by the person (their user_id, which
+// must be the scope's User) whose own rows they are.
 type scopePath struct{ via string }
 
 // guardOnly marks a table whose statements need a scope, like any scoped
