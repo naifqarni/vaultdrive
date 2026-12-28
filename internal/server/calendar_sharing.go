@@ -90,8 +90,7 @@ func init() {
 		return J{"Member": calendarMemberJSON(target)}, nil
 	}
 	calendarDeleteHooks = append(calendarDeleteHooks, func(cx context.Context, q dbQuerier, calendarID string) error {
-		_, err := q.Exec(`DELETE FROM calendar_invitations WHERE calendar_id=?`, calendarID)
-		return err
+		return store.DeleteCalendarInvitations(cx, q, calendarID)
 	})
 }
 
@@ -106,53 +105,12 @@ func validCalendarSharePermissions(p int) bool {
 
 // calInvitation is one row of calendar_invitations, with the calendar's
 // name and colour as the inviter sees it.
-type calInvitation struct {
-	ID, CalendarID, InviterMemberID, InviterAddressID, InviterEmail string
-	InviteeEmail, InviteeUserID, InviteeAddressID                   string
-	Permissions                                                     int
-	PassphraseID, Passphrase, Signature                             string
-	Status                                                          int
-	CreateTime, ExpirationTime                                      int64
-	CalendarName, CalendarColor                                     string
-}
-
-const calInvitationSelect = `SELECT i.id, i.calendar_id, i.inviter_member_id, i.inviter_address_id, i.inviter_email,
-	i.invitee_email, i.invitee_user_id, i.invitee_address_id, i.permissions, i.passphrase_id, i.passphrase, i.signature,
-	i.status, i.create_time, i.expiration_time, COALESCE(m.name,''), COALESCE(m.color,'')
-	FROM calendar_invitations i LEFT JOIN calendar_members m ON m.id=i.inviter_member_id`
-
-func scanCalInvitation(row interface{ Scan(...any) error }) (*calInvitation, error) {
-	var v calInvitation
-	err := row.Scan(&v.ID, &v.CalendarID, &v.InviterMemberID, &v.InviterAddressID, &v.InviterEmail,
-		&v.InviteeEmail, &v.InviteeUserID, &v.InviteeAddressID, &v.Permissions, &v.PassphraseID, &v.Passphrase, &v.Signature,
-		&v.Status, &v.CreateTime, &v.ExpirationTime, &v.CalendarName, &v.CalendarColor)
-	if err != nil {
-		return nil, err
-	}
-	return &v, nil
-}
-
-func calInvitations(q querier, where string, args ...any) ([]*calInvitation, error) {
-	rows, err := q.Query(calInvitationSelect+` WHERE `+where+` ORDER BY i.create_time, i.id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*calInvitation
-	for rows.Next() {
-		v, err := scanCalInvitation(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
+type calInvitation = store.CalendarInvitation
 
 // calInvitationByID is an invitation of a calendar, or errNotFound.
-func calInvitationByID(q querier, calendarID, id string) (*calInvitation, error) {
-	v, err := scanCalInvitation(q.QueryRow(calInvitationSelect+` WHERE i.id=? AND i.calendar_id=?`, id, calendarID))
-	if errors.Is(err, sql.ErrNoRows) {
+func calInvitationByID(cx context.Context, q store.Querier, calendarID, id string) (*calInvitation, error) {
+	v, err := store.GetCalendarInvitation(cx, q, calendarID, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	return v, err
@@ -180,8 +138,8 @@ func calendarInvitationsJSON(list []*calInvitation) []J {
 // calendarPassphraseInvitationsJSON lists the invitations that carry a
 // passphrase, as the Invitations of a passphrase (Passphrase.Invitations in
 // GET calendar/v1/{id}/passphrases and bootstrap).
-func calendarPassphraseInvitationsJSON(q querier, passphraseID string) ([]J, error) {
-	list, err := calInvitations(q, `i.passphrase_id=?`, passphraseID)
+func calendarPassphraseInvitationsJSON(cx context.Context, q store.Querier, passphraseID string) ([]J, error) {
+	list, err := store.PassphraseInvitations(cx, q, passphraseID)
 	if err != nil {
 		return nil, err
 	}
@@ -197,12 +155,9 @@ func calendarPassphraseInvitationsJSON(q querier, passphraseID string) ([]J, err
 // calendarCurrentPassphrase is the ID of the passphrase that locks the
 // calendar's primary key, and its data packet (base64), read from the copy
 // of memberID (every copy shares it).
-func calendarCurrentPassphrase(q querier, calendarID, memberID string) (id, dataPacket string, err error) {
-	var armored string
-	err = q.QueryRow(`SELECT k.passphrase_id, mp.passphrase FROM calendar_keys k
-		JOIN calendar_member_passphrases mp ON mp.passphrase_id=k.passphrase_id
-		WHERE k.calendar_id=? AND k.flags & ? <> 0 AND mp.member_id=? ORDER BY k.created DESC LIMIT 1`, calendarID, calKeyPrimary, memberID).Scan(&id, &armored)
-	if errors.Is(err, sql.ErrNoRows) {
+func calendarCurrentPassphrase(cx context.Context, q store.Querier, calendarID, memberID string) (id, dataPacket string, err error) {
+	id, armored, err := store.CurrentMemberPassphrase(cx, q, calendarID, memberID, calKeyPrimary)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", errCalendarNotSetUp
 	}
 	if err != nil {
@@ -220,9 +175,9 @@ func calendarCurrentPassphrase(q querier, calendarID, memberID string) (id, data
 }
 
 // calendarMemberByID is a member of the calendar, or errNotFound.
-func calendarMemberByID(q querier, calendarID, memberID string) (*calMember, error) {
-	m, err := scanCalMember(q.QueryRow(`SELECT `+calMemberCols+` FROM calendar_members WHERE id=? AND calendar_id=?`, memberID, calendarID))
-	if errors.Is(err, sql.ErrNoRows) {
+func calendarMemberByID(cx context.Context, q store.Querier, calendarID, memberID string) (*calMember, error) {
+	m, err := store.CalendarMemberIn(cx, q, calendarID, memberID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	return m, err
@@ -343,15 +298,13 @@ func (s *Server) inviteCalendarMembers(c *ctx, tx *sql.Tx, calID string, req *ca
 	if err != nil {
 		return nil, err
 	}
-	passID, dataPacket, err := calendarCurrentPassphrase(tx, calID, me.ID)
+	passID, dataPacket, err := calendarCurrentPassphrase(c.Context(), tx, calID, me.ID)
 	if err != nil {
 		return nil, err
 	}
 	now := store.Now()
-	var taken int
-	if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM calendar_members WHERE calendar_id=?1 AND permissions & ?2 = 0) +
-		(SELECT COUNT(*) FROM calendar_invitations WHERE calendar_id=?1 AND status=?3 AND expiration_time>?4)`,
-		calID, calPermSuperOwner, calInvitePending, now).Scan(&taken); err != nil {
+	taken, err := store.CalendarSeatsTaken(c.Context(), tx, calID, calPermSuperOwner, calInvitePending, now)
+	if err != nil {
 		return nil, err
 	}
 	if taken+len(req.Members) > maxCalendarMembers {
@@ -391,10 +344,8 @@ func (s *Server) inviteCalendarMember(c *ctx, tx *sql.Tx, me *calMember, calID, 
 	} else if g != "" {
 		return nil, errf(422, codeNotAllowed, "Guests cannot be invited to calendars")
 	}
-	var n int
-	if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM calendar_members WHERE calendar_id=?1 AND user_id=?2 AND flags & ?3 = 0) +
-		(SELECT COUNT(*) FROM calendar_invitations WHERE calendar_id=?1 AND invitee_user_id=?2 AND status=?4 AND expiration_time>?5)`,
-		calID, inviteeID, calFlagLostAccess, calInvitePending, store.Now()).Scan(&n); err != nil {
+	n, err := store.UserCalendarAccess(c.Context(), tx, calID, inviteeID, calFlagLostAccess, calInvitePending, store.Now())
+	if err != nil {
 		return nil, err
 	}
 	if n > 0 {
@@ -405,18 +356,18 @@ func (s *Server) inviteCalendarMember(c *ctx, tx *sql.Tx, me *calMember, calID, 
 		return nil, err
 	}
 	// Answered or expired invitations of the address make way.
-	if _, err := tx.Exec(`DELETE FROM calendar_invitations WHERE calendar_id=? AND invitee_address_id=?`, calID, inviteeAddr); err != nil {
+	if err := store.DeleteAddressInvitations(c.Context(), tx, calID, inviteeAddr); err != nil {
 		return nil, err
 	}
 	id, now := store.NewID(), store.Now()
 	exp := now + int64(calInvitationTTL/time.Second)
-	if _, err := tx.Exec(`INSERT INTO calendar_invitations(id,calendar_id,inviter_member_id,inviter_address_id,inviter_email,invitee_email,
-		invitee_user_id,invitee_address_id,permissions,passphrase_id,passphrase,signature,status,create_time,expiration_time)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, calID, me.ID, inviterAddr, inviterEmail, strings.TrimSpace(email),
-		inviteeID, inviteeAddr, perms, passID, armored, signature, calInvitePending, now, exp); err != nil {
+	if err := store.AddCalendarInvitation(c.Context(), tx, &calInvitation{ID: id, CalendarID: calID, InviterMemberID: me.ID,
+		InviterAddressID: inviterAddr, InviterEmail: inviterEmail, InviteeEmail: strings.TrimSpace(email), InviteeUserID: inviteeID,
+		InviteeAddressID: inviteeAddr, Permissions: perms, PassphraseID: passID, Passphrase: armored, Signature: signature,
+		Status: calInvitePending, CreateTime: now, ExpirationTime: exp}); err != nil {
 		return nil, err
 	}
-	return calInvitationByID(tx, calID, id)
+	return calInvitationByID(c.Context(), tx, calID, id)
 }
 
 // setCalendarMemberPermissions changes another member's permissions; the
@@ -431,7 +382,7 @@ func setCalendarMemberPermissions(c *ctx, tx dbQuerier, calID string, target *ca
 	if !validCalendarSharePermissions(perms) {
 		return errBadInput
 	}
-	if _, err := tx.Exec(`UPDATE calendar_members SET permissions=? WHERE id=?`, perms, target.ID); err != nil {
+	if err := store.SetCalendarMemberPermissions(c.Context(), tx, target.ID, perms); err != nil {
 		return err
 	}
 	target.Permissions = perms
@@ -458,7 +409,7 @@ func (s *Server) updateCalendarMemberPermission(c *ctx) (J, error) {
 		if _, err := c.calendarMember(tx, calID, 0); err != nil {
 			return err
 		}
-		m, err := calendarMemberByID(tx, calID, memberID)
+		m, err := calendarMemberByID(c.Context(), tx, calID, memberID)
 		if err != nil {
 			return err
 		}
@@ -485,7 +436,7 @@ func (s *Server) removeCalendarMember(c *ctx) (J, error) {
 		if _, err := c.calendarMember(tx, calID, 0); err != nil {
 			return err
 		}
-		m, err := calendarMemberByID(tx, calID, memberID)
+		m, err := calendarMemberByID(c.Context(), tx, calID, memberID)
 		if err != nil {
 			return err
 		}
@@ -497,10 +448,10 @@ func (s *Server) removeCalendarMember(c *ctx) (J, error) {
 		if m.Permissions&calPermSuperOwner != 0 {
 			return errCalendarOwnerMember
 		}
-		if err := deleteSharedCalendarMember(tx, m); err != nil {
+		if err := deleteSharedCalendarMember(c.Context(), tx, m); err != nil {
 			return err
 		}
-		return calendarMemberGone(tx, m)
+		return calendarMemberGone(c.Context(), tx, m)
 	})
 	if err != nil {
 		return nil, err
@@ -510,31 +461,18 @@ func (s *Server) removeCalendarMember(c *ctx) (J, error) {
 
 // deleteSharedCalendarMember deletes a member with its copies of the
 // passphrase, its settings and the invitation it accepted.
-func deleteSharedCalendarMember(q querier, m *calMember) error {
-	for _, stmt := range []struct {
-		sql  string
-		args []any
-	}{
-		{`DELETE FROM calendar_member_passphrases WHERE member_id=?`, []any{m.ID}},
-		{`DELETE FROM calendar_settings WHERE member_id=?`, []any{m.ID}},
-		{`DELETE FROM calendar_invitations WHERE calendar_id=? AND invitee_address_id=? AND status=?`, []any{m.CalendarID, m.AddressID, calInviteAccepted}},
-		{`DELETE FROM calendar_members WHERE id=?`, []any{m.ID}},
-	} {
-		if _, err := q.Exec(stmt.sql, stmt.args...); err != nil {
-			return err
-		}
-	}
-	return nil
+func deleteSharedCalendarMember(cx context.Context, q store.Querier, m *calMember) error {
+	return store.DeleteSharedCalendarMember(cx, q, m, calInviteAccepted)
 }
 
 // calendarMemberGone tells the member's account that the member is gone,
 // and the calendar too unless another of its addresses is still a member.
-func calendarMemberGone(q querier, m *calMember) error {
+func calendarMemberGone(cx context.Context, q dbQuerier, m *calMember) error {
 	if err := addCalendarUserEvent(q, m.UserID, userEventCalendarMember, calActionDelete, m.ID); err != nil {
 		return err
 	}
-	var left int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM calendar_members WHERE calendar_id=? AND user_id=?`, m.CalendarID, m.UserID).Scan(&left); err != nil {
+	left, err := store.CountUserCalendarMembers(cx, q, m.CalendarID, m.UserID)
+	if err != nil {
 		return err
 	}
 	action := calActionDelete
@@ -547,7 +485,7 @@ func calendarMemberGone(q querier, m *calMember) error {
 // myCalendarInvitations lists the pending invitations to the caller's
 // addresses, across calendars.
 func (s *Server) myCalendarInvitations(c *ctx) (J, error) {
-	list, err := calInvitations(c.db(), `i.invitee_user_id=? AND i.status=?`, c.userID, calInvitePending)
+	list, err := store.UserInvitations(c.Context(), c.db(), c.userID, calInvitePending)
 	if err != nil {
 		return nil, err
 	}
@@ -561,7 +499,7 @@ func (s *Server) listCalendarInvitations(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, calPermAdmin); err != nil {
 		return nil, err
 	}
-	list, err := calInvitations(c.db(), `i.calendar_id=?`, calID)
+	list, err := store.CalendarInvitations(c.Context(), c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -572,7 +510,7 @@ func (s *Server) listCalendarInvitations(c *ctx) (J, error) {
 // calendar's administrators.
 func (s *Server) getCalendarInvitation(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	inv, err := calInvitationByID(c.db(), calID, c.r.PathValue("invitationID"))
+	inv, err := calInvitationByID(c.Context(), c.db(), calID, c.r.PathValue("invitationID"))
 	if err != nil {
 		return nil, err
 	}
@@ -600,7 +538,7 @@ func (s *Server) updateCalendarInvitation(c *ctx) (J, error) {
 		if _, err := c.calendarMember(tx, calID, calPermAdmin); err != nil {
 			return err
 		}
-		inv, err := calInvitationByID(tx, calID, invID)
+		inv, err := calInvitationByID(c.Context(), tx, calID, invID)
 		if err != nil {
 			return err
 		}
@@ -611,7 +549,7 @@ func (s *Server) updateCalendarInvitation(c *ctx) (J, error) {
 			if inv.Status != calInvitePending {
 				return errf(422, codeNotAllowed, "The invitation was already answered")
 			}
-			if _, err := tx.Exec(`UPDATE calendar_invitations SET permissions=? WHERE id=?`, *req.Permissions, inv.ID); err != nil {
+			if err := store.SetInvitationPermissions(c.Context(), tx, inv.ID, *req.Permissions); err != nil {
 				return err
 			}
 			inv.Permissions = *req.Permissions
@@ -633,8 +571,7 @@ func (s *Server) deleteCalendarInvitation(c *ctx) (J, error) {
 		if _, err := c.calendarMember(tx, calID, calPermAdmin); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`DELETE FROM calendar_invitations WHERE id=? AND calendar_id=?`, invID, calID)
-		return changed(res, err)
+		return store.DeleteCalendarInvitation(c.Context(), tx, calID, invID)
 	})
 	if err != nil {
 		return nil, err
@@ -644,9 +581,8 @@ func (s *Server) deleteCalendarInvitation(c *ctx) (J, error) {
 
 // pendingInvitationFor is the caller's pending invitation to the calendar
 // for one of their addresses, or errNotFound.
-func pendingInvitationFor(c *ctx, q querier, calID, addressID string) (*calInvitation, error) {
-	list, err := calInvitations(q, `i.calendar_id=? AND i.invitee_address_id=? AND i.invitee_user_id=? AND i.status=?`,
-		calID, addressID, c.userID, calInvitePending)
+func pendingInvitationFor(c *ctx, q store.Querier, calID, addressID string) (*calInvitation, error) {
+	list, err := store.AddressInvitations(c.Context(), q, calID, addressID, c.userID, calInvitePending)
 	if err != nil {
 		return nil, err
 	}
@@ -684,7 +620,7 @@ func (s *Server) acceptCalendarInvitation(c *ctx) (J, error) {
 		if err := s.checkCalendarShare(c, tx, c.userID, calID); err != nil {
 			return err
 		}
-		m, err := joinSharedCalendar(tx, inv, req.Signature)
+		m, err := joinSharedCalendar(c.Context(), tx, inv, req.Signature)
 		if err != nil {
 			return err
 		}
@@ -701,56 +637,50 @@ func (s *Server) acceptCalendarInvitation(c *ctx) (J, error) {
 // passphrase, its settings, and the account events that bring the calendar
 // to the invitee's apps. A member of the address left from before a key
 // reset (LOST_ACCESS) is replaced.
-func joinSharedCalendar(tx *sql.Tx, inv *calInvitation, signature string) (*calMember, error) {
-	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM calendar_passphrases WHERE id=?`, inv.PassphraseID).Scan(&n); err != nil {
+func joinSharedCalendar(cx context.Context, tx *sql.Tx, inv *calInvitation, signature string) (*calMember, error) {
+	if ok, err := store.CalendarPassphraseExists(cx, tx, inv.PassphraseID); err != nil {
 		return nil, err
-	}
-	if n == 0 {
+	} else if !ok {
 		return nil, errf(422, codeNotAllowed, "The calendar's keys changed since the invitation; ask for a new one")
 	}
-	old, err := scanCalMember(tx.QueryRow(`SELECT `+calMemberCols+` FROM calendar_members WHERE calendar_id=? AND address_id=?`, inv.CalendarID, inv.InviteeAddressID))
+	old, err := store.CalendarMemberAtAddress(cx, tx, inv.CalendarID, inv.InviteeAddressID)
 	switch {
 	case err == nil && old.Flags&calFlagLostAccess == 0:
 		return nil, errf(422, codeAlreadyExists, "This address is already a member of the calendar")
 	case err == nil:
-		if err := deleteSharedCalendarMember(tx, old); err != nil {
+		if err := deleteSharedCalendarMember(cx, tx, old); err != nil {
 			return nil, err
 		}
-	case !errors.Is(err, sql.ErrNoRows):
+	case !errors.Is(err, store.ErrNotFound):
 		return nil, err
 	}
 	// The member sees the calendar as the owner named it.
-	var name, description, color string
-	if err := tx.QueryRow(`SELECT name, description, color FROM calendar_members WHERE calendar_id=?
-		ORDER BY permissions & ? DESC, created LIMIT 1`, inv.CalendarID, calPermSuperOwner).Scan(&name, &description, &color); err != nil {
+	name, description, color, err := store.CalendarOwnerLook(cx, tx, inv.CalendarID, calPermSuperOwner)
+	if err != nil {
 		return nil, err
 	}
-	var email string
-	if err := tx.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, inv.InviteeAddressID, inv.InviteeUserID).Scan(&email); err != nil {
+	email, err := store.UserAddressEmail(cx, tx, inv.InviteeUserID, inv.InviteeAddressID)
+	if err != nil {
 		return nil, err
 	}
-	var priority int
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(priority),0)+1 FROM calendar_members WHERE user_id=?`, inv.InviteeUserID).Scan(&priority); err != nil {
+	priority, err := store.NextCalendarPriority(cx, tx, inv.InviteeUserID)
+	if err != nil {
 		return nil, err
 	}
 	m := &calMember{ID: store.NewID(), CalendarID: inv.CalendarID, UserID: inv.InviteeUserID, AddressID: inv.InviteeAddressID,
 		Email: email, Permissions: inv.Permissions, Name: name, Description: description, Color: color,
 		Display: 1, Priority: priority, Flags: calFlagActive}
 	now := store.Now()
-	if _, err := tx.Exec(`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,description,color,display,priority,flags,created)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.CalendarID, m.UserID, m.AddressID, m.Email, m.Permissions,
-		m.Name, m.Description, m.Color, m.Display, m.Priority, m.Flags, now); err != nil {
+	if err := store.AddCalendarMember(cx, tx, *m, now); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO calendar_member_passphrases(passphrase_id,member_id,passphrase,signature) VALUES(?,?,?,?)`,
-		inv.PassphraseID, m.ID, inv.Passphrase, signature); err != nil {
+	if err := store.AddMemberPassphrase(cx, tx, inv.PassphraseID, m.ID, inv.Passphrase, signature); err != nil {
 		return nil, err
 	}
-	if err := insertCalendarSettings(context.TODO(), tx, store.NewID(), m.ID, m.CalendarID); err != nil {
+	if err := insertCalendarSettings(cx, tx, store.NewID(), m.ID, m.CalendarID); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`UPDATE calendar_invitations SET status=? WHERE id=?`, calInviteAccepted, inv.ID); err != nil {
+	if err := store.SetInvitationStatus(cx, tx, inv.ID, calInviteAccepted); err != nil {
 		return nil, err
 	}
 	if err := addCalendarUserEvent(tx, m.UserID, userEventCalendar, calActionCreate, m.CalendarID); err != nil {
@@ -767,16 +697,14 @@ func joinSharedCalendar(tx *sql.Tx, inv *calInvitation, signature string) (*calM
 func (s *Server) rejectCalendarInvitation(c *ctx) (J, error) {
 	calID, addrID := c.r.PathValue("calendarID"), c.r.PathValue("addressID")
 	err := s.st.TxContext(store.WithLocks(c.Context(), calendarLocks(c, calID)...), func(tx *sql.Tx) error {
-		list, err := calInvitations(tx, `i.calendar_id=? AND i.invitee_address_id=? AND i.invitee_user_id=? AND i.status=?`,
-			calID, addrID, c.userID, calInvitePending)
+		list, err := store.AddressInvitations(c.Context(), tx, calID, addrID, c.userID, calInvitePending)
 		if err != nil {
 			return err
 		}
 		if len(list) == 0 {
 			return errNotFound
 		}
-		_, err = tx.Exec(`UPDATE calendar_invitations SET status=? WHERE id=?`, calInviteRejected, list[len(list)-1].ID)
-		return err
+		return store.SetInvitationStatus(c.Context(), tx, list[len(list)-1].ID, calInviteRejected)
 	})
 	if err != nil {
 		return nil, err
@@ -789,41 +717,22 @@ func (s *Server) rejectCalendarInvitation(c *ctx) (J, error) {
 // invitations to, the calendars owned by accounts of tenant owner. Each
 // account is told that the calendar is gone. It returns how many
 // memberships and invitations it removed.
-func revokeCalendarsAcross(tx *sql.Tx, owner, other string) (int, error) {
-	const ofOwner = `calendar_id IN (SELECT om.calendar_id FROM calendar_members om JOIN users ou ON ou.id=om.user_id
-		WHERE om.permissions & ?1 <> 0 AND ou.tenant_id=?2)`
-	const ofOther = `IN (SELECT id FROM users WHERE tenant_id=?3 AND guest_of='')`
-	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE permissions & ?1 = 0 AND `+ofOwner+`
-		AND user_id `+ofOther+` ORDER BY created, id`, calPermSuperOwner, owner, other)
+func revokeCalendarsAcross(cx context.Context, tx *sql.Tx, owner, other string) (int, error) {
+	gone, err := store.CalendarMembersAcross(cx, tx, owner, other, calPermSuperOwner)
 	if err != nil {
-		return 0, err
-	}
-	var gone []*calMember
-	for rows.Next() {
-		m, err := scanCalMember(rows)
-		if err != nil {
-			rows.Close()
-			return 0, err
-		}
-		gone = append(gone, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	for _, m := range gone {
-		if err := deleteSharedCalendarMember(tx, m); err != nil {
+		if err := deleteSharedCalendarMember(cx, tx, m); err != nil {
 			return 0, err
 		}
-		if err := calendarMemberGone(tx, m); err != nil {
+		if err := calendarMemberGone(cx, tx, m); err != nil {
 			return 0, err
 		}
 	}
-	res, err := tx.Exec(`DELETE FROM calendar_invitations WHERE status=?4 AND `+ofOwner+` AND invitee_user_id `+ofOther,
-		calPermSuperOwner, owner, other, calInvitePending)
+	n, err := store.DeleteInvitationsAcross(cx, tx, owner, other, calPermSuperOwner, calInvitePending)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	return len(gone) + int(n), nil
+	return len(gone) + n, nil
 }

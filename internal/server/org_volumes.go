@@ -406,10 +406,10 @@ func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
 		return err
 	}
 	for _, m := range gone {
-		if err := deleteSharedCalendarMember(tx, m); err != nil {
+		if err := deleteSharedCalendarMember(context.TODO(), tx, m); err != nil {
 			return err
 		}
-		if err := calendarMemberGone(tx, m); err != nil {
+		if err := calendarMemberGone(context.TODO(), tx, m); err != nil {
 			return err
 		}
 	}

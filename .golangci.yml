@@ -51,7 +51,7 @@ linters:
     rules:
       # Enforced area by area as SQL moves into internal/store
       # (docs/architecture.md, section 5): add each new area's file here.
-      - path-except: ^internal/store/(querier|bookmarks|favorites|drive_settings|devices|folder_limits|org_overview|gc|org_remind|jobs|auth_state|rate_limits|notify|contacts|labels|rows|calendars|calendar_keys|calendar_events|user_events|calendar_busy|calendar_links|calendar_holidays|calendar_subscriptions)\.go$
+      - path-except: ^internal/store/(querier|bookmarks|favorites|drive_settings|devices|folder_limits|org_overview|gc|org_remind|jobs|auth_state|rate_limits|notify|contacts|labels|rows|calendars|calendar_keys|calendar_events|user_events|calendar_busy|calendar_links|calendar_holidays|calendar_subscriptions|calendar_sharing)\.go$
         linters: [noctx, errcheck, sqlclosecheck]
       # Test helpers are allowed to be long table-driven functions.
       - path: _test\.go
