@@ -247,7 +247,7 @@ func (s *Server) authJoinLink(c *ctx) (J, error) {
 	}
 	// The organization's session limits (org_session_limits.go).
 	kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
-	defer lockSignIns(userID)()
+	defer s.lockSignIns(userID)()
 	state, err := s.newSignInDecision(c, userID, kind, false)
 	if err != nil {
 		return nil, err

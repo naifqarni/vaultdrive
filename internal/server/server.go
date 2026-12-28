@@ -391,8 +391,11 @@ type Server struct {
 	// that was answered successfully. Tests use it to measure coverage.
 	OnSuccess func(pattern string)
 
-	mu  sync.Mutex
-	srp map[string]*srpSession
+	mu sync.Mutex
+	// signInLockSlots caps the connections held by sign-in locks across
+	// servers (lockSignIns).
+	signInLockSlots chan struct{}
+	srp             map[string]*srpSession
 	// srpPruned is when expired SRP challenges were last removed.
 	srpPruned time.Time
 	// retentionRan is when the retention run last started (retention.go).
@@ -496,7 +499,8 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
 		srp: map[string]*srpSession{}, fails: newFailTable(), anon: newAnonTable(maxBuckets),
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
-		proxyHosts: newProxyHosts(cfg.TrustedProxyHosts),
+		proxyHosts:      newProxyHosts(cfg.TrustedProxyHosts),
+		signInLockSlots: make(chan struct{}, signInLockConns),
 	}
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
 		return nil, err

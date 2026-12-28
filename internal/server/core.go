@@ -395,7 +395,7 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 	// The organization's limit on browsers and devices signed in at once
 	// (org_session_limits.go).
 	kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
-	unlock := lockSignIns(userID)
+	unlock := s.lockSignIns(userID)
 	state, err := s.newSignInDecision(c, userID, kind, true)
 	if err != nil {
 		unlock()
