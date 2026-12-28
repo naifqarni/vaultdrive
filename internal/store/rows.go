@@ -55,6 +55,15 @@ func affected(res sql.Result, err error) error {
 // IsUniqueViolation reports an insert or update refused by a unique index
 // or constraint.
 func IsUniqueViolation(err error) bool {
+	return UniqueViolation(err) != ""
+}
+
+// UniqueViolation is the name of the unique index or constraint that
+// refused an insert or update, or "" for any other error.
+func UniqueViolation(err error) string {
 	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		return pe.ConstraintName
+	}
+	return ""
 }

@@ -19,6 +19,9 @@ func TestIsUniqueViolation(t *testing.T) {
 	if !IsUniqueViolation(err) {
 		t.Fatalf("duplicate key not recognised: %v", err)
 	}
+	if c := UniqueViolation(err); c != "organizations_pkey" {
+		t.Fatalf("constraint %q", c)
+	}
 	err = st.TxContext(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, ins)
 		return err

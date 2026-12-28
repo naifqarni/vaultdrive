@@ -406,7 +406,9 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 		return err
 	})
 	if err != nil {
-		if store.IsUniqueViolation(err) {
+		if c := store.UniqueViolation(err); c == "addresses_email_key" {
+			return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
+		} else if c != "" {
 			return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 		}
 		return nil, err
