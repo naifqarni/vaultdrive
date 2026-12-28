@@ -885,14 +885,14 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	// by_admin marks the session as the admin's, not the member's own, for
 	// good: it is never cleared and every fork of it carries it (pullFork),
 	// with admin_user_id, who opened it (endSessionsOpenedAsMembers).
-	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1, admin_user_id=? WHERE uid=?`, c.uid, c.userID, uid); err != nil {
+	if err := store.MarkSessionByAdmin(c.Context(), c.db(), uid, c.uid, c.userID); err != nil {
 		return nil, err
 	}
-	if _, err := c.db().Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {
+	if err := store.InheritSessionCreated(c.Context(), c.db(), uid, c.uid); err != nil {
 		return nil, err
 	}
 	if req.Unlock {
-		if _, err := c.db().Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, time.Now().Add(passwordScopeTTL).Unix(), uid); err != nil {
+		if err := store.SetSessionScopeUntil(c.Context(), c.db(), uid, time.Now().Add(passwordScopeTTL).Unix()); err != nil {
 			return nil, err
 		}
 	}
@@ -932,23 +932,15 @@ func (s *Server) searchMembersSummary(c *ctx) (J, error) {
 		limit = n
 	}
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
-	rows, err := c.db().Query(`SELECT m.id, COALESCE(NULLIF(u.display_name,''), u.name), a.email FROM org_members m
-		JOIN users u ON u.id=m.user_id JOIN addresses a ON a.user_id=m.user_id
-		WHERE m.org_id=? AND (lower(a.email) COLLATE "C" ILIKE ? ESCAPE '\' OR lower(COALESCE(u.display_name,'')) COLLATE "C" ILIKE ? ESCAPE '\')
-		ORDER BY a.email LIMIT ?`, org.id, pattern, pattern, limit)
+	list, err := store.SearchOrgMembers(c.Context(), c.db(), org.id, pattern, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var id, name, email string
-		if err := rows.Scan(&id, &name, &email); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"ID": id, "Name": name, "Email": email})
+	for _, m := range list {
+		out = append(out, J{"ID": m.ID, "Name": m.Name, "Email": m.Email})
 	}
-	return J{"MemberSummaries": out}, rows.Err()
+	return J{"MemberSummaries": out}, nil
 }
 
 // orgKeyDemotions demotes members flagged as needing it after a SCIM
@@ -967,9 +959,11 @@ func (s *Server) orgKeyDemotions(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Too many members")
 	}
 	for _, id := range req.MemberIDs {
-		var n int
-		c.db().QueryRow(`SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, id, org.id).Scan(&n)
-		if n == 0 {
+		ok, err := store.IsOrgMember(c.Context(), c.db(), org.id, id)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 		}
 	}
@@ -981,9 +975,10 @@ func (s *Server) orgKeyDemotions(c *ctx) (J, error) {
 // orgState reads the organization's own fields kept in its settings JSON
 // (two-factor requirement) next to the client-visible settings.
 func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
-	return s.st.TxContext(store.WithLocks(context.Background(), "org:"+orgID), func(tx *sql.Tx) error {
-		var raw string
-		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw); err != nil {
+	cx := store.WithLocks(context.Background(), "org:"+orgID)
+	return s.st.TxContext(cx, func(tx *sql.Tx) error {
+		raw, err := store.OrgSettings(cx, tx, orgID)
+		if err != nil {
 			return err
 		}
 		stored := J{}
@@ -994,7 +989,7 @@ func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
 			return err
 		}
 		out, _ := json.Marshal(stored)
-		if _, err := tx.Exec(`UPDATE organizations SET settings=? WHERE id=?`, string(out), orgID); err != nil {
+		if err := store.SetOrgSettings(cx, tx, orgID, string(out)); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, orgID)
@@ -1004,10 +999,10 @@ func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
 // twoFactorRequired is the organization's two-factor requirement
 // (org_2fa_enforce.go).
 func (s *Server) twoFactorRequired(orgID string) orgTwoFactor {
-	var raw string
 	// Shown to administrators only; enforcement reads the requirement on
 	// its own (twoFactorPolicyOf, authenticate).
-	if err := s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw); ignoreNoRows(err) != nil {
+	raw, err := store.OrgSettings(context.TODO(), s.st.DB, orgID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.log.Error("organization two-factor requirement: read", "err", err, "org", orgID)
 	}
 	return orgTwoFactorSetting(raw)
@@ -1157,7 +1152,7 @@ func (s *Server) setOrganizationLogo(c *ctx) (J, error) {
 	}
 	id := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE organizations SET logo=?, logo_id=? WHERE id=?`, img, id, org.id); err != nil {
+		if err := store.SetOrgLogo(c.Context(), tx, org.id, id, img); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, org.id)
@@ -1174,7 +1169,7 @@ func (s *Server) deleteOrganizationLogo(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE organizations SET logo=NULL, logo_id=NULL WHERE id=?`, org.id); err != nil {
+		if err := store.ClearOrgLogo(c.Context(), tx, org.id); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, org.id)
@@ -1194,9 +1189,8 @@ func (s *Server) getOrganizationLogo(c *ctx) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var img []byte
-	err = c.db().QueryRow(`SELECT logo FROM organizations WHERE id=? AND logo_id=? AND logo IS NOT NULL`, org.id, c.r.PathValue("logoId")).Scan(&img)
-	if errors.Is(err, sql.ErrNoRows) {
+	img, err := store.OrgLogo(c.Context(), c.db(), org.id, c.r.PathValue("logoId"))
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
@@ -1251,12 +1245,11 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			}
 		}
 		for _, k := range req.AddressKeys {
-			if _, err := tx.Exec(`UPDATE address_keys SET private_key=?, token=?, signature=? WHERE id=?`, k.PrivateKey, k.Token, k.Signature, k.ID); err != nil {
+			if err := store.ReplaceAddressKey(c.Context(), tx, k.ID, k.PrivateKey, k.Token, k.Signature); err != nil {
 				return err
 			}
 			if k.OrgSignature != "" {
-				if _, err := tx.Exec(`INSERT INTO org_address_keys(key_id, org_signature) VALUES(?,?) ON CONFLICT(key_id) DO UPDATE SET org_signature=excluded.org_signature`,
-					k.ID, k.OrgSignature); err != nil {
+				if err := store.PutOrgAddressSignature(c.Context(), tx, k.ID, k.OrgSignature); err != nil {
 					return err
 				}
 			}
@@ -1286,50 +1279,30 @@ const leftAddressPrefix = "left:"
 // they cannot sign in with it, be found or shared with by it, or pass an
 // email check with it, and the organization can give it to someone else.
 func detachOrgAddresses(tx *sql.Tx, orgID, uid string) error {
-	domains := map[string]bool{}
-	drows, err := tx.Query(`SELECT domain FROM org_domains WHERE org_id=?1 AND verified<>0 UNION SELECT domain FROM sso_providers WHERE org_id=?1`, orgID)
+	cx := context.TODO()
+	list, err := store.OrgSignInDomains(cx, tx, orgID)
 	if err != nil {
 		return err
 	}
-	for drows.Next() {
-		var d string
-		if err := drows.Scan(&d); err != nil {
-			drows.Close()
-			return err
-		}
+	domains := map[string]bool{}
+	for _, d := range list {
 		domains[strings.ToLower(d)] = true
 	}
-	drows.Close()
-	if err := drows.Err(); err != nil {
-		return err
-	}
-	rows, err := tx.Query(`SELECT a.id, a.email, a.unvouched FROM addresses a JOIN users u ON u.id=a.user_id
-		WHERE a.user_id=? AND lower(a.email)<>lower(u.name) AND a.email COLLATE "C" NOT ILIKE 'guest:%' AND a.email COLLATE "C" NOT ILIKE 'left:%'`, uid)
+	addrs, err := store.DetachableAddresses(cx, tx, uid)
 	if err != nil {
 		return err
 	}
-	type addr struct{ id, email string }
-	var gone []addr
-	for rows.Next() {
-		var a addr
-		var unvouched bool
-		if err := rows.Scan(&a.id, &a.email, &unvouched); err != nil {
-			rows.Close()
-			return err
-		}
-		_, domain, _ := cutLastAt(a.email)
-		if unvouched || domains[strings.ToLower(domain)] {
+	var gone []store.AddressOf
+	for _, a := range addrs {
+		_, domain, _ := cutLastAt(a.Email)
+		if a.Unvouched || domains[strings.ToLower(domain)] {
 			gone = append(gone, a)
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	for _, a := range gone {
 		// Last, so that the user's apps keep using an address of their own;
 		// unvouched, so that key transparency and email checks leave it out.
-		if _, err := tx.Exec(`UPDATE addresses SET email=?, ord=ord+100000, unvouched=1 WHERE id=?`, leftAddressPrefix+a.id+":"+a.email, a.id); err != nil {
+		if err := store.DetachAddress(cx, tx, a.ID, leftAddressPrefix+a.ID+":"+a.Email); err != nil {
 			return err
 		}
 	}
@@ -1343,43 +1316,26 @@ func detachOrgAddresses(tx *sql.Tx, orgID, uid string) error {
 // user keys locked for the organization, and the organization key's key
 // packets in the user's address key tokens.
 func stripOrgAccess(tx *sql.Tx, orgID, uid string) error {
-	var orgKey sql.NullString
-	tx.QueryRow(`SELECT private_key FROM organizations WHERE id=?`, orgID).Scan(&orgKey)
+	cx := context.TODO()
+	// A failed read must not leave the organization's key packets in the
+	// tokens: it fails the whole change instead.
+	orgKey, err := store.OrgPrivateKey(cx, tx, orgID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
 	ids := keyIDs(orgKey.String)
-	rows, err := tx.Query(`SELECT k.id, k.token FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=? AND k.token IS NOT NULL`, uid)
+	toks, err := store.UserAddressKeyTokens(cx, tx, uid)
 	if err != nil {
 		return err
 	}
-	type tok struct{ id, token string }
-	var toks []tok
-	for rows.Next() {
-		var t tok
-		if err := rows.Scan(&t.id, &t.token); err != nil {
-			rows.Close()
-			return err
-		}
-		toks = append(toks, t)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for _, t := range toks {
-		stripped, err := removeRecipients(t.token, ids)
+		stripped, err := removeRecipients(t.Token, ids)
 		if err != nil {
 			continue
 		}
-		if _, err := tx.Exec(`UPDATE address_keys SET token=? WHERE id=?`, stripped, t.id); err != nil {
+		if err := store.SetAddressKeyToken(cx, tx, t.ID, stripped); err != nil {
 			return err
 		}
 	}
-	for _, q := range []string{
-		`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
-		`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,
-	} {
-		if _, err := tx.Exec(q, uid); err != nil {
-			return err
-		}
-	}
-	return nil
+	return store.DropOrgKeyCopies(cx, tx, uid)
 }
