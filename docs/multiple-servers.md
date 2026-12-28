@@ -14,6 +14,7 @@ and what is still missing. It grows as each part lands.
 | Sign-in state: failed attempts, SRP challenges, used security-key challenges, email and phone codes, the hourly text message budget | Postgres (`store/auth_state.go`) | PR 479 |
 | Background jobs | each runs on one server at a time (below) | this page |
 | A user's email sending limit (30 a minute) | Postgres (`rate_limits`, GCRA) | |
+| One account's sign-ins, decided in order (session limits) | a Postgres advisory lock per account, held on its own connection (at most 4 per server, 2 s wait); without it, this server's lock only, counted in `vaultdrive_signin_lock_fallbacks_total` | |
 
 ## Background jobs
 
@@ -78,7 +79,6 @@ accordingly if that matters.
 
 Until these land, run one server:
 
-- the lock that puts one account's sign-ins in order is per server;
 - a settings change reaches other servers' caches only after up to 10 s;
 - live document editing works only when everyone editing a document is on
   the same server.

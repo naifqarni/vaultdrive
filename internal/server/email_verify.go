@@ -1,15 +1,19 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Email verification at sign-up (security review item 11).
@@ -48,11 +52,6 @@ const (
 )
 
 const codeHumanVerificationRequired = 9001
-
-type emailCode struct {
-	hash    []byte
-	expires time.Time
-}
 
 func (s *Server) emailVerificationOn() bool { return s.cfg.Mailer != nil }
 
@@ -117,18 +116,11 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
-	s.mu.Lock()
-	if s.emailCodes == nil {
-		s.emailCodes = map[string]*emailCode{}
+	ctx, q, done := s.authQ(c.Context())
+	defer done()
+	if err := store.PutCode(ctx, q, store.CodeEmail, addr, s.emailCodeHash(addr, code), time.Now().Add(emailCodeTTL).Unix()); err != nil {
+		return nil, err
 	}
-	now := time.Now()
-	for k, v := range s.emailCodes {
-		if v.expires.Before(now) {
-			delete(s.emailCodes, k)
-		}
-	}
-	s.emailCodes[addr] = &emailCode{hash: s.emailCodeHash(addr, code), expires: now.Add(emailCodeTTL)}
-	s.mu.Unlock()
 	subject, body := signupCodeMail(s.mailLang(s.st.DB, addr, ""), s.brand(), code)
 	s.queueMail(mailSignupCode, addr, subject, body)
 	return J{}, nil
@@ -153,24 +145,35 @@ func (s *Server) checkEmailCode(addr, token string, spend bool) error {
 	}
 	addr = normEmail(addr)
 	key := "emailcode:" + addr
-	if s.blocked(key, maxEmailCodeTries) {
+	// A try is counted before the code is compared, so that parallel
+	// guesses can't go past the limit; a right code gives it back.
+	if !s.reserve(key, maxEmailCodeTries) {
 		return errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many wrong codes. Ask for a new code later")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e := s.emailCodes[addr]
-	if e == nil || e.expires.Before(time.Now()) {
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
+	have, err := store.CodeHash(ctx, q, store.CodeEmail, addr, time.Now().Unix())
+	if errors.Is(err, store.ErrNotFound) {
 		return wrong
 	}
-	if !hmac.Equal(e.hash, s.emailCodeHash(addr, code)) {
-		s.mu.Unlock()
-		s.failed(key, maxEmailCodeTries)
-		s.mu.Lock()
+	if err != nil {
+		s.unreserve(key)
+		return err
+	}
+	if !hmac.Equal(have, s.emailCodeHash(addr, code)) {
 		return wrong
 	}
 	if spend {
-		delete(s.emailCodes, addr)
+		ok, err := store.SpendCode(ctx, q, store.CodeEmail, addr, have)
+		if err != nil {
+			s.unreserve(key)
+			return err
+		}
+		if !ok {
+			return wrong // spent meanwhile by another request
+		}
 	}
+	s.unreserve(key)
 	return nil
 }
 

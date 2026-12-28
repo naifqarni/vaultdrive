@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ProtonMail/go-srp"
-
 	"github.com/naifqarni/vaultdrive/internal/srpmod"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -272,7 +270,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	srv, err := srp.NewServerFromSigned(srpmod.Signed, verifier, 2048)
+	srv, srpSecret, err := newSRPServer(verifier)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +279,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		return nil, err
 	}
 	id := newToken()
-	if err := s.putSRP(id, &srpSession{server: srv, user: userID, name: strings.ToLower(req.Username), expires: time.Now().Add(srpSessionTTL)}); err != nil {
+	if err := s.putSRP(c.Context(), id, &srpSession{server: srv, secret: srpSecret, verifier: verifier, user: userID, name: strings.ToLower(req.Username), expires: time.Now().Add(srpSessionTTL)}); err != nil {
 		return nil, err
 	}
 	res := J{
@@ -317,7 +315,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	name := strings.ToLower(req.Username)
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
 
-	sess := s.takeSRP(req.SRPSession)
+	sess := s.takeSRP(c.Context(), req.SRPSession)
 	if sess != nil && sess.name != name {
 		sess = nil // a challenge for another login name
 	}
@@ -395,17 +393,19 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 	// The organization's limit on browsers and devices signed in at once
 	// (org_session_limits.go).
 	kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
-	unlock := lockSignIns(userID)
-	state, err := s.newSignInDecision(c, userID, kind, true)
-	if err != nil {
-		unlock()
-		return nil, "", err
-	}
-	uid, access, refresh, guestCookie, err := s.newSignInSession(c, userID)
-	if err == nil {
-		err = s.markSignIn(c, uid, kind, state)
-	}
-	unlock()
+	// Deferred in a function of its own, so a panic releases the lock too.
+	uid, access, refresh, guestCookie, err := func() (uid, access, refresh string, guestCookie bool, err error) {
+		defer s.lockSignIns(userID)()
+		state, err := s.newSignInDecision(c, userID, kind, true)
+		if err != nil {
+			return "", "", "", false, err
+		}
+		uid, access, refresh, guestCookie, err = s.newSignInSession(c, userID)
+		if err == nil {
+			err = s.markSignIn(c, uid, kind, state)
+		}
+		return uid, access, refresh, guestCookie, err
+	}()
 	if err != nil {
 		return nil, "", err
 	}
