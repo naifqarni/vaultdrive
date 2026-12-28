@@ -137,3 +137,24 @@ func (s *Server) NetworkCached(tenant string) bool {
 
 // ForgetNetworkPolicy is forgetNetworkPolicy, as an admin's change runs it.
 func (s *Server) ForgetNetworkPolicy(tenant string) { s.forgetNetworkPolicy(tenant) }
+
+// DocsShared reports whether this server's live-editing room for the
+// document knows another server has one too.
+func (s *Server) DocsShared(volumeID, linkID string) bool {
+	return s.rts.Shared(rts.Doc{VolumeID: volumeID, LinkID: linkID})
+}
+
+// SetSharedCommitGrace changes how old updates must be before a commit folds
+// them while another server edits the document too, and returns a function
+// that restores it.
+func SetSharedCommitGrace(seconds int64) (restore func()) {
+	old := sharedCommitGrace
+	sharedCommitGrace = seconds
+	return func() { sharedCommitGrace = old }
+}
+
+// CommitDocUpTo commits a document's pending updates created at or before
+// young, as a commit does while another server edits it too.
+func (s *Server) CommitDocUpTo(volumeID, linkID string, young int64) (string, int, error) {
+	return docsBackend{s}.commitUpTo(rts.Doc{VolumeID: volumeID, LinkID: linkID}, young)
+}

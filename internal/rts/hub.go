@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -115,6 +116,10 @@ type Hub struct {
 	MaxUserConns       int
 	MaxShareURLConns   int
 
+	// Peers relays to the same documents' rooms on other servers sharing
+	// the database (see peers.go). Nil: this server is alone.
+	Peers Peers
+
 	mu     sync.Mutex
 	rooms  map[Doc]*room
 	holder map[string]int // connections per holder (connHolder), in all rooms
@@ -143,6 +148,8 @@ type room struct {
 	doc   Doc
 	mu    sync.Mutex // serialises joins, the storing and relaying of updates, and the last editor's commit
 	conns map[*conn]bool
+	// shared: another server has a room for this document (peers.go).
+	shared atomic.Bool
 	// pending counts updates not yet committed; timer commits them.
 	pending int
 	timer   *time.Timer
@@ -181,6 +188,12 @@ type conn struct {
 	checked time.Time  // when the rights were last read
 	failed  int        // checks in a row that failed to answer
 	revoked bool
+
+	// sent holds the sequence numbers of the pending updates the
+	// connection has been sent (or sent itself), when the backend numbers
+	// them (PeerBackend), so that updates from other servers are not sent
+	// twice. Guarded by the room's lock; emptied at each commit.
+	sent map[int64]bool
 }
 
 func newConnID() string {
@@ -413,11 +426,15 @@ var (
 
 func (h *Hub) room(doc Doc) *room {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	rm := h.rooms[doc]
-	if rm == nil {
+	opened := rm == nil
+	if opened {
 		rm = &room{hub: h, doc: doc, conns: map[*conn]bool{}}
 		h.rooms[doc] = rm
+	}
+	h.mu.Unlock()
+	if opened && h.Peers != nil {
+		h.Peers.Hello(doc)
 	}
 	return rm
 }
@@ -467,7 +484,17 @@ func (rm *room) admit(c *conn) error {
 	if latest != c.claims.CommitID {
 		return errStale
 	}
-	pending, err := b.PendingUpdates(rm.doc)
+	var pending [][]byte
+	c.sent = map[int64]bool{}
+	if pb, ok := b.(PeerBackend); ok {
+		var seqs []int64
+		seqs, pending, err = pb.PendingSeq(rm.doc)
+		for _, q := range seqs {
+			c.sent[q] = true
+		}
+	} else {
+		pending, err = b.PendingUpdates(rm.doc)
+	}
 	if err != nil {
 		return err
 	}
@@ -520,8 +547,12 @@ func (h *Hub) leave(rm *room, c *conn) {
 		rm.timer = nil
 	}
 	if rm.pending > 0 {
-		if _, _, err := h.backend.Commit(rm.doc); err != nil {
+		id, _, err := h.backend.Commit(rm.doc)
+		if err != nil {
 			h.log.Error("rts commit", "err", err)
+		}
+		if id != "" && rm.shared.Load() && h.Peers != nil {
+			h.Peers.Commit(rm.doc, id)
 		}
 	}
 	h.mu.Lock()
@@ -618,15 +649,29 @@ func (rm *room) write(own *batch) {
 		// Under the room's lock, so that a connection joining reads either
 		// the stored updates or gets them relayed, never neither nor both.
 		rm.mu.Lock()
-		err := rm.hub.backend.AddUpdates(rm.doc, all)
+		var seqs []int64
+		var err error
+		if pb, ok := rm.hub.backend.(PeerBackend); ok {
+			if seqs, err = pb.AddUpdatesSeq(rm.doc, all); err == nil && len(seqs) != len(all) {
+				err = errors.New("rts: backend numbered the updates wrongly")
+			}
+		} else {
+			err = rm.hub.backend.AddUpdates(rm.doc, all)
+		}
 		if err == nil {
+			at := 0
 			for _, b := range round {
-				relay := MarshalServerUpdates(b.updates)
-				for o := range rm.conns {
-					if o != b.from {
-						o.enqueue(relay)
+				var own []int64
+				if seqs != nil {
+					own = seqs[at : at+len(b.updates)]
+					for _, q := range own {
+						if rm.conns[b.from] {
+							b.from.sent[q] = true
+						}
 					}
 				}
+				at += len(b.updates)
+				rm.deliver(own, b.updates, b.from)
 				b.from.enqueue(MarshalServerAcks(b.uuids...))
 			}
 			rm.pending += len(all)
@@ -666,6 +711,9 @@ func (rm *room) events(from *conn, events []*Event) {
 		if o != from {
 			o.enqueue(msg)
 		}
+	}
+	if rm.shared.Load() && rm.hub.Peers != nil {
+		rm.hub.Peers.Events(rm.doc, msg)
 	}
 }
 
@@ -720,11 +768,23 @@ func (rm *room) commit() {
 	}
 }
 
+// announce tells the room's editors, and the document's rooms on other
+// servers, about a new commit. The caller holds rm.mu.
 func (rm *room) announce(commitID string) {
+	rm.announceLocal(commitID)
+	if rm.shared.Load() && rm.hub.Peers != nil {
+		rm.hub.Peers.Commit(rm.doc, commitID)
+	}
+}
+
+func (rm *room) announceLocal(commitID string) {
 	msg := MarshalServerEvents(serverEvent(EventCommitUpdated,
 		map[string]any{"commitId": commitID, "volumeId": rm.doc.VolumeID, "linkId": rm.doc.LinkID}))
 	for o := range rm.conns {
 		o.enqueue(msg)
+		// What the commit folded is no longer pending; what it did not
+		// may be sent again by a resend, which is harmless.
+		clear(o.sent)
 	}
 }
 
@@ -741,37 +801,45 @@ func (h *Hub) CommitNow(doc Doc) {
 		rm.commit()
 		return
 	}
-	if _, _, err := h.backend.Commit(doc); err != nil {
+	id, _, err := h.backend.Commit(doc)
+	if err != nil {
 		h.log.Error("rts commit", "err", err)
+	}
+	if id != "" && h.Peers != nil {
+		h.Peers.Commit(doc, id)
 	}
 }
 
 // Announce tells the connected editors of a document that it has a new
 // commit, after a squash made one outside the relay.
 func (h *Hub) Announce(doc Doc, commitID string) {
-	h.mu.Lock()
-	rm := h.rooms[doc]
-	h.mu.Unlock()
+	if h.Peers != nil {
+		h.Peers.Commit(doc, commitID)
+	}
+	rm := h.existing(doc)
 	if rm == nil {
 		return
 	}
 	rm.mu.Lock()
-	rm.announce(commitID)
+	rm.announceLocal(commitID)
 	rm.mu.Unlock()
 }
 
 // Disconnect closes every connection to a document, for example when it is
-// deleted or its sharing changes.
+// deleted or its sharing changes, on every server.
 func (h *Hub) Disconnect(doc Doc, code websocket.StatusCode, reason string) {
-	h.mu.Lock()
-	rm := h.rooms[doc]
-	h.mu.Unlock()
+	if h.Peers != nil {
+		h.Peers.Disconnect(doc, code, reason)
+	}
+	h.disconnectLocal(doc, code, reason)
+}
+
+func (h *Hub) disconnectLocal(doc Doc, code websocket.StatusCode, reason string) {
+	rm := h.existing(doc)
 	if rm == nil {
 		return
 	}
 	rm.mu.Lock()
-	for c := range rm.conns {
-		c.close(code, reason)
-	}
+	rm.closeAll(code, reason)
 	rm.mu.Unlock()
 }

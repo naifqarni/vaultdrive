@@ -29,6 +29,10 @@ manual step).
 
 ### Added
 
+- Docs can be edited live by people connected to different servers
+  sharing one database: the servers relay updates, presence and commits to
+  each other through Postgres. See docs/multiple-servers.md.
+
 - Device and session controls for organizations (needs security review).
   Administrators can limit how many browsers and devices one person is
   signed in on at once, exempt people or give them their own limits, and
