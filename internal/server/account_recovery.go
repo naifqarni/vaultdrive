@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -10,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ProtonMail/go-srp"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/srpmod"
@@ -90,7 +90,7 @@ func (s *Server) addRecoveryHints(userID string, res J) error {
 
 // newSRPChallenge starts an SRP exchange. Unknown users get stable fake
 // parameters, so the answer does not reveal which accounts exist.
-func (s *Server) newSRPChallenge(userID, name string, salt, verifier []byte, mnemonic bool) (J, error) {
+func (s *Server) newSRPChallenge(ctx context.Context, userID, name string, salt, verifier []byte, mnemonic bool) (J, error) {
 	if userID == "" {
 		m := hmac.New(sha256.New, s.secret)
 		m.Write([]byte("fake-mnemonic:" + name))
@@ -103,7 +103,7 @@ func (s *Server) newSRPChallenge(userID, name string, salt, verifier []byte, mne
 		}
 		verifier[255] = 0
 	}
-	srv, err := srp.NewServerFromSigned(srpmod.Signed, verifier, 2048)
+	srv, srpSecret, err := newSRPServer(verifier)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (s *Server) newSRPChallenge(userID, name string, salt, verifier []byte, mne
 		return nil, err
 	}
 	id := newToken()
-	if err := s.putSRP(id, &srpSession{server: srv, user: userID, name: name, expires: time.Now().Add(srpSessionTTL), mnemonic: mnemonic}); err != nil {
+	if err := s.putSRP(ctx, id, &srpSession{server: srv, secret: srpSecret, verifier: verifier, user: userID, name: name, expires: time.Now().Add(srpSessionTTL), mnemonic: mnemonic}); err != nil {
 		return nil, err
 	}
 	return J{
@@ -152,7 +152,7 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	return s.newSRPChallenge(userID, "mnemonic:"+name, salt, verifier, true)
+	return s.newSRPChallenge(c.Context(), userID, "mnemonic:"+name, salt, verifier, true)
 }
 
 // checkMnemonicProof verifies an SRP proof made with the recovery phrase
@@ -160,7 +160,7 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 // user the proof must belong to.
 func (s *Server) checkMnemonicProof(r *http.Request, name, userID string, p srpProof) (string, string, error) {
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect recovery phrase. Please try again")
-	sess := s.takeSRP(p.SRPSession)
+	sess := s.takeSRP(r.Context(), p.SRPSession)
 	if sess != nil && name == "" {
 		name = sess.name
 	}
