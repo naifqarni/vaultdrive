@@ -445,15 +445,13 @@ type memberRow struct {
 	twoFactorGrace    int64
 }
 
-const memberColumns = `m.id, m.org_id, m.user_id, m.role, m.private, m.state, m.owner, m.max_vpn, m.max_ai, m.max_lumo, m.org_key_state,
-	m.invite_email, m.invite_max_space, u.name, u.display_name, u.max_space, m.created, m.two_factor_grace_from`
-
-func scanMember(sc interface{ Scan(...any) error }) (memberRow, error) {
-	var r memberRow
-	err := sc.Scan(&r.id, &r.orgID, &r.userID, &r.role, &r.private, &r.state, &r.owner, &r.maxVPN, &r.maxAI, &r.maxLumo, &r.orgKeyState,
-		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace, &r.created, &r.twoFactorGrace)
+func fromOrgMember(m store.OrgMember) memberRow {
+	r := memberRow{id: m.ID, orgID: m.OrgID, userID: m.UserID, role: m.Role, private: m.Private, state: m.State, owner: m.Owner,
+		maxVPN: m.MaxVPN, maxAI: m.MaxAI, maxLumo: m.MaxLumo, orgKeyState: m.OrgKeyState, inviteEmail: m.InviteEmail,
+		inviteMaxSpace: m.InviteMaxSpace, name: m.Name, displayName: m.DisplayName, maxSpace: m.MaxSpace, created: m.Created,
+		twoFactorGrace: m.TwoFactorGrace}
 	r.name.String = publicEmail(r.name.String)
-	return r, err
+	return r
 }
 
 // memberOf returns a member of the caller's organization; only admins may
@@ -485,9 +483,9 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 			return org, memberRow{}, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 		}
 	}
-	r, err := scanMember(c.db().QueryRow(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
-		WHERE m.id=? AND m.org_id=?`, memberID, org.id))
-	if errors.Is(err, sql.ErrNoRows) {
+	sm, err := store.GetOrgMember(c.Context(), c.db(), org.id, memberID)
+	r := fromOrgMember(sm)
+	if errors.Is(err, store.ErrNotFound) {
 		return org, r, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 	}
 	if err != nil {
@@ -519,8 +517,8 @@ func (c *ctx) manages(q querier, org orgMembership, memberID string, memberRole 
 
 // managesMember is manages for a member known by ID.
 func (c *ctx) managesMember(q querier, org orgMembership, memberID string) error {
-	var role int
-	if err := q.QueryRow(`SELECT role FROM org_members WHERE id=? AND org_id=?`, memberID, org.id).Scan(&role); err != nil {
+	role, err := store.OrgMemberRole(c.Context(), q, org.id, memberID)
+	if err != nil {
 		return err
 	}
 	return c.manages(q, org, memberID, role)
@@ -582,20 +580,13 @@ func (s *Server) memberJSON(q querier, r memberRow, selfUserID string, withAddre
 
 	// The user keys: the organization's copy for readable members, so that
 	// admins can unlock them; for private members only that keys exist.
-	rows, err := q.Query(`SELECT k.id, k.private_key, k.is_primary, k.active, mk.org_private_key, mk.org_token FROM user_keys k
-		LEFT JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=? ORDER BY k.active DESC, k.is_primary DESC`, uid)
+	ukeys, err := store.MemberUserKeys(context.TODO(), q, uid)
 	if err != nil {
 		return nil, err
 	}
 	keys := []J{}
-	for rows.Next() {
-		var id, pk string
-		var primary, active int
-		var orgPK, orgToken sql.NullString
-		if err := rows.Scan(&id, &pk, &primary, &active, &orgPK, &orgToken); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for _, uk := range ukeys {
+		id, pk, primary, active, orgPK, orgToken := uk.ID, uk.PrivateKey, uk.Primary, uk.Active, uk.OrgPrivateKey, uk.OrgToken
 		k := J{"ID": id, "Primary": primary, "Active": active, "Version": 3, "Flags": 3}
 		if r.private == 0 && orgPK.Valid {
 			k["PrivateKey"], k["Token"] = orgPK.String, orgToken.String
@@ -613,28 +604,15 @@ func (s *Server) memberJSON(q querier, r memberRow, selfUserID string, withAddre
 		}
 		keys = append(keys, k)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	out["Keys"] = keys
 	if withAddresses {
-		arows, err := q.Query(`SELECT id, email FROM addresses WHERE user_id=? ORDER BY ord`, uid)
+		list, err := store.UserAddressesInOrder(context.TODO(), q, uid)
 		if err != nil {
 			return nil, err
 		}
 		addrs := []J{}
-		for arows.Next() {
-			var id, email string
-			if err := arows.Scan(&id, &email); err != nil {
-				arows.Close()
-				return nil, err
-			}
-			addrs = append(addrs, J{"ID": id, "Email": publicEmail(email), "Status": 1, "Type": 1, "Permissions": 7})
-		}
-		arows.Close()
-		if err := arows.Err(); err != nil {
-			return nil, err
+		for _, a := range list {
+			addrs = append(addrs, J{"ID": a.ID, "Email": publicEmail(a.Email), "Status": 1, "Type": 1, "Permissions": 7})
 		}
 		out["Addresses"] = addrs
 	}
@@ -659,38 +637,20 @@ func (s *Server) listOrgMembers(c *ctx) (J, error) {
 		page = 0
 	}
 	withAddresses := q.Get("IncludeAddresses") == "1"
-	where, args := `m.org_id=?`, []any{org.id}
+	only := ""
 	// Without the role that may read users, the list holds only the caller.
 	if ok, err := c.orgAdminMay(c.db(), org, "account.user.read"); err != nil {
 		return nil, err
 	} else if !ok {
-		where, args = `m.id=?`, []any{org.memberID}
+		only = org.memberID
 	}
-	var total int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM org_members m WHERE `+where, args...).Scan(&total); err != nil {
-		return nil, err
-	}
-	rows, err := c.db().Query(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
-		WHERE `+where+` ORDER BY m.owner DESC, m.created, m.id LIMIT ? OFFSET ?`, append(args, size, page*size)...)
+	list, total, err := store.OrgMembers(c.Context(), c.db(), org.id, only, size, page*size)
 	if err != nil {
 		return nil, err
 	}
-	var list []memberRow
-	for rows.Next() {
-		r, err := scanMember(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		list = append(list, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	out := []J{}
-	for _, r := range list {
-		j, err := s.memberJSON(c.db(), r, c.userID, withAddresses)
+	for _, m := range list {
+		j, err := s.memberJSON(c.db(), fromOrgMember(m), c.userID, withAddresses)
 		if err != nil {
 			return nil, err
 		}
@@ -735,25 +695,16 @@ func (s *Server) listUserOrganizations(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var name string
-	var members int
-	c.db().QueryRow(`SELECT name, (SELECT COUNT(*) FROM org_members WHERE org_id=?1) FROM organizations WHERE id=?1`, org.id).Scan(&name, &members)
-	addrIDs := []string{}
-	rows, err := c.db().Query(`SELECT id FROM addresses WHERE user_id=? ORDER BY ord`, c.userID)
+	name, members, err := store.OrgNameAndSize(c.Context(), c.db(), org.id)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		addrIDs = append(addrIDs, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	addrIDs, err := store.UserAddressIDsInOrder(c.Context(), c.db(), c.userID)
+	if err != nil {
 		return nil, err
+	}
+	if addrIDs == nil {
+		addrIDs = []string{}
 	}
 	p, err := s.orgPlan(c.db(), org.id)
 	if err != nil {
@@ -868,15 +819,7 @@ func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exce
 // the storage given out of its pool: to its members, to the invitations
 // they have not accepted yet, and to its shared drives.
 func orgAssignedSpace(q querier, orgID, exceptMember string) (members, assigned int64, err error) {
-	if err := q.QueryRow(`SELECT COUNT(*), COALESCE(SUM(COALESCE(u.max_space, m.invite_max_space, 0)),0) FROM org_members m
-		LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.id<>?`, orgID, exceptMember).Scan(&members, &assigned); err != nil {
-		return 0, 0, err
-	}
-	var drives int64
-	if err := q.QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&drives); err != nil {
-		return 0, 0, err
-	}
-	return members, assigned + drives, nil
+	return store.OrgAssignedSpace(context.TODO(), q, orgID, exceptMember)
 }
 
 func nullIfEmpty(s string) any {
@@ -976,8 +919,8 @@ func (s *Server) addOrgSignatures(addresses []J) {
 	for _, a := range addresses {
 		keys, _ := a["Keys"].([]J)
 		for _, k := range keys {
-			var sig string
-			if err := s.st.DB.QueryRow(`SELECT org_signature FROM org_address_keys WHERE key_id=?`, k["ID"]).Scan(&sig); err == nil {
+			id, _ := k["ID"].(string)
+			if sig, err := store.OrgAddressSignature(context.TODO(), s.st.DB, id); err == nil {
 				k["OrgSignature"] = sig
 			}
 		}
