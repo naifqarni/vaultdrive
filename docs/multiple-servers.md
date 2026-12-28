@@ -13,6 +13,7 @@ and what is still missing. It grows as each part lands.
 | File blocks | S3-compatible storage (`VAULTDRIVE_S3_*`), not a server's disk | always |
 | Sign-in state: failed attempts, SRP challenges, used security-key challenges, email and phone codes, the hourly text message budget | Postgres (`store/auth_state.go`) | PR 479 |
 | Background jobs | each runs on one server at a time (below) | this page |
+| One account's sign-ins, decided in order (session limits) | a Postgres advisory lock per account, held on its own connection (at most 4 per server, 2 s wait); without it, this server's lock only, counted in `vaultdrive_signin_lock_fallbacks_total` | |
 
 ## Background jobs
 
@@ -41,7 +42,6 @@ storing it only ever moves forward, so a second fetch changes nothing.
 
 Until these land, run one server:
 
-- the lock that puts one account's sign-ins in order is per server;
 - every server needs the same `secrets.key` and audit signing key, with no
   check yet that they match;
 - rate limits for sign-up mail, text messages and anonymous sign-in are

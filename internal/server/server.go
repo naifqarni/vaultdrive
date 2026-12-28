@@ -392,6 +392,9 @@ type Server struct {
 	OnSuccess func(pattern string)
 
 	mu sync.Mutex
+	// signInLockSlots caps the connections held by sign-in locks across
+	// servers (lockSignIns).
+	signInLockSlots chan struct{}
 	// retentionRan is when the retention run last started (retention.go).
 	retentionRan time.Time
 	// sweepRan is when the collector's last full sweep started (gc.go).
@@ -474,8 +477,9 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
-		anon:       newAnonTable(maxBuckets),
-		proxyHosts: newProxyHosts(cfg.TrustedProxyHosts),
+		anon:            newAnonTable(maxBuckets),
+		proxyHosts:      newProxyHosts(cfg.TrustedProxyHosts),
+		signInLockSlots: make(chan struct{}, signInLockConns),
 	}
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
 		return nil, err
