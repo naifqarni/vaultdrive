@@ -27,10 +27,22 @@ func (f *fakeClock) add(d time.Duration) {
 }
 
 func testHub() (*Hub, *fakeClock) {
-	h := NewHub()
+	mem := NewMemory()
+	h := NewHub(mem)
 	clk := &fakeClock{now: time.Unix(1_000_000, 0)}
-	h.Now = clk.Now
+	h.Now, mem.Now = clk.Now, clk.Now
 	return h, clk
+}
+
+// mem is the hub's Memory backend.
+func (h *Hub) mem() *Memory { return h.backend.(*Memory) }
+
+// memRoom is the backend's state of a room.
+func (h *Hub) memRoom(k Key) *memRoom {
+	m := h.mem()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rooms[k]
 }
 
 type frame map[string]any
@@ -99,8 +111,8 @@ func TestOfficeLogCap(t *testing.T) {
 	if f := next(t, a); f["t"] != "cp" || f["rev"] != "r1" || f["seq"] != 2.0 {
 		t.Fatalf("checkpoint: %v", f)
 	}
-	if len(rm.log) != 1 || rm.logBytes != 2 {
-		t.Fatalf("log after checkpoint: %v %d", rm.log, rm.logBytes)
+	if st := h.memRoom(k); len(st.log) != 1 || st.logBytes != 2 {
+		t.Fatalf("log after checkpoint: %v %d", st.log, st.logBytes)
 	}
 	send(h, rm, a, frame{"t": "m", "d": "Qw"})
 	if f := next(t, a); f["seq"] != 4.0 {
@@ -168,7 +180,7 @@ func TestOfficeBadMessages(t *testing.T) {
 
 func TestOfficeRoomExpiry(t *testing.T) {
 	h, clk := testHub()
-	h.Retention = time.Hour // the real timer must not fire during the test
+	h.mem().Retention = time.Hour // the real timer must not fire during the test
 	k := Key{"v", "l"}
 	a := newConn("a", true)
 	rm := h.join(k, a)
@@ -183,12 +195,9 @@ func TestOfficeRoomExpiry(t *testing.T) {
 	// A late joiner within the retention gets the unsaved message, in the
 	// same room: an editor that reconnects learns its edits are still there.
 	clk.add(59 * time.Minute)
-	h.Sweep()
+	h.mem().Sweep()
 	b := newConn("b", true)
 	rm2 := h.join(k, b)
-	if rm2 != rm {
-		t.Fatal("the room was dropped early")
-	}
 	w := next(t, b)
 	if w["room"] != room || w["you"] != 2.0 || w["seq"] != 1.0 || len(w["log"].([]any)) != 1 || len(w["members"].([]any)) != 1 {
 		t.Fatalf("welcome: %v", w)
@@ -198,21 +207,21 @@ func TestOfficeRoomExpiry(t *testing.T) {
 	// Sweeping while someone is connected keeps the room, however old.
 	clk.add(2 * time.Hour)
 	c := newConn("c", true)
-	h.join(k, c)
-	h.Sweep()
-	if len(h.rooms) != 1 {
+	rm3 := h.join(k, c)
+	h.mem().Sweep()
+	if h.memRoom(k) == nil {
 		t.Fatal("a room in use was dropped")
 	}
-	h.leave(rm, c)
+	h.leave(rm3, c)
 
 	clk.add(59 * time.Minute)
-	h.Sweep()
-	if len(h.rooms) != 1 {
+	h.mem().Sweep()
+	if h.memRoom(k) == nil {
 		t.Fatal("dropped before the retention ran out")
 	}
 	clk.add(time.Minute)
-	h.Sweep()
-	if len(h.rooms) != 0 {
+	h.mem().Sweep()
+	if h.memRoom(k) != nil {
 		t.Fatal("an expired room was kept")
 	}
 	d := newConn("d", true)
@@ -265,7 +274,7 @@ func TestOfficeToken(t *testing.T) {
 func TestOfficeLimits(t *testing.T) {
 	h, clk := testHub()
 	h.MaxRoomConns, h.MaxUserConns, h.MaxTotalLogBytes = 2, 3, 20
-	h.Retention = time.Hour
+	h.mem().Retention = time.Hour
 	k1, k2, k3 := Key{"v", "1"}, Key{"v", "2"}, Key{"v", "3"}
 
 	a1, b1 := newConn("a", true), newConn("b", true)
@@ -319,14 +328,14 @@ func TestOfficeLimits(t *testing.T) {
 	}
 	// So does dropping an abandoned room.
 	send(h, r3, a3, frame{"t": "m", "d": "QUJD"})
-	if f := next(t, a3); f["t"] != "m" || h.totalLog.Load() != 20 {
-		t.Fatalf("filling up: %v, %d", f, h.totalLog.Load())
+	if f := next(t, a3); f["t"] != "m" || h.mem().totalLog != 20 {
+		t.Fatalf("filling up: %v, %d", f, h.mem().totalLog)
 	}
 	h.leave(r2, a2)
 	clk.add(2 * time.Hour)
-	h.Sweep()
-	if h.totalLog.Load() != 4 {
-		t.Fatalf("an abandoned room's log still counts: %d", h.totalLog.Load())
+	h.mem().Sweep()
+	if h.mem().totalLog != 4 {
+		t.Fatalf("an abandoned room's log still counts: %d", h.mem().totalLog)
 	}
 }
 
@@ -402,8 +411,8 @@ func TestOfficeRecheck(t *testing.T) {
 	}
 	empty(t, b)
 	empty(t, a)
-	if rm.seq != 2 || rm.cp.Seq != 0 {
-		t.Fatalf("the room changed: seq %d, checkpoint %d", rm.seq, rm.cp.Seq)
+	if st := h.memRoom(k); st.seq != 2 || st.cp.Seq != 0 {
+		t.Fatalf("the room changed: seq %d, checkpoint %d", st.seq, st.cp.Seq)
 	}
 
 	// The periodic check closes a connection whose user lost the file.

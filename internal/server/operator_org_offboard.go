@@ -63,6 +63,9 @@ var orgExportSkip = map[string]bool{
 	"scim_tokens": true, "org_join_tokens": true, "share_url_codes": true, "public_sessions": true,
 	"search_leases": true, "doc_locks": true, "guest_sessions": true, "operator_sessions": true,
 	"operator_tokens": true, "mail_outbox": true, "share_url_grants": true,
+	// Office co-editing rooms: who is connected now, and edits until the
+	// next save.
+	"office_rooms": true, "office_log": true, "office_members": true,
 	// A calendar's public links: each holds the calendar's passphrase,
 	// encrypted to a key that only the link's URL carries.
 	"calendar_urls": true,

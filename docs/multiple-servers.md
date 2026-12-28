@@ -16,6 +16,7 @@ and what is still missing. It grows as each part lands.
 | A user's email sending limit (30 a minute) | Postgres (`rate_limits`, GCRA) | |
 | One account's sign-ins, decided in order (session limits) | a Postgres advisory lock per account, held on its own connection (at most 4 per server, 2 s wait); without it, this server's lock only, counted in `vaultdrive_signin_lock_fallbacks_total` | |
 | Live document editing (Docs) | rooms on each server, relayed through Postgres (below) | this page |
+| Office co-editing (.docx, .xlsx, .pptx) | rooms, their log and members in Postgres (below) | this page |
 
 ## Background jobs
 
@@ -84,6 +85,25 @@ Rights are read again from the database by whichever server holds the
 connection, so access taken away ends every server's connections within
 30 seconds, as before.
 
+## Office co-editing
+
+An office file's room (its members, the order of edits, the last
+checkpoint and the edits since) is kept in Postgres (`office_rooms`,
+`office_log`, `office_members`), and each server holds its own
+connections. Every change locks the room's row and is announced over
+`NOTIFY` (`vaultdrive_office`, `RunOfficeSync`) in the same transaction, so
+every server hears every change once, in the room's order, its own
+included. An edit too large for one message is read back from the log.
+
+Each server touches its connections every 10 seconds. A member nobody has
+touched for 45 seconds (its server stopped) is dropped as if it had left,
+by whichever server sweeps first, so the others' edit lock moves on. A
+connection whose member was dropped is closed, and its editor joins again.
+A server whose listening connection drops closes its office connections;
+the editors reconnect to the same room. A server refuses office
+connections (503) until it listens. Presence too large for one message
+(about 5.9 KB) reaches only the editors on the same server.
+
 ## Keys
 
 Every server needs the same two keys. Mount them as secret files (or set
@@ -122,8 +142,5 @@ accordingly if that matters.
 
 ## Still missing
 
-Until these land, run one server:
+Nothing known at the moment.
 
-- office files (.docx, .xlsx, .pptx) are co-edited only when everyone
-  editing one is on the same server: the office relay keeps its rooms in
-  memory.

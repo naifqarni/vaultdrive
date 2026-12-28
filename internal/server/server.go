@@ -375,6 +375,7 @@ type Server struct {
 	// Office co-editing: the relay and the key of its connection tokens
 	// (office.go).
 	office       *officerelay.Hub
+	officeRooms  *officeRooms // the office rooms' state (office_rooms.go)
 	officeSecret []byte
 
 	routes []string

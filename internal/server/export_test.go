@@ -158,3 +158,13 @@ func SetSharedCommitGrace(seconds int64) (restore func()) {
 func (s *Server) CommitDocUpTo(volumeID, linkID string, young int64) (string, int, error) {
 	return docsBackend{s}.commitUpTo(rts.Doc{VolumeID: volumeID, LinkID: linkID}, young)
 }
+
+// OfficeListening reports whether the office rooms' listener is up.
+func (s *Server) OfficeListening() bool { return s.officeRooms.listening.Load() }
+
+// SweepOfficeRooms runs one sweep of the office rooms.
+func (s *Server) SweepOfficeRooms() error { return s.officeRooms.sweep() }
+
+// SetOfficeTouchInterval sets how often the office relay touches its
+// connections; set it before the first connection.
+func (s *Server) SetOfficeTouchInterval(d time.Duration) { s.office.TouchInterval = d }
