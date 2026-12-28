@@ -390,7 +390,7 @@ func (s *Server) checkSessionLimitToken(token, uid, userID string) (string, bool
 
 // newSignInDecision decides a new sign-in of userID: let it in, hold it
 // (browsers past the limit, when hold allows), or refuse it. kind is the
-// sign-in's kind. The caller holds lockSignIns(userID) until the session
+// sign-in's kind. The caller holds s.lockSignIns(userID) until the session
 // is stored and marked, so that two sign-ins at once cannot both take the
 // last place.
 //
@@ -435,18 +435,44 @@ func (s *Server) limitReached(c *ctx, userID string, r userSessionRules, kind st
 	return nil
 }
 
-// signInLocks serialise, per account and on this node, deciding a sign-in
-// and storing it. Nodes behind a load balancer can still race; at worst a
-// person is one sign-in past the limit until the next sign-in.
+// signInLocks serialise, per account, deciding a sign-in and storing it
+// (session limits, the first session of a sign-in). Within one server a
+// striped mutex does it; across servers a Postgres advisory lock taken on
+// a connection of its own, held until the unlock. At most signInLockConns
+// connections wait or hold such a lock at once, so sign-ins can never take
+// the whole pool and leave the locked work none. If the database lock
+// cannot be had within signInLockWait, the sign-in goes on under the local
+// lock only, as with one server: at worst a person is one sign-in past the
+// limit until their next sign-in.
 var signInLocks [64]sync.Mutex
 
-func lockSignIns(userID string) func() {
+var signInLockSeed = maphash.MakeSeed()
+
+const (
+	signInLockConns = 4
+	signInLockWait  = 2 * time.Second
+)
+
+func (s *Server) lockSignIns(userID string) func() {
 	m := &signInLocks[maphash.String(signInLockSeed, userID)%uint64(len(signInLocks))]
 	m.Lock()
-	return m.Unlock
+	ctx, cancel := context.WithTimeout(context.Background(), signInLockWait)
+	defer cancel()
+	release, err := s.st.LockSession(ctx, "signin:"+userID, s.signInLockSlots)
+	if err != nil {
+		reason := "error"
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = "timeout"
+		}
+		s.m.signInLockFallbacks.With(reason).Inc()
+		s.log.Warn("sign-in: no lock across servers, going on with this server's", "err", err)
+		return m.Unlock
+	}
+	return func() {
+		release()
+		m.Unlock()
+	}
 }
-
-var signInLockSeed = maphash.MakeSeed()
 
 // markSignIn records a new sign-in's session as the first of its sign-in.
 func (s *Server) markSignIn(c *ctx, uid, kind string, state int) error {
@@ -462,7 +488,7 @@ func (s *Server) markSignIn(c *ctx, uid, kind string, state int) error {
 // the password step that no longer fits is held or refused now (and then
 // ended), like a new one. A held sign-in left too long ends.
 func (s *Server) settleSignIn(c *ctx, uid, userID string) (string, error) {
-	defer lockSignIns(userID)()
+	defer s.lockSignIns(userID)()
 	var kind string
 	var state int
 	var created int64
@@ -627,7 +653,7 @@ func (s *Server) checkForkLimit(c *ctx, independent bool, childClientID string) 
 // limit; it is never held, only refused. A device's forks never join, so
 // that one device's session cannot open others elsewhere uncounted.
 // It returns the sign-in to join ("" for a new one) and the new one's kind.
-// The caller holds lockSignIns(userID).
+// The caller holds s.lockSignIns(userID).
 func (s *Server) forkPullLimit(c *ctx, userID, parentUID, childKind string, independent, byAdmin bool) (join, kind string, err error) {
 	kind = signInKindOf(c.r.Header.Get("x-pm-appversion"))
 	if parentUID != "" {

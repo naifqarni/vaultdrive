@@ -16,6 +16,17 @@ manual step).
 
 ## [Unreleased]
 
+### Security
+
+- Sign-in state is kept in the database instead of one server's memory:
+  failed password, second-factor and code attempts, SRP sign-in
+  challenges, used security-key challenges, email and phone codes, and the
+  hourly text message budget. A restart (every deploy) no longer gives
+  someone guessing fresh tries, or cuts off a sign-in in progress, and a
+  second server sees the same limits. The pending SRP secret is sealed with
+  secrets.key. A wrong or missing email code now counts as an attempt
+  before it is compared, as phone codes did.
+
 ### Added
 
 - Docs can be edited live by people connected to different servers

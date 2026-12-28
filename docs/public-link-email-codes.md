@@ -103,7 +103,7 @@ While a link is restricted and the caller has no grant, `GET /drive/urls/{token}
 | Wrong codes per link | 50 per 24 hours, then the link takes no code; the owner is mailed once (only codes compared with a waiting code count) |
 | Addresses per link | 50 |
 
-The 15-minute counters are in memory, per node. The 24-hour counters
+The 15-minute counters are in the database too (`auth_fail_counters`). The 24-hour counters
 (`share_urls.code_*`, `share_url_emails.code_*`) and the tries on a code are in the database, so
 every node counts them and a restart does not clear them. A 24-hour window starts with the
 link's (or address's) first code request or wrong code, and ends 24 hours later. **Saving the
