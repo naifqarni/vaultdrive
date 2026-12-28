@@ -210,6 +210,8 @@ var guardOnly = scopePath{via: "guard"}
 // only ask for a scope where none was needed, which fails loudly (in tests)
 // instead of quietly. Over the 3,536 statements of a full test run it asks
 // for no scope beyond the schema setup, which runs with a system scope.
+// So don't name a column or alias after a scoped table. Triggers that write
+// scoped tables are not seen here; row-level security covers them.
 var reWord = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_$]*`)
 
 // tablesCache keeps the scoped tables of each statement (see stmtcache.go).
