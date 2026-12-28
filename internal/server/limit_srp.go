@@ -34,11 +34,15 @@ var maxPendingSRP = 50000
 var errBusy = errf(422, codeTooManyAttempts, "Too many sign-in attempts in progress. Please try again later")
 
 // authQ is where the sign-in state is read and written: no organization's
-// data, so outside any tenant scope.
-func (s *Server) authQ(ctx context.Context) (context.Context, store.Q) {
-	ctx = store.System(ctx, "sign-in state")
-	return ctx, s.st.With(ctx)
+// data, so outside any tenant scope. A stalled database fails a sign-in
+// after authStateTimeout (closed: limited, not let through) rather than
+// holding the request.
+func (s *Server) authQ(ctx context.Context) (context.Context, store.Q, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(store.System(ctx, "sign-in state"), authStateTimeout)
+	return ctx, s.st.With(ctx), cancel
 }
+
+const authStateTimeout = 5 * time.Second
 
 // newSRPServer starts the server side of an SRP exchange for a verifier,
 // with a secret ephemeral of its own choosing that putSRP can store: a
@@ -83,11 +87,18 @@ func leBytes(x *big.Int, n int) []byte {
 type srpState struct {
 	Secret   []byte `json:"s"`
 	Verifier []byte `json:"v"`
+	// The row's other columns, checked when it is read back, so a row
+	// rebound in the database is refused.
+	Subject  string `json:"u"`
+	Name     string `json:"n"`
+	Mnemonic bool   `json:"m"`
+	Expires  int64  `json:"e"`
 }
 
 // putSRP stores a new SRP challenge, made with newSRPServer.
 func (s *Server) putSRP(ctx context.Context, id string, sess *srpSession) error {
-	plain, err := json.Marshal(srpState{Secret: sess.secret, Verifier: sess.verifier})
+	plain, err := json.Marshal(srpState{Secret: sess.secret, Verifier: sess.verifier,
+		Subject: sess.user, Name: sess.name, Mnemonic: sess.mnemonic, Expires: sess.expires.Unix()})
 	if err != nil {
 		return err
 	}
@@ -95,7 +106,8 @@ func (s *Server) putSRP(ctx context.Context, id string, sess *srpSession) error 
 	if err != nil {
 		return err
 	}
-	ctx, q := s.authQ(ctx)
+	ctx, q, done := s.authQ(ctx)
+	defer done()
 	err = store.PutSRPChallenge(ctx, q, store.SRPChallenge{
 		ID: id, Subject: sess.user, Name: sess.name, Mnemonic: sess.mnemonic, State: sealed, Expires: sess.expires.Unix(),
 	}, maxPendingSRP, time.Now().Unix())
@@ -112,7 +124,8 @@ func (s *Server) takeSRP(ctx context.Context, id string) *srpSession {
 	if id == "" {
 		return nil
 	}
-	ctx, q := s.authQ(ctx)
+	ctx, q, done := s.authQ(ctx)
+	defer done()
 	c, err := store.TakeSRPChallenge(ctx, q, id)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
@@ -124,6 +137,9 @@ func (s *Server) takeSRP(ctx context.Context, id string) *srpSession {
 	var st srpState
 	if err == nil {
 		err = json.Unmarshal(plain, &st)
+	}
+	if err == nil && (st.Subject != c.Subject || st.Name != c.Name || st.Mnemonic != c.Mnemonic || st.Expires != c.Expires) {
+		err = errors.New("the challenge's row does not match its sealed state")
 	}
 	var srv *srp.Server
 	if err == nil {
@@ -160,7 +176,8 @@ func failWindow() int64 { return int64(loginFailWindow / time.Second) }
 
 // blocked reports whether a key has used up its limit failed attempts.
 func (s *Server) blocked(key string, limit int) bool {
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	n, err := store.FailCount(ctx, q, key, time.Now().Unix(), failWindow())
 	if err != nil {
 		s.log.Error("sign-in: read failed attempts", "err", err)
@@ -171,7 +188,8 @@ func (s *Server) blocked(key string, limit int) bool {
 
 // failed records a failed attempt against a key whose limit is limit.
 func (s *Server) failed(key string, _ int) {
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	if err := store.FailAdd(ctx, q, key, time.Now().Unix(), failWindow()); err != nil {
 		s.log.Error("sign-in: count failed attempt", "err", err)
 	}
@@ -190,7 +208,8 @@ func (s *Server) reserve(key string, limit int) bool {
 
 // reserveN is reserve, with the count the attempt was counted as.
 func (s *Server) reserveN(key string, limit int) (int, bool) {
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	n, ok, err := store.FailReserve(ctx, q, key, limit, time.Now().Unix(), failWindow())
 	if err != nil {
 		s.log.Error("sign-in: count attempt", "err", err)
@@ -201,7 +220,8 @@ func (s *Server) reserveN(key string, limit int) (int, bool) {
 
 // unreserve takes back a reservation of an attempt that was not checked.
 func (s *Server) unreserve(key string) {
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	if err := store.FailRelease(ctx, q, key); err != nil {
 		s.log.Error("sign-in: give back attempt", "err", err)
 	}
@@ -209,7 +229,8 @@ func (s *Server) unreserve(key string) {
 
 // succeeded clears the failed attempts of a key.
 func (s *Server) succeeded(key string) {
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	if err := store.FailClear(ctx, q, key); err != nil {
 		s.log.Error("sign-in: clear failed attempts", "err", err)
 	}

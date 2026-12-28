@@ -114,9 +114,6 @@ func (s *Server) Retain(ctx context.Context) (RetentionStats, error) {
 		return st, err
 	}
 	count("expired", st.Expired)
-	if err := s.pruneAuthState(ctx); err != nil {
-		return st, err
-	}
 	return st, nil
 }
 
@@ -465,7 +462,8 @@ func (s *Server) pruneExpired(ctx context.Context) (int64, error) {
 // are otherwise only cleared by the next try of the same key, so a session
 // that gave up would keep its row.
 func (s *Server) pruneAuthState(ctx context.Context) error {
-	ctx, q := s.authQ(ctx)
+	ctx, q, done := s.authQ(ctx)
+	defer done()
 	now := time.Now().Unix()
 	return store.PruneAuthState(ctx, q, now, now-failWindow())
 }

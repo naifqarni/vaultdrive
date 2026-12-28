@@ -124,7 +124,8 @@ func (s *Server) useChallenge(purpose, userID string, ch []byte) bool {
 	if exp.Before(now) {
 		return false
 	}
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	fresh, err := store.UseChallenge(ctx, q, ch, exp.Unix())
 	if err != nil {
 		s.log.Error("webauthn: mark challenge used", "err", err)

@@ -116,7 +116,8 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
-	ctx, q := s.authQ(c.Context())
+	ctx, q, done := s.authQ(c.Context())
+	defer done()
 	if err := store.PutCode(ctx, q, store.CodeEmail, addr, s.emailCodeHash(addr, code), time.Now().Add(emailCodeTTL).Unix()); err != nil {
 		return nil, err
 	}
@@ -149,7 +150,8 @@ func (s *Server) checkEmailCode(addr, token string, spend bool) error {
 	if !s.reserve(key, maxEmailCodeTries) {
 		return errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many wrong codes. Ask for a new code later")
 	}
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	have, err := store.CodeHash(ctx, q, store.CodeEmail, addr, time.Now().Unix())
 	if errors.Is(err, store.ErrNotFound) {
 		return wrong

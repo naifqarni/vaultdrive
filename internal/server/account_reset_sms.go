@@ -148,7 +148,8 @@ func (s *Server) smsMaxPerHour() int {
 // up. The budget is kept in the database, so a restart does not refill it;
 // when it cannot be read, nothing is sent.
 func (s *Server) takeSMS(budget string) bool {
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	ok, err := store.TakeSMS(ctx, q, budget, s.smsMaxPerHour(), s.now().Unix())
 	if err != nil {
 		s.log.Error("sms: read the hourly budget", "err", err)
@@ -185,7 +186,8 @@ func (s *Server) phoneCodeHash(userID, phone, code string) []byte {
 }
 
 func (s *Server) forgetPhoneCode(userID string) {
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	if err := store.DeleteCode(ctx, q, store.CodePhone, userID); err != nil {
 		s.log.Error("sms: forget phone code", "err", err)
 	}
@@ -234,7 +236,8 @@ func (s *Server) sendPhoneCode(c *ctx, dest string) (J, error) {
 		return nil, err
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
-	ctx, q := s.authQ(c.Context())
+	ctx, q, done := s.authQ(c.Context())
+	defer done()
 	if err := store.PutCode(ctx, q, store.CodePhone, c.userID, s.phoneCodeHash(c.userID, phone, code), time.Now().Add(phoneCodeTTL).Unix()); err != nil {
 		return nil, err
 	}
@@ -261,7 +264,8 @@ func (s *Server) checkPhoneCode(userID, phone, token string) error {
 		s.forgetPhoneCode(userID)
 		return errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many wrong codes. Ask for a new code later")
 	}
-	ctx, q := s.authQ(context.Background())
+	ctx, q, done := s.authQ(context.Background())
+	defer done()
 	want := s.phoneCodeHash(userID, phone, code)
 	have, err := store.CodeHash(ctx, q, store.CodePhone, userID, time.Now().Unix())
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
