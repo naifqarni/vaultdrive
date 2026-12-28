@@ -114,7 +114,6 @@ func (s *Server) Retain(ctx context.Context) (RetentionStats, error) {
 		return st, err
 	}
 	count("expired", st.Expired)
-	s.pruneTwoFactorFails()
 	return st, nil
 }
 
@@ -459,15 +458,12 @@ func (s *Server) pruneExpired(ctx context.Context) (int64, error) {
 	return total, nil
 }
 
-// pruneTwoFactorFails forgets failed second-factor counts whose window has
-// passed: one is only cleared by the next try of the same session, so a
-// session that gave up would keep its entry until the server restarts.
-func (s *Server) pruneTwoFactorFails() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k, v := range s.twoFAFails {
-		if time.Since(v.since) > loginFailWindow {
-			delete(s.twoFAFails, k)
-		}
-	}
+// pruneAuthState deletes expired sign-in state (limit_srp.go): counters
+// are otherwise only cleared by the next try of the same key, so a session
+// that gave up would keep its row.
+func (s *Server) pruneAuthState(ctx context.Context) error {
+	ctx, q, done := s.authQ(ctx)
+	defer done()
+	now := time.Now().Unix()
+	return store.PruneAuthState(ctx, q, now, now-failWindow())
 }

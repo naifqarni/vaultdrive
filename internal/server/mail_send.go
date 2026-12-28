@@ -18,6 +18,7 @@ import (
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/mail"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // POST /mail/v4/messages/send/direct: the route Proton Calendar's web client
@@ -351,8 +352,13 @@ func (s *Server) packageMessages(tenant string, req *sendDirectReq, env mail.Env
 
 // allowMailSend charges a send request to the user's own bucket, much
 // smaller than the per-session limit: the route sends email to the outside.
+// The bucket is in the database, so it is one total across servers.
 func (s *Server) allowMailSend(c *ctx) error {
-	ok, wait := s.mailSendLimiter.take(c.userID, time.Now())
+	ctx := store.System(c.Context(), "mail send limit")
+	ok, wait, err := store.TakeToken(ctx, s.st.With(ctx), "mail-send:"+c.userID, defaultMailSendRate, defaultMailSendRate/2, time.Now())
+	if err != nil {
+		return err
+	}
 	if ok {
 		return nil
 	}
