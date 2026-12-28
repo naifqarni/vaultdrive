@@ -1,13 +1,14 @@
 package server
 
 import (
-	"database/sql"
 	"encoding/csv"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // The audit log of an organization, for its administrators.
@@ -256,58 +257,31 @@ type orgEventRow struct {
 	action, target, ip, email, display string
 }
 
-// orgEventQuery builds the WHERE clause both tabs share: the caller's
+// orgEventFilter is the filter both tabs share: the caller's
 // organization, one of the given actions, and the time range.
-func orgEventQuery(c *ctx, orgID string, actions []string) (string, []any) {
+func orgEventFilter(c *ctx, orgID string, actions []string) store.OrgEventFilter {
 	q := c.r.URL.Query()
-	where := ` WHERE e.tenant_id=? AND e.action IN (` + strings.TrimSuffix(strings.Repeat("?,", len(actions)), ",") + `)`
-	args := []any{orgID}
-	for _, a := range actions {
-		args = append(args, a)
-	}
+	f := store.OrgEventFilter{OrgID: orgID, Actions: actions}
 	if t, ok := orgEventTime(q.Get("StartTime")); ok {
-		where, args = where+` AND e.time>=?`, append(args, t)
+		f.Start = &t
 	}
 	if t, ok := orgEventTime(q.Get("EndTime")); ok {
-		where, args = where+` AND e.time<=?`, append(args, t)
+		f.End = &t
 	}
-	return where, args
+	return f
 }
 
-// orgEventFrom names each event's actor as they were when they acted
-// (actor_email, actor_name, 20261211030000_audit_actor.sql). Events from
-// before that record carry no name; they are named from the account only
-// while it is still in the organization, never from what a person who left
-// is called now, elsewhere.
-const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user AND u.tenant_id=e.tenant_id
-	LEFT JOIN addresses a ON a.user_id=u.id AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=u.id)`
-
-func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit, offset int) ([]orgEventRow, int64, error) {
-	var total int64
-	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*)`+orgEventFrom+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	order := ` ORDER BY e.id DESC`
-	if asc {
-		order = ` ORDER BY e.id`
-	}
-	rows, err := c.db().QueryContext(c.Context(), `SELECT e.time, e.action, e.target,
-		CASE WHEN e.actor_outside=1 THEN '' ELSE e.client_ip END, COALESCE(NULLIF(e.actor_email,''), a.email, ''),
-		COALESCE(NULLIF(e.actor_name,''), NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+func (s *Server) orgEventRows(c *ctx, f store.OrgEventFilter) ([]orgEventRow, int64, error) {
+	events, total, err := store.OrgEvents(c.Context(), c.db(), f)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
 	var out []orgEventRow
-	for rows.Next() {
-		var r orgEventRow
-		if err := rows.Scan(&r.at, &r.action, &r.target, &r.ip, &r.email, &r.display); err != nil {
-			return nil, 0, err
-		}
-		r.email, r.display = publicEmail(r.email), publicEmail(r.display)
-		out = append(out, r)
+	for _, e := range events {
+		out = append(out, orgEventRow{at: e.At, action: e.Action, target: e.Target, ip: e.IP,
+			email: publicEmail(e.Email), display: publicEmail(e.Display)})
 	}
-	return out, total, rows.Err()
+	return out, total, nil
 }
 
 // orgActions lists the organization-tab actions the request asks for: all
@@ -335,20 +309,13 @@ func (s *Server) orgEvents(c *ctx, orgID string, limit, offset int) ([]orgEventR
 		return nil, 0, nil
 	}
 	q := c.r.URL.Query()
-	where, args := orgEventQuery(c, orgID, actions)
-	if email := strings.ToLower(strings.TrimSpace(q.Get("Email"))); email != "" {
-		where, args = where+` AND LOWER(a.email)=?`, append(args, email)
-	}
+	f := orgEventFilter(c, orgID, actions)
+	f.Email = strings.ToLower(strings.TrimSpace(q.Get("Email")))
 	if search := strings.TrimSpace(q.Get("Search")); search != "" {
-		// The detail as stored, or as shown: the address of the user an
-		// event is about (nameOrgEventTargets).
-		pattern := likePattern(strings.ToLower(search))
-		where, args = where+` AND (LOWER(e.target) COLLATE "C" ILIKE ? ESCAPE '\' OR ((e.action COLLATE "C" ILIKE 'member.%' OR e.action COLLATE "C" ILIKE 'sso.%') AND e.target IN (
-			SELECT k.prefix||m.id FROM org_members m JOIN (SELECT 'id=' AS prefix UNION ALL SELECT 'member=') k ON 1=1
-			WHERE m.org_id=? AND LOWER(COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email, '')) COLLATE "C" ILIKE ? ESCAPE '\')))`,
-			append(args, pattern, orgID, pattern)
+		f.Search = likePattern(strings.ToLower(search))
 	}
-	rows, total, err := s.orgEventRows(c, where, args, strings.EqualFold(q.Get("Sort"), "asc"), limit, offset)
+	f.Asc, f.Limit, f.Offset = strings.EqualFold(q.Get("Sort"), "asc"), limit, offset
+	rows, total, err := s.orgEventRows(c, f)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -365,11 +332,9 @@ func (s *Server) nameOrgEventTargets(c *ctx, orgID string, rows []orgEventRow) {
 				continue
 			}
 			id, _, _ := strings.Cut(strings.TrimPrefix(r.target, key), ",")
-			var email sql.NullString
-			err := c.db().QueryRowContext(c.Context(), `SELECT COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email)
-				FROM org_members m WHERE m.id=? AND m.org_id=?`, id, orgID).Scan(&email)
-			if err == nil && email.String != "" {
-				rows[i].target = email.String
+			// Display only: on any failure the detail keeps the member ID.
+			if email, err := store.OrgMemberShownEmail(c.Context(), c.db(), orgID, id); err == nil && email != "" {
+				rows[i].target = email
 			}
 		}
 	}
@@ -498,19 +463,16 @@ func (s *Server) listOrgAuthEvents(c *ctx) (J, error) {
 		}
 	}
 	sort.Strings(actions)
-	where, args := orgEventQuery(c, org.id, actions)
+	f := orgEventFilter(c, org.id, actions)
 	// Only members of this organization, whatever addresses are asked for.
-	where += ` AND e.actor_user IN (SELECT m.user_id FROM org_members m JOIN addresses ma ON ma.user_id=m.user_id
-		WHERE m.org_id=? AND LOWER(ma.email) = ANY(?))`
-	args = append(args, org.id, emails)
-	if ip := strings.TrimSpace(q.Get("IP")); ip != "" {
-		where, args = where+` AND e.client_ip=?`, append(args, ip)
-	}
+	f.MemberEmails = emails
+	f.IP = strings.TrimSpace(q.Get("IP"))
 	size, _ := strconv.Atoi(q.Get("PageSize"))
 	if size <= 0 || size > 100 {
 		size = orgEventsPageSize
 	}
-	rows, total, err := s.orgEventRows(c, where, args, false, size, pageParam(c)*size)
+	f.Limit, f.Offset = size, pageParam(c)*size
+	rows, total, err := s.orgEventRows(c, f)
 	if err != nil {
 		return nil, err
 	}

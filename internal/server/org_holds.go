@@ -39,18 +39,12 @@ var errUnderHold = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 // volumeHeld reports whether a legal hold covers a volume: one on the whole
 // organization the volume belongs to, or one on its owner.
 func volumeHeld(q querier, volumeID string) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM legal_holds h, volumes v WHERE v.id=? AND h.released=0
-		AND ((h.member_user_id='' AND h.org_id IN (v.tenant_id, v.org_id)) OR h.member_user_id=v.user_id)`, volumeID).Scan(&n)
-	return n > 0, err
+	return store.VolumeHeld(context.TODO(), q, volumeID)
 }
 
 // userHeld reports whether a legal hold covers an account.
 func userHeld(q querier, userID string) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM legal_holds h WHERE h.released=0 AND (h.member_user_id=?1
-		OR (h.member_user_id='' AND h.org_id IN (SELECT tenant_id FROM users WHERE id=?1 UNION SELECT org_id FROM org_members WHERE user_id=?1)))`, userID).Scan(&n)
-	return n > 0, err
+	return store.UserHeld(context.TODO(), q, userID)
 }
 
 func refuseIfVolumeHeld(q querier, volumeID string) error {
@@ -86,20 +80,7 @@ func (s *Server) orgHoldRoutes() {
 // on the whole organization or on one of its members: retention keeps all
 // of their audit log (auditRetentionOverrides).
 func (s *Server) heldOrganizations(ctx context.Context) ([]string, error) {
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT DISTINCT org_id FROM legal_holds WHERE released=0`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return store.HeldOrganizations(ctx, s.st.DB)
 }
 
 func (s *Server) listLegalHolds(c *ctx) (J, error) {
@@ -107,33 +88,22 @@ func (s *Server) listLegalHolds(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT h.id, h.name, h.member_user_id, COALESCE(om.id,''), h.created, h.released, h.released_at
-		FROM legal_holds h LEFT JOIN org_members om ON om.user_id=h.member_user_id AND om.org_id=h.org_id AND h.member_user_id<>''
-		WHERE h.org_id=? ORDER BY h.released, h.created DESC`, m.id)
+	list, err := store.OrgLegalHolds(c.Context(), s.st.DB, m.id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	holds := []J{}
-	for rows.Next() {
-		var id, name, user, member string
-		var created, released, releasedAt int64
-		if err := rows.Scan(&id, &name, &user, &member, &created, &released, &releasedAt); err != nil {
-			return nil, err
-		}
-		h := J{"ID": id, "Name": name, "Scope": holdScope(user), "MemberID": nil, "CreateTime": created, "Active": released == 0, "ReleaseTime": nil}
-		if user != "" {
+	for _, l := range list {
+		h := J{"ID": l.ID, "Name": l.Name, "Scope": holdScope(l.MemberUserID), "MemberID": nil, "CreateTime": l.Created, "Active": !l.Released, "ReleaseTime": nil}
+		if l.MemberUserID != "" {
 			// null once the member has left: Scope still says it is a
 			// member's hold, not the organization's.
-			h["MemberID"] = nilIfEmpty(member)
+			h["MemberID"] = nilIfEmpty(l.MemberID)
 		}
-		if released != 0 {
-			h["ReleaseTime"] = releasedAt
+		if l.Released {
+			h["ReleaseTime"] = l.ReleasedAt
 		}
 		holds = append(holds, h)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	return J{"LegalHolds": holds}, nil
 }
@@ -156,9 +126,8 @@ func (s *Server) placeLegalHold(c *ctx) (J, error) {
 	}
 	userID := ""
 	if req.MemberID != nil && *req.MemberID != "" {
-		var u sql.NullString
-		err := s.st.DB.QueryRowContext(c.Context(), `SELECT user_id FROM org_members WHERE id=? AND org_id=?`, *req.MemberID, m.id).Scan(&u)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && !u.Valid) {
+		u, err := store.OrgMemberUserID(c.Context(), s.st.DB, m.id, *req.MemberID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && !u.Valid) {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 		}
 		if err != nil {
@@ -168,16 +137,14 @@ func (s *Server) placeLegalHold(c *ctx) (J, error) {
 	}
 	id, now := store.NewID(), store.Now()
 	err = s.st.TxContext(store.WithLocks(c.Context(), "holds:"+m.id), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM legal_holds WHERE org_id=? AND released=0`, m.id).Scan(&n); err != nil {
+		n, err := store.ActiveHoldCount(c.Context(), tx, m.id)
+		if err != nil {
 			return err
 		}
 		if n >= maxActiveHolds {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "An organization can have up to 100 legal holds at once")
 		}
-		_, err := tx.Exec(`INSERT INTO legal_holds(id, org_id, name, member_user_id, created, created_by) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-			id, m.id, req.Name, userID, now, c.userID)
-		return err
+		return store.PlaceLegalHold(c.Context(), tx, id, m.id, req.Name, userID, now, c.userID)
 	})
 	if err != nil {
 		return nil, err
@@ -228,17 +195,12 @@ func (s *Server) releaseLegalHold(c *ctx) (J, error) {
 	id := c.r.PathValue("holdID")
 	var name, userID, memberID string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE legal_holds SET released=1, released_at=?, released_by=? WHERE id=? AND org_id=? AND released=0`,
-			store.Now(), c.userID, id, m.id)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		h, err := store.ReleaseLegalHold(c.Context(), tx, id, m.id, store.Now(), c.userID)
+		if errors.Is(err, store.ErrNotFound) {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Legal hold not found")
 		}
-		return tx.QueryRow(`SELECT h.name, h.member_user_id, COALESCE(om.id,'') FROM legal_holds h
-			LEFT JOIN org_members om ON om.user_id=h.member_user_id AND om.org_id=h.org_id AND h.member_user_id<>''
-			WHERE h.id=?`, id).Scan(&name, &userID, &memberID)
+		name, userID, memberID = h.Name, h.MemberUserID, h.MemberID
+		return err
 	})
 	if err != nil {
 		return nil, err
