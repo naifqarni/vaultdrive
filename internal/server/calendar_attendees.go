@@ -512,7 +512,7 @@ func deleteInviteCopies(q dbQuerier, copies []*calEvent) error {
 				return err
 			}
 		}
-		t, err := trackEventAlarms(q, cp.CalendarID, cp.UID)
+		t, err := trackEventAlarms(context.TODO(), q, cp.CalendarID, cp.UID)
 		if err != nil {
 			return err
 		}
@@ -527,7 +527,7 @@ func deleteInviteCopies(q dbQuerier, copies []*calEvent) error {
 				return err
 			}
 		}
-		if err := t.flush(q); err != nil {
+		if err := t.flush(context.TODO(), q); err != nil {
 			return err
 		}
 	}
@@ -850,7 +850,7 @@ func (s *Server) attendeeDeleteSingleEdit(c *ctx) (J, error) {
 			return errNotFound
 		}
 		parent := series[0]
-		alarms, err := trackEventAlarms(tx, m.CalendarID, e.UID)
+		alarms, err := trackEventAlarms(c.Context(), tx, m.CalendarID, e.UID)
 		if err != nil {
 			return err
 		}
@@ -884,7 +884,7 @@ func (s *Server) attendeeDeleteSingleEdit(c *ctx) (J, error) {
 		if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, parent.ID, calActionUpdate, ""); err != nil {
 			return err
 		}
-		if err := alarms.flush(tx); err != nil {
+		if err := alarms.flush(c.Context(), tx); err != nil {
 			return err
 		}
 		res, err = eventResult(tx, c.userID, m.CalendarID, parent.ID)
@@ -916,14 +916,14 @@ func (s *Server) updatePersonalEventPart(c *ctx) (J, error) {
 		}
 		// The caller's own part: the other members' stay as they were,
 		// and only the caller's apps hear of it.
-		alarms, err := trackMemberEventAlarms(tx, m.CalendarID, m.ID, e.UID)
+		alarms, err := trackMemberEventAlarms(c.Context(), tx, m.CalendarID, m.ID, e.UID)
 		if err != nil {
 			return err
 		}
 		if err := savePersonalPart(c.Context(), tx, m, e, setN, notif, setC, color); err != nil {
 			return err
 		}
-		if err := alarms.flush(tx); err != nil {
+		if err := alarms.flush(c.Context(), tx); err != nil {
 			return err
 		}
 		if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, m.ID); err != nil {

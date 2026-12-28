@@ -1140,7 +1140,7 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	if d.IsPersonalSingleEdit != nil && *d.IsPersonalSingleEdit {
 		single = 1
 	}
-	alarms, err := trackEventAlarms(tx, m.CalendarID, meta.UID)
+	alarms, err := trackEventAlarms(c.Context(), tx, m.CalendarID, meta.UID)
 	if err != nil {
 		return nil, err
 	}
@@ -1156,7 +1156,7 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	if err := savePersonalPart(c.Context(), tx, m, &calEvent{ID: id}, setN, notif, setC, color); err != nil {
 		return nil, err
 	}
-	if err := alarms.flush(tx); err != nil {
+	if err := alarms.flush(c.Context(), tx); err != nil {
 		return nil, err
 	}
 	if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, id, calActionCreate, ""); err != nil {
@@ -1271,7 +1271,7 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 			e.IsPersonalSingleEdit = 1
 		}
 	}
-	alarms, err := trackEventAlarms(tx, m.CalendarID, e.UID, meta.UID)
+	alarms, err := trackEventAlarms(c.Context(), tx, m.CalendarID, e.UID, meta.UID)
 	if err != nil {
 		return nil, err
 	}
@@ -1287,7 +1287,7 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err := savePersonalPart(c.Context(), tx, m, e, setN, notif, setC, color); err != nil {
 		return nil, err
 	}
-	if err := alarms.flush(tx); err != nil {
+	if err := alarms.flush(c.Context(), tx); err != nil {
 		return nil, err
 	}
 	if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
@@ -1303,7 +1303,7 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err != nil {
 		return err
 	}
-	alarms, err := trackEventAlarms(tx, m.CalendarID, e.UID)
+	alarms, err := trackEventAlarms(c.Context(), tx, m.CalendarID, e.UID)
 	if err != nil {
 		return err
 	}
@@ -1319,7 +1319,7 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err := deletePersonalParts(c.Context(), tx, e.ID); err != nil {
 		return err
 	}
-	if err := alarms.flush(tx); err != nil {
+	if err := alarms.flush(c.Context(), tx); err != nil {
 		return err
 	}
 	return addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, "")

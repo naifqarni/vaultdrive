@@ -782,7 +782,7 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 			return nil
 		}
 		var err error
-		alarms, err = trackCalendarAlarms(tx, calID, "")
+		alarms, err = trackCalendarAlarms(context.TODO(), tx, calID, "")
 		return err
 	}
 	seen := map[string]bool{}
@@ -857,7 +857,7 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 			return err
 		}
 	}
-	return alarms.flush(tx)
+	return alarms.flush(context.TODO(), tx)
 }
 
 type feedCards struct{ packet, shared, calendar string }
