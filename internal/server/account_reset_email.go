@@ -378,7 +378,7 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 		}
 		// The server-wide cap answers like any other request (only real
 		// accounts spend it, so a different answer would tell them apart).
-		if !s.takeSMS(&s.smsHour) {
+		if !s.takeSMS(smsBudgetReset) {
 			return J{}, nil
 		}
 	} else if (req.Email != "" && normEmail(req.Email) != dest) || !s.mailable(c, dest) {
@@ -749,7 +749,7 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 		return nil, err
 	}
 	s.deliverSoon(mails)
-	if channel == resetChannelSMS && s.takeSMS(&s.smsHour) {
+	if channel == resetChannelSMS && s.takeSMS(smsBudgetReset) {
 		s.sendSMS(smsPasswordResetDone, recovery, fmt.Sprintf(
 			"The password of your %s account was reset with a code sent to this phone, and every device was signed out. "+
 				"If it wasn't you, reset it again from a safe device and tell your administrator.", s.brand()))

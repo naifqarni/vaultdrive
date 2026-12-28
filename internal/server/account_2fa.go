@@ -263,35 +263,18 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 	// it is checked, and refused if either has no attempts left: parallel
 	// guesses cannot all pass the limits before any of them is counted.
 	tooMany := errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
-	s.mu.Lock()
-	fc := s.twoFAFails[c.uid]
-	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		fc = nil
-	}
-	if fc != nil && fc.n >= maxTwoFactorFails {
-		s.mu.Unlock()
+	sessionKey := "2fa-session:" + c.uid
+	n, ok := s.reserveN(sessionKey, maxTwoFactorFails)
+	if !ok {
 		return false, tooMany
 	}
-	if fc == nil {
-		fc = &failCount{since: time.Now()}
-		s.twoFAFails[c.uid] = fc
-	}
-	fc.n++
-	n := fc.n
-	s.mu.Unlock()
-	unreserveSession := func() {
-		s.mu.Lock()
-		if cur := s.twoFAFails[c.uid]; cur == fc && cur.n > 0 {
-			cur.n--
-		}
-		s.mu.Unlock()
-	}
+	unreserveSession := func() { s.unreserve(sessionKey) }
 	accountKey := "2fa-user:" + userID
 	if !s.reserve(accountKey, maxTwoFactorAccountFails) {
 		unreserveSession()
 		return false, tooMany
 	}
-	ok := false
+	ok = false
 	switch {
 	case fido != nil && enabled&twoFactorFIDO2 != 0:
 		ok, err = s.verifyFIDO2Assertion(c, userID, fido)
@@ -319,9 +302,7 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		}
 		return false, errf(http.StatusUnprocessableEntity, codeWrongCredentials, twoFactorWrongText)
 	}
-	s.mu.Lock()
-	delete(s.twoFAFails, c.uid)
-	s.mu.Unlock()
+	s.succeeded(sessionKey)
 	s.succeeded(accountKey)
 	return true, nil
 }
