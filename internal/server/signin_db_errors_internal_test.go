@@ -33,7 +33,7 @@ func newSignInErrorServer(t *testing.T) (*Server, *store.Store, string) {
 
 func breakTable(t *testing.T, st *store.Store, table string) {
 	t.Helper()
-	if _, err := st.DB.Exec(`ALTER TABLE ` + table + ` RENAME TO ` + table + `_broken`); err != nil {
+	if _, err := st.SystemQ("test: break a table").Exec(`ALTER TABLE ` + table + ` RENAME TO ` + table + `_broken`); err != nil {
 		t.Fatal(err)
 	}
 }
