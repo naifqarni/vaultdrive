@@ -36,10 +36,8 @@ type Store struct {
 	// serialization failure.
 	TxRetries atomic.Int64
 
-	// rls is the row-level security setup; rlsOff says why it is not in
-	// force (rls.go).
-	rls    *rlsConfig
-	rlsOff string
+	// rls is the row-level security setup (rls.go).
+	rls *rlsConfig
 
 	// secrets seals the secrets kept in the database (secrets.go); nil
 	// until SetSecretsKeys.

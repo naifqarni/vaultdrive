@@ -211,7 +211,7 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 
 	// A closed account that somehow opened again is nobody's to take over.
 	var carolID string
-	if err := st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name LIKE 'deleted-%' AND closed_org=?`, orgID).Scan(&carolID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name COLLATE "C" ILIKE 'deleted-%' AND closed_org=?`, orgID).Scan(&carolID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.SystemQ("test").Exec(`UPDATE users SET name='carol2' WHERE id=?`, carolID); err != nil {
@@ -235,7 +235,7 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 	// their previous role and how the holder stood.
 	var n int
 	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='drive.share_succession'
-		AND (target LIKE ? OR target LIKE ?) AND target LIKE '%from=6,%' AND target LIKE '%holderState=removed'`,
+		AND (target COLLATE "C" ILIKE ? OR target COLLATE "C" ILIKE ?) AND target COLLATE "C" ILIKE '%from=6,%' AND target COLLATE "C" ILIKE '%holderState=removed'`,
 		orgID, "shareID="+shareA+",%", "shareID="+shareB+",%").Scan(&n); err != nil || n != 2 {
 		t.Fatalf("audit events: %d %v", n, err)
 	}

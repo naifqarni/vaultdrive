@@ -168,7 +168,7 @@ func (s *Server) endPasswordSessions(ctx context.Context, orgID, domain string) 
 	_, err := s.st.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id IN (
 		SELECT m.user_id FROM org_members m JOIN users u ON u.id=m.user_id
 		WHERE m.org_id=? AND m.state=1 AND m.owner=0 AND u.sso=0
-		AND EXISTS (SELECT 1 FROM addresses a WHERE a.user_id=m.user_id AND LOWER(a.email) LIKE ?))`,
+		AND EXISTS (SELECT 1 FROM addresses a WHERE a.user_id=m.user_id AND LOWER(a.email) COLLATE "C" ILIKE ?))`,
 		orgID, "%@"+strings.ToLower(domain))
 	return err
 }

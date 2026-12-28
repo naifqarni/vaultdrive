@@ -172,10 +172,10 @@ func TestCalendarHeldInviteLimits(t *testing.T) {
 	if r := alice.sync(cal, member, J{"Overwrite": 0, "Event": ev("full")})[0]; r["Code"] != float64(1000) {
 		t.Fatalf("over the limit: %v", r)
 	}
-	if n := heldCount(t, st, "id NOT LIKE 'fill-%' AND invitee_user_id=(SELECT id FROM users WHERE name='bob')"); n != 0 {
+	if n := heldCount(t, st, "id COLLATE \"C\" NOT ILIKE 'fill-%' AND invitee_user_id=(SELECT id FROM users WHERE name='bob')"); n != 0 {
 		t.Fatalf("held for bob over the limit: %d", n)
 	}
-	if _, err := st.SystemQ("test").Exec(`DELETE FROM calendar_held_invites WHERE id LIKE 'fill-%' OR
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM calendar_held_invites WHERE id COLLATE "C" ILIKE 'fill-%' OR
 		invitee_user_id=(SELECT id FROM users WHERE name='carol')`); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestCalendarHeldInviteLimits(t *testing.T) {
 	if r := alice.sync(cal, member, J{"Overwrite": 0, "Event": ev("pair")})[0]; r["Code"] != float64(1000) {
 		t.Fatalf("over the pair limit: %v", r)
 	}
-	if n := heldCount(t, st, "id NOT LIKE 'pair-%' AND invitee_user_id=(SELECT id FROM users WHERE name='bob')"); n != 0 {
+	if n := heldCount(t, st, "id COLLATE \"C\" NOT ILIKE 'pair-%' AND invitee_user_id=(SELECT id FROM users WHERE name='bob')"); n != 0 {
 		t.Fatalf("held for bob over the pair limit: %d", n)
 	}
 	if _, err := st.SystemQ("test").Exec(`DELETE FROM calendar_held_invites`); err != nil {
