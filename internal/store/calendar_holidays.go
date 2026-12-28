@@ -88,13 +88,6 @@ func OwnsSubscriptionTo(ctx context.Context, q Querier, userID, url string) (boo
 	return n > 0, err
 }
 
-// AddCalendarSubscription subscribes a calendar to a feed URL.
-func AddCalendarSubscription(ctx context.Context, q Querier, calendarID, url string, status int, created int64) error {
-	_, err := q.ExecContext(ctxWrite(ctx), `INSERT INTO calendar_subscriptions(calendar_id,url,status,create_time) VALUES(?,?,?,?)`,
-		calendarID, url, status, created)
-	return err
-}
-
 // AddQuietCalendarSettings gives a member a settings row with these
 // default notifications that doesn't make the user busy.
 func AddQuietCalendarSettings(ctx context.Context, q Querier, id, memberID, calendarID, partDay, fullDay string) error {

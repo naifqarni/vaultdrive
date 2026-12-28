@@ -75,18 +75,14 @@ func init() {
 		Field string
 		JSON  func(cx context.Context, q dbQuerier, m *calMember, objectID string) (J, error)
 	}{"CalendarSubscriptions", func(cx context.Context, q dbQuerier, m *calMember, id string) (J, error) {
-		sub, err := calendarSubscriptionJSON(q, id)
+		sub, err := calendarSubscriptionJSON(cx, q, id)
 		if err != nil {
 			return nil, err
 		}
 		return J{"CalendarSubscription": sub}, nil
 	}}
 	calendarDeleteHooks = append(calendarDeleteHooks, func(cx context.Context, q dbQuerier, calendarID string) error {
-		if _, err := q.Exec(`DELETE FROM calendar_subscription_events WHERE calendar_id=?`, calendarID); err != nil {
-			return err
-		}
-		_, err := q.Exec(`DELETE FROM calendar_subscriptions WHERE calendar_id=?`, calendarID)
-		return err
+		return store.DeleteCalendarSubscriptionRows(cx, q, calendarID)
 	})
 }
 
@@ -115,27 +111,22 @@ func normalizeSubscriptionURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func addCalendarSubscription(q dbQuerier, calID, feedURL string, now int64) error {
-	if _, err := q.Exec(`INSERT INTO calendar_subscriptions(calendar_id,url,status,create_time) VALUES(?,?,?,?)`,
-		calID, feedURL, subSyncing, now); err != nil {
+func addCalendarSubscription(cx context.Context, q dbQuerier, calID, feedURL string, now int64) error {
+	if err := store.AddCalendarSubscription(cx, q, calID, feedURL, subSyncing, now); err != nil {
 		return err
 	}
-	return addCalendarModelEvent(context.TODO(), q, calID, calModelSubscription, calID, calActionCreate, "")
+	return addCalendarModelEvent(cx, q, calID, calModelSubscription, calID, calActionCreate, "")
 }
 
-func calendarSubscriptionJSON(q querier, calID string) (J, error) {
-	var feedURL string
-	var status int
-	var created, updated int64
-	err := q.QueryRow(`SELECT url, status, create_time, last_update_time FROM calendar_subscriptions WHERE calendar_id=?`, calID).
-		Scan(&feedURL, &status, &created, &updated)
-	if errors.Is(err, sql.ErrNoRows) {
+func calendarSubscriptionJSON(cx context.Context, q store.Querier, calID string) (J, error) {
+	sub, err := store.GetCalendarSubscription(cx, q, calID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return J{"CalendarID": calID, "CreateTime": created, "LastUpdateTime": updated, "Status": status, "URL": feedURL}, nil
+	return J{"CalendarID": calID, "CreateTime": sub.CreateTime, "LastUpdateTime": sub.LastUpdateTime, "Status": sub.Status, "URL": sub.URL}, nil
 }
 
 func (s *Server) getCalendarSubscription(c *ctx) (J, error) {
@@ -143,7 +134,7 @@ func (s *Server) getCalendarSubscription(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	sub, err := calendarSubscriptionJSON(c.db(), calID)
+	sub, err := calendarSubscriptionJSON(c.Context(), c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -185,9 +176,8 @@ var feedFetchSlots = make(chan struct{}, 8)
 // server's, whose feed is then read in process. A feed of another server
 // with the same shape of URL is fetched.
 func (s *Server) calendarLinkExists(ctx context.Context, urlID string) bool {
-	var n int
-	err := s.st.SystemQ("outbound check: is the address one of our own calendar links").QueryRowContext(ctx, `SELECT COUNT(*) FROM calendar_urls WHERE id=?`, urlID).Scan(&n)
-	return err == nil && n > 0
+	ok, err := store.CalendarLinkExists(ctx, s.st.SystemQ("outbound check: is the address one of our own calendar links"), urlID)
+	return err == nil && ok
 }
 
 // validateLimit is how many feeds one account may check in validateWindow.
@@ -602,8 +592,8 @@ const subscriptionSync = "calendar subscriptions: background sync"
 // kickCalendarSubscription syncs a subscribed calendar now, in the
 // background; it does nothing for other calendars.
 func (s *Server) kickCalendarSubscription(calID string) {
-	var n int
-	if err := s.st.SystemQ(subscriptionSync).QueryRow(`SELECT COUNT(*) FROM calendar_subscriptions WHERE calendar_id=?`, calID).Scan(&n); err != nil || n == 0 {
+	ctx := store.System(context.Background(), subscriptionSync)
+	if _, err := store.GetCalendarSubscription(ctx, s.st.DB, calID); err != nil {
 		return
 	}
 	go func() {
@@ -631,26 +621,8 @@ func (s *Server) RunCalendarSubscriptions(ctx context.Context, interval time.Dur
 func (s *Server) syncDueSubscriptions(ctx context.Context) {
 	ctx = store.System(ctx, subscriptionSync)
 	now := store.Now()
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT s.calendar_id, s.next_sync FROM calendar_subscriptions s
-		JOIN calendars c ON c.id=s.calendar_id JOIN users u ON u.id=c.owner_user_id
-		WHERE s.next_sync<=? AND u.suspended=0 ORDER BY s.next_sync LIMIT 20`, now)
+	list, err := store.DueSubscriptions(ctx, s.st.DB, now, 20)
 	if err != nil {
-		s.log.Error("calendar subscriptions", "err", err)
-		return
-	}
-	type due struct {
-		id   string
-		next int64
-	}
-	var list []due
-	for rows.Next() {
-		var d due
-		if err := rows.Scan(&d.id, &d.next); err == nil {
-			list = append(list, d)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		s.log.Error("calendar subscriptions", "err", err)
 		return
 	}
@@ -660,12 +632,7 @@ func (s *Server) syncDueSubscriptions(ctx context.Context) {
 	slots := make(chan struct{}, 4)
 	for _, d := range list {
 		// Claimed with a compare-and-set, so two nodes never sync one twice.
-		res, err := s.st.DB.ExecContext(ctx, `UPDATE calendar_subscriptions SET next_sync=? WHERE calendar_id=? AND next_sync=?`,
-			now+int64(subscriptionClaim/time.Second), d.id, d.next)
-		if err != nil {
-			continue
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		if ok, err := store.ClaimSubscription(ctx, s.st.DB, d.CalendarID, d.NextSync, now+int64(subscriptionClaim/time.Second)); err != nil || !ok {
 			continue
 		}
 		slots <- struct{}{}
@@ -675,15 +642,13 @@ func (s *Server) syncDueSubscriptions(ctx context.Context) {
 			if err := s.syncCalendarSubscription(ctx, id); err != nil {
 				s.log.Error("calendar subscription", "calendar", id, "err", err)
 			}
-		}(d.id)
+		}(d.CalendarID)
 	}
 }
 
 // subscriptionKey is the calendar's primary key, public part, and its ID.
-func subscriptionKey(q querier, calID string) (*crypto.KeyRing, string, error) {
-	var id, armored string
-	err := q.QueryRow(`SELECT id, private_key FROM calendar_keys WHERE calendar_id=? AND flags & ?=? ORDER BY created DESC LIMIT 1`,
-		calID, calKeyPrimary, calKeyPrimary).Scan(&id, &armored)
+func subscriptionKey(cx context.Context, q store.Querier, calID string) (*crypto.KeyRing, string, error) {
+	id, armored, err := store.LatestPrimaryCalendarKey(cx, q, calID, calKeyPrimary)
 	if err != nil {
 		return nil, "", err
 	}
@@ -705,12 +670,16 @@ func subscriptionKey(q querier, calID string) (*crypto.KeyRing, string, error) {
 // and sets the status.
 func (s *Server) syncCalendarSubscription(ctx context.Context, calID string) error {
 	ctx = store.System(ctx, subscriptionSync)
-	var feedURL string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT url FROM calendar_subscriptions WHERE calendar_id=?`, calID).Scan(&feedURL); err != nil {
-		return ignoreNoRows(err)
+	sub, err := store.GetCalendarSubscription(ctx, s.st.DB, calID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
 	}
-	keys, keyID, err := subscriptionKey(s.st.SystemQ(subscriptionSync), calID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if err != nil {
+		return err
+	}
+	feedURL := sub.URL
+	keys, keyID, err := subscriptionKey(ctx, s.st.DB, calID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil // not set up yet: the key's setup syncs it
 	}
 	if err != nil {
@@ -727,51 +696,41 @@ func (s *Server) syncCalendarSubscription(ctx context.Context, calID string) err
 			status = subInvalidICS
 		}
 	}
-	var author string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT m.email FROM calendar_members m JOIN calendars c ON c.id=m.calendar_id
-		WHERE m.calendar_id=? AND m.user_id=c.owner_user_id LIMIT 1`, calID).Scan(&author); err != nil {
-		return ignoreNoRows(err)
+	author, err := store.CalendarOwnerEmail(ctx, s.st.DB, calID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 	return s.st.TxContext(store.WithLocks(ctx, "calendar:"+calID), func(tx *sql.Tx) error {
 		now := store.Now()
 		if status != subOK {
-			if _, err := tx.Exec(`UPDATE calendar_subscriptions SET status=?, next_sync=? WHERE calendar_id=?`,
-				status, now+int64(subscriptionRetry/time.Second), calID); err != nil {
+			if err := store.SetSubscriptionFailed(ctx, tx, calID, status, now+int64(subscriptionRetry/time.Second)); err != nil {
 				return err
 			}
 			return addCalendarModelEvent(ctx, tx, calID, calModelSubscription, calID, calActionUpdate, "")
 		}
-		var oldKey string
-		if err := tx.QueryRow(`SELECT key_id FROM calendar_subscriptions WHERE calendar_id=?`, calID).Scan(&oldKey); err != nil {
-			return ignoreNoRows(err)
+		cur, err := store.GetCalendarSubscription(ctx, tx, calID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
 		}
-		if err := applyFeed(tx, calID, author, keyID, keyID != oldKey, keys, items, now); err != nil {
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE calendar_subscriptions SET status=?, last_update_time=?, next_sync=?, key_id=? WHERE calendar_id=?`,
-			subOK, now, now+int64(subscriptionEvery/time.Second), keyID, calID); err != nil {
+		if err := applyFeed(ctx, tx, calID, author, keyID, keyID != cur.KeyID, keys, items, now); err != nil {
+			return err
+		}
+		if err := store.SetSubscriptionSynced(ctx, tx, calID, subOK, now, now+int64(subscriptionEvery/time.Second), keyID); err != nil {
 			return err
 		}
 		return addCalendarModelEvent(ctx, tx, calID, calModelSubscription, calID, calActionUpdate, "")
 	})
 }
 
-func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto.KeyRing, items []feedItem, now int64) error {
-	have := map[string][2]string{} // item -> event ID, hash
-	rows, err := tx.Query(`SELECT item, event_id, hash FROM calendar_subscription_events WHERE calendar_id=?`, calID)
+func applyFeed(cx context.Context, tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto.KeyRing, items []feedItem, now int64) error {
+	have, err := store.SubscriptionItems(cx, tx, calID)
 	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var item, ev, h string
-		if err := rows.Scan(&item, &ev, &h); err != nil {
-			rows.Close()
-			return err
-		}
-		have[item] = [2]string{ev, h}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	// The alarms of the calendar before its first change (most syncs
@@ -782,7 +741,7 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 			return nil
 		}
 		var err error
-		alarms, err = trackCalendarAlarms(context.TODO(), tx, calID, "")
+		alarms, err = trackCalendarAlarms(cx, tx, calID, "")
 		return err
 	}
 	seen := map[string]bool{}
@@ -794,7 +753,7 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 		sum := sha256.Sum256([]byte(keyID + "\x00" + it.SharedClear + "\x00" + it.Secret + "\x00" + it.CalendarCard))
 		h := hex.EncodeToString(sum[:])
 		old, exists := have[it.Key]
-		if exists && old[1] == h && !rekey {
+		if exists && old.Hash == h && !rekey {
 			continue
 		}
 		cards, err := encryptFeedItem(keys, it, author)
@@ -809,34 +768,29 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 			return err
 		}
 		if exists {
-			if _, err := tx.Exec(`UPDATE calendar_events SET uid=?, start_time=?, start_timezone=?, end_time=?, end_timezone=?, full_day=?,
-				rrule=?, recurrence_id=?, exdates=?, series_end=?, shared_key_packet=?, calendar_cards=?, shared_cards=?, modify_time=?
-				WHERE id=? AND calendar_id=?`, meta.UID, meta.StartTime, meta.StartTimezone, meta.EndTime, meta.EndTimezone, meta.FullDay,
-				meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd, cards.packet, cards.calendar, cards.shared, now, old[0], calID); err != nil {
+			e := feedEvent(meta, cards, now)
+			e.ID, e.CalendarID = old.EventID, calID
+			if err := store.UpdateFeedEvent(cx, tx, e); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE calendar_subscription_events SET hash=? WHERE calendar_id=? AND item=?`, h, calID, it.Key); err != nil {
+			if err := store.SetSubscriptionItemHash(cx, tx, calID, it.Key, h); err != nil {
 				return err
 			}
-			if err := addCalendarModelEvent(context.TODO(), tx, calID, calModelEvent, old[0], calActionUpdate, ""); err != nil {
+			if err := addCalendarModelEvent(cx, tx, calID, calModelEvent, old.EventID, calActionUpdate, ""); err != nil {
 				return err
 			}
 			continue
 		}
 		id := store.NewID()
-		if _, err := tx.Exec(`INSERT INTO calendar_events(id, calendar_id, shared_event_id, uid, author, permissions, is_organizer,
-			is_personal_single_edit, start_time, start_timezone, end_time, end_timezone, full_day, rrule, recurrence_id, exdates,
-			series_end, calendar_key_packet, shared_key_packet, color, notifications, calendar_cards, shared_cards, attendees_cards,
-			create_time, modify_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			id, calID, store.NewID(), meta.UID, author, 1, 0, 0, meta.StartTime, meta.StartTimezone,
-			meta.EndTime, meta.EndTimezone, meta.FullDay, meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd,
-			nil, cards.packet, nil, nil, cards.calendar, cards.shared, "[]", now, now); err != nil {
+		e := feedEvent(meta, cards, now)
+		e.ID, e.CalendarID, e.SharedEventID, e.Author, e.Permissions, e.AttendeesCards, e.CreateTime = id, calID, store.NewID(), author, 1, "[]", now
+		if err := store.AddCalendarEvent(cx, tx, e); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO calendar_subscription_events(calendar_id,item,event_id,hash) VALUES(?,?,?,?)`, calID, it.Key, id, h); err != nil {
+		if err := store.AddSubscriptionItem(cx, tx, calID, it.Key, store.SubscriptionItem{EventID: id, Hash: h}); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(context.TODO(), tx, calID, calModelEvent, id, calActionCreate, ""); err != nil {
+		if err := addCalendarModelEvent(cx, tx, calID, calModelEvent, id, calActionCreate, ""); err != nil {
 			return err
 		}
 	}
@@ -847,17 +801,26 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 		if err := track(); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM calendar_events WHERE id=? AND calendar_id=?`, old[0], calID); err != nil {
+		if err := store.DeleteCalendarEventIn(cx, tx, calID, old.EventID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM calendar_subscription_events WHERE calendar_id=? AND item=?`, calID, item); err != nil {
+		if err := store.DeleteSubscriptionItem(cx, tx, calID, item); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(context.TODO(), tx, calID, calModelEvent, old[0], calActionDelete, ""); err != nil {
+		if err := addCalendarModelEvent(cx, tx, calID, calModelEvent, old.EventID, calActionDelete, ""); err != nil {
 			return err
 		}
 	}
-	return alarms.flush(context.TODO(), tx)
+	return alarms.flush(cx, tx)
+}
+
+// feedEvent is the content of an event made from a feed item: its times
+// and its cards.
+func feedEvent(meta *calEventMeta, cards *feedCards, now int64) *calEvent {
+	return &calEvent{UID: meta.UID, StartTime: meta.StartTime, StartTimezone: meta.StartTimezone, EndTime: meta.EndTime,
+		EndTimezone: meta.EndTimezone, FullDay: meta.FullDay, RRule: meta.RRule, RecurrenceID: meta.RecurrenceID,
+		Exdates: meta.Exdates, SeriesEnd: meta.SeriesEnd, SharedKeyPacket: sql.NullString{String: cards.packet, Valid: true},
+		CalendarCards: cards.calendar, SharedCards: cards.shared, ModifyTime: now}
 }
 
 type feedCards struct{ packet, shared, calendar string }
