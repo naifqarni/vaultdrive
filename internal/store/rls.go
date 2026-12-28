@@ -32,9 +32,12 @@ import (
 //
 // enableRLS runs every time the store opens, after the migrations, and is
 // safe to run again: it grants the role what it needs on tables created
-// since, and creates any missing policy. When the database user may not
-// create roles, row-level security stays off, the scope check alone
-// applies, and RLS reports why.
+// since, and creates any missing policy. When it cannot be set up (the
+// database user may not create the role or take it on, or the role bypasses
+// row-level security), the store does not open: the error says what an
+// administrator has to run. Row-level security is the guard for the day
+// the scope check misses a statement, so a server that quietly ran without
+// it would look protected and not be. There is no switch to run without it.
 
 // rlsPolicy names the current policy on every scoped table; a change to the
 // policies gets a new name, and older ones are dropped.
@@ -68,13 +71,11 @@ func rlsExpr(table string, p scopePath) (using, check string) {
 	return using, check
 }
 
-// RLS reports whether Postgres row-level security is in force, and if not,
-// why.
-func (s *Store) RLS() (bool, string) {
-	if s.rls.appRole() != "" {
-		return true, ""
-	}
-	return false, s.rlsOff
+// RLS reports whether Postgres row-level security is in force. It always is
+// on a store from OpenPostgres; a read-only store (OpenPostgresReadOnly)
+// does not set it up.
+func (s *Store) RLS() bool {
+	return s.rls.appRole() != ""
 }
 
 // enableRLS sets up row-level security on a migrated Postgres store.
@@ -90,8 +91,7 @@ func (s *Store) enableRLS(ctx context.Context) error {
 		return err
 	}
 	if !ok {
-		s.rlsOff = why
-		return nil
+		return fmt.Errorf("row-level security cannot be set up, so the server does not start: %s (docs/storage.md, \"An ordinary database user\")", why)
 	}
 	qrole := pgx.Identifier{role}.Sanitize()
 	qschema := pgx.Identifier{schema}.Sanitize()

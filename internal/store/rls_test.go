@@ -1,0 +1,157 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A server whose database user cannot set up row-level security does not
+// start: the store fails to open, and says what an administrator runs. It
+// never opens with row-level security quietly off.
+func TestRLSFailsClosed(t *testing.T) {
+	dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES")
+	if dsn == "" {
+		t.Fatal("VAULTDRIVE_TEST_POSTGRES is not set: the tests need a Postgres server")
+	}
+	admin, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	n := time.Now().UnixNano()
+	user := fmt.Sprintf("vdt_rls_%d", n)
+	role := user + "_rls"
+	schema := fmt.Sprintf("rls_test_%d", n)
+	const pw = "rls-test-password"
+	// An ordinary user, like deploy/postgres-init's, that may not create roles.
+	for _, q := range []string{
+		`CREATE ROLE ` + user + ` LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS PASSWORD '` + pw + `'`,
+		`CREATE SCHEMA ` + schema + ` AUTHORIZATION ` + user,
+	} {
+		if _, err := admin.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		admin.Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
+		admin.Exec(`DROP ROLE IF EXISTS ` + role)
+		admin.Exec(`DROP OWNED BY ` + user)
+		admin.Exec(`DROP ROLE IF EXISTS ` + user)
+	})
+	// The test database must let the user connect and create in it.
+	var db string
+	if err := admin.QueryRow(`SELECT current_database()`).Scan(&db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(`GRANT CONNECT, TEMPORARY ON DATABASE "` + db + `" TO ` + user); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(user, pw)
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+
+	open := func() (*Store, error) {
+		st, err := OpenPostgres(u.String())
+		if err == nil {
+			t.Cleanup(func() { st.Close() })
+		}
+		return st, err
+	}
+
+	// No role, and no right to make one: the store does not open.
+	if _, err := open(); err == nil || !strings.Contains(err.Error(), "may not create the role") ||
+		!strings.Contains(err.Error(), "CREATE ROLE") {
+		t.Fatalf("open without the role: got %v, want a refusal naming the statements to run", err)
+	}
+
+	// A role that bypasses row-level security is refused as well.
+	if _, err := admin.Exec(`CREATE ROLE ` + role + ` NOLOGIN BYPASSRLS`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(); err == nil || !strings.Contains(err.Error(), "bypasses row-level security") {
+		t.Fatalf("open with a role that bypasses it: got %v", err)
+	}
+
+	// A role that exists but is not granted to the user, which may not grant it.
+	if _, err := admin.Exec(`ALTER ROLE ` + role + ` NOBYPASSRLS`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(); err == nil || !strings.Contains(err.Error(), "is not a member of") {
+		t.Fatalf("open without membership: got %v", err)
+	}
+
+	// Once an administrator has run what the error says, it opens with
+	// row-level security in force.
+	if _, err := admin.Exec(`GRANT ` + role + ` TO ` + user); err != nil {
+		t.Fatal(err)
+	}
+	st, err := open()
+	if err != nil {
+		t.Fatalf("open after the role was granted: %v", err)
+	}
+	if !st.RLS() {
+		t.Fatal("row-level security is not in force")
+	}
+}
+
+// The scope check reads table names from the statement's text and misses a
+// table named after a comma (FROM a, links) or in DELETE ... USING. Such a
+// statement still runs as the role its scope calls for, never as the owner
+// a system statement left the connection as, so row-level security still
+// keeps other organizations' rows out.
+func TestRLSAppliesToTablesTheCheckMisses(t *testing.T) {
+	st := openTest(t)
+	seedTenant(t, st, "a")
+	_, lb, _ := seedTenant(t, st, "b")
+	// One connection: each statement below follows a system one on it.
+	st.DB.SetMaxOpenConns(1)
+	bg := context.Background()
+	sys := st.SystemQ("test")
+	a := st.With(WithScope(bg, TenantScope("a")))
+	none := st.With(bg)
+	// users is not a scoped table, so the check sees nothing scoped here.
+	const q = `SELECT COUNT(*) FROM users u, links l WHERE l.id <> u.id`
+	if got := scopedTablesOf(q); len(got) != 0 {
+		t.Fatalf("the check now sees %v; pick a statement it misses", got)
+	}
+	count := func(qq Q) int {
+		t.Helper()
+		var n int
+		if err := sys.QueryRow(`SELECT COUNT(*) FROM links`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if err := qq.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT l.id FROM users u, links l) x`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(a); n != 1 {
+		t.Errorf("tenant a, comma join after a system statement: %d links, want its own 1", n)
+	}
+	if n := count(none); n != 0 {
+		t.Errorf("no scope, comma join after a system statement: %d links, want 0", n)
+	}
+	// A write that reaches another organization's row through a missed
+	// table changes nothing.
+	if _, err := sys.Exec(`SELECT 1 FROM links`); err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.Exec(`UPDATE users SET name = 'x' FROM users u2, links l WHERE l.id = ? AND users.id = 'u-a' AND u2.id = users.id`, lb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 0 {
+		t.Errorf("tenant a's update joined tenant b's link: %d rows", n)
+	}
+}

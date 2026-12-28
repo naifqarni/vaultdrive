@@ -214,8 +214,8 @@ func TestPostgresRowLevelSecurity(t *testing.T) {
 	if st == nil {
 		t.Skip("VAULTDRIVE_TEST_POSTGRES is not set")
 	}
-	if on, why := st.RLS(); !on {
-		t.Fatalf("row-level security is off: %s", why)
+	if !st.RLS() {
+		t.Fatal("row-level security is off")
 	}
 	seedTenant(t, st, "a")
 	vb, lb, sb := seedTenant(t, st, "b")

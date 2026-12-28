@@ -45,13 +45,35 @@ CREATE ROLE vault_rls NOLOGIN NOBYPASSRLS;  -- vault: the server's database user
 GRANT vault_rls TO vault;
 ```
 
-Without either, the server starts with a warning in its log, and keeps organizations apart with the scope check alone. The log line gives the exact statements for your user.
+Without either, the server does not start: it stops with an error that gives the exact statements for your user. It also refuses a `_rls` role that bypasses row-level security. There is no setting to run without row-level security; a server that did so would look protected and not be.
 
 Notes:
 
 - Transactions run concurrently at READ COMMITTED; see "Transactions" below. Statements outside a transaction run concurrently too.
 - Login names and emails compare case-insensitively under Unicode rules.
 - To move local blocks to S3, take a `vaultdrive backup`, point `-blocks` at the bucket and `vaultdrive restore` it ([backup-restore.md](backup-restore.md)).
+
+### Connection poolers
+
+Connect the server to Postgres directly, or through a pooler in **session** mode (PgBouncer
+`pool_mode = session`). Transaction mode (PgBouncer `pool_mode = transaction`, and poolers that
+work the same way, such as Supavisor's transaction port) is not supported: it hands each transaction to whichever server connection is free, and the server relies
+on a connection being its own between statements:
+
+- The database guard sets the row-level security role and the request's organizations
+  (`app.tenants`) on the connection once and reuses them while they stay the same
+  (`internal/store/guard.go`). Through a transaction-mode pooler a statement could run on a
+  connection set up for another organization, or as the table owner, with row-level security
+  out of the way. Nothing would fail; organizations would only be kept apart by the scope check.
+- Background jobs and one account's sign-ins take session advisory locks and hold them across
+  many statements (`store.TryJob`, `store.LockSession`); the lock would stay with a connection
+  the server no longer uses.
+- Cache and editing updates between servers arrive over `LISTEN` (`internal/store/notify.go`),
+  which a transaction-mode pooler drops.
+
+Each server opens at most 16 connections (its pool, which also holds the `LISTEN` and sign-in lock
+connections), so Postgres's default `max_connections` of 100 covers several servers with room for
+backups and maintenance. If you need fewer connections, use a session-mode pooler.
 
 ## Schema migrations
 

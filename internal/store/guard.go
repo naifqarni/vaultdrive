@@ -20,6 +20,13 @@ import (
 //     statements for the same tenant costs one round trip in all, not one
 //     each; inside a transaction the setting is local to it.
 //
+// Outside a transaction the settings are the session's, and remembered on
+// this side: that is only sound while the Postgres session stays this
+// connection's own, from one statement to the next. Direct connections and
+// session-mode poolers keep it so; a transaction-mode pooler (PgBouncer
+// pool_mode=transaction) does not, and is not supported (docs/storage.md,
+// "Connection poolers"; session advisory locks and LISTEN need the same).
+//
 // The scope of a transaction is the one its context carried when it began
 // (Store.TxContext): statements run on *sql.Tx without a context of their
 // own still have it.
@@ -85,25 +92,29 @@ func (c *guardConn) before(ctx context.Context, q string) error {
 	if scope.IsZero() && c.inTx {
 		scope = c.txScope
 	}
-	tables, err := checkScope(scope, q)
-	if err != nil {
+	if _, err := checkScope(scope, q); err != nil {
 		return err
 	}
 	role := c.pg.appRole()
 	if role == "" {
 		return nil
 	}
-	// A statement on other tables keeps the connection's role, which may
-	// read and write every table, unless it runs under a system scope:
-	// those run as the owner, so that schema changes and maintenance
-	// always have the owner's rights.
-	_, sys := scope.System()
-	if len(tables) == 0 && !sys {
-		return nil
-	}
-	want := pgState{role: "none"}
-	if !sys {
-		want = pgState{role: role, tenants: strings.Join(scope.tenants, ",")}
+	// Every statement runs as the role its scope calls for, whatever tables
+	// the text seemed to name: scopedTablesOf reads only the first table
+	// after FROM or JOIN, so a comma join or a DELETE ... USING can name a
+	// scoped table it does not see, and such a statement must not run as
+	// the owner a system statement left the connection as, which bypasses
+	// row-level security. A system scope runs as the owner, so that schema
+	// changes and maintenance always have the owner's rights; a tenant
+	// scope as the application role with its tenants; no scope as the
+	// application role with none, so a scoped table the check missed shows
+	// no rows and takes no writes. The application role may read and write
+	// every table, so other statements are unaffected.
+	want := pgState{role: role}
+	if _, sys := scope.System(); sys {
+		want = pgState{role: "none"}
+	} else if !scope.IsZero() {
+		want.tenants = strings.Join(scope.tenants, ",")
 	}
 	cur, known := c.sess, c.sessKnown
 	if c.localSet {
