@@ -168,7 +168,7 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 			return err
 		}
 		if feedURL != "" {
-			if err := addCalendarSubscription(tx, calID, feedURL, now); err != nil {
+			if err := addCalendarSubscription(cx, tx, calID, feedURL, now); err != nil {
 				return err
 			}
 		}
