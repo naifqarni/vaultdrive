@@ -781,7 +781,7 @@ func commit(cx context.Context, tx *sql.Tx, volumeID, actor string, l *link, rev
 	if l.State == stateDraft {
 		typ = evCreate
 	}
-	if err := savePhoto(tx, volumeID, l, req.Photo); err != nil {
+	if err := savePhoto(cx, tx, volumeID, l, req.Photo); err != nil {
 		return err
 	}
 	committed := *l
