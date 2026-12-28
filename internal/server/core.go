@@ -395,17 +395,19 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 	// The organization's limit on browsers and devices signed in at once
 	// (org_session_limits.go).
 	kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
-	unlock := s.lockSignIns(userID)
-	state, err := s.newSignInDecision(c, userID, kind, true)
-	if err != nil {
-		unlock()
-		return nil, "", err
-	}
-	uid, access, refresh, guestCookie, err := s.newSignInSession(c, userID)
-	if err == nil {
-		err = s.markSignIn(c, uid, kind, state)
-	}
-	unlock()
+	// Deferred in a function of its own, so a panic releases the lock too.
+	uid, access, refresh, guestCookie, err := func() (uid, access, refresh string, guestCookie bool, err error) {
+		defer s.lockSignIns(userID)()
+		state, err := s.newSignInDecision(c, userID, kind, true)
+		if err != nil {
+			return "", "", "", false, err
+		}
+		uid, access, refresh, guestCookie, err = s.newSignInSession(c, userID)
+		if err == nil {
+			err = s.markSignIn(c, uid, kind, state)
+		}
+		return uid, access, refresh, guestCookie, err
+	}()
 	if err != nil {
 		return nil, "", err
 	}

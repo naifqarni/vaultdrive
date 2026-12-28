@@ -450,7 +450,7 @@ var signInLockSeed = maphash.MakeSeed()
 
 const (
 	signInLockConns = 4
-	signInLockWait  = 10 * time.Second
+	signInLockWait  = 2 * time.Second
 )
 
 func (s *Server) lockSignIns(userID string) func() {
@@ -460,6 +460,11 @@ func (s *Server) lockSignIns(userID string) func() {
 	defer cancel()
 	release, err := s.st.LockSession(ctx, "signin:"+userID, s.signInLockSlots)
 	if err != nil {
+		reason := "error"
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = "timeout"
+		}
+		s.m.signInLockFallbacks.With(reason).Inc()
 		s.log.Warn("sign-in: no lock across servers, going on with this server's", "err", err)
 		return m.Unlock
 	}

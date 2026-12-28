@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"fmt"
+	"time"
 )
 
 // TryJob runs fn unless another server (or another goroutine of this one)
@@ -66,7 +67,11 @@ func (s *Store) LockSession(ctx context.Context, key string, slots chan struct{}
 		return nil, err
 	}
 	return func() {
-		if _, err := conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtextextended(?, 1))`, key); err != nil {
+		// A stalled database must not hold the caller: past 5 s the
+		// connection is closed instead, which releases the lock too.
+		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.ExecContext(uctx, `SELECT pg_advisory_unlock(hashtextextended(?, 1))`, key); err != nil {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 		conn.Close()

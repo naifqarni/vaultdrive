@@ -32,7 +32,10 @@ type metrics struct {
 	signIns       *obs.CounterVec // result
 	refreshes     *obs.CounterVec // result
 	sessionsEnded *obs.CounterVec // reason
-	rateLimited   *obs.CounterVec // limit
+	// signInLockFallbacks counts sign-ins decided under this server's lock
+	// only (lockSignIns).
+	signInLockFallbacks *obs.CounterVec
+	rateLimited         *obs.CounterVec // limit
 	// Traffic and failures (operator_monitor.go).
 	reqBytes       *obs.CounterVec // route
 	respBytes      *obs.CounterVec // route
@@ -63,6 +66,8 @@ func newMetrics(s *Server) *metrics {
 			"Requests refused by a rate limit, by limit (session).", "limit"),
 		sessionsEnded: reg.NewCounterVec("vaultdrive_sessions_ended_total",
 			"Sessions ended, by reason (signout, revoked, expired, other).", "reason"),
+		signInLockFallbacks: reg.NewCounterVec("vaultdrive_signin_lock_fallbacks_total",
+			"Sign-ins decided without the lock across servers, by reason (timeout, error).", "reason"),
 	}
 	reg.NewGaugeFunc("vaultdrive_db_open_connections", "Open database connections.", func() float64 {
 		return float64(s.st.DB.Stats().OpenConnections)
