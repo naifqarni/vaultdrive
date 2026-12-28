@@ -292,7 +292,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		if err := target.need(tx, req.TargetParentLinkID, permWrite); err != nil {
 			return err
 		}
-		parentLink, err := activeFolder(tx, targetVolume, req.TargetParentLinkID)
+		parentLink, err := activeFolder(c.Context(), tx, targetVolume, req.TargetParentLinkID)
 		if err != nil {
 			return err
 		}
@@ -302,7 +302,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			if parentLink.Type == linkAlbum {
 				return albumNameConflict(tx, targetVolume, parentLink.ID, hash)
 			}
-			return nameConflict(tx, targetVolume, parentLink.ID, hash, "")
+			return nameConflict(c.Context(), tx, targetVolume, parentLink.ID, hash, "")
 		}
 		if err := conflict(req.Hash); err != nil {
 			return err

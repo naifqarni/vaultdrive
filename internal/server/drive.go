@@ -155,6 +155,14 @@ func nullInt(v sql.NullInt64) any {
 }
 
 // optStr maps an optional JSON string to a nullable column value.
+// optNull is optStr as a sql.NullString.
+func optNull(p *string) sql.NullString {
+	if p == nil || *p == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: *p, Valid: true}
+}
+
 func optStr(p *string) any {
 	if p == nil || *p == "" {
 		return nil
@@ -950,26 +958,13 @@ func (s *Server) listChildren(c *ctx) (J, error) {
 	q := c.r.URL.Query()
 	var after int64
 	if a := q.Get("AnchorID"); a != "" {
-		if err := c.db().QueryRow(`SELECT seq FROM links WHERE volume_id=? AND id=?`, volumeID, a).Scan(&after); err != nil {
+		if after, err = store.LinkSeq(c.Context(), c.db(), volumeID, a); err != nil {
 			return nil, errBadInput
 		}
 	}
-	sqlq := `SELECT id FROM links WHERE volume_id=? AND parent_id=? AND state=1 AND seq>?`
-	if q.Get("FoldersOnly") == "1" {
-		sqlq += ` AND type=1`
-	}
-	rows, err := c.db().Query(sqlq+` ORDER BY seq LIMIT ?`, volumeID, parent.ID, after, childrenPageSize+1)
+	ids, err := store.ActiveChildren(c.Context(), c.db(), volumeID, parent.ID, after, q.Get("FoldersOnly") == "1", childrenPageSize+1)
 	if err != nil {
 		return nil, err
-	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
 	}
 	more := len(ids) > childrenPageSize
 	var anchor any
@@ -977,14 +972,13 @@ func (s *Server) listChildren(c *ctx) (J, error) {
 		ids = ids[:childrenPageSize]
 		anchor = ids[len(ids)-1]
 	}
-	return J{"LinkIDs": ids, "AnchorID": anchor, "More": more}, rows.Err()
+	return J{"LinkIDs": ids, "AnchorID": anchor, "More": more}, nil
 }
 
 // conflict reports a name hash that is already taken in the parent folder.
-func nameConflict(q querier, volumeID, parentID, hash, exceptID string) error {
-	l, err := scanLink(q.QueryRow(`SELECT `+linkCols+` FROM links WHERE volume_id=? AND parent_id=? AND name_hash=? AND state IN (0,1) AND id<>? LIMIT 1`,
-		volumeID, parentID, hash, exceptID))
-	if errors.Is(err, sql.ErrNoRows) {
+func nameConflict(cx context.Context, q querier, volumeID, parentID, hash, exceptID string) error {
+	l, err := store.NameHolder(cx, q, volumeID, parentID, hash, exceptID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -992,8 +986,10 @@ func nameConflict(q querier, volumeID, parentID, hash, exceptID string) error {
 	}
 	details := J{"ConflictLinkID": l.ID}
 	if l.State == stateDraft {
-		var revID string
-		q.QueryRow(`SELECT id FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, l.ID).Scan(&revID)
+		revID, err := store.DraftRevision(cx, q, l.ID)
+		if err != nil {
+			return err
+		}
 		details["ConflictDraftRevisionID"] = revID
 		details["ConflictDraftClientUID"] = nullStr(l.ClientUID)
 	} else if l.ActiveRevisionID.Valid {
@@ -1004,8 +1000,8 @@ func nameConflict(q querier, volumeID, parentID, hash, exceptID string) error {
 }
 
 // activeFolder loads a parent folder that new children may be added to.
-func activeFolder(q querier, volumeID, id string) (*link, error) {
-	p, err := getLink(context.TODO(), q, volumeID, id)
+func activeFolder(cx context.Context, q querier, volumeID, id string) (*link, error) {
+	p, err := getLink(cx, q, volumeID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1039,10 +1035,10 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
-		if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
+		if _, err := activeFolder(c.Context(), tx, volumeID, req.ParentLinkID); err != nil {
 			return err
 		}
-		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
+		if err := nameConflict(c.Context(), tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
 			return err
 		}
 		if err := s.checkFolderLimits(c.Context(), tx, volumeID, req.ParentLinkID, "", 0); err != nil {
@@ -1051,10 +1047,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
-			signature_email,name_signature_email,node_hash_key,xattr,created,modified) VALUES(?,?,?,1,1,?,?,?,?,?,?,?,?,?,?,?)`,
-			id, volumeID, req.ParentLinkID, req.Name, req.Hash, req.NodeKey, req.NodePassphrase, req.NodePassphraseSignature,
-			optStr(req.SignatureEmail), optStr(req.SignatureEmail), req.NodeHashKey, optStr(req.XAttr), now, now); err != nil {
+		if err := store.AddFolder(c.Context(), tx, store.NewFolder{ID: id, VolumeID: volumeID, ParentID: req.ParentLinkID,
+			Name: req.Name, Hash: req.Hash, NodeKey: req.NodeKey, NodePass: req.NodePassphrase, NodePassSig: req.NodePassphraseSignature,
+			HashKey: req.NodeHashKey, SigEmail: optNull(req.SignatureEmail), XAttr: optNull(req.XAttr), Now: now}); err != nil {
 			return err
 		}
 		if err := addEvent(c.Context(), tx, volumeID, evCreate, &link{ID: id, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: stateActive}); err != nil {
@@ -1096,7 +1091,7 @@ func (s *Server) renameLink(c *ctx) (J, error) {
 			if req.OriginalHash == nil || *req.OriginalHash != l.NameHash.String {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 			}
-			if err := nameConflict(tx, volumeID, l.ParentID.String, *req.Hash, l.ID); err != nil {
+			if err := nameConflict(c.Context(), tx, volumeID, l.ParentID.String, *req.Hash, l.ID); err != nil {
 				return err
 			}
 		}
@@ -1104,8 +1099,7 @@ func (s *Server) renameLink(c *ctx) (J, error) {
 		if req.MIMEType != nil && *req.MIMEType != "" && l.Type == linkFile {
 			mime = sql.NullString{String: *req.MIMEType, Valid: true}
 		}
-		if _, err := tx.Exec(`UPDATE links SET name=?, name_hash=?, name_signature_email=?, mime=?, modified=? WHERE id=?`,
-			req.Name, optStr(req.Hash), optStr(req.NameSignatureEmail), nullStr(mime), store.Now(), l.ID); err != nil {
+		if err := store.RenameLink(c.Context(), tx, l.ID, req.Name, optNull(req.Hash), optNull(req.NameSignatureEmail), mime, store.Now()); err != nil {
 			return err
 		}
 		if err := addEvent(c.Context(), tx, volumeID, evUpdateMeta, l); err != nil {
@@ -1152,7 +1146,7 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 		if req.OriginalHash != "" && req.OriginalHash != l.NameHash.String {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 		}
-		if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
+		if _, err := activeFolder(c.Context(), tx, volumeID, req.ParentLinkID); err != nil {
 			return err
 		}
 		// A folder cannot be moved into itself or one of its descendants.
@@ -1160,13 +1154,13 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 			if cur == l.ID {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A folder cannot be moved into itself")
 			}
-			var parent sql.NullString
-			if err := tx.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent); err != nil {
+			parent, _, err := store.LinkParent(c.Context(), tx, volumeID, cur)
+			if err != nil {
 				return err
 			}
-			cur = parent.String
+			cur = parent
 		}
-		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, l.ID); err != nil {
+		if err := nameConflict(c.Context(), tx, volumeID, req.ParentLinkID, req.Hash, l.ID); err != nil {
 			return err
 		}
 		height, err := store.SubtreeHeight(c.Context(), tx, volumeID, l.ID)
@@ -1177,24 +1171,23 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 			return err
 		}
 		// The passphrase signature and its signer stay as they were unless the client replaces them.
-		sig, sigEmail, nameSigEmail := l.NodePassSig, nullStr(l.SigEmail), nullStr(l.NameSigEmail)
+		m := store.LinkMove{ParentID: req.ParentLinkID, NodePass: req.NodePassphrase, NodePassSig: l.NodePassSig,
+			SigEmail: l.SigEmail, NameSigEmail: l.NameSigEmail, Name: req.Name, Hash: req.Hash}
 		if req.NodePassphraseSignature != nil && *req.NodePassphraseSignature != "" {
-			sig = *req.NodePassphraseSignature
+			m.NodePassSig = *req.NodePassphraseSignature
 		}
 		if req.SignatureEmail != nil && *req.SignatureEmail != "" {
-			sigEmail = *req.SignatureEmail
+			m.SigEmail = sql.NullString{String: *req.SignatureEmail, Valid: true}
 		}
 		if req.NameSignatureEmail != nil && *req.NameSignatureEmail != "" {
-			nameSigEmail = *req.NameSignatureEmail
+			m.NameSigEmail = sql.NullString{String: *req.NameSignatureEmail, Valid: true}
 		}
-		if _, err := tx.Exec(`UPDATE links SET parent_id=?, node_passphrase=?, node_passphrase_sig=?, signature_email=?, name=?,
-			name_signature_email=?, name_hash=?, modified=? WHERE id=?`,
-			req.ParentLinkID, req.NodePassphrase, sig, sigEmail, req.Name, nameSigEmail, req.Hash, store.Now(), l.ID); err != nil {
+		if err := store.MoveLink(c.Context(), tx, l.ID, m, store.Now()); err != nil {
 			return err
 		}
 		// A photo's content hash is keyed with its parent's hash key, so the client re-keys it on a move.
 		if req.ContentHash != nil && *req.ContentHash != "" {
-			if _, err := tx.Exec(`UPDATE photos SET content_hash=? WHERE link_id=?`, *req.ContentHash, l.ID); err != nil {
+			if err := store.SetPhotoContentHash(c.Context(), tx, l.ID, *req.ContentHash); err != nil {
 				return err
 			}
 		}
@@ -1233,21 +1226,19 @@ func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
 	}
 	available, pending := []string{}, []J{}
 	for _, h := range req.Hashes {
-		var id string
-		var state int
-		var clientUID sql.NullString
-		err := c.db().QueryRow(`SELECT id, state, client_uid FROM links WHERE volume_id=? AND parent_id=? AND name_hash=? AND state IN (0,1) LIMIT 1`,
-			volumeID, parent.ID, h).Scan(&id, &state, &clientUID)
+		u, err := store.HashUser(c.Context(), c.db(), volumeID, parent.ID, h)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
+		case errors.Is(err, store.ErrNotFound):
 			available = append(available, h)
 		case err != nil:
 			return nil, err
-		case state == stateDraft && clientUID.Valid && own[clientUID.String]:
+		case u.State == stateDraft && u.ClientUID.Valid && own[u.ClientUID.String]:
 			// The caller's own unfinished upload: reported so it can resume or delete it.
-			var revID string
-			c.db().QueryRow(`SELECT id FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, id).Scan(&revID)
-			pending = append(pending, J{"Hash": h, "RevisionID": revID, "LinkID": id, "ClientUID": nullStr(clientUID)})
+			revID, err := store.DraftRevision(c.Context(), c.db(), u.ID)
+			if err != nil {
+				return nil, err
+			}
+			pending = append(pending, J{"Hash": h, "RevisionID": revID, "LinkID": u.ID, "ClientUID": nullStr(u.ClientUID)})
 		}
 		// Anyone else's draft counts as used.
 	}
@@ -1255,22 +1246,8 @@ func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
 }
 
 // descendants returns the IDs of a link and everything below it.
-func descendants(q querier, volumeID, id string) ([]string, error) {
-	rows, err := q.Query(`WITH RECURSIVE t(id) AS (SELECT ?2 UNION ALL SELECT l.id FROM links l JOIN t ON l.parent_id=t.id WHERE l.volume_id=?1)
-		SELECT id FROM t`, volumeID, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var x string
-		if err := rows.Scan(&x); err != nil {
-			return nil, err
-		}
-		ids = append(ids, x)
-	}
-	return ids, rows.Err()
+func descendants(cx context.Context, q querier, volumeID, id string) ([]string, error) {
+	return store.Descendants(cx, q, volumeID, id)
 }
 
 func (s *Server) folderSize(c *ctx) (J, error) {
@@ -1283,14 +1260,14 @@ func (s *Server) folderSize(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	ids, err := descendants(c.db(), volumeID, l.ID)
+	ids, err := descendants(c.Context(), c.db(), volumeID, l.ID)
 	if err != nil {
 		return nil, err
 	}
 	var size int64
 	for _, id := range ids[1:] {
-		var n int64
-		if err := c.db().QueryRow(`SELECT COALESCE(SUM(r.size),0) FROM revisions r JOIN links l ON l.active_revision_id=r.id WHERE l.id=? AND l.state=1`, id).Scan(&n); err != nil {
+		n, err := store.ActiveFileSize(c.Context(), c.db(), id)
+		if err != nil {
 			return nil, err
 		}
 		size += n
@@ -1412,7 +1389,7 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
-		if _, err := activeFolder(tx, volumeID, l.ParentID.String); err != nil {
+		if _, err := activeFolder(c.Context(), tx, volumeID, l.ParentID.String); err != nil {
 			return err
 		}
 		// A folder further up still in the trash would hide the item: it
@@ -1428,7 +1405,7 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 			}
 			cur = parent.String
 		}
-		if err := nameConflict(tx, volumeID, l.ParentID.String, l.NameHash.String, l.ID); err != nil {
+		if err := nameConflict(c.Context(), tx, volumeID, l.ParentID.String, l.NameHash.String, l.ID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE links SET state=1, trashed=NULL, modified=? WHERE id=?`, store.Now(), l.ID); err != nil {
@@ -1464,7 +1441,7 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 			return err
 		}
 	}
-	ids, err := descendants(tx, volumeID, l.ID)
+	ids, err := descendants(context.TODO(), tx, volumeID, l.ID)
 	if err != nil {
 		return err
 	}
@@ -1542,7 +1519,7 @@ func (s *Server) deleteTrashedLinks(c *ctx) (J, error) {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
-		ids, err := descendants(tx, volumeID, l.ID)
+		ids, err := descendants(c.Context(), tx, volumeID, l.ID)
 		if err != nil {
 			return err
 		}
