@@ -22,9 +22,9 @@ import (
 // file now. ok is false when it is gone; a database error keeps the
 // connection (err), since refusing would drop every editor on a hiccup.
 func (s *Server) fileAccessNow(userID, urlID, volumeID, linkID string) (perms int, ok bool, err error) {
-	// With the person's own scope, as their requests have: someone who
-	// left the organization that owns the file is refused by row-level
-	// security too, not only by the membership checks.
+	// With the person's own scope, as their requests have, rather than one
+	// that crosses every organization: row-level security bounds the
+	// re-check as it bounds their requests.
 	q, err := s.actingQ(context.Background(), userID, urlID)
 	var api *apiError
 	if errors.As(err, &api) {
