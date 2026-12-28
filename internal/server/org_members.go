@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -166,37 +167,31 @@ func (s *Server) setOrganizationKeys(c *ctx) (J, error) {
 		dataPacket = split.GetBinaryDataPacket()
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var had sql.NullString
-		var wasPasswordless int
-		if err := tx.QueryRow(`SELECT private_key, passwordless FROM organizations WHERE id=?`, m.id).Scan(&had, &wasPasswordless); err != nil {
+		cx := c.Context()
+		had, wasPasswordless, err := store.OrgKeyHeld(cx, tx, m.id)
+		if err != nil {
 			return err
 		}
 		if migrate {
-			if !had.Valid || wasPasswordless == 1 {
+			if !had || wasPasswordless {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only a legacy organization key can be migrated")
 			}
-		} else if c.r.Method == http.MethodPost && had.Valid && !req.IsKeyReset {
+		} else if c.r.Method == http.MethodPost && had && !req.IsKeyReset {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The organization key is already set up")
 		}
-		if c.r.Method == http.MethodPut && !had.Valid {
+		if c.r.Method == http.MethodPut && !had {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "The organization has no key yet")
 		}
-		pl := 0
-		if passwordless {
-			pl = 1
-		}
-		if _, err := tx.Exec(`UPDATE organizations SET private_key=?, token=?, signature=?, passwordless=?, backup_private_key=?, backup_key_salt=?,
-			fingerprint_signature=NULL, fingerprint_signature_address=NULL WHERE id=?`,
-			req.PrivateKey, nullIfEmpty(req.Token), nullIfEmpty(req.Signature), pl, nullIfEmpty(req.BackupPrivateKey), nullIfEmpty(req.BackupKeySalt), m.id); err != nil {
+		if err := store.SetOrgKey(cx, tx, m.id, store.OrgKey{PrivateKey: req.PrivateKey, Token: req.Token, Signature: req.Signature,
+			Passwordless: passwordless, BackupPrivateKey: req.BackupPrivateKey, BackupKeySalt: req.BackupKeySalt}); err != nil {
 			return err
 		}
 		// The admin who made the key holds it through the organization's own
 		// token; every other admin loses access until given a copy below.
-		if _, err := tx.Exec(`UPDATE org_members SET org_key_token=NULL, org_key_signature=NULL, org_key_signature_address_id=NULL,
-			org_key_encryption_address_id=NULL, org_key_state=CASE WHEN role=2 THEN ? ELSE 0 END WHERE org_id=?`, orgKeyMissing, m.id); err != nil {
+		if err := store.DropAdminKeyCopies(cx, tx, m.id, orgKeyMissing); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE org_members SET org_key_state=? WHERE id=?`, orgKeyActive, m.memberID); err != nil {
+		if err := store.SetMemberKeyState(cx, tx, m.memberID, orgKeyActive); err != nil {
 			return err
 		}
 		for _, list := range []struct {
@@ -215,24 +210,24 @@ func (s *Server) setOrganizationKeys(c *ctx) (J, error) {
 				return err
 			}
 			for _, k := range mem.UserKeyTokens {
-				if _, err := tx.Exec(`UPDATE org_member_keys SET org_token=? WHERE key_id IN (SELECT id FROM user_keys WHERE id=? AND user_id=?)`, k.Token, k.ID, uid); err != nil {
+				if err := store.SetMemberUserKeyToken(cx, tx, uid, k.ID, k.Token); err != nil {
 					return err
 				}
 			}
 			for _, k := range mem.AddressKeyTokens {
-				res, err := tx.Exec(`UPDATE address_keys SET token=?, signature=? WHERE id=? AND address_id IN (SELECT id FROM addresses WHERE user_id=?)`, k.Token, k.Signature, k.ID, uid)
+				ours, err := store.SetMemberAddressKeyToken(cx, tx, uid, k.ID, k.Token, k.Signature)
 				if err != nil {
 					return err
 				}
-				if n, _ := res.RowsAffected(); n == 1 && k.OrgSignature != "" {
-					if _, err := tx.Exec(`INSERT INTO org_address_keys(key_id, org_signature) VALUES(?,?) ON CONFLICT(key_id) DO UPDATE SET org_signature=excluded.org_signature`, k.ID, k.OrgSignature); err != nil {
+				if ours && k.OrgSignature != "" {
+					if err := store.PutOrgAddressSignature(cx, tx, k.ID, k.OrgSignature); err != nil {
 						return err
 					}
 				}
 			}
 		}
 		for _, t := range req.Tokens {
-			if _, err := tx.Exec(`UPDATE org_member_keys SET org_token=? WHERE key_id=? AND key_id IN (SELECT k.id FROM user_keys k JOIN org_members m ON m.user_id=k.user_id WHERE m.org_id=?)`, t.Token, t.ID, m.id); err != nil {
+			if err := store.SetOrgMemberKeyToken(cx, tx, m.id, t.ID, t.Token); err != nil {
 				return err
 			}
 		}
@@ -259,24 +254,22 @@ func (s *Server) storeAdminToken(tx *sql.Tx, orgID string, t orgKeyToken, dataPa
 	if err != nil {
 		return errBadInput
 	}
-	var sigAddr any
+	var sigAddr sql.NullString
 	if t.SignatureAddressID != "" {
-		var email string
-		if err := tx.QueryRow(`SELECT a.email FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE a.id=? AND m.org_id=?`, t.SignatureAddressID, orgID).Scan(&email); err != nil {
+		email, err := store.OrgMemberAddressEmail(context.TODO(), tx, orgID, t.SignatureAddressID)
+		if err != nil {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Signature address not found")
 		}
-		sigAddr = email
+		sigAddr = sql.NullString{String: email, Valid: true}
 	}
-	_, err = tx.Exec(`UPDATE org_members SET org_key_token=?, org_key_signature=?, org_key_signature_address_id=?, org_key_encryption_address_id=?, org_key_state=?
-		WHERE id=? AND org_id=?`, armored, t.Signature, sigAddr, nullIfEmpty(t.EncryptionAddressID), state, t.MemberID, orgID)
-	return err
+	return store.StoreAdminKeyCopy(context.TODO(), tx, orgID, store.AdminKeyCopy{MemberID: t.MemberID, Token: armored, Signature: t.Signature,
+		SignatureEmail: sigAddr, EncryptionAddressID: t.EncryptionAddressID, State: state})
 }
 
 // orgMemberUser returns the user of a member of an organization.
 func orgMemberUser(q querier, orgID, memberID string) (string, error) {
-	var uid sql.NullString
-	err := q.QueryRow(`SELECT user_id FROM org_members WHERE id=? AND org_id=?`, memberID, orgID).Scan(&uid)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !uid.Valid) {
+	uid, err := store.OrgMemberUserID(context.TODO(), q, orgID, memberID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !uid.Valid) {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 	}
 	return uid.String, err
@@ -297,15 +290,15 @@ func (s *Server) activateOrganizationKey(c *ctx) (J, error) {
 		// Only an invitation from an administrator who holds the key can
 		// be turned into an activation: otherwise an administrator could
 		// mark themselves as holding a key nobody gave them.
-		var state int
-		if err := tx.QueryRow(`SELECT org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&state); err != nil {
+		state, err := store.MemberKeyState(c.Context(), tx, m.memberID)
+		if err != nil {
 			return err
 		}
 		if state != orgKeyPending && state != orgKeyActive {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "No administrator has invited you to the organization key")
 		}
-		var token sql.NullString
-		if err := tx.QueryRow(`SELECT token FROM organizations WHERE id=?`, m.id).Scan(&token); err != nil {
+		token, err := store.OrgToken(c.Context(), tx, m.id)
+		if err != nil {
 			return err
 		}
 		if !token.Valid {
@@ -340,15 +333,14 @@ func (s *Server) setOrganizationKeySignature(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var email string
-	if err := c.db().QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, req.AddressID, c.userID).Scan(&email); err != nil {
+	email, err := store.UserAddressEmail(c.Context(), c.db(), c.userID, req.AddressID)
+	if err != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
 	}
 	if req.Signature == "" {
 		return nil, errBadInput
 	}
-	if _, err := c.db().Exec(`UPDATE organizations SET fingerprint_signature=?, fingerprint_signature_address=? WHERE id=? AND private_key IS NOT NULL`,
-		req.Signature, email, m.id); err != nil {
+	if err := store.SetOrgFingerprintSignature(c.Context(), c.db(), m.id, req.Signature, email); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -359,8 +351,8 @@ func (s *Server) getOrganizationBackupKey(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pk, salt sql.NullString
-	if err := c.db().QueryRow(`SELECT backup_private_key, backup_key_salt FROM organizations WHERE id=?`, m.id).Scan(&pk, &salt); err != nil {
+	pk, salt, err := store.OrgBackupKey(c.Context(), c.db(), m.id)
+	if err != nil {
 		return nil, err
 	}
 	if !pk.Valid {
@@ -381,7 +373,7 @@ func (s *Server) setOrganizationBackupKey(c *ctx) (J, error) {
 	if _, err := parseLockedKey(req.PrivateKey); err != nil {
 		return nil, err
 	}
-	if _, err := c.db().Exec(`UPDATE organizations SET backup_private_key=?, backup_key_salt=? WHERE id=?`, req.PrivateKey, req.KeySalt, m.id); err != nil {
+	if err := store.SetOrgBackupKey(c.Context(), c.db(), m.id, req.PrivateKey, req.KeySalt); err != nil {
 		return nil, err
 	}
 	return J{}, nil
