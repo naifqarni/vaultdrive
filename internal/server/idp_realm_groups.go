@@ -214,7 +214,7 @@ func applyRealmRoles(tx *sql.Tx, orgID string, m realmMember, w map[string]bool)
 			_, err := tx.Exec(`UPDATE org_members SET admin_by_idp=0 WHERE id=?`, m.id)
 			return "", err
 		}
-		if err := handOverHeldVolumes(tx, orgID, m.userID); err != nil {
+		if err := handOverHeldVolumes(context.TODO(), tx, orgID, m.userID); err != nil {
 			return "", err
 		}
 		if err := demoteMember(tx, m.id); err != nil {
