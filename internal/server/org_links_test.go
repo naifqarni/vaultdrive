@@ -260,6 +260,14 @@ func TestGuestAccounts(t *testing.T) {
 	if refusal["nobody@outside.test"] != refusal["gina@outside.test"] || strings.HasPrefix(refusal["gina@outside.test"], "200") {
 		t.Fatalf("a wrong code: %v", refusal)
 	}
+	// Nor whether an address has an account.
+	for _, a := range []string{"nobody@outside.test", "alice@acme.test"} {
+		status, res := sb.call("PUT", "/core/v4/users/check", J{"Token": a + ":000000", "TokenType": "email"})
+		refusal[a] = fmt.Sprint(status, " ", res["Code"], " ", res["Error"])
+	}
+	if refusal["nobody@outside.test"] != refusal["alice@acme.test"] {
+		t.Fatalf("checking a wrong code: %v", refusal)
+	}
 	_, gUser := signupAs(t, base, mails, "gina@outside.test", "gina's password")
 	if gUser["Name"] != "gina@outside.test" || gUser["MaxSpace"] != float64(0) {
 		t.Fatalf("guest user: %v", gUser)

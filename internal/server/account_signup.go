@@ -304,10 +304,23 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 	// whatever the sign-up mode: the invitation lets them in. Only with a
 	// verified address, so only with mail: the guest gets what was shared
 	// with that address.
-	if s.emailVerificationOn() {
+	if mail := s.emailVerificationOn(); mail || !first {
 		host, err := s.guestHostFor(c, email)
 		if err != nil {
 			return nil, err
+		}
+		if host != "" && !mail {
+			// Open sign-up tells why at once; it must not hand the
+			// invited address to whoever signs up with it unverified.
+			// (Sign-up that is not open refuses it below, as any other.)
+			mode, err := s.signupMode(c.Context())
+			if err != nil {
+				return nil, err
+			}
+			if mode == SignupOpen {
+				return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Guest accounts need email on this server. Ask its administrator to set up mail")
+			}
+			host = ""
 		}
 		if host != "" {
 			if !first {

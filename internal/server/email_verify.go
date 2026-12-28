@@ -108,22 +108,25 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 	}
 	allowed := host != ""
 	if !allowed {
-		err := s.signupAllowed(c, addr)
+		refusal := s.signupAllowed(c, addr)
 		var api *apiError
 		switch {
-		case err == nil:
+		case refusal == nil:
 			allowed = true
-		case !errors.As(err, &api):
-			return nil, err
+		case !errors.As(refusal, &api):
+			return nil, refusal
+		default:
+			// Mail is on here, so sign-up that is not open is verified
+			// first (signupVerifiedFirst); open sign-up allows every
+			// address, unless its mode changed just now.
+			mode, err := s.signupMode(c.Context())
+			if err != nil {
+				return nil, err
+			}
+			if mode == SignupOpen {
+				return nil, refusal
+			}
 		}
-	}
-	first, err := s.signupVerifiedFirst(c)
-	if err != nil {
-		return nil, err
-	}
-	if !allowed && !first {
-		// Open sign-up tells why at once: there is nothing to hide.
-		return nil, s.signupAllowed(c, addr)
 	}
 	s.failed("emailsend:"+addr, maxEmailCodeSends)
 	s.failedAll(others)
@@ -136,8 +139,11 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 	if !allowed {
 		// The same answer, and the same work, as for an address that may
 		// sign up, but no mail: nobody learns from this request whether
-		// the address was invited. The stored code is one nobody knows.
-		hash = s.emailCodeHash(addr, code+"\x00refused")
+		// the address was invited. What is stored matches no code.
+		hash = make([]byte, len(hash))
+		if _, err := rand.Read(hash); err != nil {
+			return nil, err
+		}
 	}
 	ctx, q, done := s.authQ(c.Context())
 	defer done()
