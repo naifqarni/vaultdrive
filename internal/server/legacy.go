@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strconv"
@@ -109,11 +110,11 @@ func (s *Server) legacyLinkJSON(q querier, a *access, l *link, ownerEmail string
 	out["TotalSize"] = file["TotalEncryptedSize"]
 	props := J{"ContentKeyPacket": file["ContentKeyPacket"], "ContentKeyPacketSignature": file["ContentKeyPacketSignature"], "ActiveRevision": nil}
 	if l.ActiveRevisionID.Valid {
-		rev, err := getRevision(q, l.ID, l.ActiveRevisionID.String)
+		rev, err := getRevision(context.TODO(), q, l.ID, l.ActiveRevisionID.String)
 		if err != nil {
 			return nil, err
 		}
-		r, err := s.revisionJSON(q, rev)
+		r, err := s.revisionJSON(context.TODO(), q, rev)
 		if err != nil {
 			return nil, err
 		}
@@ -305,7 +306,7 @@ func (s *Server) legacyThumbnail(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rev, err := getRevision(c.db(), l.ID, c.r.PathValue("revisionID"))
+	rev, err := getRevision(c.Context(), c.db(), l.ID, c.r.PathValue("revisionID"))
 	if err != nil {
 		return nil, err
 	}

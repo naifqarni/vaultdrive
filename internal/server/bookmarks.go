@@ -53,7 +53,7 @@ func (s *Server) tokenJSON(q querier, u *shareURL) (J, error) {
 	}
 	var size any
 	if l.ActiveRevisionID.Valid {
-		rev, err := getRevision(q, l.ID, l.ActiveRevisionID.String)
+		rev, err := getRevision(context.TODO(), q, l.ID, l.ActiveRevisionID.String)
 		if err != nil {
 			return nil, err
 		}
