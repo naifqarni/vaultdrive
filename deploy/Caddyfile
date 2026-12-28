@@ -143,7 +143,7 @@
 	# covered by one of these prefixes.
 	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /source /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
-	@office header_regexp officebase Host ^office\.([^:]+)(:[0-9]+)?$
+	@office header_regexp officebase Host (?i)^office\.([^:]+)(:[0-9]+)?$
 
 	route {
 		# office.<domain>: the office editor alone, framed by drive.<domain> (Drive on

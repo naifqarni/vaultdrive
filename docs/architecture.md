@@ -411,10 +411,10 @@ partition `events` by month so deleting is dropping a partition.
 
 - Identifiers stay text (the clients see them); primary keys are B-tree on
   text, which is fine at this size.
-- Connection pool: 16 per node, `LISTEN` and sign-in lock connections
-  included. Direct connections or a session-mode pooler only: transaction-mode pooling
-  breaks the guard's per-connection RLS settings, session advisory locks and
-  `LISTEN` (storage.md, "Connection poolers").
+- Connections: direct, or through a session-mode pooler only. Transaction-mode
+  pooling breaks the guard's per-connection RLS settings, session advisory
+  locks and `LISTEN` (storage.md, "Connection poolers"; sizing in
+  multiple-servers.md, "Database connections").
 - Read replicas are not needed at the target scale; the design keeps them
   possible by routing read-only store methods through a separate `Querier`.
 

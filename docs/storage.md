@@ -71,9 +71,9 @@ on a connection being its own between statements:
 - Cache and editing updates between servers arrive over `LISTEN` (`internal/store/notify.go`),
   which a transaction-mode pooler drops.
 
-Each server opens at most 16 connections (its pool, which also holds the `LISTEN` and sign-in lock
-connections), so Postgres's default `max_connections` of 100 covers several servers with room for
-backups and maintenance. If you need fewer connections, use a session-mode pooler.
+How many connections a server opens, and how to size `max_connections`, is in
+[multiple-servers.md](multiple-servers.md), "Database connections". If you need fewer
+connections, use a session-mode pooler.
 
 ## Schema migrations
 

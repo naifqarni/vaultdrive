@@ -88,6 +88,12 @@ type guardConn struct {
 
 // before checks a statement's scope and readies the connection for it.
 func (c *guardConn) before(ctx context.Context, q string) error {
+	// ROLLBACK TO SAVEPOINT undoes the settings made since the savepoint,
+	// so after it what the connection has is not known: the next
+	// statement sets its own again.
+	if isRollbackTo(q) {
+		defer func() { c.sessKnown, c.localSet = false, false }()
+	}
 	scope := ScopeOf(ctx)
 	if scope.IsZero() && c.inTx {
 		scope = c.txScope
@@ -162,7 +168,7 @@ func (c *guardConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, 
 	if err != nil {
 		return nil, err
 	}
-	return &guardStmt{Stmt: st, c: c, q: q, ctx: ctx}, nil
+	return &guardStmt{Stmt: st, c: c, q: q}, nil
 }
 
 func (c *guardConn) Close() error { return c.inner.Close() }
@@ -253,26 +259,24 @@ func (t *guardTx) Rollback() error {
 	return t.inner.Rollback()
 }
 
-// guardStmt is a prepared statement. Its scope is the one it runs with, or
-// the one it was prepared with.
-type guardStmt struct {
-	driver.Stmt
-	c   *guardConn
-	q   string
-	ctx context.Context
+// isRollbackTo reports a ROLLBACK TO [SAVEPOINT] statement.
+func isRollbackTo(q string) bool {
+	f := strings.Fields(q)
+	return len(f) >= 2 && strings.EqualFold(f[0], "ROLLBACK") && strings.EqualFold(f[1], "TO")
 }
 
-func (s *guardStmt) scoped(ctx context.Context) context.Context {
-	if ScopeOf(ctx).IsZero() {
-		if sc := ScopeOf(s.ctx); !sc.IsZero() {
-			return WithScope(ctx, sc)
-		}
-	}
-	return ctx
+// guardStmt is a prepared statement. Its scope is the one it runs with (in
+// a transaction, the transaction's when it runs with none), never the one
+// it was prepared with: database/sql prepares a statement again on another
+// connection with whichever caller's context runs it then, so that scope
+// may be another caller's, even a system one.
+type guardStmt struct {
+	driver.Stmt
+	c *guardConn
+	q string
 }
 
 func (s *guardStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	ctx = s.scoped(ctx)
 	if err := s.c.before(ctx, s.q); err != nil {
 		return nil, err
 	}
@@ -283,7 +287,6 @@ func (s *guardStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (
 }
 
 func (s *guardStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	ctx = s.scoped(ctx)
 	if err := s.c.before(ctx, s.q); err != nil {
 		return nil, err
 	}

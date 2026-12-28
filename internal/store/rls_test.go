@@ -155,3 +155,56 @@ func TestRLSAppliesToTablesTheCheckMisses(t *testing.T) {
 		t.Errorf("tenant a's update joined tenant b's link: %d rows", n)
 	}
 }
+
+// ROLLBACK TO SAVEPOINT undoes the role and tenants set since the
+// savepoint; the guard does not trust what it set before it, so a tenant
+// statement after it still runs as the application role, not as the owner
+// a system statement before the savepoint left the transaction as.
+func TestRLSAfterRollbackToSavepoint(t *testing.T) {
+	st := openTest(t)
+	seedTenant(t, st, "a")
+	seedTenant(t, st, "b")
+	bg := context.Background()
+	ta := WithScope(bg, TenantScope("a"))
+	sys := System(bg, "test")
+	err := st.TxContext(ta, func(tx *sql.Tx) error {
+		var n int
+		// The savepoint is taken while the transaction runs as the owner.
+		if _, err := tx.ExecContext(sys, `SAVEPOINT sp`); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM links`).Scan(&n); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT sp`); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM links`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Errorf("tenant a after ROLLBACK TO SAVEPOINT sees %d links, want its own 1", n)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A prepared statement runs with the scope of the context it runs with,
+// not the one it was first prepared with.
+func TestPreparedStatementTakesItsCallersScope(t *testing.T) {
+	st := openTest(t)
+	seedTenant(t, st, "a")
+	st.DB.SetMaxOpenConns(1)
+	stmt, err := st.DB.PrepareContext(System(context.Background(), "test"), `SELECT COUNT(*) FROM links`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stmt.Close()
+	var n int
+	if err := stmt.QueryRow().Scan(&n); err == nil {
+		t.Errorf("a statement prepared under a system scope ran without one: %d rows", n)
+	}
+}
