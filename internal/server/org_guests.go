@@ -216,7 +216,7 @@ func (s *Server) signupGuest(c *ctx, orgID, email string, auth *srpAuth) (J, err
 		return err
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if store.IsUniqueViolation(err) {
 			return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 		}
 		return nil, err

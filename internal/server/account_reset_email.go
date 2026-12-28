@@ -428,6 +428,14 @@ func (s *Server) checkResetCode(c *ctx, username, code string) (string, string, 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", "", err
 	}
+	// Where the account may not sign in, its code is no code (org_home.go).
+	if userID != "" {
+		if ok, err := s.mayUseHost(c.r, userID); err != nil {
+			return "", "", err
+		} else if !ok {
+			userID = ""
+		}
+	}
 	account := strings.ToLower(strings.TrimSpace(username))
 	if userID != "" {
 		account = userID

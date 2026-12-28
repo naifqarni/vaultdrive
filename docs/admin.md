@@ -611,8 +611,25 @@ only to remove it.
 Once verified:
 
 - **Only the organization's own accounts sign in on its hosts.** Anyone else gets the answer
-  an unknown name gets, or, if their own organization has a custom domain, a message that
-  sends them there. The organization's people can still use the server's main host.
+  an unknown name gets.
+- **Once the address works, the organization's accounts sign in there only.** "Works" means
+  verified, and used: one of its accounts has reached the server there with a session, which
+  needs the DNS, the certificate and the proxy to all work. Until then they can also use the
+  server's main host, so a half-finished setup locks no one out. After it, the main host (and
+  every other host) answers their names as unknown ones, refuses their password, single
+  sign-on and recovery phrase, and stops their sessions there, renewals and session hand-offs
+  included. Personal accounts and organizations without an address keep the main host. The
+  organization's **Web address** card in the panel shows which it is. If the address breaks
+  (a certificate that cannot be renewed, a DNS change), **Allow the main address** opens the
+  main host to the organization's accounts for up to a week
+  (`PUT /api/organizations/{id}/domain/main-address` with `{"Hours": n}`; `DELETE` ends it
+  early). **Mark as not used yet** forgets the first use (`DELETE
+  /api/organizations/{id}/domain/home-used`), for an address marked before it really worked. All
+  three are in the audit log, as is the first use, with the account that made it. Not covered yet:
+  the docs, office and file-block tokens an app already holds keep working on the main host
+  until they expire (minutes), and "is this name taken" at public sign-up still answers for
+  these accounts. Native apps of the organization's people must use the
+  organization's own API hosts (`drive-api.<domain>`, `account-api.<domain>`).
 - **A name typed on the sign-in page goes to the organization's identity provider** when it
   has one (Single sign-on above), except for accounts that have a password. The sign-in page
   also shows a "Sign in with single sign-on" button that goes there without an address;

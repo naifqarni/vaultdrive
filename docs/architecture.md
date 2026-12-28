@@ -72,7 +72,7 @@ share is measured, and the total is reached by adding nodes.
 | Area | Today | Gap to the target |
 |---|---|---|
 | Process model | one binary, one process | in-memory state (below) pins clients to a process |
-| Metadata | Postgres (`-db`), still through a driver that translates SQLite-dialect SQL; schema in versioned migrations | Postgres-first schema and indexes |
+| Metadata | Postgres (`-db`); handlers still write `?` placeholders, which the store numbers `$1, $2, ...` (`internal/store/postgres.go`); schema in versioned migrations | Postgres-first schema and indexes |
 | Blobs | files in `data/blocks/` by default, or any S3-compatible bucket (`-blocks`, `internal/blobstore`) | none |
 | Data access | ~580 SQL statements inline in handlers | no layer, no reuse, no unit seam |
 | Context | no request context reaches the database (`noctx`: 425 call sites) | cancellations and deadlines are lost |
@@ -258,7 +258,8 @@ nothing below the handler enforces them. That is the gap.
 
 ### Status
 
-- `users.tenant_id` and `volumes.tenant_id` exist (migration 0008). Database
+- `users.tenant_id` and `volumes.tenant_id` exist (schema in
+  `internal/store/migrations/20261227000000_schema.sql`). Database
   triggers set them on insert and move a user and all of their volumes when
   they join, change or leave an organization, whichever code path does it.
   Every drive row belongs to one volume, so the volume's tenant is the row's.
