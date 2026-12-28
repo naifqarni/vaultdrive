@@ -64,10 +64,10 @@ func runPostgresTx(ctx context.Context, c *pgx.Conn, opts pgx.TxOptions, reason 
 		return err
 	}
 	defer tx.Rollback(context.Background())
-	// The owner's rights, for this transaction only. app.tenants is cleared
-	// as well: the owner is not bound by row-level security, but nothing
+	// The owner's rights, for this transaction only. app.tenants and
+	// app.user are cleared as well: the owner is not bound by row-level security, but nothing
 	// should read a stale value either.
-	if _, err := tx.Exec(ctx, `SELECT set_config('role', 'none', true), set_config('app.tenants', '', true), set_config('application_name', $1, true)`,
+	if _, err := tx.Exec(ctx, `SELECT set_config('role', 'none', true), set_config('app.tenants', '', true), set_config('app.user', '', true), set_config('application_name', $1, true)`,
 		"vaultdrive: "+reason); err != nil {
 		return err
 	}

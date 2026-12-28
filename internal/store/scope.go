@@ -198,8 +198,9 @@ var ScopedTables = map[string]scopePath{
 
 	// A person's own contacts and their addresses, in plain text: only
 	// that person sees them, and only under a scope that acts for them
-	// (Scope.ForPerson). An administrator of their organization, a
-	// colleague or a visitor of their public link does not.
+	// (Scope.ForPerson). A colleague, a visitor of their public link or an
+	// organization-wide scope does not; an administrator only by signing in
+	// as the member (org_admin.go authAsMember), which acts as the member.
 	"contacts":       {via: "person"},
 	"contact_emails": {via: "person"},
 
