@@ -979,7 +979,7 @@ func (s *Server) sessionAlive(uid string) bool {
 	}
 	var urlID string
 	var expires int64
-	if err := s.st.DB.QueryRow(`SELECT share_url_id, expires FROM public_sessions WHERE uid=?`, uid).Scan(&urlID, &expires); err != nil ||
+	if err := s.st.SystemQ("live editing: is the public link session alive").QueryRow(`SELECT share_url_id, expires FROM public_sessions WHERE uid=?`, uid).Scan(&urlID, &expires); err != nil ||
 		urlID == "" || expires < store.Now() {
 		return false
 	}
