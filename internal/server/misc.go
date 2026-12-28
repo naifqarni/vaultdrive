@@ -309,7 +309,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		// holds the photos added to it from the timeline.
 		conflict := func(hash string) error {
 			if parentLink.Type == linkAlbum {
-				return albumNameConflict(tx, targetVolume, parentLink.ID, hash)
+				return albumNameConflict(c.Context(), tx, targetVolume, parentLink.ID, hash)
 			}
 			return nameConflict(c.Context(), tx, targetVolume, parentLink.ID, hash, "")
 		}
