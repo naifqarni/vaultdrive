@@ -910,7 +910,7 @@ func (s *Server) RunRealmSync(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		s.SyncRealms(ctx)
+		s.exclusive(ctx, "realm-sync", s.SyncRealms)
 		select {
 		case <-ctx.Done():
 			return

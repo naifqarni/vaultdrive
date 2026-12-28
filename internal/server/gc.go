@@ -46,31 +46,34 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		st, err := s.CollectGarbage()
-		if err != nil {
-			s.m.gcRuns.With("error").Inc()
-			s.log.Error("garbage collection", "err", err)
-		} else {
-			s.m.gcRuns.With("ok").Inc()
-			s.m.gcLastSuccess.Set(s.now().Unix())
-		}
-		if err == nil && st != (GCStats{}) {
-			s.log.Info("garbage collection", "draft_revisions", st.DraftRevisions, "draft_links", st.DraftLinks,
-				"blocks", st.Blocks, "stray_files", st.StrayFiles)
-		}
-		s.maybeRunRetention(ctx)
-		// Organizations whose deletion grace period is over (operator_org_offboard.go).
-		if n, err := s.DeleteDueOrganizations(ctx); err != nil {
-			s.log.Error("scheduled organization deletion", "err", err)
-		} else if n > 0 {
-			s.log.Info("scheduled organization deletion", "deleted", n)
-		}
-		if err := s.pruneSSOLogins(); err != nil {
-			s.log.Error("single sign-on: pruning unfinished sign-ins", "err", err)
-		}
-		if err := s.pruneHeldInvites(); err != nil {
-			s.log.Error("calendar: pruning expired held invitations", "err", err)
-		}
+		// One server at a time runs a round; the others skip it.
+		s.exclusive(ctx, "gc", func(ctx context.Context) {
+			st, err := s.CollectGarbage()
+			if err != nil {
+				s.m.gcRuns.With("error").Inc()
+				s.log.Error("garbage collection", "err", err)
+			} else {
+				s.m.gcRuns.With("ok").Inc()
+				s.m.gcLastSuccess.Set(s.now().Unix())
+			}
+			if err == nil && st != (GCStats{}) {
+				s.log.Info("garbage collection", "draft_revisions", st.DraftRevisions, "draft_links", st.DraftLinks,
+					"blocks", st.Blocks, "stray_files", st.StrayFiles)
+			}
+			s.maybeRunRetention(ctx)
+			// Organizations whose deletion grace period is over (operator_org_offboard.go).
+			if n, err := s.DeleteDueOrganizations(ctx); err != nil {
+				s.log.Error("scheduled organization deletion", "err", err)
+			} else if n > 0 {
+				s.log.Info("scheduled organization deletion", "deleted", n)
+			}
+			if err := s.pruneSSOLogins(); err != nil {
+				s.log.Error("single sign-on: pruning unfinished sign-ins", "err", err)
+			}
+			if err := s.pruneHeldInvites(); err != nil {
+				s.log.Error("calendar: pruning expired held invitations", "err", err)
+			}
+		})
 		select {
 		case <-ctx.Done():
 			return
@@ -186,4 +189,14 @@ func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 		removed++
 	}
 	return removed, err
+}
+
+// exclusive runs one round of a background job that every server starts,
+// unless another server is running the same job (store.TryJob): with two
+// or more servers, each job runs on one at a time, and a server that stops
+// hands it over on the others' next round.
+func (s *Server) exclusive(ctx context.Context, job string, fn func(context.Context)) {
+	if _, err := s.st.TryJob(ctx, job, func(ctx context.Context) error { fn(ctx); return nil }); err != nil && ctx.Err() == nil {
+		s.log.Error("background job: could not take its turn", "job", job, "err", err)
+	}
 }

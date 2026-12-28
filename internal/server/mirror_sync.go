@@ -150,7 +150,7 @@ func (s *Server) RunMirrorSync(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		s.syncMirrorOnce(ctx, m)
+		s.exclusive(ctx, "mirror-sync", func(ctx context.Context) { s.syncMirrorOnce(ctx, m) })
 		select {
 		case <-ctx.Done():
 			return

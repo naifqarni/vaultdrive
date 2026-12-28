@@ -54,11 +54,13 @@ func (s *Server) RunActivityMail(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		if n, err := s.SendActivityEmails(ctx); err != nil {
-			s.log.Error("activity emails", "err", err)
-		} else if n > 0 {
-			s.log.Info("activity emails", "sent", n)
-		}
+		s.exclusive(ctx, "activity-mail", func(ctx context.Context) {
+			if n, err := s.SendActivityEmails(ctx); err != nil {
+				s.log.Error("activity emails", "err", err)
+			} else if n > 0 {
+				s.log.Info("activity emails", "sent", n)
+			}
+		})
 		select {
 		case <-ctx.Done():
 			return
