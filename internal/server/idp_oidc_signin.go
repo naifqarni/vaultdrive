@@ -256,8 +256,21 @@ func (s *Server) ssoRoutes() {
 // charged to its client address, as the API's routes without a session are
 // (allowAnon), so the routes that look up providers and challenges, and
 // reach identity providers, cannot be called without limit.
+//
+// The sign-in page's question whether to show its "Sign in with single
+// sign-on" button (GET /auth/sso/org?check=1) is not charged: it reads the
+// verified hosts the server keeps in memory and, on an organization's own
+// host, one indexed row, and never reaches a provider. Charged, an address
+// over its allowance (a busy office behind one address, or someone using up
+// that address's allowance on purpose) would lose the button, and members of
+// an organization that requires single sign-on would see only a password
+// form that refuses them.
 func (s *Server) anonRawRoute(pattern string, h func(c *ctx)) {
 	s.rawRoute(pattern, func(c *ctx) {
+		if pattern == "GET /auth/sso/org" && c.r.URL.Query().Get("check") == "1" {
+			h(c)
+			return
+		}
 		if err := s.allowAnon(c.r); err != nil {
 			s.writeErr(c.w, c.r, err)
 			return

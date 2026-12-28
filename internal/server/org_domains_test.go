@@ -394,8 +394,8 @@ func TestOrgDomainSignIn(t *testing.T) {
 	}
 }
 
-// On an organization's host, sign-in goes straight to its identity provider
-// whatever name is typed; accounts with a password keep it.
+// On an organization's host, any name typed goes to its identity provider,
+// except accounts with a password; the page's button goes there without one.
 func TestOrgDomainSingleSignOn(t *testing.T) {
 	idp := newFakeIdP(t)
 	s := newOrgDomainSetup(t)

@@ -30,8 +30,10 @@ import (
 //
 // On its hosts:
 //   - only the organization's own accounts sign in (mayUseHost);
-//   - sign-in goes straight to the organization's identity provider, if it
-//     has one (ssoProviderOnHost);
+//   - a name typed on the sign-in page goes to the organization's identity
+//     provider, if it has one, unless it is a password account
+//     (ssoProviderOnHost); the page's "Sign in with single sign-on" button
+//     goes there without a name (ssoOrgStart);
 //   - absolute URLs and mail links use the organization's hosts (baseURL).
 //
 // Caddy gets certificates for the hosts on demand, after asking
