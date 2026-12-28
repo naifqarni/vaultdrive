@@ -69,6 +69,13 @@ func successionScope(c *ctx) context.Context {
 	return store.System(c.Context(), "share succession: shares of an organization's closed accounts and drives")
 }
 
+// successionTxScope is successionScope without the request's
+// cancellation: a succession that has started completes, or rolls back
+// whole, even when the client leaves.
+func successionTxScope(c *ctx) context.Context {
+	return store.System(c.bg(), "share succession: shares of an organization's closed accounts and drives")
+}
+
 func (s *Server) shareSuccessionRoutes() {
 	s.handle("GET /drive/v2/organization/orphaned-shares", true, s.listOrphanedShares)
 	s.handle("POST /drive/v2/shares/{shareID}/members/{memberID}/succession", true, s.succeedShare)
@@ -349,7 +356,7 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 					admin = false
 				}
 			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		var self *orphanCandidate
@@ -406,13 +413,13 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		}
 		return nil
 	}
-	err := s.st.TxContext(successionScope(c), run)
+	err := s.st.TxContext(successionTxScope(c), run)
 	if errors.Is(err, errSuccessionPassword) {
 		if err := c.requirePasswordScope(proof); err != nil {
 			return nil, err
 		}
 		asked = true
-		err = s.st.TxContext(successionScope(c), run)
+		err = s.st.TxContext(successionTxScope(c), run)
 	}
 	if err != nil {
 		return nil, err
