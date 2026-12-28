@@ -84,15 +84,6 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 		return J{}, nil // nothing to send; any code is accepted
 	}
 	addr := normEmail(req.Destination.Address)
-	host, err := s.guestHostFor(c, addr)
-	if err != nil {
-		return nil, err
-	}
-	if host == "" {
-		if err := s.signupAllowed(c, addr); err != nil {
-			return nil, err
-		}
-	}
 	if req.Type != "email" || !strings.Contains(addr, "@") || len(addr) > 254 || strings.ContainsAny(addr, "\r\n") {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Codes can only be sent to an email address")
 	}
@@ -109,6 +100,31 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 	if s.limited(others) {
 		return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many codes sent. Please try again later")
 	}
+	// Whether the address may sign up: an organization's guest, or as the
+	// sign-up mode allows.
+	host, err := s.guestHostFor(c, addr)
+	if err != nil {
+		return nil, err
+	}
+	allowed := host != ""
+	if !allowed {
+		err := s.signupAllowed(c, addr)
+		var api *apiError
+		switch {
+		case err == nil:
+			allowed = true
+		case !errors.As(err, &api):
+			return nil, err
+		}
+	}
+	first, err := s.signupVerifiedFirst(c)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed && !first {
+		// Open sign-up tells why at once: there is nothing to hide.
+		return nil, s.signupAllowed(c, addr)
+	}
 	s.failed("emailsend:"+addr, maxEmailCodeSends)
 	s.failedAll(others)
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
@@ -116,13 +132,26 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
+	hash := s.emailCodeHash(addr, code)
+	if !allowed {
+		// The same answer, and the same work, as for an address that may
+		// sign up, but no mail: nobody learns from this request whether
+		// the address was invited. The stored code is one nobody knows.
+		hash = s.emailCodeHash(addr, code+"\x00refused")
+	}
 	ctx, q, done := s.authQ(c.Context())
 	defer done()
-	if err := store.PutCode(ctx, q, store.CodeEmail, addr, s.emailCodeHash(addr, code), time.Now().Add(emailCodeTTL).Unix()); err != nil {
+	if err := store.PutCode(ctx, q, store.CodeEmail, addr, hash, time.Now().Add(emailCodeTTL).Unix()); err != nil {
 		return nil, err
 	}
-	subject, body := signupCodeMail(s.mailLang(s.st.DB, addr, ""), s.brand(), code)
-	s.queueMail(mailSignupCode, addr, subject, body)
+	if allowed {
+		// Written and queued after answering, so the answer takes as long
+		// either way.
+		go func() {
+			subject, body := signupCodeMail(s.mailLang(s.st.DB, addr, ""), s.brand(), code)
+			s.queueMail(mailSignupCode, addr, subject, body)
+		}()
+	}
 	return J{}, nil
 }
 
