@@ -314,16 +314,16 @@ var errHoldsSharedDrive = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 // It runs while userID still counts as being in the organization, before
 // their membership row and addresses change.
 func handOverOrgVolumes(tx *sql.Tx, orgID, userID, actor string) error {
-	if err := removeLeaverPublicLinks(tx, orgID, userID, actor); err != nil {
+	if err := removeLeaverPublicLinks(context.TODO(), tx, orgID, userID, actor); err != nil {
 		return err
 	}
-	if err := handOverHeldVolumes(tx, orgID, userID); err != nil {
+	if err := handOverHeldVolumes(context.TODO(), tx, orgID, userID); err != nil {
 		return err
 	}
-	if err := removeLeaverMemberships(tx, orgID, userID, actor); err != nil {
+	if err := removeLeaverMemberships(context.TODO(), tx, orgID, userID, actor); err != nil {
 		return err
 	}
-	return removeLeaverCalendars(tx, orgID, userID)
+	return removeLeaverCalendars(context.TODO(), tx, orgID, userID)
 }
 
 // removeLeaverCalendars is removeLeaverMemberships for calendars: a leaving
@@ -331,44 +331,22 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID, actor string) error {
 // and their pending invitations to those (and event invitations from
 // colleagues held for them) are withdrawn. Their apps are told
 // each calendar is gone. Their own calendars go with them.
-func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
-	const ofColleagues = `calendar_id IN (SELECT om.calendar_id FROM calendar_members om JOIN users ou ON ou.id=om.user_id
-		WHERE om.permissions & ?1 <> 0 AND ou.tenant_id=?2 AND ou.id<>?3)`
-	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE user_id=?3 AND permissions & ?1 = 0 AND `+ofColleagues+`
-		ORDER BY created, id`, calPermSuperOwner, orgID, userID)
+func removeLeaverCalendars(cx context.Context, tx *sql.Tx, orgID, userID string) error {
+	gone, err := store.ColleagueCalendarMemberships(cx, tx, orgID, userID, calPermSuperOwner)
 	if err != nil {
 		return err
 	}
-	var gone []*calMember
-	for rows.Next() {
-		m, err := scanCalMember(rows)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		gone = append(gone, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for _, m := range gone {
-		if err := deleteSharedCalendarMember(context.TODO(), tx, m); err != nil {
+		if err := deleteSharedCalendarMember(cx, tx, m); err != nil {
 			return err
 		}
-		if err := calendarMemberGone(context.TODO(), tx, m); err != nil {
+		if err := calendarMemberGone(cx, tx, m); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?3 AND status=?4 AND `+ofColleagues,
-		calPermSuperOwner, orgID, userID, calInvitePending); err != nil {
-		return err
-	}
-	// Event invitations from colleagues still waiting for their first
-	// calendar (calendar_held_invites.go).
-	_, err = tx.Exec(`DELETE FROM calendar_held_invites WHERE invitee_user_id=?3 AND shared_event_id IN
-		(SELECT shared_event_id FROM calendar_shared_events WHERE organizer_`+ofColleagues+`)`, calPermSuperOwner, orgID, userID)
-	return err
+	// With the pending invitations, the event invitations from colleagues
+	// still waiting for their first calendar (calendar_held_invites.go).
+	return store.WithdrawColleagueCalendarInvites(cx, tx, orgID, userID, calPermSuperOwner, calInvitePending)
 }
 
 // closeAccountCalendars takes the calendars out of an account the
@@ -378,37 +356,20 @@ func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
 // its memberships of other calendars end, and the invitations to it go.
 // Its calendar members name its addresses, so this runs before they are
 // deleted.
-func closeAccountCalendars(tx *sql.Tx, userID string) error {
-	if err := deleteUserCalendars(context.TODO(), tx, userID); err != nil {
+func closeAccountCalendars(cx context.Context, tx *sql.Tx, userID string) error {
+	if err := deleteUserCalendars(cx, tx, userID); err != nil {
 		return err
 	}
-	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE user_id=? ORDER BY created, id`, userID)
+	gone, err := store.UserCalendarMemberships(cx, tx, userID)
 	if err != nil {
 		return err
 	}
-	var gone []*calMember
-	for rows.Next() {
-		m, err := scanCalMember(rows)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		gone = append(gone, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for _, m := range gone {
-		if err := deleteCalendarMemberRows(context.TODO(), tx, m.ID); err != nil {
+		if err := deleteCalendarMemberRows(cx, tx, m.ID); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?`, userID); err != nil {
-		return err
-	}
-	_, err = tx.Exec(`DELETE FROM calendar_held_invites WHERE invitee_user_id=?`, userID)
-	return err
+	return store.DeleteUserCalendarInvites(cx, tx, userID)
 }
 
 // handOverHeldVolumes gives the shared drives a user holds to another
@@ -419,56 +380,28 @@ func closeAccountCalendars(tx *sql.Tx, userID string) error {
 // the organization's other administrators could not otherwise reach it.
 // The former holder keeps their other drives, but not the ones handed
 // over: the new holder can invite them again.
-func handOverHeldVolumes(tx *sql.Tx, orgID, userID string) error {
-	rows, err := tx.Query(`SELECT id, share_id FROM volumes WHERE org_id=? AND user_id=? AND state=1 ORDER BY created, id`, orgID, userID)
+func handOverHeldVolumes(cx context.Context, tx *sql.Tx, orgID, userID string) error {
+	vols, err := store.HeldOrgVolumes(cx, tx, orgID, userID)
 	if err != nil {
 		return err
 	}
-	type vol struct{ id, share string }
-	var vols []vol
-	for rows.Next() {
-		var v vol
-		if err := rows.Scan(&v.id, &v.share); err != nil {
-			rows.Close()
-			return err
-		}
-		vols = append(vols, v)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for _, v := range vols {
-		var memberID, heir, addressID, keyPacket, keyID, pass string
-		err := tx.QueryRow(`SELECT m.id, m.user_id, m.address_id, m.key_packet, k.id FROM members m
-			JOIN org_members o ON o.user_id=m.user_id AND o.org_id=? AND o.role=?
-			JOIN address_keys k ON k.address_id=m.address_id AND k.is_primary=1
-			WHERE m.share_id=? AND m.user_id<>? ORDER BY m.created, m.id, k.key_version DESC LIMIT 1`, orgID, memberRoleAdmin, v.share, userID).
-			Scan(&memberID, &heir, &addressID, &keyPacket, &keyID)
-		if errors.Is(err, sql.ErrNoRows) {
+		heir, err := store.VolumeHeir(cx, tx, orgID, memberRoleAdmin, v.ShareID, userID)
+		if errors.Is(err, store.ErrNotFound) {
 			return errHoldsSharedDrive
 		}
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(`SELECT passphrase FROM shares WHERE id=?`, v.share).Scan(&pass); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE shares SET address_id=?, address_key_id=?, passphrase=? WHERE id=?`,
-			addressID, keyID, withKeyPacket(pass, keyPacket), v.share); err != nil {
+		pass, err := store.SharePassphrase(cx, tx, v.ShareID)
+		if err != nil {
 			return err
 		}
 		// A holder has no row in members: the main share itself is theirs.
-		if _, err := tx.Exec(`DELETE FROM members WHERE id=?`, memberID); err != nil {
+		if err := store.HandOverVolume(cx, tx, v, heir, withKeyPacket(pass, heir.KeyPacket), store.Now()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=?) AND user_id=?`, v.id, heir); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE volumes SET user_id=?, modified=? WHERE id=?`, heir, store.Now(), v.id); err != nil {
-			return err
-		}
-		for _, u := range []string{heir, userID} {
+		for _, u := range []string{heir.UserID, userID} {
 			if err := addUserEvent(tx, u, userEventOrg); err != nil {
 				return err
 			}
@@ -477,50 +410,29 @@ func handOverHeldVolumes(tx *sql.Tx, orgID, userID string) error {
 	return nil
 }
 
-// staysWithOrg is the condition on a volume v whose shares stay with the
-// organization ?1 when the user ?2 leaves it: its shared drives, and the
-// volumes of its other members. The leaver's own volumes move out with
-// them (the tenant triggers), so they are left alone.
-const staysWithOrg = `(v.org_id=?1 OR (v.tenant_id=?1 AND v.user_id<>?2))`
-
 // removeLeaverMemberships ends a leaving user's membership of every share
 // that stays with the organization, and the invitations to them not yet
 // answered, whatever the organization's sharing policy. Each membership
 // removed is in the share's activity; the leaver's clients are told to
 // refresh what is shared with them.
-func removeLeaverMemberships(tx *sql.Tx, orgID, userID, actor string) error {
-	const ofOrg = `share_id IN (SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE ` + staysWithOrg + `)`
-	type row struct{ id, shareID, email string }
-	rows, err := tx.Query(`SELECT id, share_id, email FROM members WHERE user_id=?2 AND `+ofOrg+` ORDER BY created, id`, orgID, userID)
+func removeLeaverMemberships(cx context.Context, tx *sql.Tx, orgID, userID, actor string) error {
+	gone, err := store.LeaverMemberships(cx, tx, orgID, userID)
 	if err != nil {
-		return err
-	}
-	var gone []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.shareID, &r.email); err != nil {
-			rows.Close()
-			return err
-		}
-		gone = append(gone, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, r := range gone {
-		if _, err := tx.Exec(`DELETE FROM members WHERE id=?`, r.id); err != nil {
+		if err := store.DeleteMember(cx, tx, r.ID); err != nil {
 			return err
 		}
-		if err := shareActivity(tx, r.shareID, activity{Action: actShareRemove, Actor: actor, Target: userID, Detail: r.email}); err != nil {
+		if err := shareActivity(tx, r.ShareID, activity{Action: actShareRemove, Actor: actor, Target: userID, Detail: r.Email}); err != nil {
 			return err
 		}
 	}
-	res, err := tx.Exec(`DELETE FROM invitations WHERE invitee_user_id=?2 AND `+ofOrg, orgID, userID)
+	n, err := store.DeleteLeaverInvitations(cx, tx, orgID, userID)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n > 0 || len(gone) > 0 {
+	if n > 0 || len(gone) > 0 {
 		return addUserEvent(tx, userID, userEventShare)
 	}
 	return nil
@@ -534,11 +446,12 @@ func removeLeaverMemberships(tx *sql.Tx, orgID, userID, actor string) error {
 // it: the owner can make a new one. A link carries only its creator's
 // address (share_urls.creator_email), compared with the leaver's addresses
 // regardless of case. Links on the leaver's own volumes go with them.
-func removeLeaverPublicLinks(tx *sql.Tx, orgID, userID, actor string) error {
-	return stopPublicLinks(tx, orgID, userID, actor, `SELECT u.id, u.share_id, s.volume_id, s.link_id FROM share_urls u
-		JOIN shares s ON s.id=u.share_id JOIN volumes v ON v.id=s.volume_id
-		WHERE `+staysWithOrg+` AND LOWER(u.creator_email) IN (SELECT LOWER(email) FROM addresses WHERE user_id=?2)
-		ORDER BY u.created, u.id`, orgID, userID)
+func removeLeaverPublicLinks(cx context.Context, tx *sql.Tx, orgID, userID, actor string) error {
+	links, err := store.LeaverPublicLinks(cx, tx, orgID, userID)
+	if err != nil {
+		return err
+	}
+	return stopPublicLinks(cx, tx, orgID, userID, actor, links)
 }
 
 // removeClosedAccountLinks removes the public links on what a managed
@@ -551,76 +464,45 @@ func removeLeaverPublicLinks(tx *sql.Tx, orgID, userID, actor string) error {
 // triggers move the volume to the account's own tenant once the membership
 // row is gone). It runs in deleteMember's transaction, after
 // handOverOrgVolumes and before the membership row goes.
-func removeClosedAccountLinks(tx *sql.Tx, orgID, userID, actor string) error {
-	if err := stopPublicLinks(tx, orgID, userID, actor, `SELECT u.id, u.share_id, s.volume_id, s.link_id FROM share_urls u
-		JOIN shares s ON s.id=u.share_id JOIN volumes v ON v.id=s.volume_id
-		WHERE v.user_id=?1 ORDER BY u.created, u.id`, userID); err != nil {
-		return err
-	}
-	type row struct{ id, calendarID string }
-	rows, err := tx.Query(`SELECT cu.id, cu.calendar_id FROM calendar_urls cu JOIN calendars c ON c.id=cu.calendar_id
-		WHERE c.owner_user_id=? ORDER BY cu.create_time, cu.id`, userID)
+func removeClosedAccountLinks(cx context.Context, tx *sql.Tx, orgID, userID, actor string) error {
+	links, err := store.OwnVolumePublicLinks(cx, tx, userID)
 	if err != nil {
 		return err
 	}
-	var gone []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.calendarID); err != nil {
-			rows.Close()
-			return err
-		}
-		gone = append(gone, r)
+	if err := stopPublicLinks(cx, tx, orgID, userID, actor, links); err != nil {
+		return err
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	gone, err := store.OwnedCalendarURLs(cx, tx, userID)
+	if err != nil {
 		return err
 	}
 	for _, r := range gone {
-		if err := removeCalendarURL(context.TODO(), tx, r.calendarID, r.id); err != nil {
+		if err := removeCalendarURL(cx, tx, r.CalendarID, r.ID); err != nil {
 			return err
 		}
 		if err := appendAuditTx(tx, auditRecord{tenant: orgID, user: actor, action: "calendar.public_link_stop",
-			target: "calendarID=" + r.calendarID + ",urlID=" + r.id + ",user=" + userID}); err != nil {
+			target: "calendarID=" + r.CalendarID + ",urlID=" + r.ID + ",user=" + userID}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// stopPublicLinks removes the Drive public links the query lists (link ID,
-// share, volume, item) because userID is leaving orgID: each one is in its
+// stopPublicLinks removes the Drive public links listed because userID is leaving orgID: each one is in its
 // share's activity, done by actor, and in the organization's audit log
 // (drive.public_link_stop).
-func stopPublicLinks(tx *sql.Tx, orgID, userID, actor, query string, args ...any) error {
-	type row struct{ id, shareID, volumeID, linkID string }
-	rows, err := tx.Query(query, args...)
-	if err != nil {
-		return err
-	}
-	var gone []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.shareID, &r.volumeID, &r.linkID); err != nil {
-			rows.Close()
-			return err
-		}
-		gone = append(gone, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, r := range gone {
+func stopPublicLinks(cx context.Context, tx *sql.Tx, orgID, userID, actor string, gone []store.PublicLinkRef) error {
+	for _, l := range gone {
+		r := struct{ id, shareID, volumeID, linkID string }{l.ID, l.ShareID, l.VolumeID, l.LinkID}
 		if err := removeShareURL(tx, r.shareID, r.id); err != nil {
 			return err
 		}
 		// The owner's clients show the item as no longer shared by link.
-		l, err := getLink(context.TODO(), tx, r.volumeID, r.linkID)
+		l, err := getLink(cx, tx, r.volumeID, r.linkID)
 		if err != nil {
 			return err
 		}
-		if err := addEvent(context.TODO(), tx, r.volumeID, evUpdateMeta, l); err != nil {
+		if err := addEvent(cx, tx, r.volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
 		if err := shareActivity(tx, r.shareID, activity{Action: actPublicLinkStop, Actor: actor}); err != nil {

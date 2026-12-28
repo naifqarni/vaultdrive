@@ -1401,7 +1401,7 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 			return err
 		}
 		if req.Role == memberRoleMember {
-			if err := handOverHeldVolumes(tx, org.id, r.userID.String); err != nil {
+			if err := handOverHeldVolumes(c.Context(), tx, org.id, r.userID.String); err != nil {
 				return err
 			}
 			err := demoteMember(tx, r.id)
@@ -1537,11 +1537,11 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			// The account stays on the server, closed: its own public
 			// links, Drive and Calendar, end with it, in the
 			// organization's audit log (F1).
-			if err := removeClosedAccountLinks(tx, org.id, uid, c.userID); err != nil {
+			if err := removeClosedAccountLinks(c.Context(), tx, org.id, uid, c.userID); err != nil {
 				return err
 			}
 			// Its calendar members name the addresses deleted below.
-			if err := closeAccountCalendars(tx, uid); err != nil {
+			if err := closeAccountCalendars(c.Context(), tx, uid); err != nil {
 				return err
 			}
 			for _, q := range []string{
