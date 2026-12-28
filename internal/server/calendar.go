@@ -191,7 +191,7 @@ var calendarSyncHooks struct {
 	// onEventDeleted runs before an event is deleted.
 	onEventDeleted func(c *ctx, q dbQuerier, ev calendarEventHook) error
 	// eventJSON adds fields to an event's JSON, such as AttendeesInfo.
-	eventJSON func(q querier, eventID string, out J) error
+	eventJSON func(cx context.Context, q dbQuerier, eventID string, out J) error
 }
 
 // calendarCoreEvents adds the calendar fields of an account event page

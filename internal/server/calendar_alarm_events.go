@@ -305,13 +305,13 @@ func calendarAlarmEntries(calID string, self *calMember, co *coalesced) []J {
 
 // withEventAlarms runs fn, a change to the events with these UIDs in a
 // calendar, and writes the alarm entries it caused.
-func withEventAlarms(q dbQuerier, calID string, uids []string, fn func() error) error {
-	t, err := trackEventAlarms(context.TODO(), q, calID, uids...)
+func withEventAlarms(cx context.Context, q dbQuerier, calID string, uids []string, fn func() error) error {
+	t, err := trackEventAlarms(cx, q, calID, uids...)
 	if err != nil {
 		return err
 	}
 	if err := fn(); err != nil {
 		return err
 	}
-	return t.flush(context.TODO(), q)
+	return t.flush(cx, q)
 }
