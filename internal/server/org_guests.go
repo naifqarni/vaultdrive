@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -65,23 +66,12 @@ func publicEmail(stored string) string {
 // guestHost is the organization hosting a guest account, or "" for any
 // other account.
 func guestHost(q querier, userID string) (string, error) {
-	var g string
-	err := q.QueryRow(`SELECT guest_of FROM users WHERE id=?`, userID).Scan(&g)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return g, err
+	return store.GuestHost(context.TODO(), q, userID)
 }
-
-// ownAddressSQL matches an address of user ?1 named ?2 as a client names it
-// (for a guest, without the scope).
-const ownAddressSQL = `(email=?2 OR email=(SELECT 'guest:'||guest_of||':'||LOWER(?2) FROM users WHERE id=?1 AND guest_of<>''))`
 
 // ownsAddress reports whether the user has the address, as the client names it.
 func ownsAddress(q querier, userID, email string) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=?1 AND `+ownAddressSQL, userID, email).Scan(&n)
-	return n > 0, err
+	return store.OwnsAddress(context.TODO(), q, userID, email)
 }
 
 // addressFor finds the account behind email as seen from tenant: its own
@@ -93,17 +83,16 @@ func (s *Server) addressFor(q querier, tenant, email string) (userID, addressID 
 		return "", "", false, nil
 	}
 	if tenant != "" {
-		err = q.QueryRow(`SELECT user_id, id FROM addresses WHERE email=?`, guestLogin(tenant, email)).Scan(&userID, &addressID)
+		userID, addressID, err = store.AddressByExactEmail(context.TODO(), q, guestLogin(tenant, email))
 		if err == nil {
 			return userID, addressID, true, nil
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			return "", "", false, err
 		}
 	}
-	var unvouched bool
-	err = q.QueryRow(`SELECT user_id, id, unvouched FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&userID, &addressID, &unvouched)
-	if errors.Is(err, sql.ErrNoRows) {
+	userID, addressID, unvouched, err := store.AddressByEmail(context.TODO(), q, email)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", false, nil
 	}
 	if err != nil {
@@ -146,24 +135,8 @@ func (s *Server) guestHostFor(c *ctx, email string) (string, error) {
 	if email == "" || strings.HasPrefix(email, guestPrefix) {
 		return "", nil
 	}
-	rows, err := s.st.SystemQ("sign-up: organizations that invited the address").QueryContext(c.Context(), `SELECT v.tenant_id, MAX(e.created) FROM external_invitations e
-		JOIN shares sh ON sh.id=e.share_id JOIN volumes v ON v.id=sh.volume_id
-		WHERE e.invitee_email=? COLLATE NOCASE GROUP BY v.tenant_id ORDER BY MAX(e.created) DESC`, email)
+	tenants, err := store.TenantsInvitingEmail(c.Context(), s.st.SystemQ("sign-up: organizations that invited the address"), email)
 	if err != nil {
-		return "", err
-	}
-	var tenants []string
-	for rows.Next() {
-		var t string
-		var at int64
-		if err := rows.Scan(&t, &at); err != nil {
-			rows.Close()
-			return "", err
-		}
-		tenants = append(tenants, t)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return "", err
 	}
 	host, onHost := s.hostOrg(c.r)
@@ -208,12 +181,8 @@ func (s *Server) signupGuest(c *ctx, orgID, email string, auth *srpAuth) (J, err
 	login := guestLogin(orgID, email)
 	userID, now := store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created,tenant_id,guest_of) VALUES(?,?,?,?,?,'',0,?,?,?)`,
-			userID, login, strings.SplitN(normEmail(email), "@", 2)[0], salt, verifier, now, orgID, orgID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, login)
-		return err
+		return store.CreateGuest(c.Context(), tx, store.NewGuest{ID: userID, Login: login,
+			DisplayName: strings.SplitN(normEmail(email), "@", 2)[0], OrgID: orgID, Salt: salt, Verifier: verifier, Created: now}, store.NewID())
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
@@ -223,7 +192,11 @@ func (s *Server) signupGuest(c *ctx, orgID, email string, auth *srpAuth) (J, err
 	}
 	saved := c.uid
 	if s.authenticateGuest(c) {
-		c.db().ExecContext(c.Context(), `UPDATE guest_sessions SET login_user=? WHERE uid=?`, userID, c.uid)
+		// Only a convenience for the sign-in that follows: without it, that
+		// sign-in finds the guest by its organization or address instead.
+		if err := store.SetGuestLoginUser(c.Context(), c.db(), c.uid, userID); err != nil {
+			s.log.Warn("guest sign-up: remembering the account", "err", err)
+		}
 	}
 	c.uid = saved
 	gc, err := s.asUser(c, userID)
@@ -240,8 +213,13 @@ func (s *Server) signupGuest(c *ctx, orgID, email string, auth *srpAuth) (J, err
 // guest with that address.
 func (s *Server) lookupLoginFor(c *ctx, name string) (id string, salt, verifier []byte, err error) {
 	name = strings.TrimSpace(name)
-	one := func(q string, args ...any) error {
-		return c.db().QueryRow(q, args...).Scan(&id, &salt, &verifier)
+	cx := context.TODO()
+	if c != nil {
+		cx = c.Context()
+	}
+	one := func(l store.Login, e error) error {
+		id, salt, verifier = l.ID, l.Salt, l.Verifier
+		return e
 	}
 	if c != nil && c.userID == "" {
 		saved := c.uid
@@ -253,10 +231,12 @@ func (s *Server) lookupLoginFor(c *ctx, name string) (id string, salt, verifier 
 		}
 		var pref string
 		if uid != "" {
-			c.db().QueryRow(`SELECT login_user FROM guest_sessions WHERE uid=?`, uid).Scan(&pref)
+			if pref, err = store.GuestLoginUser(cx, c.db(), uid); err != nil {
+				return "", nil, nil, err
+			}
 		}
 		if pref != "" {
-			err = one(`SELECT id, srp_salt, srp_verifier FROM users WHERE id=?1 AND id IN (SELECT user_id FROM addresses WHERE email='guest:'||guest_of||':'||LOWER(?2))`, pref, name)
+			err = one(store.LoginGuestByEmail(cx, c.db(), pref, name))
 			if err == nil || !errors.Is(err, sql.ErrNoRows) {
 				return
 			}
@@ -264,37 +244,24 @@ func (s *Server) lookupLoginFor(c *ctx, name string) (id string, salt, verifier 
 	}
 	if c != nil {
 		if org, ok := s.hostOrg(c.r); ok {
-			err = one(`SELECT id, srp_salt, srp_verifier FROM users WHERE name=?`, guestLogin(org, name))
+			err = one(store.LoginByName(cx, c.db(), guestLogin(org, name)))
 			if err == nil || !errors.Is(err, sql.ErrNoRows) {
 				return
 			}
 		}
 	}
-	err = one(loginByNameOrEmail, name)
+	err = one(store.LoginByNameOrEmail(cx, c.db(), name))
 	if !errors.Is(err, sql.ErrNoRows) || !strings.Contains(name, "@") {
 		return
 	}
-	rows, qerr := c.db().Query(`SELECT id FROM users WHERE guest_of<>'' AND name='guest:'||guest_of||':'||LOWER(?) LIMIT 2`, name)
+	ids, qerr := store.GuestsWithEmail(cx, c.db(), name)
 	if qerr != nil {
-		return "", nil, nil, qerr
-	}
-	var ids []string
-	for rows.Next() {
-		var g string
-		if err := rows.Scan(&g); err != nil {
-			rows.Close()
-			return "", nil, nil, err
-		}
-		ids = append(ids, g)
-	}
-	rows.Close()
-	if qerr := rows.Err(); qerr != nil {
 		return "", nil, nil, qerr
 	}
 	if len(ids) != 1 {
 		return "", nil, nil, sql.ErrNoRows
 	}
-	err = one(`SELECT id, srp_salt, srp_verifier FROM users WHERE id=?`, ids[0])
+	err = one(store.LoginByID(cx, c.db(), ids[0]))
 	return
 }
 
@@ -308,26 +275,16 @@ func (s *Server) listGuests(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db().QueryContext(c.Context(), `SELECT u.id, u.name, u.created,
-		(SELECT COUNT(*) FROM members mb WHERE mb.user_id=u.id), (SELECT COUNT(*) FROM invitations i WHERE i.invitee_user_id=u.id),
-		(SELECT COUNT(*) FROM user_keys k WHERE k.user_id=u.id)
-		FROM users u WHERE u.guest_of=? ORDER BY u.created`, m.id)
+	guests, err := store.OrgGuests(c.Context(), c.db(), m.id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var id, name string
-		var created int64
-		var shares, pending, keys int
-		if err := rows.Scan(&id, &name, &created, &shares, &pending, &keys); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"GuestID": id, "Email": publicEmail(name), "CreateTime": created,
-			"Shares": shares, "PendingInvitations": pending, "Activated": boolInt(keys > 0)})
+	for _, g := range guests {
+		out = append(out, J{"GuestID": g.ID, "Email": publicEmail(g.Name), "CreateTime": g.Created,
+			"Shares": g.Shares, "PendingInvitations": g.Pending, "Activated": boolInt(g.Keys > 0)})
 	}
-	return J{"Guests": out}, rows.Err()
+	return J{"Guests": out}, nil
 }
 
 // removeGuest deletes a guest account with its access to every share; its
@@ -344,11 +301,11 @@ func (s *Server) removeGuest(c *ctx) (J, error) {
 	// this organization's.
 	sys := store.System(c.Context(), "organization admin: remove a guest")
 	err = s.st.TxContext(sys, func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE id=? AND guest_of=? AND guest_of<>''`, id, m.id).Scan(&n); err != nil {
+		ok, err := store.IsOrgGuest(sys, tx, id, m.id)
+		if err != nil {
 			return err
 		}
-		if n == 0 {
+		if !ok {
 			return errNotFound
 		}
 		return deleteAccountTx(tx, id)
@@ -361,22 +318,20 @@ func (s *Server) removeGuest(c *ctx) (J, error) {
 
 // Where refuseGuestWrite looks for the guest: a pending invitation or a
 // member of the share.
-const (
-	guestInvitation = `SELECT COUNT(*) FROM invitations i JOIN users u ON u.id=i.invitee_user_id
-		WHERE i.id=? AND i.share_id=? AND u.guest_of<>''`
-	guestMember = `SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id
-		WHERE m.id=? AND m.share_id=? AND u.guest_of<>''`
+var (
+	guestInvitation = store.GuestInvitation
+	guestMember     = store.GuestMember
 )
 
 // refuseGuestWrite refuses permissions other than viewing for the
 // invitation or member id of shareID when it is a guest: a guest only ever
 // views, as inviteUser makes sure too.
-func refuseGuestWrite(q querier, which, id, shareID string, perms int) error {
-	var guest int
-	if err := q.QueryRow(which, id, shareID).Scan(&guest); err != nil {
+func refuseGuestWrite(q querier, which func(context.Context, store.Querier, string, string) (bool, error), id, shareID string, perms int) error {
+	guest, err := which(context.TODO(), q, id, shareID)
+	if err != nil {
 		return err
 	}
-	if guest > 0 && perms != permRead {
+	if guest && perms != permRead {
 		return errGuestReadOnly
 	}
 	return nil
