@@ -99,7 +99,8 @@ by whichever server sweeps first, so the others' edit lock moves on. A
 connection whose member was dropped is closed, and its editor joins again.
 A server whose listening connection drops closes its office connections;
 the editors reconnect to the same room. A server refuses office
-connections (503) until it listens.
+connections (503) until it listens. Presence too large for one message
+(about 5.9 KB) reaches only the editors on the same server.
 
 ## Still missing
 

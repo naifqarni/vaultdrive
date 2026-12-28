@@ -37,7 +37,7 @@ const (
 	// One person filling many rooms' logs, or opening many connections that
 	// each get a room's whole log in their welcome, must not exhaust the
 	// server's memory.
-	DefaultMaxTotalLogBytes = 512 << 20 // total length of d in all rooms' logs
+	DefaultMaxTotalLogBytes = 512 << 20 // total length of d in all rooms' logs (the server: of one volume)
 	DefaultMaxRoomConns     = 64        // connections to one room
 	DefaultMaxUserConns     = 32        // connections of one user, to all rooms
 	// How often a connection's rights are read again, so that someone whose
@@ -605,7 +605,7 @@ func (rm *room) checkpoint(h *Hub, c *conn, rev string, seq int64) {
 		c.enqueue(errorFrame(ErrBadCheckpoint))
 		return
 	}
-	if err := h.backend.Checkpoint(rm.key, rev, seq); err != nil {
+	if err := h.backend.Checkpoint(rm.key, c.m.ID, rev, seq); err != nil {
 		c.enqueue(errorFrame(ErrBadCheckpoint))
 	}
 }

@@ -92,7 +92,7 @@ type Backend interface {
 	Edit(key Key, from int, d string, lim Limits) error
 	// Checkpoint records a saved revision. ErrCheckpointRefused: seq is not after
 	// the current checkpoint or past the last edit.
-	Checkpoint(key Key, rev string, seq int64) error
+	Checkpoint(key Key, from int, rev string, seq int64) error
 	// Presence relays presence, best effort.
 	Presence(key Key, from int, d string)
 	// Touch says that a member is still connected; a backend shared by
@@ -189,7 +189,7 @@ func (b *Memory) Edit(key Key, from int, d string, lim Limits) error {
 	return nil
 }
 
-func (b *Memory) Checkpoint(key Key, rev string, seq int64) error {
+func (b *Memory) Checkpoint(key Key, _ int, rev string, seq int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	rm := b.rooms[key]

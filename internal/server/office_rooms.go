@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,12 +41,20 @@ type officeRooms struct {
 	s         *Server
 	server    string // this server's name in office_members.server
 	listening atomic.Bool
+
+	// Events wait in a queue per room, handled in order by a goroutine of
+	// its own, so that reading back one room's large edit holds up no
+	// other room.
+	qmu    sync.Mutex
+	queues map[officerelay.Key]chan officeMsg
 }
+
+const officeRoomQueue = 256
 
 func newOfficeRooms(s *Server) *officeRooms {
 	b := make([]byte, 12)
 	rand.Read(b)
-	return &officeRooms{s: s, server: hex.EncodeToString(b)}
+	return &officeRooms{s: s, server: hex.EncodeToString(b), queues: map[officerelay.Key]chan officeMsg{}}
 }
 
 // officeMsg is one event, as NOTIFY carries it.
@@ -62,11 +71,23 @@ type officeMsg struct {
 	Rev    string              `json:"r,omitempty"`
 }
 
-func (o *officeRooms) tx(fn func(ctx context.Context, tx *sql.Tx) error) error {
+// tx runs fn in a transaction that first takes the room's lock, so that
+// the changes to one room run one after the other instead of failing to
+// serialize, and changes to different rooms do not wait for each other.
+func (o *officeRooms) tx(key officerelay.Key, fn func(ctx context.Context, tx *sql.Tx) error) error {
 	ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), 10*time.Second)
 	defer cancel()
+	ctx = store.WithLocks(ctx, "office:"+key.VolumeID+":"+key.LinkID)
 	return o.s.st.TxContext(ctx, func(tx *sql.Tx) error { return fn(ctx, tx) })
 }
+
+// dbNow is the database's clock, in unix seconds: every server's member
+// times and the sweep's cutoff come from one clock.
+const dbNow = `CAST(EXTRACT(EPOCH FROM now()) AS bigint)`
+
+// maxMemberName bounds a member's name as the others see it, so that a join
+// always fits in one notification.
+const maxMemberName = 200
 
 func (o *officeRooms) notify(ctx context.Context, tx *sql.Tx, m officeMsg) error {
 	payload, err := json.Marshal(m)
@@ -87,7 +108,7 @@ func (o *officeRooms) notify(ctx context.Context, tx *sql.Tx, m officeMsg) error
 
 func (o *officeRooms) Join(key officerelay.Key, m officerelay.Member, nonce string, lim officerelay.Limits) (officerelay.State, error) {
 	var st officerelay.State
-	err := o.tx(func(ctx context.Context, tx *sql.Tx) error {
+	err := o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
 		st = officerelay.State{}
 		if _, err := tx.Exec(`INSERT INTO office_rooms(volume_id, link_id, room_id) VALUES(?,?,?) ON CONFLICT (volume_id, link_id) DO NOTHING`,
 			key.VolumeID, key.LinkID, store.NewID()); err != nil {
@@ -106,12 +127,15 @@ func (o *officeRooms) Join(key officerelay.Key, m officerelay.Member, nonce stri
 			return officerelay.ErrFull
 		}
 		m.ID = int(last + 1)
+		if r := []rune(m.Name); len(r) > maxMemberName {
+			m.Name = string(r[:maxMemberName])
+		}
 		write := 0
 		if m.Write {
 			write = 1
 		}
-		if _, err := tx.Exec(`INSERT INTO office_members(volume_id, link_id, id, user_id, name, write, server, seen) VALUES(?,?,?,?,?,?,?,?)`,
-			key.VolumeID, key.LinkID, m.ID, m.User, m.Name, write, o.server, store.Now()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO office_members(volume_id, link_id, id, user_id, name, write, server, seen) VALUES(?,?,?,?,?,?,?,`+dbNow+`)`,
+			key.VolumeID, key.LinkID, m.ID, m.User, m.Name, write, o.server); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE office_rooms SET last_member=?, empty_since=0 WHERE volume_id=? AND link_id=?`, m.ID, key.VolumeID, key.LinkID); err != nil {
@@ -158,7 +182,7 @@ func (o *officeRooms) Join(key officerelay.Key, m officerelay.Member, nonce stri
 }
 
 func (o *officeRooms) Leave(key officerelay.Key, id int) error {
-	return o.tx(func(ctx context.Context, tx *sql.Tx) error {
+	return o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
 		return o.leaveTx(ctx, tx, key, id)
 	})
 }
@@ -179,16 +203,34 @@ func (o *officeRooms) leaveTx(ctx context.Context, tx *sql.Tx, key officerelay.K
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE office_rooms SET empty_since=? WHERE volume_id=? AND link_id=?
+	if _, err := tx.Exec(`UPDATE office_rooms SET empty_since=`+dbNow+` WHERE volume_id=? AND link_id=?
 		AND NOT EXISTS (SELECT 1 FROM office_members WHERE volume_id=? AND link_id=?)`,
-		store.Now(), key.VolumeID, key.LinkID, key.VolumeID, key.LinkID); err != nil {
+		key.VolumeID, key.LinkID, key.VolumeID, key.LinkID); err != nil {
 		return err
 	}
 	return o.notify(ctx, tx, officeMsg{Volume: key.VolumeID, Link: key.LinkID, Kind: officerelay.EventLeave, ID: id})
 }
 
 func (o *officeRooms) Edit(key officerelay.Key, from int, d string, lim officerelay.Limits) error {
-	return o.tx(func(ctx context.Context, tx *sql.Tx) error {
+	size := int64(len(d))
+	// All the rooms of one volume together hold at most MaxTotalLogBytes,
+	// so that one person cannot fill the database, nor block anyone
+	// else's editing. Read outside the room's transaction: an estimate is
+	// enough for a limit, and reading every room inside it would make
+	// edits in different rooms fail to serialize.
+	{
+		ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), 5*time.Second)
+		var total int64
+		err := o.s.st.With(ctx).QueryRowContext(ctx, `SELECT COALESCE(SUM(log_bytes),0) FROM office_rooms WHERE volume_id=?`, key.VolumeID).Scan(&total)
+		cancel()
+		if err != nil {
+			return err
+		}
+		if total+size > lim.MaxTotalLogBytes {
+			return officerelay.ErrLogLimit
+		}
+	}
+	return o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
 		var seq, entries, bytes int64
 		if err := tx.QueryRow(`SELECT seq, log_entries, log_bytes FROM office_rooms WHERE volume_id=? AND link_id=? FOR UPDATE`,
 			key.VolumeID, key.LinkID).Scan(&seq, &entries, &bytes); err != nil {
@@ -203,20 +245,12 @@ func (o *officeRooms) Edit(key officerelay.Key, from int, d string, lim officere
 		if n == 0 {
 			return officerelay.ErrLogLimit
 		}
-		size := int64(len(d))
 		if entries >= int64(lim.MaxLogEntries) || bytes+size > int64(lim.MaxLogBytes) {
 			return officerelay.ErrLogLimit
 		}
-		var total int64
-		if err := tx.QueryRow(`SELECT COALESCE(SUM(log_bytes),0) FROM office_rooms`).Scan(&total); err != nil {
-			return err
-		}
-		if total+size > lim.MaxTotalLogBytes {
-			return officerelay.ErrLogLimit
-		}
 		seq++
-		if _, err := tx.Exec(`INSERT INTO office_log(volume_id, link_id, seq, member, d, created) VALUES(?,?,?,?,?,?)`,
-			key.VolumeID, key.LinkID, seq, from, d, store.Now()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO office_log(volume_id, link_id, seq, member, d, created) VALUES(?,?,?,?,?,`+dbNow+`)`,
+			key.VolumeID, key.LinkID, seq, from, d); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE office_rooms SET seq=?, log_entries=log_entries+1, log_bytes=log_bytes+? WHERE volume_id=? AND link_id=?`,
@@ -227,8 +261,8 @@ func (o *officeRooms) Edit(key officerelay.Key, from int, d string, lim officere
 	})
 }
 
-func (o *officeRooms) Checkpoint(key officerelay.Key, rev string, seq int64) error {
-	return o.tx(func(ctx context.Context, tx *sql.Tx) error {
+func (o *officeRooms) Checkpoint(key officerelay.Key, from int, rev string, seq int64) error {
+	return o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
 		var last, cp int64
 		if err := tx.QueryRow(`SELECT seq, cp_seq FROM office_rooms WHERE volume_id=? AND link_id=? FOR UPDATE`,
 			key.VolumeID, key.LinkID).Scan(&last, &cp); errors.Is(err, sql.ErrNoRows) {
@@ -238,6 +272,13 @@ func (o *officeRooms) Checkpoint(key officerelay.Key, rev string, seq int64) err
 		}
 		if seq <= cp || seq > last {
 			return officerelay.ErrCheckpointRefused
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM office_members WHERE volume_id=? AND link_id=? AND id=?`, key.VolumeID, key.LinkID, from).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return officerelay.ErrCheckpointRefused // dropped as gone: it reconnects first
 		}
 		var entries, bytes int64
 		if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(d)),0) FROM office_log WHERE volume_id=? AND link_id=? AND seq>? AND seq<=?`,
@@ -270,8 +311,8 @@ func (o *officeRooms) Presence(key officerelay.Key, from int, d string) {
 func (o *officeRooms) Touch(key officerelay.Key, id int) bool {
 	ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), 5*time.Second)
 	defer cancel()
-	res, err := o.s.st.With(ctx).ExecContext(ctx, `UPDATE office_members SET seen=? WHERE volume_id=? AND link_id=? AND id=? AND server=?`,
-		store.Now(), key.VolumeID, key.LinkID, id, o.server)
+	res, err := o.s.st.With(ctx).ExecContext(ctx, `UPDATE office_members SET seen=`+dbNow+` WHERE volume_id=? AND link_id=? AND id=? AND server=?`,
+		key.VolumeID, key.LinkID, id, o.server)
 	if err != nil {
 		o.s.log.Error("office editor: touching a member", "err", err)
 		return true // asked again next time; the sweep decides
@@ -284,7 +325,6 @@ func (o *officeRooms) Touch(key officerelay.Key, id int) bool {
 // past their checkpoint, and rooms empty for longer than the retention.
 // Every server runs it; each row goes once.
 func (o *officeRooms) sweep() error {
-	now := store.Now()
 	type gone struct {
 		key officerelay.Key
 		id  int
@@ -293,6 +333,10 @@ func (o *officeRooms) sweep() error {
 	ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), time.Minute)
 	defer cancel()
 	q := o.s.st.With(ctx)
+	var now int64
+	if err := q.QueryRowContext(ctx, `SELECT `+dbNow).Scan(&now); err != nil {
+		return err
+	}
 	rows, err := q.QueryContext(ctx, `SELECT volume_id, link_id, id FROM office_members WHERE seen<?`, now-officeMemberTTL)
 	if err != nil {
 		return err
@@ -310,7 +354,7 @@ func (o *officeRooms) sweep() error {
 		return err
 	}
 	for _, g := range stale {
-		if err := o.tx(func(ctx context.Context, tx *sql.Tx) error {
+		if err := o.tx(g.key, func(ctx context.Context, tx *sql.Tx) error {
 			// Touched since it was read: still there.
 			var seen int64
 			if err := tx.QueryRow(`SELECT seen FROM office_members WHERE volume_id=? AND link_id=? AND id=?`, g.key.VolumeID, g.key.LinkID, g.id).Scan(&seen); errors.Is(err, sql.ErrNoRows) {
@@ -327,7 +371,9 @@ func (o *officeRooms) sweep() error {
 		WHERE l.volume_id=r.volume_id AND l.link_id=r.link_id AND l.seq<=r.cp_seq AND l.created<?`, now-officeLogGrace); err != nil {
 		return err
 	}
-	return o.tx(func(ctx context.Context, tx *sql.Tx) error {
+	ctx2, cancel2 := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), time.Minute)
+	defer cancel2()
+	return o.s.st.TxContext(ctx2, func(tx *sql.Tx) error {
 		cutoff := now - officeRoomRetention
 		if _, err := tx.Exec(`DELETE FROM office_log l USING office_rooms r
 			WHERE l.volume_id=r.volume_id AND l.link_id=r.link_id AND r.empty_since>0 AND r.empty_since<?
@@ -369,6 +415,51 @@ func (s *Server) officeEvent(payload string) {
 		return
 	}
 	key := officerelay.Key{VolumeID: m.Volume, LinkID: m.Link}
+	if !s.office.Has(key) {
+		return // no connection here; a joining one is counted before it joins
+	}
+	o := s.officeRooms
+	o.qmu.Lock()
+	defer o.qmu.Unlock()
+	q := o.queues[key]
+	if q == nil {
+		q = make(chan officeMsg, officeRoomQueue)
+		o.queues[key] = q
+		go o.drain(key, q)
+	}
+	select {
+	case q <- m:
+	default:
+		// The room's connections cannot keep up: they reconnect and
+		// catch up from the welcome.
+		s.office.ResyncRoom(key)
+	}
+}
+
+// drain handles a room's events in order, and ends once the room has been
+// quiet for a while.
+func (o *officeRooms) drain(key officerelay.Key, q chan officeMsg) {
+	idle := time.NewTimer(30 * time.Second)
+	defer idle.Stop()
+	for {
+		select {
+		case m := <-q:
+			o.s.officeDeliver(key, m)
+			idle.Reset(30 * time.Second)
+		case <-idle.C:
+			o.qmu.Lock()
+			if len(q) == 0 {
+				delete(o.queues, key)
+				o.qmu.Unlock()
+				return
+			}
+			o.qmu.Unlock()
+			idle.Reset(time.Millisecond)
+		}
+	}
+}
+
+func (s *Server) officeDeliver(key officerelay.Key, m officeMsg) {
 	ev := officerelay.Event{Kind: m.Kind, Nonce: m.Nonce, ID: m.ID, From: m.From}
 	switch m.Kind {
 	case officerelay.EventJoin:
