@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -77,40 +78,32 @@ func validTierName(raw string) (string, bool) {
 	return name, true
 }
 
+func fromStoreTier(t store.StorageTier) storageTier {
+	return storageTier{key: t.Key, name: t.Name, maxSpace: t.MaxSpace, isDefault: t.IsDefault}
+}
+
 func loadTier(q querier, orgID, key string) (storageTier, bool, error) {
-	t := storageTier{key: key}
-	err := q.QueryRow(`SELECT name, max_space, is_default FROM storage_tiers WHERE org_id=? AND name_key=?`, orgID, key).
-		Scan(&t.name, &t.maxSpace, &t.isDefault)
-	if errors.Is(err, sql.ErrNoRows) {
-		return t, false, nil
+	t, err := store.GetStorageTier(context.TODO(), q, orgID, key)
+	if errors.Is(err, store.ErrNotFound) {
+		return storageTier{key: key}, false, nil
 	}
-	return t, err == nil, err
+	return fromStoreTier(t), err == nil, err
 }
 
 func orgTiers(q querier, orgID string) ([]storageTier, error) {
-	rows, err := q.Query(`SELECT name_key, name, max_space, is_default FROM storage_tiers WHERE org_id=? ORDER BY max_space, name_key`, orgID)
+	list, err := store.StorageTiers(context.TODO(), q, orgID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var list []storageTier
-	for rows.Next() {
-		var t storageTier
-		if err := rows.Scan(&t.key, &t.name, &t.maxSpace, &t.isDefault); err != nil {
-			return nil, err
-		}
-		list = append(list, t)
+	var out []storageTier
+	for _, t := range list {
+		out = append(out, fromStoreTier(t))
 	}
-	return list, rows.Err()
+	return out, nil
 }
 
 func defaultTier(q querier, orgID string) (string, error) {
-	var key string
-	err := q.QueryRow(`SELECT name_key FROM storage_tiers WHERE org_id=? AND is_default=1`, orgID).Scan(&key)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return key, err
+	return store.DefaultStorageTier(context.TODO(), q, orgID)
 }
 
 // errUnknownTier names the tiers there are, for the provider's
@@ -140,27 +133,13 @@ func wantedTier(q querier, orgID, userID, realmTier string, sso bool) (string, e
 	// Entries are keyed by the address in lower case (Go's, not SQL's,
 	// which only folds ASCII); the first of the member's addresses with a
 	// tier counts.
-	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
+	addrs, err := store.UserEmailsInOrder(context.TODO(), q, userID)
 	if err != nil {
-		return "", err
-	}
-	var addrs []string
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			rows.Close()
-			return "", err
-		}
-		addrs = append(addrs, strings.ToLower(e))
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return "", err
 	}
 	var explicit string
 	for _, a := range addrs {
-		err := q.QueryRow(`SELECT storage_tier FROM scim_users WHERE org_id=? AND user_name=?`, orgID, a).Scan(&explicit)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if explicit, err = store.ProvisionedTier(context.TODO(), q, orgID, strings.ToLower(a)); err != nil {
 			return "", err
 		}
 		if explicit != "" {
@@ -181,9 +160,8 @@ func wantedTier(q querier, orgID, userID, realmTier string, sso bool) (string, e
 // tierForNewMember is the storage that a provisioned address gets at its
 // first single sign-on (idp_oidc_signin.go): its entry's tier, else the default.
 func tierForNewMember(q querier, orgID, email string) (storageTier, bool, error) {
-	var key string
-	err := q.QueryRow(`SELECT storage_tier FROM scim_users WHERE org_id=? AND user_name=?`, orgID, strings.ToLower(email)).Scan(&key)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	key, err := store.ProvisionedTier(context.TODO(), q, orgID, strings.ToLower(email))
+	if err != nil {
 		return storageTier{}, false, err
 	}
 	if key = tierKey(key); key == "" {
@@ -205,13 +183,12 @@ type tierChange struct {
 // whole. actor is who caused it, for the audit log.
 func (s *Server) applyMemberTier(tx *sql.Tx, orgID, memberID string, actor auditRecord) (tierChange, error) {
 	var ch tierChange
-	var userID sql.NullString
-	var current, realmTier string
-	var sso, owner bool
-	if err := tx.QueryRow(`SELECT m.user_id, m.storage_tier, m.realm_storage_tier, COALESCE(u.sso,0), m.owner FROM org_members m
-		LEFT JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.org_id=?`, memberID, orgID).Scan(&userID, &current, &realmTier, &sso, &owner); err != nil {
+	cx := context.TODO()
+	m, err := store.GetMemberTierState(cx, tx, orgID, memberID)
+	if err != nil {
 		return ch, err
 	}
+	userID, current, realmTier, sso, owner := m.UserID, m.Tier, m.RealmTier, m.SSO, m.Owner
 	if !userID.Valid {
 		// An invitation: its storage is the one the administrator gave
 		// it, and a tier applies at the next change once it is accepted.
@@ -242,23 +219,23 @@ func (s *Server) applyMemberTier(tx *sql.Tx, orgID, memberID string, actor audit
 		}
 		// No tier any more: the storage stays as it is, and is the
 		// administrators' to change by hand again.
-		if _, err := tx.Exec(`UPDATE org_members SET storage_tier='' WHERE id=?`, memberID); err != nil {
+		if err := store.SetMemberTier(cx, tx, memberID, ""); err != nil {
 			return ch, err
 		}
 		return ch, audit("storage.tier_released", "tier="+current)
 	}
-	var old int64
-	if err := tx.QueryRow(`SELECT max_space FROM users WHERE id=?`, userID.String).Scan(&old); err != nil {
+	old, err := store.UserMaxSpace(cx, tx, userID.String)
+	if err != nil {
 		return ch, err
 	}
 	if old == t.maxSpace && current == key {
 		return ch, nil
 	}
-	if _, err := tx.Exec(`UPDATE org_members SET storage_tier=? WHERE id=?`, key, memberID); err != nil {
+	if err := store.SetMemberTier(cx, tx, memberID, key); err != nil {
 		return ch, err
 	}
 	if old != t.maxSpace {
-		if _, err := tx.Exec(`UPDATE users SET max_space=? WHERE id=?`, t.maxSpace, userID.String); err != nil {
+		if err := store.SetUserMaxSpace(cx, tx, userID.String, t.maxSpace); err != nil {
 			return ch, err
 		}
 		// The apps reload the user, and with it the storage, on this event.
@@ -304,21 +281,8 @@ func (s *Server) checkTierGrowth(tx *sql.Tx, orgID string, growth int64) error {
 // reapplyTiers puts every member of the organization on the tier they
 // should be on, after a tier or the default changed.
 func (s *Server) reapplyTiers(tx *sql.Tx, orgID string, actor auditRecord) error {
-	rows, err := tx.Query(`SELECT id FROM org_members WHERE org_id=? AND user_id IS NOT NULL ORDER BY id`, orgID)
+	ids, err := store.OrgAccountMembers(context.TODO(), tx, orgID)
 	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	var growth int64
@@ -335,8 +299,8 @@ func (s *Server) reapplyTiers(tx *sql.Tx, orgID string, actor auditRecord) error
 // memberOnTier refuses a change of storage by hand for a member whose
 // storage comes from a tier.
 func memberOnTier(q querier, memberID string) error {
-	var tier string
-	if err := q.QueryRow(`SELECT storage_tier FROM org_members WHERE id=?`, memberID).Scan(&tier); err != nil {
+	tier, err := store.MemberTier(context.TODO(), q, memberID)
+	if err != nil {
 		return err
 	}
 	if tier != "" {
@@ -365,22 +329,8 @@ func (s *Server) storageTiersJSON(q querier, orgID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	counts := map[string]int64{}
-	rows, err := q.Query(`SELECT storage_tier, COUNT(*) FROM org_members WHERE org_id=? AND storage_tier<>'' GROUP BY storage_tier`, orgID)
+	counts, err := store.TierMemberCounts(context.TODO(), q, orgID)
 	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var k string
-		var n int64
-		if err := rows.Scan(&k, &n); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		counts[k] = n
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	list := []J{}
@@ -457,14 +407,8 @@ func (s *Server) createStorageTier(c *ctx) (J, error) {
 				return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "A tier with this name exists already")
 			}
 		}
-		now := store.Now()
-		if req.Default == 1 {
-			if _, err := tx.Exec(`UPDATE storage_tiers SET is_default=0 WHERE org_id=?`, org.id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`INSERT INTO storage_tiers(org_id,name_key,name,max_space,is_default,created,modified) VALUES(?,?,?,?,?,?,?)`,
-			org.id, key, name, req.MaxSpace, req.Default, now, now); err != nil {
+		if err := store.AddStorageTier(c.Context(), tx, org.id, store.StorageTier{Key: key, Name: name, MaxSpace: req.MaxSpace,
+			IsDefault: req.Default == 1}, store.Now()); err != nil {
 			return err
 		}
 		r := c.auditActor()
@@ -517,13 +461,13 @@ func (s *Server) updateStorageTier(c *ctx) (J, error) {
 			if err := s.tierSize(tx, org.id, *req.MaxSpace); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE storage_tiers SET max_space=?, modified=? WHERE org_id=? AND name_key=?`, *req.MaxSpace, store.Now(), org.id, key); err != nil {
+			if err := store.ResizeStorageTier(c.Context(), tx, org.id, key, *req.MaxSpace, store.Now()); err != nil {
 				return err
 			}
 			parts = append(parts, "max_space="+strconv.FormatInt(*req.MaxSpace, 10), "previous="+strconv.FormatInt(t.maxSpace, 10))
 		}
 		if req.Default != nil && (*req.Default == 1) != t.isDefault {
-			if _, err := tx.Exec(`UPDATE storage_tiers SET is_default=CASE WHEN name_key=? THEN ? ELSE 0 END WHERE org_id=?`, key, *req.Default, org.id); err != nil {
+			if err := store.SetDefaultStorageTier(c.Context(), tx, org.id, key, *req.Default == 1); err != nil {
 				return err
 			}
 			parts = append(parts, "default="+strconv.Itoa(*req.Default))
@@ -568,8 +512,8 @@ func (s *Server) deleteStorageTier(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This tier is the default: make another tier the default first")
 		}
 		inUse := errf(http.StatusUnprocessableEntity, codeNotAllowed, "Members are on this tier: move them to another tier in your sign-in service first")
-		var n int64
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=?1 AND (storage_tier=?2 OR realm_storage_tier=?2)`, org.id, key).Scan(&n); err != nil {
+		n, err := store.MembersOnTier(c.Context(), tx, org.id, key)
+		if err != nil {
 			return err
 		}
 		if n > 0 {
@@ -577,28 +521,19 @@ func (s *Server) deleteStorageTier(c *ctx) (J, error) {
 		}
 		// The provider's spelling is kept as it sent it; SQL's LOWER only
 		// knows ASCII, so the names are compared here.
-		rows, err := tx.Query(`SELECT DISTINCT storage_tier FROM scim_users WHERE org_id=? AND storage_tier<>''`, org.id)
+		named, err := store.ProvisionedTierNames(c.Context(), tx, org.id)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var named string
-			if err := rows.Scan(&named); err != nil {
-				rows.Close()
-				return err
-			}
-			if tierKey(named) == key {
+		for _, nm := range named {
+			if tierKey(nm) == key {
 				n++
 			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
 		}
 		if n > 0 {
 			return inUse
 		}
-		if _, err := tx.Exec(`DELETE FROM storage_tiers WHERE org_id=? AND name_key=?`, org.id, key); err != nil {
+		if err := store.DeleteStorageTier(c.Context(), tx, org.id, key); err != nil {
 			return err
 		}
 		r := c.auditActor()
