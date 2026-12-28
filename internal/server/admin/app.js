@@ -439,6 +439,10 @@ function t(s, vars) {
   return out;
 }
 
+// The brand colour (web/ledger/ledger-accents.css), on the sign-in screen and once signed in.
+const OPERATOR_ACCENT = "graphite";
+document.documentElement.dataset.accent = OPERATOR_ACCENT;
+
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 darkQuery.addEventListener("change", () => { if (prefs.theme === "auto") applyPrefs(); });
 

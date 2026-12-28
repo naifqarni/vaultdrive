@@ -172,7 +172,7 @@ func TestAdminSignIn(t *testing.T) {
 	if pp := resp.Header.Get("Permissions-Policy"); !strings.Contains(pp, "camera=()") {
 		t.Errorf("admin page Permissions-Policy: %q", pp)
 	}
-	for _, f := range []string{"/app.js", "/app.css", "/ledger-themes.css", "/fonts/ibm-plex-sans-latin-400-normal.woff2", "/fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2", "/fonts/ibm-plex-mono-latin-400-normal.woff2"} {
+	for _, f := range []string{"/app.js", "/app.css", "/ledger-themes.css", "/ledger-accents.css", "/fonts/ibm-plex-sans-latin-400-normal.woff2", "/fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2", "/fonts/ibm-plex-mono-latin-400-normal.woff2"} {
 		if r, err := http.Get(a.base + f); err != nil || r.StatusCode != 200 {
 			t.Fatalf("GET %s: %v %v", f, err, r)
 		} else {
@@ -191,6 +191,11 @@ func TestAdminSignIn(t *testing.T) {
 		t.Fatal(err)
 	} else if web, err := os.ReadFile("../../web/ledger/ledger-themes.css"); err == nil && !bytes.Equal(mine, web) {
 		t.Fatal("internal/server/admin/ledger-themes.css differs from web/ledger/ledger-themes.css: copy it again")
+	}
+	if mine, err := os.ReadFile("admin/ledger-accents.css"); err != nil {
+		t.Fatal(err)
+	} else if web, err := os.ReadFile("../../web/ledger/ledger-accents.css"); err == nil && !bytes.Equal(mine, web) {
+		t.Fatal("internal/server/admin/ledger-accents.css differs from web/ledger/ledger-accents.css: copy it again")
 	}
 
 	// Nothing works before signing in.

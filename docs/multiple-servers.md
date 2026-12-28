@@ -13,10 +13,10 @@ and what is still missing. It grows as each part lands.
 | File blocks | S3-compatible storage (`VAULTDRIVE_S3_*`), not a server's disk | always |
 | Sign-in state: failed attempts, SRP challenges, used security-key challenges, email and phone codes, the hourly text message budget | Postgres (`store/auth_state.go`) | PR 479 |
 | Background jobs | each runs on one server at a time (below) | this page |
-| A user's email sending limit (30 a minute) | Postgres (`rate_limits`, GCRA) | |
-| One account's sign-ins, decided in order (session limits) | a Postgres advisory lock per account, held on its own connection (at most 4 per server, 2 s wait); without it, this server's lock only, counted in `vaultdrive_signin_lock_fallbacks_total` | |
 | Live document editing (Docs) | rooms on each server, relayed through Postgres (below) | this page |
 | Office co-editing (.docx, .xlsx, .pptx) | rooms, their log and members in Postgres (below) | this page |
+| A user's email sending limit (30 a minute) | Postgres (`rate_limits`, GCRA) | |
+| One account's sign-ins, decided in order (session limits) | a Postgres advisory lock per account, held on its own connection (at most 4 per server, 2 s wait); without it, this server's lock only, counted in `vaultdrive_signin_lock_fallbacks_total` | |
 
 ## Background jobs
 
@@ -140,7 +140,61 @@ behind a load balancer, a client can make up to N times as many requests.
 Lower `VAULTDRIVE_SESSION_RATE_LIMIT` and `VAULTDRIVE_TENANT_RATE_LIMIT`
 accordingly if that matters.
 
+## Adding a server
+
+A second server is a set-up step, not a code change. Starting from the
+standard install (one server, Postgres, blocks in `DATA/blocks/`):
+
+1. **Blocks on S3-compatible storage.** Servers cannot share a data
+   directory's blocks. Move them once with the mirror (docs/storage.md,
+   "Mirrored block storage"):
+   - start the server with `-blocks-mirror 's3://BUCKET/PREFIX?endpoint=...'`;
+   - run `vaultdrive blocks sync -blocks-mirror 's3://...' -verify` until
+     it reports nothing missing;
+   - restart with `-blocks 's3://...'` and without the mirror.
+2. **The same keys on every server.** Copy `DATA/secrets.key` and
+   `DATA/audit-signing.key` (or set `VAULTDRIVE_SECRETS_KEY` and
+   `VAULTDRIVE_AUDIT_SIGNING_KEY`) to the new server. A server with
+   different keys refuses to start ("Keys", above).
+3. **The same settings:** the same `VAULTDRIVE_DB`, `VAULTDRIVE_BLOCKS`,
+   `VAULTDRIVE_PUBLIC_URL` and S3 credentials, and every server listed in
+   the proxy's upstreams and in `VAULTDRIVE_TRUSTED_PROXIES` as the proxy
+   reaches it.
+4. **A load balancer** in front, sending each request to any healthy
+   server: `/readyz` answers 200 once the server can reach the database. No
+   sticky sessions are needed, websockets included. Caddy:
+   `reverse_proxy vd1:8080 vd2:8080 { lb_policy round_robin health_uri /readyz }`.
+5. **Backups:** scheduled backups take a lock, so only one server makes
+   each backup, but each server writes to its own `-backup-dir`. Give every
+   server the same backup directory (a shared volume), or set
+   `-backup-dir` on one server only.
+
+Each server still keeps its own audit witness log (`DATA/audit-witness.log`)
+on purpose, and its own metrics.
+
+## Proof
+
+`TestTwoServersBehindLoadBalancer` (internal/server/two_servers_test.go)
+runs two servers, each with its own data directory and database
+connections, behind a round-robin load balancer, on one Postgres database
+and one S3-compatible store (an in-process fake, or a real one with
+`VAULTDRIVE_TEST_S3`; it passes against SeaweedFS). Through the balancer it:
+
+- signs in, with the SRP handshake's two requests landing on different
+  servers;
+- uploads a file and downloads it through both servers;
+- edits a document live, with one editor on each server;
+- co-edits an office file, with one editor on each server;
+- stops one server mid-use: its connections are cut and its loops end.
+
+Then, through the other server:
+
+- the session still works, and so do downloads and a new sign-in;
+- the document editor reconnects and gets the update that was not
+  committed yet;
+- the office room drops the stopped server's editor, and editing goes on.
+
 ## Still missing
 
-Nothing known at the moment.
-
+- nothing known. The two-server test (`TestTwoServersBehindLoadBalancer`)
+  runs the whole set-up: see "Proof" above.
