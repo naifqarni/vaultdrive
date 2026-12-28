@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
-	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/blobstore/blobtest"
 	"github.com/naifqarni/vaultdrive/internal/rts"
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -113,7 +112,7 @@ func (l *trackedListener) cut() {
 // stops in the middle, and everything goes on through the other.
 func TestTwoServersBehindLoadBalancer(t *testing.T) {
 	dsn := pgtest.URL(t)
-	var blocks blobstore.Store = blobtest.Store(t)
+	blocks := blobtest.Store(t)
 	if blocks == nil {
 		blocks = blobtest.Fake(t) // VAULTDRIVE_TEST_S3 picks a real one
 	}
