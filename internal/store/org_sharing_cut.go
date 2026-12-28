@@ -18,7 +18,8 @@ const (
 // OutsideMember is a membership a stricter sharing policy takes away.
 type OutsideMember struct{ ID, ShareID, UserID, Email string }
 
-// OutsideAccess lists what sharing policy p (0 anyone, 1 linked
+// OutsideAccess lists what sharing policy p (0 guests and linked
+// organizations, 1 linked
 // organizations only, 2 nobody outside) no longer allows for organization
 // org, linkActive being the state of an active organization link: the
 // memberships and account invitations of outsiders on its shares and of
