@@ -313,7 +313,7 @@ func (s *Server) askAdminForAuthDevice(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This device is not waiting to be activated")
 		}
 		org, err := s.findOrg(tx, c.userID)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The account has no organization")
 		}
 		if err != nil {

@@ -36,7 +36,7 @@ const maxNamedAdmins = 3
 // other members or invitations.
 func (s *Server) canDeleteAccount(userID string) error {
 	m, err := s.findOrg(s.st.DB, userID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
