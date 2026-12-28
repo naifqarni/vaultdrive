@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Organization contacts.
@@ -29,59 +32,30 @@ const (
 	orgContactEmailPrefix = "org-e-" // + member ID: its one email
 	orgGroupPrefix        = "org-g-" // + organization ID: the contact group
 	orgGroupColor         = "#1DA583"
-	contactGroupLabelType = 2
+	contactGroupLabelType = store.ContactGroupType
 )
 
 var errOrgContactReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"This contact comes from your organization and can't be changed or deleted")
 
-type orgContact struct {
-	MemberID, OrgID, UserID, Name, Email string
-	Created                              int64
-	// Linked is set for a member of a linked organization (org_links.go),
-	// listed so the share dialog finds them, outside the organization's group.
-	Linked bool
-}
+// orgContact is a member listed among the caller's contacts. Linked is set
+// for a member of a linked organization (org_links.go), listed so the share
+// dialog finds them, outside the organization's group.
+type orgContact struct{ store.OrgContact }
 
 func isOrgContactID(id string) bool { return strings.HasPrefix(id, orgContactPrefix) }
 
 // orgContacts returns the other enabled members of userID's organization,
 // sorted by name, leaving out those whose address is one of userID's
 // personal contact emails. email, when not empty, keeps only that address.
-func orgContacts(q querier, userID, email string) ([]orgContact, error) {
-	where := ``
-	args := []any{userID, userID}
-	if email != "" {
-		where = ` AND a.email=? COLLATE NOCASE`
-		args = append(args, email)
-	}
-	rows, err := q.Query(`SELECT m.id, m.org_id, m.user_id, COALESCE(NULLIF(s.display_name,''), NULLIF(u.display_name,''), u.name), a.email, m.created,
-		m.org_id<>me.org_id
-		FROM org_members me
-		JOIN org_members m ON m.id<>me.id AND m.state=1 AND (m.org_id=me.org_id OR (
-			EXISTS(SELECT 1 FROM org_links l WHERE l.state=2 AND
-				((l.org_a=me.org_id AND l.org_b=m.org_id) OR (l.org_b=me.org_id AND l.org_a=m.org_id)))
-			AND (SELECT external_sharing FROM organizations WHERE id=me.org_id) < 2
-			AND (SELECT external_sharing FROM organizations WHERE id=m.org_id) < 2))
-		JOIN users u ON u.id=m.user_id AND u.suspended=0
-		JOIN addresses a ON a.user_id=u.id AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=u.id)
-		LEFT JOIN address_settings s ON s.address_id=a.id
-		WHERE me.user_id=? AND me.state=1
-		AND NOT EXISTS(SELECT 1 FROM contact_emails ce WHERE ce.user_id=? AND ce.email=a.email COLLATE NOCASE)`+where, args...)
+func orgContacts(cx context.Context, q store.Querier, userID, email string) ([]orgContact, error) {
+	list, err := store.OrgContacts(cx, q, userID, email)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []orgContact
-	for rows.Next() {
-		var o orgContact
-		if err := rows.Scan(&o.MemberID, &o.OrgID, &o.UserID, &o.Name, &o.Email, &o.Created, &o.Linked); err != nil {
-			return nil, err
-		}
-		out = append(out, o)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	out := make([]orgContact, len(list))
+	for i, o := range list {
+		out[i] = orgContact{o}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name)
@@ -94,8 +68,8 @@ func orgContacts(q querier, userID, email string) ([]orgContact, error) {
 }
 
 // orgContactByID finds the organization contact id among userID's.
-func orgContactByID(q querier, userID, id string) (orgContact, error) {
-	list, err := orgContacts(q, userID, "")
+func orgContactByID(cx context.Context, q store.Querier, userID, id string) (orgContact, error) {
+	list, err := orgContacts(cx, q, userID, "")
 	if err != nil {
 		return orgContact{}, err
 	}
@@ -147,8 +121,8 @@ func vCardEscape(s string) string {
 
 // orgContactGroup is the contact group of the caller's organization, or nil
 // when nobody else is in it.
-func (s *Server) orgContactGroup(q querier, userID string) (J, error) {
-	all, err := orgContacts(q, userID, "")
+func (s *Server) orgContactGroup(cx context.Context, q store.Querier, userID string) (J, error) {
+	all, err := orgContacts(cx, q, userID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -161,8 +135,8 @@ func (s *Server) orgContactGroup(q querier, userID string) (J, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
-	var name string
-	if err := q.QueryRow(`SELECT name FROM organizations WHERE id=?`, list[0].OrgID).Scan(&name); err != nil {
+	name, err := store.OrgName(cx, q, list[0].OrgID)
+	if err != nil {
 		return nil, err
 	}
 	if name = strings.TrimSpace(name); name == "" {
