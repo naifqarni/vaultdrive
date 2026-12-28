@@ -330,9 +330,17 @@ jobs:
       - name: make upgrade-test
         env:
           BRANCH: ${{ github.base_ref || github.ref_name }}
+          # Upgrades are supported only from the Postgres-only schema (one
+          # folded migration, PR 469), so the alpha tags before it are not a
+          # starting point. Until a release is tagged after it, start from
+          # the build ranlab.dev runs; move this forward as that changes.
+          UPGRADE_FROM: 1618607a52575debebe4c6ea435177031d59f3d6
         run: |
           git fetch --quiet --tags origin
-          case "$BRANCH" in release/*) export RELEASE_LINE="${BRANCH#release/}" ;; esac
+          case "$BRANCH" in
+            release/*) export RELEASE_LINE="${BRANCH#release/}" ;;
+            *) export FROM="$UPGRADE_FROM" ;;
+          esac
           DB='postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable' make upgrade-test
 
   # The tests that need a real Keycloak (our single sign-on, docs/admin.md),

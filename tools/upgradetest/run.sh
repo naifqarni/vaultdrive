@@ -64,6 +64,10 @@ go build -o "$work/upgradetest" ./tools/upgradetest
 
 data=$work/data
 mkdir -p "$data"
+# The secrets key a real install makes on first start (DATA/secrets.key):
+# `user add` runs before the first start and seals values with it.
+head -c 32 /dev/urandom | base64 >"$data/secrets.key"
+chmod 600 "$data/secrets.key"
 common=(-data "$data" -db "$db")
 
 serve() { # binary log
