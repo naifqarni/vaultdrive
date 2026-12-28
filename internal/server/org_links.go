@@ -454,6 +454,9 @@ func (s *Server) acceptOrgLink(c *ctx) (J, error) {
 		if errors.Is(err, store.ErrNotFound) {
 			return invalid
 		}
+		if store.UniqueViolation(err) == "org_links_one_active" {
+			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The two organizations are already linked")
+		}
 		return err
 	})
 	if err != nil {

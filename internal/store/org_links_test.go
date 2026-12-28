@@ -121,3 +121,20 @@ func TestOrgLinks(t *testing.T) {
 		t.Fatalf("sharing now %d", p)
 	}
 }
+
+func TestOrgLinksOneActivePerPair(t *testing.T) {
+	st := openTest(t)
+	ctx := System(context.Background(), "test")
+	q := st.With(ctx)
+	if _, err := q.ExecContext(ctx, `INSERT INTO org_links(id,org_a,org_b,code_hash,state,created,expires) VALUES('L1','o1','o2',NULL,2,0,0), ('L2','o2','','h2',1,0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	// Another active link between the same two, either way round, is refused.
+	_, err := q.ExecContext(ctx, `INSERT INTO org_links(id,org_a,org_b,state,created,expires) VALUES('L3','o2','o1',2,0,0)`)
+	if !IsUniqueViolation(err) {
+		t.Fatalf("second active link: %v", err)
+	}
+	if err := AcceptOrgLink(ctx, q, "L2", "o1", 1, 2, 5); !IsUniqueViolation(err) {
+		t.Fatalf("accepting a second link: %v", err)
+	}
+}
