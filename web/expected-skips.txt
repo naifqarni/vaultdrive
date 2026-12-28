@@ -1,0 +1,42 @@
+# The patch lines the web build may print, by build (web/scripts/patch-check.mjs). Any other line
+# a web/scripts/*.mjs patch prints on stderr stops the build: it means Proton's code moved and a
+# patch no longer applies. Keep this list short. An entry is one stderr line, `*` for any text,
+# under the build it holds for, with a comment saying why the skip is harmless there.
+#
+# Builds: [drive] (web/build.sh drive, the image customers run, and e2e/scripts/build-client.sh),
+# [drive+brand] (the same with BRAND_DOMAIN set), [docs] and [docs+brand] (the Docs checkout of
+# e2e/docs-webclients.lock, built for the browser tests only). [deps] (crypto-profile --deps after
+# the install) has no entries: it may never skip.
+#
+# Measured on WebClients 90196cf3 (Drive) and cdbdcb49 (Docs), Dec 28 2026.
+
+[drive]
+# Unbranded builds: brand.mjs did not turn the Light theme's "Proton" label into the product name,
+# and ledger.mjs has already named it "Light" (packages/theme/themes.ts), so there is nothing to do.
+ledger-auth: packages/theme/themes.ts: Light theme name not patched, the code changed
+# The build could not reach www.gstatic.com and keeps the pinned CT log list. key-transparency.mjs
+# itself stops the build when that list is too old (KT_ALLOW_OLD_CT_LIST, docs/key-transparency.md).
+key-transparency: CT log list not fetched (*); keeping the one from *
+
+[drive+brand]
+# brand.mjs has already pointed calendar.proton.me at calendar.<BRAND_DOMAIN>, so the link is not
+# Proton's. minimal.mjs would use the page's own origin instead; for the proxy layout, where
+# Calendar is served at calendar.<BRAND_DOMAIN> (docs/deploy-behind-proxy.md), the two agree.
+minimal: warning: packages/calendar/sharing/shareUrl/shareUrl.ts: share links point at this server: const baseURL = `https://calendar.proton.me/api/calendar/v1/url/${urlID}/calenda not found, skipped
+# brand.mjs has already replaced Proton's navy toolbar colour with the brand's, so the browser's
+# toolbar shows the brand colour rather than Ledger's paper. Looks only.
+ledger: packages/pack/webpack/favicon.config.js: theme colour not patched, the code changed
+key-transparency: CT log list not fetched (*); keeping the one from *
+
+[docs]
+# The older Docs checkout has no storage-full upgrade button of this shape. Docs is not shipped
+# (web/office/README.md); the browser tests build it.
+minimal: warning: packages/components/containers/topBanners/StorageTopBanner/StorageUpgradeCta.tsx: upgrade link when storage is full: return canUpdateBilling ? ( not found, skipped
+# The older Docs checkout predates this step of the post-quantum address keys. Docs is not shipped,
+# and the Drive build ([drive]) may never skip it.
+crypto-profile: warning: packages/account/addressKeys/pqcActions.ts: add keys of the current profile:                     if (addressKeys.some((key) => key.privateKey.isPrivateKeyV6( not found, skipped
+
+[docs+brand]
+# As in [docs].
+minimal: warning: packages/components/containers/topBanners/StorageTopBanner/StorageUpgradeCta.tsx: upgrade link when storage is full: return canUpdateBilling ? ( not found, skipped
+crypto-profile: warning: packages/account/addressKeys/pqcActions.ts: add keys of the current profile:                     if (addressKeys.some((key) => key.privateKey.isPrivateKeyV6( not found, skipped
