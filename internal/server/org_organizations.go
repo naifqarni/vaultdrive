@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -58,32 +59,21 @@ type orgMembership struct {
 // they have none.
 func (s *Server) orgOf(q querier, userID string) (orgMembership, error) {
 	m, err := s.findOrg(q, userID)
-	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+	if err == nil || !errors.Is(err, store.ErrNotFound) {
 		return m, err
 	}
 	orgID, memberID, now := store.NewID(), store.NewID(), store.Now()
-	if _, err := q.Exec(`INSERT INTO organizations(id,created) VALUES(?,?)`, orgID, now); err != nil {
-		return m, err
-	}
-	// ON CONFLICT rather than catching the error: inside a transaction a
-	// failed statement would abort everything after it.
-	res, err := q.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,created) VALUES(?,?,?,?,1,1,1,?,?)
-		ON CONFLICT (user_id) DO NOTHING`, memberID, orgID, userID, memberRoleAdmin, planMaxVPN, now)
+	created, err := store.CreateOwnOrg(context.TODO(), q, orgID, memberID, userID, memberRoleAdmin, planMaxVPN, now)
 	if err != nil {
 		return m, err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return m, err
-	} else if n == 0 {
-		// Another request created it first: drop the unused organization.
-		if _, err := q.Exec(`DELETE FROM organizations WHERE id=?`, orgID); err != nil {
-			return m, err
-		}
+	if !created {
+		// Another request created it first.
 		return s.findOrg(q, userID)
 	}
 	// A guest stays in the organization that hosts it (org_guests.go): the
 	// organization of one the apps need does not become its tenant.
-	if _, err := q.Exec(`UPDATE users SET tenant_id=guest_of WHERE id=? AND guest_of<>''`, userID); err != nil {
+	if err := store.KeepGuestTenant(context.TODO(), q, userID); err != nil {
 		return m, err
 	}
 	tenantMoved(q)
@@ -91,11 +81,8 @@ func (s *Server) orgOf(q querier, userID string) (orgMembership, error) {
 }
 
 func (s *Server) findOrg(q querier, userID string) (orgMembership, error) {
-	var m orgMembership
-	err := q.QueryRow(`SELECT o.id, m.id, m.role, m.private, m.owner, o.created, m.state FROM org_members m
-		JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?`, userID).
-		Scan(&m.id, &m.memberID, &m.role, &m.private, &m.owner, &m.created, &m.state)
-	return m, err
+	o, err := store.FindOrgMembership(context.TODO(), q, userID)
+	return orgMembership{id: o.OrgID, memberID: o.MemberID, role: o.Role, private: o.Private, owner: o.Owner, created: o.Created, state: o.State}, err
 }
 
 // requireOrgAdmin returns the caller's organization when they administer it.
@@ -141,8 +128,8 @@ func (s *Server) adminGrant(q querier, m orgMembership, perm string) error {
 	// realm just made): they could otherwise replace or delete members'
 	// keys without being able to read them.
 	if permNeedsOrgKey(perm) {
-		var state int
-		if err := q.QueryRow(`SELECT org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&state); err != nil {
+		state, err := store.MemberKeyState(context.TODO(), q, m.memberID)
+		if err != nil {
 			return err
 		}
 		if state == orgKeyMissing || state == orgKeyPending {
@@ -266,17 +253,16 @@ func (s *Server) getOrganizationKeys(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pk, token, sig, fpSig, fpAddr sql.NullString
-	var passwordless int
-	if err := c.db().QueryRow(`SELECT private_key, token, signature, passwordless, fingerprint_signature, fingerprint_signature_address
-		FROM organizations WHERE id=?`, m.id).Scan(&pk, &token, &sig, &passwordless, &fpSig, &fpAddr); err != nil {
+	k, err := store.GetOrgKeyInfo(c.Context(), c.db(), m.id)
+	if err != nil {
 		return nil, err
 	}
+	pk, token, sig, fpSig, fpAddr, passwordless := k.PrivateKey, k.Token, k.Signature, k.FingerprintSig, k.FingerprintSigAddress, k.Passwordless
 	if !pk.Valid {
 		return nil, errNotFound
 	}
 	out := J{
-		"PublicKey": nil, "Passwordless": passwordless == 1,
+		"PublicKey": nil, "Passwordless": passwordless,
 		"FingerprintSignature": nullStr(fpSig), "FingerprintSignatureAddress": nullStr(fpAddr),
 	}
 	if pub, err := armoredPublicKey(pk.String); err == nil {
@@ -286,18 +272,17 @@ func (s *Server) getOrganizationKeys(c *ctx) (J, error) {
 		return out, nil
 	}
 	out["PrivateKey"] = pk.String
-	if passwordless == 0 {
+	if !passwordless {
 		out["AccessToOrgKey"] = orgKeyActive
 		return out, nil
 	}
 	// The creating admin's token is stored on the organization; every other
 	// admin has their own copy, encrypted to one of their addresses.
-	var mToken, mSig, mSigAddr, mEncAddr sql.NullString
-	var state int
-	if err := c.db().QueryRow(`SELECT org_key_token, org_key_signature, org_key_signature_address_id, org_key_encryption_address_id, org_key_state
-		FROM org_members WHERE id=?`, m.memberID).Scan(&mToken, &mSig, &mSigAddr, &mEncAddr, &state); err != nil {
+	mk, err := store.GetMemberKeyCopy(c.Context(), c.db(), m.memberID)
+	if err != nil {
 		return nil, err
 	}
+	mToken, mSig, mSigAddr, mEncAddr, state := mk.Token, mk.Signature, mk.SignatureAddress, mk.EncryptionAddressID, mk.State
 	out["AccessToOrgKey"] = state
 	switch {
 	case mToken.Valid:
@@ -320,11 +305,11 @@ func (s *Server) getOrganizationIdentity(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pk, fpSig, fpAddr sql.NullString
-	if err := c.db().QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, m.id).
-		Scan(&pk, &fpSig, &fpAddr); err != nil {
+	k, err := store.GetOrgKeyInfo(c.Context(), c.db(), m.id)
+	if err != nil {
 		return nil, err
 	}
+	pk, fpSig, fpAddr := k.PrivateKey, k.FingerprintSig, k.FingerprintSigAddress
 	if !pk.Valid {
 		return nil, errNotFound
 	}
@@ -355,19 +340,19 @@ func (s *Server) organizationJSON(q querier, userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var name string
-	var hasKey int
-	if err := q.QueryRow(`SELECT name, private_key IS NOT NULL FROM organizations WHERE id=?`, m.id).Scan(&name, &hasKey); err != nil {
+	name, key, err := store.OrgNameAndKey(context.TODO(), q, m.id)
+	if err != nil {
 		return nil, err
 	}
+	hasKey := boolInt(key)
 	// The Account app offers a user the storage the pool has left
 	// (MaxSpace - AssignedSpace), so this is what checkOrgCapacity counts.
 	members, assigned, err := orgAssignedSpace(q, m.id, noMember)
 	if err != nil {
 		return nil, err
 	}
-	var addresses int64
-	if err := q.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE m.org_id=?`, m.id).Scan(&addresses); err != nil {
+	addresses, err := store.OrgAddressCount(context.TODO(), q, m.id)
+	if err != nil {
 		return nil, err
 	}
 	used, err := s.orgUsedSpace(q, m.id)
@@ -397,10 +382,7 @@ func (s *Server) organizationJSON(q querier, userID string) (J, error) {
 
 // orgUsedSpace is the storage used by all members of an organization.
 func (s *Server) orgUsedSpace(q querier, orgID string) (int64, error) {
-	var n int64
-	err := q.QueryRow(`SELECT COALESCE(SUM(b.size),0) FROM blocks b JOIN volumes v ON v.id=b.volume_id
-		JOIN org_members m ON m.user_id=v.user_id WHERE m.org_id=? AND b.uploaded=1`, orgID).Scan(&n)
-	return n, err
+	return store.OrgUsedSpace(context.TODO(), q, orgID)
 }
 
 func (s *Server) getOrganization(c *ctx) (J, error) {
@@ -417,8 +399,8 @@ func (s *Server) getOrganization(c *ctx) (J, error) {
 // singleUserOrganization describes the "organization" of a plain account
 // when plans are off: no members, domains or organization keys.
 func (s *Server) singleUserOrganization(c *ctx) (J, error) {
-	var maxSpace int64
-	if err := c.db().QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
+	maxSpace, err := store.UserMaxSpace(c.Context(), c.db(), c.userID)
+	if err != nil {
 		return nil, err
 	}
 	used, err := s.usedSpace(c.db(), c.userID)
@@ -446,7 +428,7 @@ func (s *Server) setOrganizationName(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.db().Exec(`UPDATE organizations SET name=? WHERE id=?`, name, m.id); err != nil {
+	if err := store.SetOrgName(c.Context(), c.db(), m.id, name); err != nil {
 		return nil, err
 	}
 	if err := s.notifyOrg(c.db(), m.id); err != nil {
@@ -480,12 +462,11 @@ var orgSettingDefaults = J{
 }
 
 func (s *Server) orgSettings(orgID string) (J, error) {
-	var raw string
-	var logoID sql.NullString
-	var auditDays int64
-	if err := s.st.DB.QueryRow(`SELECT settings, logo_id, audit_retention_days FROM organizations WHERE id=?`, orgID).Scan(&raw, &logoID, &auditDays); err != nil {
+	row, err := store.GetOrgSettingsRow(context.TODO(), s.st.DB, orgID)
+	if err != nil {
 		return nil, err
 	}
+	raw, logoID, auditDays := row.Settings, row.LogoID, row.AuditRetentionDays
 	stored := J{}
 	json.Unmarshal([]byte(raw), &stored)
 	out := J{
@@ -531,10 +512,7 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 // orgWithOthers says whether an organization is more than an account's own one:
 // it has a key, or more than one member (every account owns a solo one).
 func orgWithOthers(q querier, orgID string) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM organizations o WHERE o.id=?
-		AND (COALESCE(o.private_key,'')<>'' OR (SELECT COUNT(*) FROM org_members x WHERE x.org_id=o.id)>1)`, orgID).Scan(&n)
-	return n > 0, err
+	return store.OrgWithOthers(context.TODO(), q, orgID)
 }
 
 // resetByCodeDisabled is an organization's PasswordResetByCodeDisabled: its
@@ -601,8 +579,8 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 	// The organization's lock, as every other writer of its settings takes,
 	// so a reminder's stamp written meanwhile is not lost.
 	err = s.st.TxContext(store.WithLocks(c.Context(), "org:"+m.id), func(tx *sql.Tx) error {
-		var raw string
-		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, m.id).Scan(&raw); err != nil {
+		raw, err := store.OrgSettings(c.Context(), tx, m.id)
+		if err != nil {
 			return err
 		}
 		stored := J{}
@@ -634,14 +612,14 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 			stored[k] = b
 		}
 		out, _ := json.Marshal(stored)
-		if _, err := tx.Exec(`UPDATE organizations SET settings=? WHERE id=?`, string(out), m.id); err != nil {
+		if err := store.SetOrgSettings(c.Context(), tx, m.id, string(out)); err != nil {
 			return err
 		}
 		// Reset by code: in the audit log by name, and turning it off voids
 		// the codes already sent, so turning it on again doesn't revive them.
 		if off, ok := req["PasswordResetByCodeDisabled"].(bool); ok {
 			if off {
-				if _, err := tx.Exec(`DELETE FROM password_reset_codes WHERE user_id IN (SELECT user_id FROM org_members WHERE org_id=?)`, m.id); err != nil {
+				if err := store.VoidOrgResetCodes(c.Context(), tx, m.id); err != nil {
 					return err
 				}
 			}
@@ -665,21 +643,8 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 // notifyOrg records an organization event for every member of an
 // organization, so that their clients reload it.
 func (s *Server) notifyOrg(q querier, orgID string) error {
-	rows, err := q.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, orgID)
+	users, err := store.OrgAccountUsers(context.TODO(), q, orgID)
 	if err != nil {
-		return err
-	}
-	var users []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		users = append(users, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, u := range users {

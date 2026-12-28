@@ -250,7 +250,7 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 		return J{"Volumes": out}, nil
 	}
 	org, err := s.findOrg(c.db(), c.userID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return J{"Volumes": out}, nil
 	}
 	if err != nil {

@@ -256,7 +256,7 @@ func (s *Server) listOrphanedShares(c *ctx) (J, error) {
 	// findOrg, not orgOf: listing makes no organization of one.
 	db := s.st.With(successionScope(c))
 	org, err := s.findOrg(db, c.userID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return J{"Shares": []J{}}, nil
 	}
 	if err != nil {
