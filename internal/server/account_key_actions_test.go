@@ -124,12 +124,12 @@ func TestAddressKeyActions(t *testing.T) {
 
 	// Delete: never the primary key, nor one a saved link is locked with.
 	c.refused("POST", "/core/v4/keys/address/"+firstID+"/delete", J{"SignedKeyList": list(secondID, nil, secondID)}, 422, 2000)
-	if _, err := st.DB.Exec(`INSERT INTO bookmarks(user_id, share_url_id, address_id, address_key_id, created, modified)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO bookmarks(user_id, share_url_id, address_id, address_key_id, created, modified)
 		SELECT user_id, 'url1', id, ?, 0, 0 FROM addresses WHERE id=?`, secondID, addrID); err != nil {
 		t.Fatal(err)
 	}
 	c.refused("POST", "/core/v4/keys/address/"+secondID+"/delete", J{"SignedKeyList": list(firstID, nil, firstID)}, 422, 2000)
-	if _, err := st.DB.Exec(`DELETE FROM bookmarks WHERE share_url_id='url1'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM bookmarks WHERE share_url_id='url1'`); err != nil {
 		t.Fatal(err)
 	}
 	// Deleting an active key needs the list without it.

@@ -65,7 +65,7 @@ func (r *rlsConfig) appRole() string {
 }
 
 // pgState is what a connection's row-level security settings are.
-type pgState struct{ role, tenants string }
+type pgState struct{ role, tenants, user string }
 
 type guardConn struct {
 	inner driver.Conn
@@ -121,6 +121,7 @@ func (c *guardConn) before(ctx context.Context, q string) error {
 		want = pgState{role: "none"}
 	} else if !scope.IsZero() {
 		want.tenants = strings.Join(scope.tenants, ",")
+		want.user = scope.user
 	}
 	cur, known := c.sess, c.sessKnown
 	if c.localSet {
@@ -134,13 +135,13 @@ func (c *guardConn) before(ctx context.Context, q string) error {
 		return driver.ErrBadConn
 	}
 	// The values are passed as arguments, never spliced into the text.
-	stmt := `SELECT set_config('role', $1, false), set_config('app.tenants', $2, false)`
+	stmt := `SELECT set_config('role', $1, false), set_config('app.tenants', $2, false), set_config('app.user', $3, false)`
 	if c.inTx {
-		stmt = `SELECT set_config('role', $1, true), set_config('app.tenants', $2, true)`
+		stmt = `SELECT set_config('role', $1, true), set_config('app.tenants', $2, true), set_config('app.user', $3, true)`
 	}
 	c.setStatements++
 	if _, err := ex.ExecContext(ctx, stmt, []driver.NamedValue{
-		{Ordinal: 1, Value: want.role}, {Ordinal: 2, Value: want.tenants},
+		{Ordinal: 1, Value: want.role}, {Ordinal: 2, Value: want.tenants}, {Ordinal: 3, Value: want.user},
 	}); err != nil {
 		c.sessKnown, c.localSet = false, false
 		return err

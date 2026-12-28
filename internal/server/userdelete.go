@@ -229,6 +229,9 @@ var userOwned = []ownedIDs{
 var deleteRank = map[string]int{
 	"links": 5, "share_urls": 5, "address_keys": 5, "user_keys": 5, "sessions": 5,
 	"shares": 6, "addresses": 7, "volumes": 8, "users": 9,
+	// Not a foreign key: row-level security reaches upload_activity through
+	// its revision, so under a tenant scope it must go first.
+	"upload_activity": -1,
 }
 
 // userColumns maps "table.column" to the id set whose rows are removed. A

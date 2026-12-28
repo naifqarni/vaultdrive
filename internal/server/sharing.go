@@ -185,6 +185,11 @@ func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
 		return err
 	}
 	for _, q := range []string{
+		// A link's allowed emails, codes and grants before the link:
+		// row-level security reaches them through it.
+		`DELETE FROM share_url_emails WHERE share_url_id IN (SELECT u.id FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE s.volume_id=? AND s.link_id=? AND s.type<>1)`,
+		`DELETE FROM share_url_codes WHERE share_url_id IN (SELECT u.id FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE s.volume_id=? AND s.link_id=? AND s.type<>1)`,
+		`DELETE FROM share_url_grants WHERE share_url_id IN (SELECT u.id FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE s.volume_id=? AND s.link_id=? AND s.type<>1)`,
 		`DELETE FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,

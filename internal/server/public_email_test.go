@@ -306,6 +306,15 @@ func TestPublicLinkEmailCodes(t *testing.T) {
 	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM share_url_emails WHERE share_url_id=?`, urlID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("restriction left after delete: %d %v", n, err)
 	}
+	// So does unsharing the item, which takes its links with it: the list
+	// goes before the link, since row-level security reaches it through
+	// the link.
+	shareID2, urlID2, token2 := newPublicURL(t, alice, v, alice.folder(v, root, "unshared"), password)
+	alice.ok("PUT", "/drive/urls/"+token2+"/emails", J{"Emails": []string{"carol@mail.test"}})
+	alice.ok("DELETE", "/drive/shares/"+shareID2+"?Force=1", nil)
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM share_url_emails WHERE share_url_id=?`, urlID2).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("restriction left after unsharing: %d %v", n, err)
+	}
 }
 
 // Without a mail server, links cannot be restricted: no code could arrive.
