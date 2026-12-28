@@ -1334,7 +1334,7 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 // per member, are calendarAlarmEntries'.
 var calendarModelEventObjects = map[int]struct {
 	Field string
-	JSON  func(q querier, m *calMember, objectID string) (J, error)
+	JSON  func(cx context.Context, q dbQuerier, m *calMember, objectID string) (J, error)
 }{}
 
 // eventCursor reads an event loop cursor; ok is false for one this server
@@ -1540,7 +1540,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 			for _, id := range co.ids {
 				item := J{"ID": id, "Action": co.actions[id]}
 				if co.actions[id] != calActionDelete {
-					j, err := obj.JSON(c.db(), first, id)
+					j, err := obj.JSON(c.Context(), c.db(), first, id)
 					if errors.Is(err, errNotFound) {
 						item["Action"] = calActionDelete
 					} else if err != nil {

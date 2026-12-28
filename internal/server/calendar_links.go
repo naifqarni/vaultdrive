@@ -62,42 +62,23 @@ func (s *Server) calendarLinkRoutes() {
 func init() {
 	calendarModelEventObjects[calModelURL] = struct {
 		Field string
-		JSON  func(q querier, m *calMember, objectID string) (J, error)
-	}{"CalendarURL", func(q querier, m *calMember, id string) (J, error) {
+		JSON  func(cx context.Context, q dbQuerier, m *calMember, objectID string) (J, error)
+	}{"CalendarURL", func(cx context.Context, q dbQuerier, m *calMember, id string) (J, error) {
 		if m.Permissions&calPermAdmin == 0 {
 			return nil, errNotFound
 		}
-		u, err := calendarLinkByID(q, m.CalendarID, id)
+		u, err := calendarLinkByID(cx, q, m.CalendarID, id)
 		if err != nil {
 			return nil, err
 		}
-		return J{"CalendarUrl": u.json()}, nil
+		return J{"CalendarUrl": calLinkJSON(u)}, nil
 	}}
 	calendarDeleteHooks = append(calendarDeleteHooks, func(cx context.Context, q dbQuerier, calendarID string) error {
-		_, err := q.Exec(`DELETE FROM calendar_urls WHERE calendar_id=?`, calendarID)
-		return err
+		return store.DeleteCalendarLinks(cx, q, calendarID)
 	})
 }
 
-type calLink struct {
-	ID, CalendarID                          string
-	AccessLevel                             int
-	Salt, Hash, EncCacheKey                 string
-	EncPassphrase, PassphraseID, EncPurpose sql.NullString
-	CreateTime                              int64
-}
-
-const calLinkCols = `id, calendar_id, access_level, cache_key_salt, cache_key_hash, encrypted_cache_key,
-	encrypted_passphrase, passphrase_id, encrypted_purpose, create_time`
-
-func scanCalLink(row interface{ Scan(...any) error }) (*calLink, error) {
-	var u calLink
-	if err := row.Scan(&u.ID, &u.CalendarID, &u.AccessLevel, &u.Salt, &u.Hash, &u.EncCacheKey,
-		&u.EncPassphrase, &u.PassphraseID, &u.EncPurpose, &u.CreateTime); err != nil {
-		return nil, err
-	}
-	return &u, nil
-}
+type calLink = store.CalendarLink
 
 func nullJSON(v sql.NullString) any {
 	if !v.Valid {
@@ -106,7 +87,7 @@ func nullJSON(v sql.NullString) any {
 	return v.String
 }
 
-func (u *calLink) json() J {
+func calLinkJSON(u *calLink) J {
 	return J{
 		"CalendarUrlID":       u.ID,
 		"CalendarID":          u.CalendarID,
@@ -119,9 +100,9 @@ func (u *calLink) json() J {
 	}
 }
 
-func calendarLinkByID(q querier, calendarID, id string) (*calLink, error) {
-	u, err := scanCalLink(q.QueryRow(`SELECT `+calLinkCols+` FROM calendar_urls WHERE id=? AND calendar_id=?`, id, calendarID))
-	if errors.Is(err, sql.ErrNoRows) {
+func calendarLinkByID(cx context.Context, q store.Querier, calendarID, id string) (*calLink, error) {
+	u, err := store.GetCalendarLink(cx, q, calendarID, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errCalendarLink
 	}
 	return u, err
@@ -134,8 +115,8 @@ func (c *ctx) calendarLinkOwner(q dbQuerier, calID string) (*calMember, error) {
 	if err != nil {
 		return nil, err
 	}
-	var typ int
-	if err := q.QueryRow(`SELECT type FROM calendars WHERE id=?`, calID).Scan(&typ); err != nil {
+	typ, err := store.CalendarType(c.Context(), q, calID)
+	if err != nil {
 		return nil, err
 	}
 	if typ != 0 {
@@ -149,20 +130,15 @@ func (s *Server) listCalendarLinks(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, calPermAdmin); err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT `+calLinkCols+` FROM calendar_urls WHERE calendar_id=? ORDER BY create_time, id`, calID)
+	links, err := store.CalendarLinks(c.Context(), c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		u, err := scanCalLink(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, u.json())
+	for _, u := range links {
+		out = append(out, calLinkJSON(u))
 	}
-	return J{"CalendarUrls": out}, rows.Err()
+	return J{"CalendarUrls": out}, nil
 }
 
 type calendarLinkRequest struct {
@@ -228,39 +204,37 @@ func (s *Server) createCalendarLink(c *ctx) (J, error) {
 			return refuse(c.tenantID, "calendar.public_link_refused", "calendarID="+calID, errPublicLinksOff)
 		}
 		if passID.Valid {
-			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM calendar_passphrases WHERE id=? AND calendar_id=? AND flags & 1 = 1`,
-				passID.String, calID).Scan(&n); err != nil {
+			current, err := store.CalendarPassphraseFlagged(c.Context(), tx, calID, passID.String, 1)
+			if err != nil {
 				return err
 			}
-			if n == 0 {
+			if !current {
 				return errf(http.StatusUnprocessableEntity, codeNotExists, "The calendar passphrase is not current")
 			}
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM calendar_urls WHERE calendar_id=?`, calID).Scan(&n); err != nil {
+		n, err := store.CountCalendarLinks(c.Context(), tx, calID)
+		if err != nil {
 			return err
 		}
 		if n >= maxCalendarLinks {
 			return errCalendarLinkLimit
 		}
 		id, now := store.NewID(), store.Now()
-		if _, err := tx.Exec(`INSERT INTO calendar_urls(id,calendar_id,access_level,cache_key_salt,cache_key_hash,encrypted_cache_key,
-			encrypted_passphrase,passphrase_id,encrypted_purpose,create_time) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			id, calID, *req.AccessLevel, req.CacheKeySalt, req.CacheKeyHash, req.EncryptedCacheKey, encPass, passID, purpose, now); err != nil {
+		if err := store.AddCalendarLink(c.Context(), tx, &calLink{ID: id, CalendarID: calID, AccessLevel: *req.AccessLevel,
+			Salt: req.CacheKeySalt, Hash: req.CacheKeyHash, EncCacheKey: req.EncryptedCacheKey,
+			EncPassphrase: encPass, PassphraseID: passID, EncPurpose: purpose, CreateTime: now}); err != nil {
 			return err
 		}
 		if err := addCalendarModelEvent(c.Context(), tx, calID, calModelURL, id, calActionCreate, ""); err != nil {
 			return err
 		}
-		var err error
-		out, err = calendarLinkByID(tx, calID, id)
+		out, err = calendarLinkByID(c.Context(), tx, calID, id)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return J{"CalendarUrl": out.json()}, nil
+	return J{"CalendarUrl": calLinkJSON(out)}, nil
 }
 
 func (s *Server) updateCalendarLink(c *ctx) (J, error) {
@@ -281,23 +255,23 @@ func (s *Server) updateCalendarLink(c *ctx) (J, error) {
 		if _, err := c.calendarMember(tx, calID, calPermAdmin); err != nil {
 			return err
 		}
-		if _, err := calendarLinkByID(tx, calID, urlID); err != nil {
+		if _, err := calendarLinkByID(c.Context(), tx, calID, urlID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE calendar_urls SET encrypted_purpose=? WHERE id=? AND calendar_id=?`, purpose, urlID, calID); err != nil {
+		if err := store.SetCalendarLinkPurpose(c.Context(), tx, calID, urlID, purpose); err != nil {
 			return err
 		}
 		if err := addCalendarModelEvent(c.Context(), tx, calID, calModelURL, urlID, calActionUpdate, ""); err != nil {
 			return err
 		}
 		var err error
-		out, err = calendarLinkByID(tx, calID, urlID)
+		out, err = calendarLinkByID(c.Context(), tx, calID, urlID)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return J{"CalendarUrl": out.json()}, nil
+	return J{"CalendarUrl": calLinkJSON(out)}, nil
 }
 
 func (s *Server) deleteCalendarLink(c *ctx) (J, error) {
@@ -306,21 +280,21 @@ func (s *Server) deleteCalendarLink(c *ctx) (J, error) {
 		if _, err := c.calendarMember(tx, calID, calPermAdmin); err != nil {
 			return err
 		}
-		if _, err := calendarLinkByID(tx, calID, urlID); err != nil {
+		if _, err := calendarLinkByID(c.Context(), tx, calID, urlID); err != nil {
 			return err
 		}
-		return removeCalendarURL(tx, calID, urlID)
+		return removeCalendarURL(c.Context(), tx, calID, urlID)
 	})
 	return nil, err
 }
 
 // removeCalendarURL deletes a calendar's public link and tells the
 // calendar's members' apps it is gone.
-func removeCalendarURL(tx *sql.Tx, calID, urlID string) error {
-	if _, err := tx.Exec(`DELETE FROM calendar_urls WHERE id=? AND calendar_id=?`, urlID, calID); err != nil {
+func removeCalendarURL(cx context.Context, tx *sql.Tx, calID, urlID string) error {
+	if err := store.DeleteCalendarLink(cx, tx, calID, urlID); err != nil {
 		return err
 	}
-	return addCalendarModelEvent(context.TODO(), tx, calID, calModelURL, urlID, calActionDelete, "")
+	return addCalendarModelEvent(cx, tx, calID, calModelURL, urlID, calActionDelete, "")
 }
 
 // ---- The feed ----
@@ -378,14 +352,14 @@ func (s *Server) calendarFeed(w http.ResponseWriter, r *http.Request, urlID stri
 func (s *Server) calendarFeedICS(r *http.Request, urlID string) ([]byte, error) {
 	q := r.URL.Query()
 	db := s.st.SystemQ("public calendar link: the feed of its calendar")
-	var calID string
-	if err := db.QueryRowContext(r.Context(), `SELECT calendar_id FROM calendar_urls WHERE id=?`, urlID).Scan(&calID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errCalendarLink
-		}
+	calID, err := store.CalendarLinkCalendar(r.Context(), db, urlID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errCalendarLink
+	}
+	if err != nil {
 		return nil, err
 	}
-	u, err := calendarLinkByID(db, calID, urlID)
+	u, err := calendarLinkByID(r.Context(), db, calID, urlID)
 	if err != nil {
 		return nil, err
 	}
@@ -418,15 +392,14 @@ func (s *Server) calendarFeedICS(r *http.Request, urlID string) ([]byte, error) 
 	}
 	var keys *crypto.KeyRing
 	if u.AccessLevel == calLinkFull {
-		keys, err = linkKeyRing(db, u, q.Get("PassphraseKey"))
+		keys, err = linkKeyRing(r.Context(), db, u, q.Get("PassphraseKey"))
 		if err != nil {
 			return nil, err
 		}
 		defer keys.ClearPrivateParams()
 	}
-	var name string
-	if err := db.QueryRow(`SELECT m.name FROM calendar_members m JOIN calendars c ON c.id=m.calendar_id
-		WHERE m.calendar_id=? AND m.user_id=c.owner_user_id ORDER BY m.permissions DESC LIMIT 1`, calID).Scan(&name); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	name, err := store.CalendarOwnerName(r.Context(), db, calID)
+	if err != nil {
 		return nil, err
 	}
 	events, err := queryCalEvents(db, `SELECT `+calEventCols+` FROM calendar_events WHERE calendar_id=? AND is_personal_single_edit=0
@@ -439,7 +412,7 @@ func (s *Server) calendarFeedICS(r *http.Request, urlID string) ([]byte, error) 
 
 // linkKeyRing recovers the calendar passphrase of a full link from the
 // PassphraseKey of its URL and unlocks the calendar keys of that passphrase.
-func linkKeyRing(q querier, u *calLink, passphraseKey string) (*crypto.KeyRing, error) {
+func linkKeyRing(cx context.Context, q store.Querier, u *calLink, passphraseKey string) (*crypto.KeyRing, error) {
 	key, err := decodeURLKey(passphraseKey)
 	if err != nil || !u.EncPassphrase.Valid || !u.PassphraseID.Valid {
 		return nil, errCalendarLink
@@ -453,22 +426,8 @@ func linkKeyRing(q querier, u *calLink, passphraseKey string) (*crypto.KeyRing, 
 		raw[i] = enc[i] ^ key[i]
 	}
 	passphrase := []byte(base64.StdEncoding.EncodeToString(raw))
-	rows, err := q.Query(`SELECT private_key FROM calendar_keys WHERE calendar_id=? AND passphrase_id=? ORDER BY flags DESC, created`,
-		u.CalendarID, u.PassphraseID.String)
+	armored, err := store.CalendarPrivateKeys(cx, q, u.CalendarID, u.PassphraseID.String)
 	if err != nil {
-		return nil, err
-	}
-	var armored []string
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		armored = append(armored, k)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	ring, err := crypto.NewKeyRing(nil)

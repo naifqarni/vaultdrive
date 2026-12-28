@@ -630,7 +630,7 @@ func removeClosedAccountLinks(tx *sql.Tx, orgID, userID, actor string) error {
 		return err
 	}
 	for _, r := range gone {
-		if err := removeCalendarURL(tx, r.calendarID, r.id); err != nil {
+		if err := removeCalendarURL(context.TODO(), tx, r.calendarID, r.id); err != nil {
 			return err
 		}
 		if err := appendAuditTx(tx, auditRecord{tenant: orgID, user: actor, action: "calendar.public_link_stop",

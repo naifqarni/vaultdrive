@@ -202,38 +202,15 @@ func (s *Server) calendarDirectory(c *ctx) (J, error) {
 	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
 		out = nil
 		joined := map[string]string{}
-		rows, err := tx.Query(`SELECT s.url, s.calendar_id FROM calendar_subscriptions s JOIN calendars c ON c.id=s.calendar_id
-			WHERE c.owner_user_id=? AND c.type=?`, c.userID, calTypeHolidays)
+		subs, err := store.OwnedSubscriptionURLs(c.Context(), tx, c.userID, calTypeHolidays)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var u, id string
-			if err := rows.Scan(&u, &id); err != nil {
-				rows.Close()
-				return err
-			}
+		for id, u := range subs {
 			joined[strings.TrimPrefix(u, holidayURLPrefix)] = id
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		offers := map[string][3]string{}
-		rows, err = tx.Query(`SELECT entry, calendar_id, passphrase, session_key FROM calendar_holiday_offers WHERE user_id=?`, c.userID)
+		offers, err := store.HolidayOffers(c.Context(), tx, c.userID)
 		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var e, id, p, k string
-			if err := rows.Scan(&e, &id, &p, &k); err != nil {
-				rows.Close()
-				return err
-			}
-			offers[e] = [3]string{id, p, k}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		for _, h := range holidayCountries {
@@ -247,19 +224,18 @@ func (s *Server) calendarDirectory(c *ctx) (J, error) {
 				if err != nil {
 					return err
 				}
-				o = [3]string{store.NewID(), pass, key}
-				if _, err := tx.Exec(`INSERT INTO calendar_holiday_offers(user_id,entry,calendar_id,passphrase,session_key,created) VALUES(?,?,?,?,?,?)`,
-					c.userID, h.entry(), o[0], o[1], o[2], store.Now()); err != nil {
+				o = store.HolidayOffer{Entry: h.entry(), CalendarID: store.NewID(), Passphrase: pass, SessionKey: key}
+				if err := store.AddHolidayOffer(c.Context(), tx, c.userID, o, store.Now()); err != nil {
 					return err
 				}
 			}
-			id := o[0]
+			id := o.CalendarID
 			if j, ok := joined[h.entry()]; ok {
 				id = j
 			}
 			out = append(out, J{"CalendarID": id, "Country": h.Country, "CountryCode": h.Code, "Hidden": false,
-				"Language": h.Language, "LanguageCode": h.LanguageCode, "Passphrase": o[1],
-				"SessionKey": J{"Key": o[2], "Algorithm": "aes256"}, "Timezones": h.Timezones})
+				"Language": h.Language, "LanguageCode": h.LanguageCode, "Passphrase": o.Passphrase,
+				"SessionKey": J{"Key": o.SessionKey, "Algorithm": "aes256"}, "Timezones": h.Timezones})
 		}
 		return nil
 	})
@@ -298,12 +274,10 @@ func (s *Server) joinHolidaysCalendar(c *ctx) (J, error) {
 	}
 	var out J
 	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
-		var entry, pass, sessionKey string
-		err := tx.QueryRow(`SELECT entry, passphrase, session_key FROM calendar_holiday_offers WHERE user_id=? AND calendar_id=?`,
-			c.userID, calID).Scan(&entry, &pass, &sessionKey)
-		if errors.Is(err, sql.ErrNoRows) {
-			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM calendar_members WHERE calendar_id=? AND user_id=?`, calID, c.userID).Scan(&n); err != nil {
+		offer, err := store.HolidayOfferFor(c.Context(), tx, c.userID, calID)
+		if errors.Is(err, store.ErrNotFound) {
+			n, err := store.CountUserCalendarMembers(c.Context(), tx, calID, c.userID)
+			if err != nil {
 				return err
 			}
 			if n > 0 {
@@ -314,24 +288,24 @@ func (s *Server) joinHolidaysCalendar(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		entry, pass, sessionKey := offer.Entry, offer.Passphrase, offer.SessionKey
 		h, ok := holidayCountryByEntry(entry)
 		if !ok {
 			return errNoHolidayOffer
 		}
-		var already int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM calendar_subscriptions s JOIN calendars c ON c.id=s.calendar_id
-			WHERE c.owner_user_id=? AND s.url=?`, c.userID, holidayURLPrefix+entry).Scan(&already); err != nil {
+		already, err := store.OwnsSubscriptionTo(c.Context(), tx, c.userID, holidayURLPrefix+entry)
+		if err != nil {
 			return err
 		}
-		if already > 0 {
+		if already {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "You already added this holidays calendar")
 		}
 		email, err := userAddressEmail(c.Context(), tx, c.userID, addressID)
 		if err != nil {
 			return err
 		}
-		var owned int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM calendars WHERE owner_user_id=?`, c.userID).Scan(&owned); err != nil {
+		owned, err := store.CountOwnedCalendars(c.Context(), tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if owned >= maxCalendarsPerUser {
@@ -368,10 +342,10 @@ func (s *Server) joinHolidaysCalendar(c *ctx) (J, error) {
 		key.ClearPrivateParams()
 
 		memberID, passID, keyID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
-		priority := 0
+		var priority int
 		if req.Priority != nil {
 			priority = *req.Priority
-		} else if err := tx.QueryRow(`SELECT COALESCE(MAX(priority),0)+1 FROM calendar_members WHERE user_id=?`, c.userID).Scan(&priority); err != nil {
+		} else if priority, err = store.NextCalendarPriority(c.Context(), tx, c.userID); err != nil {
 			return err
 		}
 		color := req.Color
@@ -382,30 +356,34 @@ func (s *Server) joinHolidaysCalendar(c *ctx) (J, error) {
 		if h.LanguageCode == "ar" {
 			name = "العطل الرسمية في " + "السعودية"
 		}
-		stmts := []struct {
-			q    string
-			args []any
-		}{
-			{`INSERT INTO calendars(id,owner_user_id,type,created) VALUES(?,?,?,?)`, []any{calID, c.userID, calTypeHolidays, now}},
-			{`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,description,color,display,priority,flags,created)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, []any{memberID, calID, c.userID, addressID, email, calPermOwns, name, "", color, 1, priority, calFlagActive, now}},
-			// Holidays are full-day events: no part-day reminders, and only
-			// the full-day ones the client asked for (not the column defaults).
-			{`INSERT INTO calendar_settings(id,member_id,calendar_id,default_part_day_notifications,default_full_day_notifications,makes_user_busy) VALUES(?,?,?,'[]',?,0)`,
-				[]any{store.NewID(), memberID, calID, notif}},
-			{`INSERT INTO calendar_passphrases(id,calendar_id,flags,created) VALUES(?,?,?,?)`, []any{passID, calID, calFlagActive, now}},
-			{`INSERT INTO calendar_member_passphrases(passphrase_id,member_id,passphrase,signature) VALUES(?,?,?,?)`,
-				[]any{passID, memberID, armored, req.Signature}},
-			{`INSERT INTO calendar_keys(id,calendar_id,passphrase_id,private_key,flags,created) VALUES(?,?,?,?,?,?)`,
-				[]any{keyID, calID, passID, lockedArmored, calKeyActive | calKeyPrimary, now}},
-			{`INSERT INTO calendar_subscriptions(calendar_id,url,status,create_time) VALUES(?,?,?,?)`,
-				[]any{calID, holidayURLPrefix + entry, subSyncing, now}},
-			{`DELETE FROM calendar_holiday_offers WHERE user_id=? AND calendar_id=?`, []any{c.userID, calID}},
+		cx := c.Context()
+		if err := store.AddCalendar(cx, tx, calID, c.userID, calTypeHolidays, now); err != nil {
+			return err
 		}
-		for _, st := range stmts {
-			if _, err := tx.Exec(st.q, st.args...); err != nil {
-				return err
-			}
+		if err := store.AddCalendarMember(cx, tx, store.CalendarMember{ID: memberID, CalendarID: calID, UserID: c.userID, AddressID: addressID,
+			Email: email, Permissions: calPermOwns, Name: name, Color: color, Display: 1, Priority: priority, Flags: calFlagActive}, now); err != nil {
+			return err
+		}
+		// Holidays are full-day events: no part-day reminders, and only
+		// the full-day ones the client asked for (not the column defaults).
+		if err := store.AddQuietCalendarSettings(cx, tx, store.NewID(), memberID, calID, "[]", notif); err != nil {
+			return err
+		}
+		if err := store.AddCalendarPassphrase(cx, tx, passID, calID, calFlagActive, now); err != nil {
+			return err
+		}
+		if err := store.AddMemberPassphrase(cx, tx, passID, memberID, armored, req.Signature); err != nil {
+			return err
+		}
+		if err := store.AddCalendarKey(cx, tx, store.CalendarKey{ID: keyID, CalendarID: calID, PassphraseID: passID,
+			PrivateKey: lockedArmored, Flags: calKeyActive | calKeyPrimary}, now); err != nil {
+			return err
+		}
+		if err := store.AddCalendarSubscription(cx, tx, calID, holidayURLPrefix+entry, subSyncing, now); err != nil {
+			return err
+		}
+		if err := store.DeleteHolidayOffer(cx, tx, c.userID, calID); err != nil {
+			return err
 		}
 		if err := addCalendarUserEvent(tx, c.userID, userEventCalendar, calActionCreate, calID); err != nil {
 			return err
@@ -432,8 +410,8 @@ func (s *Server) leaveHolidaysCalendar(c *ctx) (J, error) {
 		if _, err := c.calendarMember(tx, calID, calPermSuperOwner); err != nil {
 			return err
 		}
-		var typ int
-		if err := tx.QueryRow(`SELECT type FROM calendars WHERE id=?`, calID).Scan(&typ); err != nil {
+		typ, err := store.CalendarType(c.Context(), tx, calID)
+		if err != nil {
 			return err
 		}
 		if typ != calTypeHolidays {
