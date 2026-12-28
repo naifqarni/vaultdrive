@@ -86,6 +86,23 @@ func (s *Server) checkSignupCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	email, _, _ := emailToken(req.Token)
+	// Where sign-up is not open, whether an address has an account is only
+	// told to someone holding its code (signupVerifiedFirst).
+	first, err := s.signupVerifiedFirst(c)
+	if err != nil {
+		return nil, err
+	}
+	checkCode := func() error {
+		if s.emailVerificationOn() && (req.TokenType == "" || req.TokenType == "email") {
+			return s.checkEmailCode(email, req.Token, false)
+		}
+		return nil
+	}
+	if first {
+		if err := checkCode(); err != nil {
+			return nil, err
+		}
+	}
 	if email != "" {
 		taken, err := s.nameTaken(email)
 		if err != nil {
@@ -95,8 +112,8 @@ func (s *Server) checkSignupCode(c *ctx) (J, error) {
 			return nil, errf(422, codeAlreadyExists, "Email address already used")
 		}
 	}
-	if s.emailVerificationOn() && (req.TokenType == "" || req.TokenType == "email") {
-		if err := s.checkEmailCode(email, req.Token, false); err != nil {
+	if !first {
+		if err := checkCode(); err != nil {
 			return nil, err
 		}
 	}

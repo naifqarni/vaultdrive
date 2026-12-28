@@ -2,9 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql/driver"
-	"errors"
-	"fmt"
 	"time"
 )
 
@@ -45,50 +42,25 @@ func (s *Store) Listen(ctx context.Context, channel string, onConnect func(), fn
 }
 
 func (s *Store) listenOnce(ctx context.Context, channel string, onConnect func(), fn func(string)) error {
-	conn, err := s.DB.Conn(ctx)
+	// A listening connection is held for as long as the server runs, so it
+	// is opened outside the pool: taken from the pool, it would leave the
+	// pool one connection short for good, and a pool of one with nothing.
+	c, err := s.ownConn(ctx, "listen")
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	var listenErr error
-	rawErr := conn.Raw(func(dc any) error {
-		g, ok := dc.(*guardConn)
-		if !ok {
-			listenErr = fmt.Errorf("store: unexpected connection type %T", dc)
-			return driver.ErrBadConn
-		}
-		pc, ok := g.inner.(*pgConn)
-		if !ok {
-			listenErr = fmt.Errorf("store: unexpected connection type %T", g.inner)
-			return driver.ErrBadConn
-		}
-		c := pc.Conn.Conn()
-		if _, err := c.Exec(ctx, `SELECT pg_catalog.set_config('application_name', 'vaultdrive: listen', false)`); err != nil {
-			listenErr = err
-			return driver.ErrBadConn
-		}
-		if _, err := c.Exec(ctx, "LISTEN "+quoteIdent(channel)); err != nil {
-			listenErr = err
-			return driver.ErrBadConn
-		}
-		onConnect()
-		for {
-			n, err := c.WaitForNotification(ctx)
-			if err != nil {
-				listenErr = err
-				// Never pooled again: it is still listening.
-				return driver.ErrBadConn
-			}
-			fn(n.Payload)
-		}
-	})
-	if listenErr != nil {
-		return listenErr
+	defer func() { _ = c.Close(context.WithoutCancel(ctx)) }()
+	if _, err := c.Exec(ctx, "LISTEN "+quoteIdent(channel)); err != nil {
+		return err
 	}
-	if rawErr != nil && !errors.Is(rawErr, driver.ErrBadConn) {
-		return rawErr
+	onConnect()
+	for {
+		n, err := c.WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		fn(n.Payload)
 	}
-	return nil
 }
 
 func quoteIdent(s string) string {
