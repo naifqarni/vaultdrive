@@ -208,3 +208,42 @@ func TestPreparedStatementTakesItsCallersScope(t *testing.T) {
 		t.Errorf("a statement prepared under a system scope ran without one: %d rows", n)
 	}
 }
+
+// Moving a user to another organization moves their volumes too, through
+// triggers that update volumes the statement does not name. Those
+// functions run as their owner (enableRLS makes every trigger function
+// SECURITY DEFINER), so the move works from an unscoped or a tenant
+// statement, which run as the application role.
+func TestTenantMoveTriggersRunAsOwner(t *testing.T) {
+	st := openTest(t)
+	bg := context.Background()
+	sys := st.SystemQ("test")
+	var insecure []string
+	rows, err := sys.Query(`SELECT p.proname FROM pg_proc p WHERE p.pronamespace = current_schema()::regnamespace
+		AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var f string
+		if err := rows.Scan(&f); err != nil {
+			t.Fatal(err)
+		}
+		insecure = append(insecure, f)
+	}
+	rows.Close()
+	if len(insecure) > 0 {
+		t.Errorf("trigger functions not SECURITY DEFINER: %v", insecure)
+	}
+	for i, q := range []Q{st.With(bg), st.With(WithScope(bg, TenantScope("a", "z")))} {
+		tenant := fmt.Sprintf("a%d", i)
+		seedTenant(t, st, tenant)
+		if _, err := q.Exec(`UPDATE users SET tenant_id = ? WHERE id = ?`, "z", "u-"+tenant); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := sys.QueryRow(`SELECT tenant_id FROM volumes WHERE id = ?`, "v-"+tenant).Scan(&got); err != nil || got != "z" {
+			t.Errorf("statement %d: the user's volume has tenant %q after the move, want z (%v)", i, got, err)
+		}
+	}
+}
