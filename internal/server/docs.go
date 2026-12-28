@@ -204,6 +204,10 @@ func (c *ctx) document(want int) (*docAccess, error) {
 
 // --- storage of commits and updates (the relay's backend) ---
 
+// sharedCommitGrace is how old, in seconds, an update must be before a
+// commit folds it while another server has a room for the document.
+var sharedCommitGrace int64 = 5
+
 type docsBackend struct{ s *Server }
 
 func latestCommit(q querier, d rts.Doc) (id string, data []byte, created int64, err error) {
@@ -371,6 +375,20 @@ func lockLiveDocument(tx *sql.Tx, d rts.Doc) error {
 }
 
 func (b docsBackend) Commit(d rts.Doc) (string, int, error) {
+	// While another server has a room for the document, the commit stops
+	// at the first update younger than a few seconds: that server may
+	// still be reading it back (rts/peers.go), and folded rows are gone.
+	var young int64 = 1 << 62
+	if b.s.rts.Shared(d) {
+		young = store.Now() - sharedCommitGrace
+	}
+	return b.commitUpTo(d, young)
+}
+
+// commitUpTo folds the pending updates in sequence order, stopping at the
+// first one created after young. It folds a prefix only, so the DELETE
+// never removes a row it did not fold, whatever the servers' clocks say.
+func (b docsBackend) commitUpTo(d rts.Doc, young int64) (string, int, error) {
 	var id string
 	var folded int
 	ctx := store.WithLocks(store.System(context.Background(), "live editing: document updates"), docLockKey(d.LinkID))
@@ -392,18 +410,23 @@ func (b docsBackend) Commit(d rts.Doc) (string, int, error) {
 		// doc_updates:<link> before they insert, so their IDs are higher
 		// than every row this reads: the DELETE below removes only rows read
 		// here, and the rest stay pending.
-		rows, err := tx.Query(`SELECT seq, data FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, d.VolumeID, d.LinkID)
+		rows, err := tx.Query(`SELECT seq, data, created FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, d.VolumeID, d.LinkID)
 		if err != nil {
 			return err
 		}
 		var pending [][]byte
 		var last int64
 		for rows.Next() {
+			var q, created int64
 			var u []byte
-			if err := rows.Scan(&last, &u); err != nil {
+			if err := rows.Scan(&q, &u, &created); err != nil {
 				rows.Close()
 				return err
 			}
+			if created > young {
+				break
+			}
+			last = q
 			pending = append(pending, u)
 		}
 		rows.Close()

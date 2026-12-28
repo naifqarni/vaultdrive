@@ -547,8 +547,12 @@ func (h *Hub) leave(rm *room, c *conn) {
 		rm.timer = nil
 	}
 	if rm.pending > 0 {
-		if _, _, err := h.backend.Commit(rm.doc); err != nil {
+		id, _, err := h.backend.Commit(rm.doc)
+		if err != nil {
 			h.log.Error("rts commit", "err", err)
+		}
+		if id != "" && rm.shared.Load() && h.Peers != nil {
+			h.Peers.Commit(rm.doc, id)
 		}
 	}
 	h.mu.Lock()

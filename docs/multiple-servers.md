@@ -65,6 +65,12 @@ Hocuspocus does over Redis. No sticky load balancing is needed.
   they have not had. That covers updates stored before the other server knew
   to send them. Each update carries its sequence number, so an editor
   never gets one twice.
+- While both servers have the room, a commit leaves the last 5 seconds of
+  updates pending, so that the other server can still read back a large
+  one.
+- Presence and comments wait in a queue of their own and are dropped when
+  it is full, so a flood of them cannot hold up the messages that keep
+  rooms in step.
 - Presence, comments and new commits are relayed the same way. Presence
   too large for one message reaches only the editors on the same server.
 - A server whose listening connection drops may have missed messages. When it

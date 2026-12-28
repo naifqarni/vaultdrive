@@ -141,3 +141,39 @@ func TestPeersCatchUpWithoutRepeats(t *testing.T) {
 		t.Fatalf("b got %q", got)
 	}
 }
+
+// An update from the other server may arrive before its answer to hello:
+// the first message from it, whatever its kind, triggers the catch-up.
+func TestPeersUpdateBeforeHere(t *testing.T) {
+	b := &seqBackend{}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ha, hb := NewHub(b, log), NewHub(b, log)
+	ha.Peers, hb.Peers = quietPeers{}, quietPeers{}
+	doc := Doc{"vol", "link"}
+	u := func(s string) []byte { return MarshalDocumentUpdate([]byte(s), 1, "alice", s) }
+
+	cb := testConn("")
+	if _, err := hb.join(doc, cb); err != nil {
+		t.Fatal(err)
+	}
+	ca := testConn("")
+	rmA, err := ha.join(doc, ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatesSent(t, cb)
+	if err := rmA.updates(ca, [][]byte{u("u1")}); err != nil { // a not shared yet: not announced
+		t.Fatal(err)
+	}
+	ha.PeerHello(doc)
+	if err := rmA.updates(ca, [][]byte{u("u2")}); err != nil { // announced
+		t.Fatal(err)
+	}
+	seqs, ups, _ := b.UpdatesBetween(doc, 2, 2)
+	hb.PeerUpdates(doc, seqs, ups, 2, 2, 1) // before here
+	hb.PeerHere(doc)
+	got := updatesSent(t, cb)
+	if len(got) != 2 || !bytes.Equal(got[0], u("u1")) || !bytes.Equal(got[1], u("u2")) {
+		t.Fatalf("b got %q", got)
+	}
+}

@@ -75,7 +75,9 @@ func (h *Hub) Shared(d Doc) bool {
 }
 
 // markShared marks the room shared. If it was not, the connections are sent
-// the pending updates again. The caller holds rm.mu, so no local write is in
+// the pending updates again. Every message from another server marks it,
+// through here: an update may arrive before the answer to hello does, and
+// the resend must not be skipped. The caller holds rm.mu, so no local write is in
 // flight.
 func (rm *room) markShared() {
 	if rm.shared.Swap(true) {
@@ -192,7 +194,7 @@ func (h *Hub) PeerUpdates(d Doc, seqs []int64, updates [][]byte, first, last int
 	}
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	rm.shared.Store(true)
+	rm.markShared()
 	if updates == nil {
 		pb, ok := h.backend.(PeerBackend)
 		if !ok {
@@ -224,7 +226,7 @@ func (h *Hub) PeerEvents(d Doc, msg []byte) {
 	}
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	rm.shared.Store(true)
+	rm.markShared()
 	for o := range rm.conns {
 		o.enqueue(msg)
 	}
@@ -239,7 +241,7 @@ func (h *Hub) PeerCommit(d Doc, commitID string) {
 	}
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	rm.shared.Store(true)
+	rm.markShared()
 	rm.pending = 0
 	rm.announceLocal(commitID)
 }

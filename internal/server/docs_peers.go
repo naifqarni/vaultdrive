@@ -24,7 +24,11 @@ const (
 	docsChannel = "vaultdrive_docs"
 	// Postgres refuses a NOTIFY payload of 8000 bytes or more.
 	maxDocsPayload = 7900
-	docsPeerQueue  = 1024
+	// Presence and comments wait in a queue of their own, and are dropped
+	// when it is full, so that they can never hold up the messages that
+	// keep rooms in step.
+	docsPeerQueue   = 4096
+	docsEventsQueue = 256
 )
 
 // Kinds of message.
@@ -54,32 +58,38 @@ type docsPeerMsg struct {
 	Reason string   `json:"r,omitempty"`
 }
 
-// docsPeers sends this server's messages, in order, on one goroutine
-// (run). The hub calls it holding a room's lock, so it never blocks: when
-// the queue is full, events are dropped and the rest wait for a moment.
+// docsPeers sends this server's messages on one goroutine (run), control
+// messages first. The hub calls it holding a room's lock, so it never
+// blocks.
 type docsPeers struct {
-	s     *Server
-	id    string
-	queue chan docsPeerMsg
+	s      *Server
+	id     string
+	queue  chan docsPeerMsg
+	events chan docsPeerMsg
 }
 
 func newDocsPeers(s *Server) *docsPeers {
 	b := make([]byte, 12)
 	rand.Read(b)
-	return &docsPeers{s: s, id: hex.EncodeToString(b), queue: make(chan docsPeerMsg, docsPeerQueue)}
+	return &docsPeers{s: s, id: hex.EncodeToString(b), queue: make(chan docsPeerMsg, docsPeerQueue),
+		events: make(chan docsPeerMsg, docsEventsQueue)}
 }
 
 func (p *docsPeers) send(m docsPeerMsg) {
 	m.Server = p.id
+	q := p.queue
+	if m.Kind == peerEvents {
+		q = p.events
+	}
 	select {
-	case p.queue <- m:
+	case q <- m:
 	default:
 		if m.Kind == peerEvents {
 			return // presence is sent again soon
 		}
-		// A full queue means the database is not answering: the other
-		// servers' editors are already stalled. Their rights checks and
-		// reconnects catch up.
+		// Thousands of control messages waiting mean the database is not
+		// answering, and the other servers' editors are stalled anyway.
+		// Their rights checks and reconnects catch up.
 		p.s.log.Warn("live editing: queue to the other servers full, message dropped", "kind", m.Kind)
 	}
 }
@@ -105,20 +115,26 @@ func (p *docsPeers) Disconnect(d rts.Doc, code websocket.StatusCode, reason stri
 
 func (p *docsPeers) run(ctx context.Context) {
 	for {
+		var m docsPeerMsg
 		select {
-		case <-ctx.Done():
-			return
-		case m := <-p.queue:
-			payload, err := json.Marshal(m)
-			if err != nil || len(payload) > maxDocsPayload {
-				continue // events too large for one message: this server's editors still get them
+		case m = <-p.queue:
+		default:
+			select {
+			case <-ctx.Done():
+				return
+			case m = <-p.queue:
+			case m = <-p.events:
 			}
-			nctx, cancel := context.WithTimeout(store.System(ctx, "live editing: other servers"), 5*time.Second)
-			if err := store.Notify(nctx, p.s.st.With(nctx), docsChannel, string(payload)); err != nil && ctx.Err() == nil {
-				p.s.log.Error("live editing: telling the other servers", "kind", m.Kind, "err", err)
-			}
-			cancel()
 		}
+		payload, err := json.Marshal(m)
+		if err != nil || len(payload) > maxDocsPayload {
+			continue // events too large for one message: this server's editors still get them
+		}
+		nctx, cancel := context.WithTimeout(store.System(ctx, "live editing: other servers"), 5*time.Second)
+		if err := store.Notify(nctx, p.s.st.With(nctx), docsChannel, string(payload)); err != nil && ctx.Err() == nil {
+			p.s.log.Error("live editing: telling the other servers", "kind", m.Kind, "err", err)
+		}
+		cancel()
 	}
 }
 

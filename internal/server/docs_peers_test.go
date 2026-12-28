@@ -96,10 +96,41 @@ func TestDocsEditingAcrossServers(t *testing.T) {
 		t.Fatalf("relayed presence: %+v", ev[0])
 	}
 
-	// A commit made on one server is announced on both.
+	// A commit made on one server is announced on both. While both servers
+	// have the document open, a commit leaves the last few seconds of
+	// updates pending; without that grace it folds everything.
+	defer server.SetSharedCommitGrace(0)()
 	a.send(rts.MarshalClientEvents(&rts.Event{Type: rts.EventDebugCommit, Version: 1, Timestamp: 1, AuthorAddress: &addr}))
 	idA := commitID(t, a.expectEvents(rts.EventCommitUpdated)[0])
 	if idB := commitID(t, b.expectEvents(rts.EventCommitUpdated)[0]); idB != idA {
 		t.Fatalf("commit announced as %s on a, %s on b", idA, idB)
+	}
+}
+
+// A commit that leaves young updates pending folds only a prefix in
+// sequence order: an older update stored after a younger one (servers'
+// clocks differ) is neither folded nor deleted.
+func TestDocsCommitGraceFoldsPrefix(t *testing.T) {
+	c, st, srv := newServerWith(t, server.Config{})
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := c.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	v, root := c.bootstrap()
+	doc := c.createDoc(v, root, 1)
+	q := st.SystemQ("test")
+	for _, created := range []int64{100, 300, 150} { // the third: a server whose clock is behind
+		if _, err := q.Exec(`INSERT INTO doc_updates(volume_id,link_id,data,created) VALUES(?,?,?,?)`, v, doc, randBytes(10), created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, folded, err := srv.CommitDocUpTo(v, doc, 200); err != nil || folded != 1 {
+		t.Fatalf("folded %d: %v", folded, err)
+	}
+	var left int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM doc_updates WHERE volume_id=? AND link_id=?`, v, doc).Scan(&left); err != nil || left != 2 {
+		t.Fatalf("%d updates left pending, want 2: %v", left, err)
 	}
 }
