@@ -415,6 +415,12 @@ func (s *Server) localSessions(c *ctx) (J, error) {
 	email := c.r.URL.Query().Get("Email")
 	out := []J{}
 	for uid, userID := range s.browserSessions(c.r) {
+		// Not the accounts that may not sign in on this host (org_home.go).
+		if ok, err := s.mayUseHost(c.r, userID); err != nil {
+			return nil, err
+		} else if !ok {
+			continue
+		}
 		var name, display string
 		var localID int
 		if err := c.db().QueryRowContext(c.Context(), `SELECT u.name, u.display_name, COALESCE(i.local_id,0) FROM users u

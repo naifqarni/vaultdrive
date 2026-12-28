@@ -46,9 +46,12 @@ func (s *Server) orgHomeOnly(org string) bool {
 	return ok && home.used != 0 && s.now().Unix() >= home.mainUntil
 }
 
-// noteOrgHomeUsed records, once, that an account of the organization org
-// reached the API on the organization's own address with a session.
-func (s *Server) noteOrgHomeUsed(r *http.Request, org string) {
+// noteOrgHomeUsed records, once, that a member of the organization org
+// reached the API on the organization's own address with a full session.
+// Its guests do not count: the organization did not choose them as people
+// who prove its address works.
+func (s *Server) noteOrgHomeUsed(c *ctx, org string) {
+	r := c.r
 	if host, ok := s.hostOrg(r); !ok || host != org {
 		return
 	}
@@ -60,6 +63,10 @@ func (s *Server) noteOrgHomeUsed(r *http.Request, org string) {
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
+	var guestOf string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT guest_of FROM users WHERE id=?`, c.userID).Scan(&guestOf); err != nil || guestOf != "" {
+		return
+	}
 	res, err := s.st.DB.ExecContext(ctx, `UPDATE org_domains SET home_used=? WHERE org_id=? AND verified=1 AND home_used=0`, s.now().Unix(), org)
 	if err != nil {
 		s.log.Error("custom domains: recording the first use of an address", "org", org, "err", err)
@@ -67,7 +74,7 @@ func (s *Server) noteOrgHomeUsed(r *http.Request, org string) {
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
 		s.log.Info("custom domains: the organization's own address works; its accounts now sign in there only", "org", org)
-		s.appendAudit(ctx, auditRecord{tenant: org, user: "system", action: "org.domain_in_use", target: "organization=" + org, ip: s.clientIP(r)})
+		s.appendAudit(ctx, auditRecord{tenant: org, user: c.userID, session: c.uid, action: "org.domain_in_use", target: "organization=" + org + ",host=" + hostName(r.Host), ip: s.clientIP(r)})
 	}
 	s.reloadOrgHosts(ctx)
 	s.announceCacheDrop(cacheHosts, "")
@@ -118,4 +125,22 @@ func (a *adminAPI) setMainUntil(r *http.Request, id string, until int64) error {
 	a.s.reloadOrgHosts(r.Context())
 	a.s.announceCacheDrop(cacheHosts, "")
 	return nil
+}
+
+// resetHomeUsed forgets that the organization's address was used, so its
+// accounts can use the main address again until it is used once more: for
+// an address that was marked as working before it really did.
+func (a *adminAPI) resetHomeUsed(r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_domains SET home_used=0 WHERE org_id=?`, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, adminErr(http.StatusNotFound, "This organization has no web address")
+	}
+	a.s.reloadOrgHosts(r.Context())
+	a.s.announceCacheDrop(cacheHosts, "")
+	a.record(r, id, "operator.org_home_reset", "organization="+id)
+	return a.orgDomain(r)
 }

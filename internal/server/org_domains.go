@@ -560,6 +560,7 @@ func (a *adminAPI) domainRoutes(mux *adminMux) {
 	a.handle(mux, "POST /api/organizations/{id}/domain/check", a.checkOrgDomain)
 	a.handle(mux, "PUT /api/organizations/{id}/domain/main-address", a.allowMainAddress)
 	a.handle(mux, "DELETE /api/organizations/{id}/domain/main-address", a.closeMainAddress)
+	a.handle(mux, "DELETE /api/organizations/{id}/domain/home-used", a.resetHomeUsed)
 	a.handle(mux, "GET /api/domains", a.listDomains)
 }
 

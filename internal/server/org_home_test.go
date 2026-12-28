@@ -95,6 +95,27 @@ func TestOrgHomeOnly(t *testing.T) {
 	if status, _ := loginOn(s.c, "", "alice"); status != 422 {
 		t.Fatal("alice on the main address once closed")
 	}
+	// The operator can also forget that the address was used.
+	if got := s.admin.ok("DELETE", s.domainPath(s.acme)+"/home-used", nil)["Domain"].(J); got["HomeOnly"] != false || got["HomeUsed"] != float64(0) {
+		t.Fatalf("home use forgotten: %v", got)
+	}
+	if status, _ := loginOn(s.c, "", "alice"); status != 200 {
+		t.Fatal("alice on the main address once forgotten")
+	}
+	if status, _ := s.admin.call("DELETE", s.domainPath(s.rival)+"/home-used", nil); status != 404 {
+		t.Fatal("forgetting for an organization without an address")
+	}
+	if got := s.admin.ok("GET", "/api/audit?q=operator.org_home_reset", nil); len(auditActions(got)) != 1 {
+		t.Errorf("audit log: %v", got)
+	}
+	// The next full session there marks it again, recorded with who it was.
+	home.ok("GET", "/core/v4/users", nil)
+	if got := s.admin.ok("GET", s.domainPath(s.acme), nil)["Domain"].(J); got["HomeOnly"] != true {
+		t.Fatalf("used again: %v", got)
+	}
+	if got := s.admin.ok("GET", "/api/audit?q=org.domain_in_use", nil); len(auditActions(got)) != 2 {
+		t.Errorf("first-use audit events: %v", got)
+	}
 	log := s.admin.ok("GET", "/api/audit?q=operator.org_main_address", nil)
 	text := strings.Join(auditActions(log), " ")
 	for _, want := range []string{"operator.org_main_address_allowed", "operator.org_main_address_closed"} {

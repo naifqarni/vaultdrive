@@ -123,9 +123,6 @@ func (s *Server) authenticate(c *ctx) error {
 	if !s.tenantMayUseHost(c.r, tenantID) {
 		return unauthorized
 	}
-	if tenantID != "" {
-		s.noteOrgHomeUsed(c.r, tenantID)
-	}
 	// Suspending or disabling ends the account's sessions; one made in
 	// that very moment stops working here (session_tokens.go ends it at
 	// its next refresh).
@@ -180,6 +177,13 @@ func (s *Server) authenticate(c *ctx) error {
 			s.auditTwoFactorRefusal(c)
 		}
 		return err
+	}
+	// A full session of one of the organization's own accounts on its
+	// address: the address works (org_home.go). Only after every check
+	// above, so a suspended member, a blocked network or a sign-in still
+	// waiting for its second factor cannot close the main address.
+	if tenantID != "" && limit == "" {
+		s.noteOrgHomeUsed(c, tenantID)
 	}
 	return nil
 }

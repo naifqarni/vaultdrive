@@ -218,6 +218,7 @@ const AR = {
   "Main address allowed": "العنوان الرئيسي مسموح",
   "This address only": "هذا العنوان فقط",
   "Not used yet": "لم يُستخدم بعد",
+  "Mark as not used yet": "اعتباره غير مستخدم بعد",
   "Remove": "إزالة",
   "People use {drive} and sign in at {account}.": "يستخدم الأشخاص {drive} ويسجّلون الدخول عبر {account}.",
   "Give the organization its own address under {domain}. Its people then use drive.<name>.{domain} and see only their company's sign-in.": "امنح المؤسسة عنوانًا خاصًا تحت {domain}. يستخدم موظفوها عندها drive.<name>.{domain} ولا يرون إلا صفحة دخول شركتهم.",
@@ -995,7 +996,7 @@ function homeOnlyBlock(o, box, reload, cur, path) {
     controls = el("div", { class: "row" }, hours, action(t("Allow the main address"), async () => {
       await api("PUT", path + "/main-address", { Hours: Number(hours.value) });
       await again();
-    }));
+    }), action(t("Mark as not used yet"), async () => { await api("DELETE", path + "/home-used"); await again(); }));
   }
   return el("div", { class: "callout", "data-testid": "home-only" }, el("p", {}, el("b", {}, t("Where its people sign in")), " ", chipEl), el("p", { class: "sub" }, text), controls);
 }
