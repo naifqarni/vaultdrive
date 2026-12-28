@@ -579,10 +579,26 @@ test('f. on the organization\'s own address the sign-in page offers single sign-
             await owner.page.locator('#password').fill(itAdmin.password);
             await owner.page.keyboard.press('Enter');
             await owner.page.waitForURL((u) => /^\/u\/\d+\//.test(u.pathname), { timeout: 90_000 });
-            // The address the page needed before, for the owner's password form, still opens it.
         } finally {
             await owner.context.close();
         }
+
+        // Used once, the organization's address is the only one its accounts sign in on: the main
+        // address answers the owner's name as an unknown one.
+        const elsewhere = await newBrowser();
+        try {
+            await elsewhere.page.goto(hostUrl('account', '/login'));
+            await elsewhere.page.locator('#username').fill(itAdmin.email);
+            await elsewhere.page.keyboard.press('Enter');
+            await elsewhere.page.locator('#password').fill(itAdmin.password);
+            await elsewhere.page.keyboard.press('Enter');
+            await expect(elsewhere.page.getByText(/Incorrect login credentials/i).first()).toBeVisible({ timeout: 30_000 });
+            expect(new URL(elsewhere.page.url()).host).toBe(`account.${domain}:${port}`);
+            await shot(elsewhere.page, 'main-address-refused');
+        } finally {
+            await elsewhere.context.close();
+        }
+        // The address the page needed before, for the owner's password form, still opens it.
         const old = await newBrowser();
         try {
             await old.page.goto(orgUrl('/login?password=1'));
@@ -634,9 +650,9 @@ test('f. on the organization\'s own address the sign-in page offers single sign-
             await r.context.close();
         }
     } finally {
-        // The next test signs in on the main address, which an organization with its own address
-        // does not send to its provider.
-        sqlRun(sqlDB, `DELETE FROM org_domains WHERE org_id=?`, [orgID]);
+        // The next test signs in on the main address, and uses a session made there: the operator
+        // removes the address again (which every node stops using at once).
+        await operator('DELETE', `/api/organizations/${orgID}/domain`);
     }
 });
 

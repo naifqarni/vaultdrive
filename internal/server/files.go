@@ -308,7 +308,11 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	if req.VolumeID != nil {
 		volumeID = *req.VolumeID
 	} else if req.ShareID != nil {
-		c.db().QueryRow(`SELECT volume_id FROM shares WHERE id=?`, *req.ShareID).Scan(&volumeID)
+		v, err := store.ShareVolume(c.Context(), c.db(), *req.ShareID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		volumeID = v // an unknown share leaves it empty, which accessTo refuses
 	}
 	a, err := c.accessTo(volumeID)
 	if err != nil {
@@ -324,10 +328,11 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	}
 	var email sql.NullString
 	if req.AddressID != nil && *req.AddressID != "" && !a.public {
-		if err := c.db().QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, *req.AddressID, c.userID).Scan(&email); err != nil {
+		addr, err := store.UserAddressEmail(c.Context(), c.db(), c.userID, *req.AddressID)
+		if err != nil {
 			return nil, errf(422, codeInvalidValue, "Unknown address")
 		}
-		email.String = publicEmail(email.String)
+		email = sql.NullString{String: publicEmail(addr), Valid: true}
 	}
 	base := c.baseURL()
 	var uploadLinks, thumbLinks []J
@@ -345,13 +350,8 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		}
 		// Asking again for the same index replaces the earlier, unfinished block.
 		add := func(kind, idx int, encSig *string, verifier any) (string, error) {
-			if _, err := tx.Exec(detachBlocks+`revision_id=? AND kind=? AND idx=?`, rev.ID, kind, idx); err != nil {
-				return "", err
-			}
-			id := store.NewID()
-			_, err := tx.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,enc_signature,signature_email,verifier) VALUES(?,?,?,?,?,?,?,?)`,
-				id, rev.ID, volumeID, kind, idx, optStr(encSig), nullStr(email), verifier)
-			return id, err
+			return store.AnnounceBlock(c.Context(), tx, store.DraftBlock{RevisionID: rev.ID, VolumeID: volumeID, Kind: kind, Index: idx,
+				EncSignature: optNull(encSig), Email: email, Verifier: verifier})
 		}
 		for _, b := range req.BlockList {
 			if b.Index < 1 {
@@ -540,24 +540,22 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := func() error {
-		var volumeID, revisionID string
-		var kind, uploaded int
-		var verifier sql.NullString
-		err := s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT volume_id, revision_id, kind, uploaded, verifier FROM blocks WHERE id=?`, id).
-			Scan(&volumeID, &revisionID, &kind, &uploaded, &verifier)
-		if errors.Is(err, sql.ErrNoRows) || revisionID == "" {
+		sq := s.st.SystemQ("block upload with a signed storage token")
+		target, err := store.BlockForUpload(r.Context(), sq, id)
+		if errors.Is(err, store.ErrNotFound) {
 			return errStorageGone
 		}
 		if err != nil {
 			return err
 		}
+		volumeID, revisionID, kind, verifier := target.VolumeID, target.RevisionID, target.Kind, target.Verifier
 		// Blocks of a committed revision are immutable: an upload token that
 		// is still valid must not rewrite the content of an active file.
-		var revState int
-		if err := s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT state FROM revisions WHERE id=?`, revisionID).Scan(&revState); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errStorageGone
-			}
+		revState, err := store.RevisionState(r.Context(), sq, revisionID)
+		if errors.Is(err, store.ErrNotFound) {
+			return errStorageGone
+		}
+		if err != nil {
 			return err
 		}
 		if revState != revDraft {
@@ -567,8 +565,8 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		// lost response); the new bytes replace the old ones.
 		var oldSize int64
 		var oldHash string
-		if uploaded == 1 {
-			s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT COALESCE(size,0), hash FROM blocks WHERE id=?`, id).Scan(&oldSize, &oldHash)
+		if target.Uploaded {
+			oldSize, oldHash = target.Size, target.Hash
 		}
 		release, err := s.blockBuffer(r.Context())
 		if err != nil {
@@ -602,17 +600,17 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		}
 		sum := sha256.Sum256(data)
 		hash := base64.StdEncoding.EncodeToString(sum[:])
-		if uploaded == 1 && hash == oldHash {
+		if target.Uploaded && hash == oldHash {
 			// The same bytes again: nothing to write.
-			return store.TouchUpload(r.Context(), s.st.SystemQ("block upload with a signed storage token"), revisionID, s.now().Unix())
+			return store.TouchUpload(r.Context(), sq, revisionID, s.now().Unix())
 		}
 		size := int64(len(data))
-		if err := s.quotaLeft(s.st.SystemQ("block upload with a signed storage token"), volumeID, size-oldSize); err != nil {
+		if err := s.quotaLeft(sq, volumeID, size-oldSize); err != nil {
 			return err
 		}
 		if kind == blockContent && verifier.Valid {
-			var ckp string
-			if err := s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT l.content_key_packet FROM links l JOIN revisions r ON r.link_id=l.id WHERE r.id=?`, revisionID).Scan(&ckp); err != nil {
+			ckp, err := store.RevisionContentKey(r.Context(), sq, revisionID)
+			if err != nil {
 				return err
 			}
 			code, err := verificationCode(ckp)
@@ -687,25 +685,14 @@ func (s *Server) attachBlockData(revisionID, id, key string, size int64, hash st
 	var replaced string
 	err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		replaced = ""
-		var old string
-		var had int
-		err := tx.QueryRow(`SELECT b.storage_key, b.uploaded FROM blocks b JOIN revisions r ON r.id=b.revision_id
-			WHERE b.id=? AND r.id=? AND r.state=0`, id, revisionID).Scan(&old, &had)
-		if errors.Is(err, sql.ErrNoRows) {
+		old, had, err := store.AttachBlockData(ctx, tx, revisionID, id, key, size, hash)
+		if errors.Is(err, store.ErrNotFound) {
 			return errStorageGone
 		}
 		if err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=?, storage_key=? WHERE id=? AND revision_id=?`,
-			size, hash, key, id, revisionID)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return errStorageGone
-		}
-		if had == 1 || old != "" {
+		if had {
 			replaced = blockKey(id, old)
 		}
 		return nil
@@ -726,9 +713,8 @@ func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, r, err)
 		return
 	}
-	var key string
-	err := s.st.SystemQ("block download with a signed storage token").QueryRow(`SELECT storage_key FROM blocks WHERE id=?`, id).Scan(&key)
-	if errors.Is(err, sql.ErrNoRows) {
+	key, err := store.BlockStorageKey(r.Context(), s.st.SystemQ("block download with a signed storage token"), id)
+	if errors.Is(err, store.ErrNotFound) {
 		s.writeErr(w, r, errStorageGone)
 		return
 	}
@@ -795,7 +781,7 @@ func commit(cx context.Context, tx *sql.Tx, volumeID, actor string, l *link, rev
 	if l.State == stateDraft {
 		typ = evCreate
 	}
-	if err := savePhoto(tx, volumeID, l, req.Photo); err != nil {
+	if err := savePhoto(cx, tx, volumeID, l, req.Photo); err != nil {
 		return err
 	}
 	committed := *l
@@ -979,18 +965,15 @@ func (s *Server) getThumbnails(c *ctx) (J, error) {
 	base := c.baseURL()
 	thumbs, errs := []J{}, []J{}
 	for _, id := range req.ThumbnailIDs {
-		var n int
-		if err := c.db().QueryRow(`SELECT COUNT(*) FROM blocks WHERE id=? AND volume_id=? AND kind=1 AND uploaded=1 AND revision_id<>''`, id, volumeID).Scan(&n); err != nil {
+		n := 1
+		linkID, err := store.ThumbnailLink(c.Context(), c.db(), volumeID, id)
+		if errors.Is(err, store.ErrNotFound) {
+			n = 0
+		} else if err != nil {
 			return nil, err
 		}
-		if n == 1 && !a.owner {
-			var linkID string
-			if err := c.db().QueryRow(`SELECT r.link_id FROM revisions r JOIN blocks b ON b.revision_id=r.id WHERE b.id=?`, id).Scan(&linkID); err != nil {
-				return nil, err
-			}
-			if a.need(c.db(), linkID, permRead) != nil {
-				n = 0
-			}
+		if n == 1 && !a.owner && a.need(c.db(), linkID, permRead) != nil {
+			n = 0
 		}
 		if n == 0 {
 			errs = append(errs, J{"ThumbnailID": id, "Error": "Thumbnail not found", "Code": codeNotExists})
@@ -1144,8 +1127,9 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 					}
 				}
 			}
-			if _, err := tx.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,hash,size,enc_signature,signature_email,uploaded) VALUES(?,?,?,?,?,?,?,?,?,1)`,
-				p.id, revisionID, volumeID, p.kind, p.idx, base64.StdEncoding.EncodeToString(p.hash), p.size, optStr(encSig), optStr(meta.SignatureEmail)); err != nil {
+			if err := store.AddUploadedBlock(c.Context(), tx, store.UploadedBlock{ID: p.id, RevisionID: revisionID, VolumeID: volumeID,
+				Kind: p.kind, Index: p.idx, Hash: base64.StdEncoding.EncodeToString(p.hash), Size: p.size,
+				EncSignature: optNull(encSig), Email: optNull(meta.SignatureEmail)}); err != nil {
 				return err
 			}
 		}

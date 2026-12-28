@@ -2,6 +2,8 @@ ADMIN DELETE /api/mail/{id}
 ADMIN DELETE /api/organizations/{id}
 ADMIN DELETE /api/organizations/{id}/deletion
 ADMIN DELETE /api/organizations/{id}/domain
+ADMIN DELETE /api/organizations/{id}/domain/home-used
+ADMIN DELETE /api/organizations/{id}/domain/main-address
 ADMIN DELETE /api/organizations/{id}/networks
 ADMIN DELETE /api/organizations/{id}/realm
 ADMIN DELETE /api/organizations/{id}/sso
@@ -59,6 +61,7 @@ ADMIN POST /api/users/{id}/2fa/reset
 ADMIN POST /api/users/{id}/suspend
 ADMIN POST /api/users/{id}/unsuspend
 ADMIN PUT /api/organizations/{id}/domain
+ADMIN PUT /api/organizations/{id}/domain/main-address
 ADMIN PUT /api/organizations/{id}/limits
 ADMIN PUT /api/organizations/{id}/realm
 ADMIN PUT /api/organizations/{id}/sso

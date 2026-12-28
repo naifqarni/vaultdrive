@@ -407,7 +407,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 			if !proved && !passwordScope {
 				return errNeedPassword()
 			}
-			if err := handOverHeldVolumes(tx, org.id, r.userID.String); err != nil {
+			if err := handOverHeldVolumes(c.Context(), tx, org.id, r.userID.String); err != nil {
 				return err
 			}
 			if err := demoteMember(tx, r.id); err != nil {

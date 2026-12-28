@@ -193,6 +193,14 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 	if !userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeForkPending, "The fork has not been approved yet")
 	}
+	// A fork starts a session only where the account may use one
+	// (mayUseHost, org_home.go): not another organization's address, and
+	// not the main address for an organization whose own address works.
+	if ok, err := s.mayUseHost(c.r, userID.String); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, errNotFound
+	}
 	res, err := c.db().Exec(`DELETE FROM session_forks WHERE selector=?`, sel)
 	if err != nil {
 		return nil, err

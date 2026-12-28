@@ -245,6 +245,12 @@ func (s *Server) authJoinLink(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Only where the account may sign in (mayUseHost, org_home.go).
+	if ok, err := s.mayUseHost(c.r, userID); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This invitation link is invalid or has expired. Ask your administrator to send a new one")
+	}
 	// The organization's session limits (org_session_limits.go).
 	kind := signInKindOf(c.r.Header.Get("x-pm-appversion"))
 	defer s.lockSignIns(userID)()

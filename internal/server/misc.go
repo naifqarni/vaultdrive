@@ -223,6 +223,15 @@ func (s *Server) cloneBlock(oldID, newID string) error {
 	return s.blocks.Copy(context.Background(), oldID, newID)
 }
 
+// copiesAsPhoto reports whether a copy is made as a photo: a file sent
+// with photo metadata, into a photos volume.
+func copiesAsPhoto(cx context.Context, q querier, withPhoto bool, targetVolume string) (bool, error) {
+	if !withPhoto {
+		return false, nil
+	}
+	return isPhotoVolume(cx, q, targetVolume)
+}
+
 // copyLink copies a file, or a folder with everything active below it, into
 // a folder of the same or another volume of the caller.
 //
@@ -300,14 +309,17 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		// holds the photos added to it from the timeline.
 		conflict := func(hash string) error {
 			if parentLink.Type == linkAlbum {
-				return albumNameConflict(tx, targetVolume, parentLink.ID, hash)
+				return albumNameConflict(c.Context(), tx, targetVolume, parentLink.ID, hash)
 			}
 			return nameConflict(c.Context(), tx, targetVolume, parentLink.ID, hash, "")
 		}
 		if err := conflict(req.Hash); err != nil {
 			return err
 		}
-		photo := req.Photos != nil && src.Type == linkFile && volumeType(tx, targetVolume) == volumeTypePhotos
+		photo, err := copiesAsPhoto(c.Context(), tx, req.Photos != nil && src.Type == linkFile, targetVolume)
+		if err != nil {
+			return err
+		}
 		if !photo {
 			newRootID, err = s.copyTree(c.Context(), tx, volumeID, targetVolume, wantProfile, src, copyTop{
 				parent: req.TargetParentLinkID, name: req.Name, hash: req.Hash, pass: req.NodePassphrase,
@@ -322,7 +334,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		// A photo is copied with its photo metadata, so it shows on the
 		// target timeline or album, and with its related photos. A plain
 		// Drive file saved to Photos becomes a photo of its own.
-		srcPhoto, err := getPhoto(tx, src.ID)
+		srcPhoto, err := getPhoto(c.Context(), tx, src.ID)
 		if err != nil && !errors.Is(err, errNotFound) {
 			return err
 		}
@@ -330,7 +342,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			return unprocessable(codeInvalidRequirements, "Only a main photo can be copied with its related photos")
 		}
 		if parentLink.Type == linkAlbum {
-			n, err := albumPhotoCount(tx, parentLink.ID)
+			n, err := albumPhotoCount(c.Context(), tx, parentLink.ID)
 			if err != nil {
 				return err
 			}
@@ -344,7 +356,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			if err != nil {
 				return err
 			}
-			rp, err := getPhoto(tx, rl.ID)
+			rp, err := getPhoto(c.Context(), tx, rl.ID)
 			if err != nil && !errors.Is(err, errNotFound) {
 				return err
 			}
@@ -389,7 +401,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 				return err
 			}
 		}
-		if err := touchAlbum(tx, req.TargetParentLinkID); err != nil {
+		if err := touchAlbum(c.Context(), tx, req.TargetParentLinkID); err != nil {
 			return err
 		}
 		return addActivity(tx, targetVolume, activity{Action: actCopy, Actor: c.userID, LinkID: newRootID, ParentID: req.TargetParentLinkID, LinkType: src.Type})
@@ -409,7 +421,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 // captureTimeOf is a photo's capture time, or for a plain Drive file the
 // time it was created, which stands in until the client sets one.
 func captureTimeOf(q querier, l *link) (int64, error) {
-	p, err := getPhoto(q, l.ID)
+	p, err := getPhoto(context.TODO(), q, l.ID)
 	if errors.Is(err, errNotFound) {
 		return l.Created, nil
 	}
