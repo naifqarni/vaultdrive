@@ -73,8 +73,8 @@ func (s *Server) calendarSubscriptionRoutes() {
 func init() {
 	calendarModelEventObjects[calModelSubscription] = struct {
 		Field string
-		JSON  func(q querier, m *calMember, objectID string) (J, error)
-	}{"CalendarSubscriptions", func(q querier, m *calMember, id string) (J, error) {
+		JSON  func(cx context.Context, q dbQuerier, m *calMember, objectID string) (J, error)
+	}{"CalendarSubscriptions", func(cx context.Context, q dbQuerier, m *calMember, id string) (J, error) {
 		sub, err := calendarSubscriptionJSON(q, id)
 		if err != nil {
 			return nil, err
