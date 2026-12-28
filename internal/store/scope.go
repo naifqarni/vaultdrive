@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 )
 
 // Organization scope (docs/architecture.md, section 3a, items 2 and 3).
@@ -205,15 +204,15 @@ var guardOnly = scopePath{via: "guard"}
 
 var reTableRef = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+([A-Za-z_][A-Za-z0-9_]*)`)
 
-var tablesCache sync.Map // statement -> []string of scoped tables it names
+// tablesCache keeps the scoped tables of each statement (see stmtcache.go).
+var tablesCache = newStmtCache(4<<20, func(v []string) int { return 16 * len(v) })
 
 // scopedTablesOf returns the scoped tables a statement names, from its FROM,
 // JOIN, UPDATE and INTO clauses, subqueries and CTE bodies included. The
-// result is cached per statement text, which the handlers keep constant.
-func scopedTablesOf(q string) []string {
-	if v, ok := tablesCache.Load(q); ok {
-		return v.([]string)
-	}
+// result is cached per statement text.
+func scopedTablesOf(q string) []string { return tablesCache.get(q, findScopedTables) }
+
+func findScopedTables(q string) []string {
 	var out []string
 	for _, m := range reTableRef.FindAllStringSubmatch(q, -1) {
 		t := strings.ToLower(m[1])
@@ -221,7 +220,6 @@ func scopedTablesOf(q string) []string {
 			out = append(out, t)
 		}
 	}
-	tablesCache.Store(q, out)
 	return out
 }
 
