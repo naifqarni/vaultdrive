@@ -326,7 +326,7 @@ func (s *Server) joinHolidaysCalendar(c *ctx) (J, error) {
 		if already > 0 {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "You already added this holidays calendar")
 		}
-		email, err := userAddressEmail(tx, c.userID, addressID)
+		email, err := userAddressEmail(c.Context(), tx, c.userID, addressID)
 		if err != nil {
 			return err
 		}
@@ -410,7 +410,7 @@ func (s *Server) joinHolidaysCalendar(c *ctx) (J, error) {
 		if err := addCalendarUserEvent(tx, c.userID, userEventCalendar, calActionCreate, calID); err != nil {
 			return err
 		}
-		set, err := calendarSettingsJSON(tx, &calMember{ID: memberID, CalendarID: calID})
+		set, err := calendarSettingsJSON(c.Context(), tx, &calMember{ID: memberID, CalendarID: calID})
 		if err != nil {
 			return err
 		}
@@ -439,10 +439,10 @@ func (s *Server) leaveHolidaysCalendar(c *ctx) (J, error) {
 		if typ != calTypeHolidays {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only holidays calendars can be removed this way")
 		}
-		if err := notifyCalendarUsers(tx, calID, userEventCalendar, calActionDelete, calID); err != nil {
+		if err := notifyCalendarUsers(c.Context(), tx, calID, userEventCalendar, calActionDelete, calID); err != nil {
 			return err
 		}
-		return deleteCalendarRows(tx, calID)
+		return deleteCalendarRows(c.Context(), tx, calID)
 	})
 	return nil, err
 }

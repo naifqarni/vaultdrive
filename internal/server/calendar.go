@@ -1,7 +1,7 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -98,12 +98,7 @@ func (s *Server) calendarRoutes() {
 }
 
 // calMember is one row of calendar_members.
-type calMember struct {
-	ID, CalendarID, UserID, AddressID, Email string
-	Permissions                              int
-	Name, Description, Color                 string
-	Display, Priority, Flags                 int
-}
+type calMember = store.CalendarMember
 
 const calMemberCols = `id, calendar_id, user_id, address_id, email, permissions, name, description, color, display, priority, flags`
 
@@ -122,10 +117,9 @@ func scanCalMember(row interface{ Scan(...any) error }) (*calMember, error) {
 // one whose member lacks any bit of perm gets errCalendarPermission. A user
 // with several members (two of their addresses) gets the one with the most
 // rights.
-func (c *ctx) calendarMember(q querier, calendarID string, perm int) (*calMember, error) {
-	m, err := scanCalMember(q.QueryRow(`SELECT `+calMemberCols+` FROM calendar_members
-		WHERE calendar_id=? AND user_id=? ORDER BY permissions DESC LIMIT 1`, calendarID, c.userID))
-	if errors.Is(err, sql.ErrNoRows) {
+func (c *ctx) calendarMember(q store.Querier, calendarID string, perm int) (*calMember, error) {
+	m, err := store.UserCalendarMember(c.Context(), q, calendarID, c.userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errCalendarNotFound
 	}
 	if err != nil {
@@ -135,24 +129,6 @@ func (c *ctx) calendarMember(q querier, calendarID string, perm int) (*calMember
 		return nil, errCalendarPermission
 	}
 	return m, nil
-}
-
-// calendarMembers lists the members of a calendar, oldest first.
-func calendarMembers(q querier, calendarID string) ([]*calMember, error) {
-	rows, err := q.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE calendar_id=? ORDER BY created, id`, calendarID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*calMember
-	for rows.Next() {
-		m, err := scanCalMember(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
 }
 
 // calendarMemberJSON is a member as the client reads it (CalendarMember).
@@ -167,14 +143,8 @@ func calendarMemberJSON(m *calMember) J {
 // addCalendarModelEvent records a change in a calendar's own event loop
 // (calendar/v1/{calendarID}/modelevents). memberID, when not empty, limits
 // the entry to that member (their settings, personal part or alarms).
-func addCalendarModelEvent(q querier, calendarID string, kind int, objectID string, action int, memberID string) error {
-	// Readers page by ID, so one calendar's entries commit in ID order.
-	if err := store.Lock(q, "calendar_events:"+calendarID); err != nil {
-		return err
-	}
-	_, err := q.Exec(`INSERT INTO calendar_model_events(calendar_id,kind,object_id,action,member_id,created) VALUES(?,?,?,?,?,?)`,
-		calendarID, kind, objectID, action, memberID, store.Now())
-	return err
+func addCalendarModelEvent(cx context.Context, q store.Querier, calendarID string, kind int, objectID string, action int, memberID string) error {
+	return store.AddCalendarModelEvent(cx, q, calendarID, kind, objectID, action, memberID, store.Now())
 }
 
 // calendarUserEventTarget is the target of a calendar account event.
@@ -188,22 +158,9 @@ func addCalendarUserEvent(q querier, userID string, kind, action int, id string)
 
 // notifyCalendarUsers records an account event for every user with a
 // member in the calendar.
-func notifyCalendarUsers(q querier, calendarID string, kind, action int, id string) error {
-	rows, err := q.Query(`SELECT DISTINCT user_id FROM calendar_members WHERE calendar_id=?`, calendarID)
+func notifyCalendarUsers(cx context.Context, q dbQuerier, calendarID string, kind, action int, id string) error {
+	users, err := store.CalendarUserIDs(cx, q, calendarID)
 	if err != nil {
-		return err
-	}
-	var users []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		users = append(users, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, u := range users {
@@ -227,12 +184,12 @@ type calendarEventHook struct {
 // transaction. A nil hook does nothing.
 var calendarSyncHooks struct {
 	// onEventSaved runs after an event was created or updated.
-	onEventSaved func(c *ctx, q querier, ev calendarEventHook) error
+	onEventSaved func(c *ctx, q dbQuerier, ev calendarEventHook) error
 	// onAttendeesAdded runs when the Event named AddedProtonAttendees or
 	// RemovedAttendeeAddresses.
-	onAttendeesAdded func(c *ctx, q querier, ev calendarEventHook) error
+	onAttendeesAdded func(c *ctx, q dbQuerier, ev calendarEventHook) error
 	// onEventDeleted runs before an event is deleted.
-	onEventDeleted func(c *ctx, q querier, ev calendarEventHook) error
+	onEventDeleted func(c *ctx, q dbQuerier, ev calendarEventHook) error
 	// eventJSON adds fields to an event's JSON, such as AttendeesInfo.
 	eventJSON func(q querier, eventID string, out J) error
 }
@@ -243,7 +200,7 @@ var calendarSyncHooks struct {
 // targets of the page's calendar events by kind, oldest first. Each object
 // is described as it is now, once: an object that is gone, or no longer the
 // user's, is reported deleted.
-func (s *Server) calendarCoreEvents(q querier, userID string, targets map[int][]string, res J) error {
+func (s *Server) calendarCoreEvents(cx context.Context, q store.Querier, userID string, targets map[int][]string, res J) error {
 	latest := func(list []string) (ids []string, actions map[string]int) {
 		actions = map[string]int{}
 		for _, t := range list {
@@ -265,7 +222,7 @@ func (s *Server) calendarCoreEvents(q querier, userID string, targets map[int][]
 		ids, actions := latest(list)
 		out := []J{}
 		for _, id := range ids {
-			cal, err := s.calendarJSON(q, userID, id)
+			cal, err := s.calendarJSON(cx, q, userID, id)
 			if errors.Is(err, errNotFound) || actions[id] == calActionDelete {
 				out = append(out, J{"ID": id, "Action": calActionDelete})
 				continue
@@ -281,8 +238,8 @@ func (s *Server) calendarCoreEvents(q querier, userID string, targets map[int][]
 		ids, actions := latest(list)
 		out := []J{}
 		for _, id := range ids {
-			m, err := scanCalMember(q.QueryRow(`SELECT `+calMemberCols+` FROM calendar_members WHERE id=?`, id))
-			if errors.Is(err, sql.ErrNoRows) || (err == nil && m.UserID != userID) || actions[id] == calActionDelete {
+			m, err := store.GetCalendarMember(cx, q, id)
+			if errors.Is(err, store.ErrNotFound) || (err == nil && m.UserID != userID) || actions[id] == calActionDelete {
 				out = append(out, J{"ID": id, "Action": calActionDelete})
 				continue
 			}
@@ -294,11 +251,16 @@ func (s *Server) calendarCoreEvents(q querier, userID string, targets map[int][]
 		res["CalendarMembers"] = out
 	}
 	if len(targets[userEventCalendarUserSettings]) > 0 {
-		set, err := calendarUserSettingsJSON(q, userID)
+		set, err := calendarUserSettingsJSON(cx, q, userID)
 		if err != nil {
 			return err
 		}
 		res["CalendarUserSettings"] = set
 	}
 	return nil
+}
+
+// calendarMembersCtx lists the members of a calendar, oldest first.
+func calendarMembersCtx(cx context.Context, q store.Querier, calendarID string) ([]*calMember, error) {
+	return store.CalendarMembers(cx, q, calendarID)
 }

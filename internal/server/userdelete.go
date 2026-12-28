@@ -351,7 +351,7 @@ func deleteUserTx(tx *sql.Tx, userID string) error {
 // its users row too. With keepUser the caller deletes that row once it has
 // removed what still refers to it (its organization membership).
 func deleteUserData(tx *sql.Tx, userID string, keepUser bool) error {
-	if err := deleteUserCalendars(tx, userID); err != nil {
+	if err := deleteUserCalendars(context.TODO(), tx, userID); err != nil {
 		return fmt.Errorf("calendars: %w", err)
 	}
 	sets := map[string][]any{"user": {userID}}

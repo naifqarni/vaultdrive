@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha1" //nolint:gosec // the attendee token is SHA-1 by Proton's definition, not for security
 	"database/sql"
 	"encoding/hex"
@@ -277,7 +278,7 @@ func readAttendeesPayload(raw json.RawMessage) (*attendeesPayload, error) {
 
 // calendarAttendeesSaved is the onEventSaved hook: on the organizer's
 // copy, keep the attendees' answers and copy the event to the invitations.
-func calendarAttendeesSaved(_ *ctx, q querier, ev calendarEventHook) error {
+func calendarAttendeesSaved(_ *ctx, q dbQuerier, ev calendarEventHook) error {
 	p, err := readAttendeesPayload(ev.Raw)
 	if err != nil {
 		return err
@@ -315,7 +316,7 @@ func inviteCopies(q querier, e *calEvent, extra string, args ...any) ([]*calEven
 // times, recurrence, shared and attendee cards. Each copy keeps its own
 // calendar part, notifications and colour; its exception dates are the
 // organizer's and its own.
-func updateInviteCopies(q querier, e *calEvent) error {
+func updateInviteCopies(q dbQuerier, e *calEvent) error {
 	copies, err := inviteCopies(q, e, "")
 	if err != nil {
 		return err
@@ -338,7 +339,7 @@ func updateInviteCopies(q querier, e *calEvent) error {
 		if err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(q, cp.CalendarID, calModelEvent, cp.ID, calActionUpdate, ""); err != nil {
+		if err := addCalendarModelEvent(context.TODO(), q, cp.CalendarID, calModelEvent, cp.ID, calActionUpdate, ""); err != nil {
 			return err
 		}
 	}
@@ -347,7 +348,7 @@ func updateInviteCopies(q querier, e *calEvent) error {
 
 // calendarAttendeesChanged is the onAttendeesAdded hook: invitations for
 // the added attendees hosted here, cancellations for the removed ones.
-func calendarAttendeesChanged(c *ctx, q querier, ev calendarEventHook) error {
+func calendarAttendeesChanged(c *ctx, q dbQuerier, ev calendarEventHook) error {
 	p, err := readAttendeesPayload(ev.Raw)
 	if err != nil {
 		return err
@@ -380,7 +381,7 @@ func calendarAttendeesChanged(c *ctx, q querier, ev calendarEventHook) error {
 // calendar of the account behind email, when the organizer may reach it
 // and it has no copy yet. An attendee with no calendar yet gets the
 // invitation held until they set one up (calendar_held_invites.go).
-func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket string) error {
+func (s *Server) inviteAttendee(c *ctx, q dbQuerier, e *calEvent, email, keyPacket string) error {
 	userID, addressID, found, err := s.addressFor(q, c.tenantID, email)
 	if err != nil || !found {
 		return err
@@ -405,7 +406,7 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 // placeInviteCopy puts a copy of the organizer's event e in a calendar of
 // the attendee userID, unless one of their calendars holds it already.
 // placed is false when they have no calendar to put it in.
-func placeInviteCopy(q querier, e *calEvent, userID, addressID, keyPacket string) (placed bool, err error) {
+func placeInviteCopy(q dbQuerier, e *calEvent, userID, addressID, keyPacket string) (placed bool, err error) {
 	same, args := "recurrence_id IS NULL", []any{e.SharedEventID, e.UID}
 	if e.RecurrenceID.Valid {
 		same, args = "recurrence_id=?", append(args, e.RecurrenceID.Int64)
@@ -445,13 +446,13 @@ func placeInviteCopy(q querier, e *calEvent, userID, addressID, keyPacket string
 	if err != nil {
 		return false, err
 	}
-	return true, addCalendarModelEvent(q, calID, calModelEvent, id, calActionCreate, "")
+	return true, addCalendarModelEvent(context.TODO(), q, calID, calModelEvent, id, calActionCreate, "")
 }
 
 // inviteCalendar picks the calendar an invitation goes to: the one holding
 // the attendee's copy of the series (for a single edit), else their default
 // calendar, else their first personal calendar. "" when they have none.
-func inviteCalendar(q querier, userID, uid string) (string, error) {
+func inviteCalendar(q dbQuerier, userID, uid string) (string, error) {
 	const owned = `SELECT c.id FROM calendars c WHERE c.owner_user_id=?1 AND c.type=0`
 	var id string
 	err := q.QueryRow(owned+` AND c.id IN (SELECT calendar_id FROM calendar_events WHERE uid=?2 AND recurrence_id IS NULL)
@@ -459,7 +460,7 @@ func inviteCalendar(q querier, userID, uid string) (string, error) {
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return id, err
 	}
-	set, err := calendarUserSettingsJSON(q, userID)
+	set, err := calendarUserSettingsJSON(context.TODO(), q, userID)
 	if err != nil {
 		return "", err
 	}
@@ -479,7 +480,7 @@ func inviteCalendar(q querier, userID, uid string) (string, error) {
 // cancelInviteFor deletes the copies of the organizer's event e in the
 // calendars of the account behind a removed attendee's email, and the
 // invitation held for them.
-func cancelInviteFor(q querier, e *calEvent, email string) error {
+func cancelInviteFor(q dbQuerier, e *calEvent, email string) error {
 	var userID string
 	err := q.QueryRow(`SELECT user_id FROM addresses WHERE email=? COLLATE NOCASE`, strings.TrimSpace(email)).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -500,7 +501,7 @@ func cancelInviteFor(q querier, e *calEvent, email string) error {
 
 // deleteInviteCopies deletes invitation copies, and with a series the
 // attendee's personal single edits of it.
-func deleteInviteCopies(q querier, copies []*calEvent) error {
+func deleteInviteCopies(q dbQuerier, copies []*calEvent) error {
 	for _, cp := range copies {
 		edits := []*calEvent{}
 		if !cp.RecurrenceID.Valid {
@@ -522,7 +523,7 @@ func deleteInviteCopies(q querier, copies []*calEvent) error {
 			if err := deletePersonalParts(q, d.ID); err != nil {
 				return err
 			}
-			if err := addCalendarModelEvent(q, d.CalendarID, calModelEvent, d.ID, calActionDelete, ""); err != nil {
+			if err := addCalendarModelEvent(context.TODO(), q, d.CalendarID, calModelEvent, d.ID, calActionDelete, ""); err != nil {
 				return err
 			}
 		}
@@ -535,7 +536,7 @@ func deleteInviteCopies(q querier, copies []*calEvent) error {
 
 // cancelSharedEvent deletes every invitation of the organizer's event e,
 // held or delivered, and its attendees: the organizer deleted it.
-func cancelSharedEvent(q querier, e *calEvent) error {
+func cancelSharedEvent(q dbQuerier, e *calEvent) error {
 	copies, err := inviteCopies(q, e, "")
 	if err != nil {
 		return err
@@ -560,7 +561,7 @@ func cancelSharedEvent(q querier, e *calEvent) error {
 // event to another calendar (events/sync creates the new copy, linked to
 // the same SharedEventID, before it deletes the old one): the new copy is
 // then the organizer's.
-func calendarOrganizerDeleted(c *ctx, q querier, ev calendarEventHook) error {
+func calendarOrganizerDeleted(c *ctx, q dbQuerier, ev calendarEventHook) error {
 	orgID, _, ok, err := sharedOrganizer(q, ev.SharedEventID)
 	if err != nil || !ok || orgID != ev.EventID {
 		return err
@@ -586,7 +587,7 @@ func calendarOrganizerDeleted(c *ctx, q querier, ev calendarEventHook) error {
 
 // cancelCalendarInvites is the calendar delete hook: the invitations of
 // the events the calendar organized are cancelled.
-func cancelCalendarInvites(q querier, calendarID string) error {
+func cancelCalendarInvites(q dbQuerier, calendarID string) error {
 	events, err := queryCalEvents(q, `SELECT `+calEventCols+` FROM calendar_events WHERE id IN
 		(SELECT organizer_event_id FROM calendar_shared_events WHERE organizer_calendar_id=?)`, calendarID)
 	if err != nil {
@@ -603,7 +604,7 @@ func cancelCalendarInvites(q querier, calendarID string) error {
 
 // touchSharedEvent marks every copy of a shared event changed, so that the
 // organizer and the attendees see a new answer.
-func touchSharedEvent(q querier, sharedID string) error {
+func touchSharedEvent(q dbQuerier, sharedID string) error {
 	rows, err := queryCalEvents(q, `SELECT `+calEventCols+` FROM calendar_events WHERE shared_event_id=? ORDER BY id`, sharedID)
 	if err != nil {
 		return err
@@ -613,7 +614,7 @@ func touchSharedEvent(q querier, sharedID string) error {
 		if _, err := q.Exec(`UPDATE calendar_events SET modify_time=? WHERE id=?`, now, e.ID); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(q, e.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
+		if err := addCalendarModelEvent(context.TODO(), q, e.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
 			return err
 		}
 	}
@@ -655,7 +656,7 @@ func callerIsAttendee(q querier, userID, uid, token string) (bool, error) {
 }
 
 // eventForWrite loads an event of a calendar the caller may write to.
-func (c *ctx) eventForWrite(q querier) (*calMember, *calEvent, error) {
+func (c *ctx) eventForWrite(q dbQuerier) (*calMember, *calEvent, error) {
 	m, err := c.calendarMember(q, c.r.PathValue("calendarID"), calPermWrite)
 	if err != nil {
 		return nil, nil, err
@@ -753,7 +754,7 @@ func (s *Server) updateAttendeePartstat(c *ctx) (J, error) {
 
 // mayAnswer allows the attendee with token, and writers of the organizer's
 // calendar.
-func (c *ctx) mayAnswer(q querier, e *calEvent, token string) error {
+func (c *ctx) mayAnswer(q dbQuerier, e *calEvent, token string) error {
 	ok, err := callerIsAttendee(q, c.userID, e.UID, token)
 	if err != nil || ok {
 		return err
@@ -808,7 +809,7 @@ func (s *Server) upgradeP2PInvite(c *ctx) (J, error) {
 			address_id=NULL, modify_time=? WHERE id=?`, *req.SharedKeyPacket, calKey, store.Now(), e.ID); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
+		if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
 			return err
 		}
 		res, err = eventResult(tx, c.userID, m.CalendarID, e.ID)
@@ -877,10 +878,10 @@ func (s *Server) attendeeDeleteSingleEdit(c *ctx) (J, error) {
 		if err := deletePersonalParts(tx, e.ID); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, ""); err != nil {
+		if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, ""); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, parent.ID, calActionUpdate, ""); err != nil {
+		if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, parent.ID, calActionUpdate, ""); err != nil {
 			return err
 		}
 		if err := alarms.flush(tx); err != nil {
@@ -925,7 +926,7 @@ func (s *Server) updatePersonalEventPart(c *ctx) (J, error) {
 		if err := alarms.flush(tx); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, m.ID); err != nil {
+		if err := addCalendarModelEvent(c.Context(), tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, m.ID); err != nil {
 			return err
 		}
 		res, err = eventResult(tx, c.userID, m.CalendarID, e.ID)

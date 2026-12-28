@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -74,7 +75,7 @@ func init() {
 	// member (core serves the caller's own): an administrator changes
 	// their Permissions. The PassphraseKeyPacket is not needed: the member
 	// keeps their copy of the passphrase.
-	calendarUpdateOtherMember = func(c *ctx, q querier, _, target *calMember, body map[string]json.RawMessage) (J, error) {
+	calendarUpdateOtherMember = func(c *ctx, q dbQuerier, _, target *calMember, body map[string]json.RawMessage) (J, error) {
 		var perms int
 		raw, ok := body["Permissions"]
 		if !ok || json.Unmarshal(raw, &perms) != nil {
@@ -88,7 +89,7 @@ func init() {
 		}
 		return J{"Member": calendarMemberJSON(target)}, nil
 	}
-	calendarDeleteHooks = append(calendarDeleteHooks, func(q querier, calendarID string) error {
+	calendarDeleteHooks = append(calendarDeleteHooks, func(q dbQuerier, calendarID string) error {
 		_, err := q.Exec(`DELETE FROM calendar_invitations WHERE calendar_id=?`, calendarID)
 		return err
 	})
@@ -244,7 +245,7 @@ func (s *Server) queryCalendarMembers(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	all, err := ownCalendarMembers(c.db(), c.userID, calID)
+	all, err := ownCalendarMembers(c.Context(), c.db(), c.userID, calID)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +265,7 @@ func (s *Server) allCalendarMembers(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, calPermReadMemberList); err != nil {
 		return nil, err
 	}
-	all, err := calendarMembers(c.db(), calID)
+	all, err := calendarMembersCtx(c.Context(), c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +339,7 @@ func (s *Server) inviteCalendarMembers(c *ctx, tx *sql.Tx, calID string, req *ca
 	if req.AddressID != "" {
 		inviterAddr = req.AddressID
 	}
-	inviterEmail, err := userAddressEmail(tx, c.userID, inviterAddr)
+	inviterEmail, err := userAddressEmail(c.Context(), tx, c.userID, inviterAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +421,7 @@ func (s *Server) inviteCalendarMember(c *ctx, tx *sql.Tx, me *calMember, calID, 
 
 // setCalendarMemberPermissions changes another member's permissions; the
 // caller must be an administrator, and the owner keeps theirs.
-func setCalendarMemberPermissions(c *ctx, tx querier, calID string, target *calMember, perms int) error {
+func setCalendarMemberPermissions(c *ctx, tx dbQuerier, calID string, target *calMember, perms int) error {
 	if _, err := c.calendarMember(tx, calID, calPermAdmin); err != nil {
 		return err
 	}
@@ -746,7 +747,7 @@ func joinSharedCalendar(tx *sql.Tx, inv *calInvitation, signature string) (*calM
 		inv.PassphraseID, m.ID, inv.Passphrase, signature); err != nil {
 		return nil, err
 	}
-	if err := insertCalendarSettings(tx, store.NewID(), m.ID, m.CalendarID); err != nil {
+	if err := insertCalendarSettings(context.TODO(), tx, store.NewID(), m.ID, m.CalendarID); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(`UPDATE calendar_invitations SET status=? WHERE id=?`, calInviteAccepted, inv.ID); err != nil {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -44,19 +45,12 @@ func (s *Server) calendarCoreRoutes() {
 
 // calendarJSON is a calendar with the caller's own members
 // (CalendarWithOwnMembers).
-func (s *Server) calendarJSON(q querier, userID, calendarID string) (J, error) {
-	var typ int
-	var ownerEmail string
-	err := q.QueryRow(`SELECT c.type, COALESCE((SELECT m.email FROM calendar_members m
-		WHERE m.calendar_id=c.id AND m.permissions & ? <> 0 ORDER BY m.created LIMIT 1), '')
-		FROM calendars c WHERE c.id=?`, calPermSuperOwner, calendarID).Scan(&typ, &ownerEmail)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
-	}
+func (s *Server) calendarJSON(cx context.Context, q store.Querier, userID, calendarID string) (J, error) {
+	typ, ownerEmail, err := store.CalendarHead(cx, q, calendarID, calPermSuperOwner)
 	if err != nil {
-		return nil, err
+		return nil, apiNotFound(err)
 	}
-	members, err := calendarMembers(q, calendarID)
+	members, err := store.CalendarMembers(cx, q, calendarID)
 	if err != nil {
 		return nil, err
 	}
@@ -79,28 +73,13 @@ func (s *Server) calendarJSON(q querier, userID, calendarID string) (J, error) {
 // without flags for an active one until then.
 func (s *Server) listCalendars(c *ctx) (J, error) {
 	withFlags := c.r.URL.Query().Get("ReturnFlags") != "0"
-	rows, err := c.db().QueryContext(c.Context(), `SELECT DISTINCT m.calendar_id, c.created FROM calendar_members m
-		JOIN calendars c ON c.id=m.calendar_id WHERE m.user_id=? ORDER BY c.created, m.calendar_id`, c.userID)
+	ids, err := store.UserCalendarIDs(c.Context(), c.db(), c.userID)
 	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		var created int64
-		if err := rows.Scan(&id, &created); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, id := range ids {
-		cal, err := s.calendarJSON(c.db(), c.userID, id)
+		cal, err := s.calendarJSON(c.Context(), c.db(), c.userID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -115,7 +94,7 @@ func (s *Server) listCalendars(c *ctx) (J, error) {
 }
 
 func (s *Server) getCalendar(c *ctx) (J, error) {
-	cal, err := s.calendarJSON(c.db(), c.userID, c.r.PathValue("calendarID"))
+	cal, err := s.calendarJSON(c.Context(), c.db(), c.userID, c.r.PathValue("calendarID"))
 	if err != nil {
 		return nil, err
 	}
@@ -123,10 +102,9 @@ func (s *Server) getCalendar(c *ctx) (J, error) {
 }
 
 // userAddressEmail returns the email of one of the user's addresses.
-func userAddressEmail(q querier, userID, addressID string) (string, error) {
-	var email string
-	err := q.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, addressID, userID).Scan(&email)
-	if errors.Is(err, sql.ErrNoRows) {
+func userAddressEmail(cx context.Context, q store.Querier, userID, addressID string) (string, error) {
+	email, err := store.UserAddressEmail(cx, q, userID, addressID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", errf(422, codeInvalidValue, "Address not found")
 	}
 	return email, err
@@ -169,23 +147,24 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 	}
 	calID, memberID, now := store.NewID(), store.NewID(), store.Now()
 	var out J
-	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
-		email, err := userAddressEmail(tx, c.userID, req.AddressID)
+	cx := c.Context()
+	err := s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
+		email, err := userAddressEmail(cx, tx, c.userID, req.AddressID)
 		if err != nil {
 			return err
 		}
-		var owned int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM calendars WHERE owner_user_id=?`, c.userID).Scan(&owned); err != nil {
+		owned, err := store.CountOwnedCalendars(cx, tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if owned >= maxCalendarsPerUser {
 			return errf(422, codeNotAllowed, "You have reached the maximum number of calendars")
 		}
-		var priority int
-		if err := tx.QueryRow(`SELECT COALESCE(MAX(priority),0)+1 FROM calendar_members WHERE user_id=?`, c.userID).Scan(&priority); err != nil {
+		priority, err := store.NextCalendarPriority(cx, tx, c.userID)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO calendars(id,owner_user_id,type,created) VALUES(?,?,?,?)`, calID, c.userID, calType, now); err != nil {
+		if err := store.AddCalendar(cx, tx, calID, c.userID, calType, now); err != nil {
 			return err
 		}
 		if feedURL != "" {
@@ -193,21 +172,21 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,description,color,display,priority,flags,created)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, memberID, calID, c.userID, req.AddressID, email, calPermOwns,
-			req.Name, req.Description, req.Color, display, priority, calFlagIncompleteSetup, now); err != nil {
+		if err := store.AddCalendarMember(cx, tx, calMember{ID: memberID, CalendarID: calID, UserID: c.userID, AddressID: req.AddressID,
+			Email: email, Permissions: calPermOwns, Name: req.Name, Description: req.Description, Color: req.Color,
+			Display: display, Priority: priority, Flags: calFlagIncompleteSetup}, now); err != nil {
 			return err
 		}
-		if err := insertCalendarSettings(tx, store.NewID(), memberID, calID); err != nil {
+		if err := insertCalendarSettings(cx, tx, store.NewID(), memberID, calID); err != nil {
 			return err
 		}
 		if err := addCalendarUserEvent(tx, c.userID, userEventCalendar, calActionCreate, calID); err != nil {
 			return err
 		}
-		if err := ensureDefaultCalendar(tx, c.userID); err != nil {
+		if err := ensureDefaultCalendar(cx, tx, c.userID); err != nil {
 			return err
 		}
-		out, err = s.calendarJSON(tx, c.userID, calID)
+		out, err = s.calendarJSON(cx, tx, c.userID, calID)
 		return err
 	})
 	if err != nil {
@@ -219,18 +198,19 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 // deleteCalendar removes a calendar the caller owns, with everything in it.
 func (s *Server) deleteCalendar(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
+	cx := c.Context()
+	err := s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
 		if _, err := c.calendarMember(tx, calID, calPermSuperOwner); err != nil {
 			return err
 		}
 		// Every member's apps drop the calendar.
-		if err := notifyCalendarUsers(tx, calID, userEventCalendar, calActionDelete, calID); err != nil {
+		if err := notifyCalendarUsers(cx, tx, calID, userEventCalendar, calActionDelete, calID); err != nil {
 			return err
 		}
-		if err := deleteCalendarRows(tx, calID); err != nil {
+		if err := deleteCalendarRows(cx, tx, calID); err != nil {
 			return err
 		}
-		return ensureDefaultCalendar(tx, c.userID)
+		return ensureDefaultCalendar(cx, tx, c.userID)
 	})
 	if err != nil {
 		return nil, err
@@ -241,27 +221,13 @@ func (s *Server) deleteCalendar(c *ctx) (J, error) {
 // deleteCalendarRows deletes a calendar and the rows that name it. Tables
 // that other files add (calendar_collab.go) are emptied there, through
 // calendarDeleteHooks.
-func deleteCalendarRows(q querier, calID string) error {
+func deleteCalendarRows(cx context.Context, q dbQuerier, calID string) error {
 	for _, h := range calendarDeleteHooks {
 		if err := h(q, calID); err != nil {
 			return err
 		}
 	}
-	for _, stmt := range []string{
-		`DELETE FROM calendar_model_events WHERE calendar_id=?`,
-		`DELETE FROM calendar_events WHERE calendar_id=?`,
-		`DELETE FROM calendar_settings WHERE calendar_id=?`,
-		`DELETE FROM calendar_member_passphrases WHERE passphrase_id IN (SELECT id FROM calendar_passphrases WHERE calendar_id=?)`,
-		`DELETE FROM calendar_keys WHERE calendar_id=?`,
-		`DELETE FROM calendar_passphrases WHERE calendar_id=?`,
-		`DELETE FROM calendar_members WHERE calendar_id=?`,
-		`DELETE FROM calendars WHERE id=?`,
-	} {
-		if _, err := q.Exec(stmt, calID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return store.DeleteCalendarRows(cx, q, calID)
 }
 
 // maxCalendarsPerUser is how many calendars one account may own, as on
@@ -270,7 +236,7 @@ const maxCalendarsPerUser = 25
 
 // calendarDeleteHooks run first when a calendar is deleted, to delete rows
 // of tables this file does not know.
-var calendarDeleteHooks []func(q querier, calendarID string) error
+var calendarDeleteHooks []func(q dbQuerier, calendarID string) error
 
 // armoredSplit joins a key packet and a data packet (base64, as the client
 // sends a calendar passphrase) into an armored PGP message.
@@ -302,7 +268,8 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 	}
 	armored := req.armored
 	var out J
-	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
+	cx := c.Context()
+	err := s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
 		m, err := c.calendarMember(tx, calID, calPermSuperOwner)
 		if err != nil {
 			return err
@@ -310,29 +277,23 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 		if req.AddressID != "" && req.AddressID != m.AddressID {
 			return errf(422, codeInvalidValue, "Address is not the owner's")
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM calendar_keys WHERE calendar_id=?`, calID).Scan(&n); err != nil {
+		if n, err := store.CountCalendarKeys(cx, tx, calID); err != nil {
 			return err
-		}
-		if n > 0 {
+		} else if n > 0 {
 			return errf(422, codeAlreadyExists, "Calendar is already set up")
 		}
 		passID, keyID, now := store.NewID(), store.NewID(), store.Now()
-		if _, err := tx.Exec(`INSERT INTO calendar_passphrases(id,calendar_id,flags,created) VALUES(?,?,?,?)`, passID, calID, calFlagActive, now); err != nil {
+		if err := addCalendarPassphrase(cx, tx, passID, calID, m.ID, armored, req.Signature, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO calendar_member_passphrases(passphrase_id,member_id,passphrase,signature) VALUES(?,?,?,?)`,
-			passID, m.ID, armored, req.Signature); err != nil {
+		if err := store.AddCalendarKey(cx, tx, store.CalendarKey{ID: keyID, CalendarID: calID, PassphraseID: passID,
+			PrivateKey: req.PrivateKey, Flags: calKeyActive | calKeyPrimary}, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO calendar_keys(id,calendar_id,passphrase_id,private_key,flags,created) VALUES(?,?,?,?,?,?)`,
-			keyID, calID, passID, req.PrivateKey, calKeyActive|calKeyPrimary, now); err != nil {
+		if err := store.SetCalendarFlags(cx, tx, calID, calFlagActive); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE calendar_members SET flags=? WHERE calendar_id=?`, calFlagActive, calID); err != nil {
-			return err
-		}
-		if err := addCalendarModelEvent(tx, calID, calModelKey, keyID, calActionCreate, ""); err != nil {
+		if err := addCalendarModelEvent(cx, tx, calID, calModelKey, keyID, calActionCreate, ""); err != nil {
 			return err
 		}
 		if err := addCalendarUserEvent(tx, c.userID, userEventCalendarMember, calActionUpdate, m.ID); err != nil {
@@ -374,10 +335,9 @@ func calendarUserSettingsDefaults() J {
 
 // calendarUserSettingsJSON is the account's Calendar settings: the stored
 // changes over the defaults.
-func calendarUserSettingsJSON(q querier, userID string) (J, error) {
-	var raw sql.NullString
-	err := q.QueryRow(`SELECT settings FROM calendar_user_settings WHERE user_id=?`, userID).Scan(&raw)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+func calendarUserSettingsJSON(cx context.Context, q store.Querier, userID string) (J, error) {
+	raw, err := store.CalendarUserSettings(cx, q, userID)
+	if err != nil {
 		return nil, err
 	}
 	return mergeCalendarUserSettings(raw), nil
@@ -397,7 +357,7 @@ func mergeCalendarUserSettings(raw sql.NullString) J {
 }
 
 func (s *Server) getCalendarUserSettings(c *ctx) (J, error) {
-	out, err := calendarUserSettingsJSON(c.db(), c.userID)
+	out, err := calendarUserSettingsJSON(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -414,8 +374,9 @@ func (s *Server) updateCalendarUserSettings(c *ctx) (J, error) {
 	}
 	known := calendarUserSettingsDefaults()
 	var out J
-	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
-		cur, err := calendarUserSettingsJSON(tx, c.userID)
+	cx := c.Context()
+	err := s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
+		cur, err := calendarUserSettingsJSON(cx, tx, c.userID)
 		if err != nil {
 			return err
 		}
@@ -444,10 +405,7 @@ func (s *Server) updateCalendarUserSettings(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM calendar_user_settings WHERE user_id=?`, c.userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO calendar_user_settings(user_id,settings) VALUES(?,?)`, c.userID, string(b)); err != nil {
+		if err := store.PutCalendarUserSettings(cx, tx, c.userID, string(b)); err != nil {
 			return err
 		}
 		out = cur
@@ -461,47 +419,26 @@ func (s *Server) updateCalendarUserSettings(c *ctx) (J, error) {
 
 // deleteUserCalendars removes, for an account being deleted, the calendars
 // it owns and its members of other people's calendars.
-func deleteUserCalendars(q querier, userID string) error {
-	rows, err := q.Query(`SELECT id FROM calendars WHERE owner_user_id=?`, userID)
+func deleteUserCalendars(cx context.Context, q dbQuerier, userID string) error {
+	ids, err := store.OwnedCalendarIDs(cx, q, userID)
 	if err != nil {
 		return err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for _, id := range ids {
-		if err := notifyCalendarUsers(q, id, userEventCalendar, calActionDelete, id); err != nil {
+		if err := notifyCalendarUsers(cx, q, id, userEventCalendar, calActionDelete, id); err != nil {
 			return err
 		}
-		if err := deleteCalendarRows(q, id); err != nil {
-			return err
-		}
-	}
-	for _, stmt := range []string{
-		`DELETE FROM calendar_member_passphrases WHERE member_id IN (SELECT id FROM calendar_members WHERE user_id=?)`,
-		`DELETE FROM calendar_settings WHERE member_id IN (SELECT id FROM calendar_members WHERE user_id=?)`,
-	} {
-		if _, err := q.Exec(stmt, userID); err != nil {
+		if err := deleteCalendarRows(cx, q, id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return store.DeleteUserCalendarMemberRows(cx, q, userID)
 }
 
 // ownCalendarMembers are the caller's members of a calendar, the one with
 // the most rights first: the client reads the flags of the first.
-func ownCalendarMembers(q querier, userID, calendarID string) ([]*calMember, error) {
-	all, err := calendarMembers(q, calendarID)
+func ownCalendarMembers(cx context.Context, q store.Querier, userID, calendarID string) ([]*calMember, error) {
+	all, err := store.CalendarMembers(cx, q, calendarID)
 	if err != nil {
 		return nil, err
 	}
@@ -521,60 +458,35 @@ func calendarKeyJSON(id, calendarID, passphraseID, privateKey string, flags int)
 }
 
 // calendarKeys lists a calendar's keys, the primary first, then the newest.
-func calendarKeys(q querier, calendarID string) ([]J, error) {
-	rows, err := q.Query(`SELECT id, passphrase_id, private_key, flags FROM calendar_keys
-		WHERE calendar_id=? ORDER BY flags DESC, created DESC, id`, calendarID)
+func calendarKeys(cx context.Context, q store.Querier, calendarID string) ([]J, error) {
+	keys, err := store.CalendarKeys(cx, q, calendarID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []J{}
-	for rows.Next() {
-		var id, passID, key string
-		var flags int
-		if err := rows.Scan(&id, &passID, &key, &flags); err != nil {
-			return nil, err
-		}
-		out = append(out, calendarKeyJSON(id, calendarID, passID, key, flags))
+	out := make([]J, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, calendarKeyJSON(k.ID, calendarID, k.PassphraseID, k.PrivateKey, k.Flags))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // calendarPassphrases lists a calendar's passphrases, the active one
 // first, then the newest, each with the copies of the given members
 // (Passphrase). activeOnly keeps the active one.
-func calendarPassphrases(q querier, calendarID string, memberIDs []string, activeOnly bool) ([]J, error) {
-	rows, err := q.Query(`SELECT id, flags FROM calendar_passphrases WHERE calendar_id=? ORDER BY flags DESC, created DESC, id`, calendarID)
+func calendarPassphrases(cx context.Context, q dbQuerier, calendarID string, memberIDs []string, activeOnly bool) ([]J, error) {
+	all, err := store.CalendarPassphrases(cx, q, calendarID)
 	if err != nil {
 		return nil, err
 	}
-	type pass struct {
-		id    string
-		flags int
-	}
-	var list []pass
-	for rows.Next() {
-		var p pass
-		if err := rows.Scan(&p.id, &p.flags); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if !activeOnly || p.flags&calFlagActive != 0 {
-			list = append(list, p)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	out := []J{}
-	for _, p := range list {
+	for _, p := range all {
+		if activeOnly && p.Flags&calFlagActive == 0 {
+			continue
+		}
 		mps := []J{}
 		for _, memberID := range memberIDs {
-			var armored, sig string
-			err := q.QueryRow(`SELECT passphrase, signature FROM calendar_member_passphrases WHERE passphrase_id=? AND member_id=?`,
-				p.id, memberID).Scan(&armored, &sig)
-			if errors.Is(err, sql.ErrNoRows) {
+			armored, sig, err := store.MemberPassphrase(cx, q, p.ID, memberID)
+			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}
 			if err != nil {
@@ -582,22 +494,29 @@ func calendarPassphrases(q querier, calendarID string, memberIDs []string, activ
 			}
 			mps = append(mps, J{"MemberID": memberID, "Passphrase": armored, "Signature": sig})
 		}
-		invs, err := calendarPassphraseInvitationsJSON(q, p.id)
+		invs, err := calendarPassphraseInvitationsJSON(q, p.ID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, J{"ID": p.id, "CalendarID": calendarID, "Flags": p.flags, "MemberPassphrases": mps, "Invitations": invs})
+		out = append(out, J{"ID": p.ID, "CalendarID": calendarID, "Flags": p.Flags, "MemberPassphrases": mps, "Invitations": invs})
 	}
 	return out, nil
 }
 
+// addCalendarPassphrase stores a new active passphrase of a calendar with
+// one member's copy.
+func addCalendarPassphrase(cx context.Context, q store.Querier, id, calendarID, memberID, armored, signature string, now int64) error {
+	if err := store.AddCalendarPassphrase(cx, q, id, calendarID, calFlagActive, now); err != nil {
+		return err
+	}
+	return store.AddMemberPassphrase(cx, q, id, memberID, armored, signature)
+}
+
 // activeCalendarPassphraseID is the passphrase that locks a calendar's
 // active keys.
-func activeCalendarPassphraseID(q querier, calendarID string) (string, error) {
-	var id string
-	err := q.QueryRow(`SELECT id FROM calendar_passphrases WHERE calendar_id=? AND flags=? ORDER BY created DESC, id LIMIT 1`,
-		calendarID, calFlagActive).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+func activeCalendarPassphraseID(cx context.Context, q store.Querier, calendarID string) (string, error) {
+	id, err := store.LatestCalendarPassphrase(cx, q, calendarID, calFlagActive)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", errf(422, codeNotAllowed, "The calendar is not set up")
 	}
 	return id, err
@@ -620,20 +539,21 @@ func memberIDs(ms []*calMember) []string {
 func (s *Server) calendarBootstrap(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
 	var out J
-	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	cx := c.Context()
+	err := s.st.TxContext(cx, func(tx *sql.Tx) error {
 		m, err := c.calendarMember(tx, calID, 0)
 		if err != nil {
 			return err
 		}
-		own, err := ownCalendarMembers(tx, c.userID, calID)
+		own, err := ownCalendarMembers(cx, tx, c.userID, calID)
 		if err != nil {
 			return err
 		}
-		keys, err := calendarKeys(tx, calID)
+		keys, err := calendarKeys(cx, tx, calID)
 		if err != nil {
 			return err
 		}
-		passes, err := calendarPassphrases(tx, calID, memberIDs(own), true)
+		passes, err := calendarPassphrases(cx, tx, calID, memberIDs(own), true)
 		if err != nil {
 			return err
 		}
@@ -641,7 +561,7 @@ func (s *Server) calendarBootstrap(c *ctx) (J, error) {
 		if len(passes) > 0 {
 			pass = passes[0]
 		}
-		settings, err := calendarSettingsJSON(tx, m)
+		settings, err := calendarSettingsJSON(cx, tx, m)
 		if err != nil {
 			return err
 		}
@@ -664,7 +584,7 @@ func (s *Server) getCalendarKeys(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	keys, err := calendarKeys(c.db(), calID)
+	keys, err := calendarKeys(c.Context(), c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -679,11 +599,11 @@ func (s *Server) getCalendarPassphrases(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	own, err := ownCalendarMembers(c.db(), c.userID, calID)
+	own, err := ownCalendarMembers(c.Context(), c.db(), c.userID, calID)
 	if err != nil {
 		return nil, err
 	}
-	passes, err := calendarPassphrases(c.db(), calID, memberIDs(own), false)
+	passes, err := calendarPassphrases(c.Context(), c.db(), calID, memberIDs(own), false)
 	if err != nil {
 		return nil, err
 	}
@@ -709,46 +629,41 @@ func (s *Server) reactivateCalendarKey(c *ctx) (J, error) {
 		return nil, errf(422, codeInvalidValue, "The key must be locked with the calendar passphrase")
 	}
 	var out J
-	err = s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
+	cx := c.Context()
+	err = s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
 		if _, err := c.calendarMember(tx, calID, calPermAdmin); err != nil {
 			return err
 		}
-		var oldArmored string
-		var flags int
-		err := tx.QueryRow(`SELECT private_key, flags FROM calendar_keys WHERE id=? AND calendar_id=?`, keyID, calID).Scan(&oldArmored, &flags)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errNotFound
-		}
+		old, err := store.GetCalendarKey(cx, tx, calID, keyID)
 		if err != nil {
-			return err
+			return apiNotFound(err)
 		}
-		if flags != calKeyInactive {
+		if old.Flags != calKeyInactive {
 			return errf(422, codeNotAllowed, "The key is already active")
 		}
-		oldKey, err := crypto.NewKeyFromArmored(oldArmored)
+		oldKey, err := crypto.NewKeyFromArmored(old.PrivateKey)
 		if err != nil {
 			return err
 		}
 		if oldKey.GetFingerprint() != newKey.GetFingerprint() {
 			return errf(422, codeInvalidValue, "This is not the same key")
 		}
-		passID, err := activeCalendarPassphraseID(tx, calID)
+		passID, err := activeCalendarPassphraseID(cx, tx, calID)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE calendar_keys SET private_key=?, passphrase_id=?, flags=? WHERE id=?`,
-			req.PrivateKey, passID, calKeyActive, keyID); err != nil {
+		if err := store.ReplaceCalendarKey(cx, tx, keyID, req.PrivateKey, passID, calKeyActive); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, calID, calModelKey, keyID, calActionUpdate, ""); err != nil {
+		if err := addCalendarModelEvent(cx, tx, calID, calModelKey, keyID, calActionUpdate, ""); err != nil {
 			return err
 		}
-		var inactive int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM calendar_keys WHERE calendar_id=? AND flags=?`, calID, calKeyInactive).Scan(&inactive); err != nil {
+		inactive, err := store.CountCalendarKeysFlagged(cx, tx, calID, calKeyInactive)
+		if err != nil {
 			return err
 		}
 		if inactive == 0 {
-			members, err := calendarMembers(tx, calID)
+			members, err := store.CalendarMembers(cx, tx, calID)
 			if err != nil {
 				return err
 			}
@@ -756,7 +671,7 @@ func (s *Server) reactivateCalendarKey(c *ctx) (J, error) {
 				if m.Flags&calFlagUpdatePassphrase == 0 {
 					continue
 				}
-				if err := setCalendarMemberFlags(tx, m, m.Flags&^calFlagUpdatePassphrase); err != nil {
+				if err := setCalendarMemberFlags(cx, tx, m, m.Flags&^calFlagUpdatePassphrase); err != nil {
 					return err
 				}
 			}
@@ -771,8 +686,8 @@ func (s *Server) reactivateCalendarKey(c *ctx) (J, error) {
 }
 
 // setCalendarMemberFlags changes a member's flags and tells its user.
-func setCalendarMemberFlags(q querier, m *calMember, flags int) error {
-	if _, err := q.Exec(`UPDATE calendar_members SET flags=? WHERE id=?`, flags, m.ID); err != nil {
+func setCalendarMemberFlags(cx context.Context, q dbQuerier, m *calMember, flags int) error {
+	if err := store.SetCalendarMemberFlags(cx, q, m.ID, flags); err != nil {
 		return err
 	}
 	return addCalendarUserEvent(q, m.UserID, userEventCalendarMember, calActionUpdate, m.ID)
@@ -833,7 +748,8 @@ func (s *Server) resetCalendarKeys(c *ctx) (J, error) {
 	}
 	sort.Strings(ids)
 	out := J{}
-	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
+	cx := c.Context()
+	err := s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
 		for _, calID := range ids {
 			res, err := resetCalendar(tx, c, calID, req.CalendarKeys[calID])
 			if err != nil {
@@ -841,7 +757,7 @@ func (s *Server) resetCalendarKeys(c *ctx) (J, error) {
 			}
 			out[calID] = res
 		}
-		return cleanLostCalendars(tx, c.userID)
+		return cleanLostCalendars(cx, tx, c.userID)
 	})
 	if err != nil {
 		return nil, err
@@ -857,52 +773,31 @@ func resetCalendar(tx *sql.Tx, c *ctx, calID string, in *calendarSetupInput) (J,
 	if in.AddressID != "" && in.AddressID != owner.AddressID {
 		return nil, errf(422, codeInvalidValue, "Address is not the owner's")
 	}
-	rows, err := tx.Query(`SELECT id FROM calendar_keys WHERE calendar_id=? AND flags<>?`, calID, calKeyInactive)
+	cx := c.Context()
+	oldKeys, err := store.CalendarKeyIDsNotFlagged(cx, tx, calID, calKeyInactive)
 	if err != nil {
 		return nil, err
 	}
-	var oldKeys []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		oldKeys = append(oldKeys, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := store.DeactivateCalendar(cx, tx, calID); err != nil {
 		return nil, err
-	}
-	for _, stmt := range []string{
-		`UPDATE calendar_passphrases SET flags=0 WHERE calendar_id=?`,
-		`UPDATE calendar_keys SET flags=0 WHERE calendar_id=?`,
-	} {
-		if _, err := tx.Exec(stmt, calID); err != nil {
-			return nil, err
-		}
 	}
 	passID, keyID, now := store.NewID(), store.NewID(), store.Now()
-	if _, err := tx.Exec(`INSERT INTO calendar_passphrases(id,calendar_id,flags,created) VALUES(?,?,?,?)`, passID, calID, calFlagActive, now); err != nil {
+	if err := addCalendarPassphrase(cx, tx, passID, calID, owner.ID, in.armored, in.Signature, now); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO calendar_member_passphrases(passphrase_id,member_id,passphrase,signature) VALUES(?,?,?,?)`,
-		passID, owner.ID, in.armored, in.Signature); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(`INSERT INTO calendar_keys(id,calendar_id,passphrase_id,private_key,flags,created) VALUES(?,?,?,?,?,?)`,
-		keyID, calID, passID, in.PrivateKey, calKeyActive|calKeyPrimary, now); err != nil {
+	if err := store.AddCalendarKey(cx, tx, store.CalendarKey{ID: keyID, CalendarID: calID, PassphraseID: passID,
+		PrivateKey: in.PrivateKey, Flags: calKeyActive | calKeyPrimary}, now); err != nil {
 		return nil, err
 	}
 	for _, id := range oldKeys {
-		if err := addCalendarModelEvent(tx, calID, calModelKey, id, calActionUpdate, ""); err != nil {
+		if err := addCalendarModelEvent(cx, tx, calID, calModelKey, id, calActionUpdate, ""); err != nil {
 			return nil, err
 		}
 	}
-	if err := addCalendarModelEvent(tx, calID, calModelKey, keyID, calActionCreate, ""); err != nil {
+	if err := addCalendarModelEvent(cx, tx, calID, calModelKey, keyID, calActionCreate, ""); err != nil {
 		return nil, err
 	}
-	members, err := calendarMembers(tx, calID)
+	members, err := store.CalendarMembers(cx, tx, calID)
 	if err != nil {
 		return nil, err
 	}
@@ -911,7 +806,7 @@ func resetCalendar(tx *sql.Tx, c *ctx, calID string, in *calendarSetupInput) (J,
 		if m.ID == owner.ID {
 			flags = calFlagActive
 		}
-		if err := setCalendarMemberFlags(tx, m, flags); err != nil {
+		if err := setCalendarMemberFlags(cx, tx, m, flags); err != nil {
 			return nil, err
 		}
 	}
@@ -925,34 +820,20 @@ func resetCalendar(tx *sql.Tx, c *ctx, calID string, in *calendarSetupInput) (J,
 
 // cleanLostCalendars removes the user's members of calendars they do not
 // own that have LOST_ACCESS.
-func cleanLostCalendars(q querier, userID string) error {
-	rows, err := q.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE user_id=? AND permissions & ? = 0 AND flags & ? <> 0`,
-		userID, calPermSuperOwner, calFlagLostAccess)
+func cleanLostCalendars(cx context.Context, q dbQuerier, userID string) error {
+	lost, err := store.CalendarMembersFlagged(cx, q, userID, calPermSuperOwner, calFlagLostAccess)
 	if err != nil {
 		return err
 	}
-	var lost []*calMember
-	for rows.Next() {
-		m, err := scanCalMember(rows)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		lost = append(lost, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for _, m := range lost {
-		if err := notifyCalendarUsers(q, m.CalendarID, userEventCalendarMember, calActionDelete, m.ID); err != nil {
+		if err := notifyCalendarUsers(cx, q, m.CalendarID, userEventCalendarMember, calActionDelete, m.ID); err != nil {
 			return err
 		}
-		if err := deleteCalendarMemberRows(q, m.ID); err != nil {
+		if err := deleteCalendarMemberRows(cx, q, m.ID); err != nil {
 			return err
 		}
-		var left int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM calendar_members WHERE calendar_id=? AND user_id=?`, m.CalendarID, userID).Scan(&left); err != nil {
+		left, err := store.CountUserCalendarMembers(cx, q, m.CalendarID, userID)
+		if err != nil {
 			return err
 		}
 		if left == 0 {
@@ -966,25 +847,16 @@ func cleanLostCalendars(q querier, userID string) error {
 
 // calendarMemberDeleteHooks run first when a member is removed from a
 // calendar, to delete rows of tables this file does not know.
-var calendarMemberDeleteHooks []func(q querier, memberID string) error
+var calendarMemberDeleteHooks []func(q dbQuerier, memberID string) error
 
 // deleteCalendarMemberRows deletes a member and the rows that name it.
-func deleteCalendarMemberRows(q querier, memberID string) error {
+func deleteCalendarMemberRows(cx context.Context, q dbQuerier, memberID string) error {
 	for _, h := range calendarMemberDeleteHooks {
 		if err := h(q, memberID); err != nil {
 			return err
 		}
 	}
-	for _, stmt := range []string{
-		`DELETE FROM calendar_member_passphrases WHERE member_id=?`,
-		`DELETE FROM calendar_settings WHERE member_id=?`,
-		`DELETE FROM calendar_members WHERE id=?`,
-	} {
-		if _, err := q.Exec(stmt, memberID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return store.DeleteCalendarMemberRows(cx, q, memberID)
 }
 
 // Default settings of a member for a calendar (calendar_settings).
@@ -1003,39 +875,34 @@ const (
 )
 
 // insertCalendarSettings gives a member a settings row with the defaults.
-func insertCalendarSettings(q querier, id, memberID, calendarID string) error {
-	_, err := q.Exec(`INSERT INTO calendar_settings(id,member_id,calendar_id,default_part_day_notifications,default_full_day_notifications)
-		VALUES(?,?,?,?,?)`, id, memberID, calendarID, calDefaultPartDayNotifications, calDefaultFullDayNotifications)
-	return err
+func insertCalendarSettings(cx context.Context, q store.Querier, id, memberID, calendarID string) error {
+	return store.AddCalendarSettings(cx, q, id, memberID, calendarID, calDefaultPartDayNotifications, calDefaultFullDayNotifications)
 }
 
 // calendarSettingsJSON is a member's settings for a calendar
 // (CalendarSettings). A member without a row has the defaults.
-func calendarSettingsJSON(q querier, m *calMember) (J, error) {
-	var id, part, full string
-	var duration, busy int
-	err := q.QueryRow(`SELECT id, default_event_duration, default_part_day_notifications, default_full_day_notifications, makes_user_busy
-		FROM calendar_settings WHERE member_id=?`, m.ID).Scan(&id, &duration, &part, &full, &busy)
-	if errors.Is(err, sql.ErrNoRows) {
-		id, duration, part, full, busy = "", calDefaultEventDuration, calDefaultPartDayNotifications, calDefaultFullDayNotifications, 1
+func calendarSettingsJSON(cx context.Context, q store.Querier, m *calMember) (J, error) {
+	st, err := store.GetCalendarSettings(cx, q, m.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		st = store.CalendarSettings{EventDuration: calDefaultEventDuration, PartDay: calDefaultPartDayNotifications,
+			FullDay: calDefaultFullDayNotifications, MakesUserBusy: 1}
 	} else if err != nil {
 		return nil, err
 	}
-	return J{"ID": id, "CalendarID": m.CalendarID, "DefaultEventDuration": duration,
-		"DefaultPartDayNotifications": json.RawMessage(part), "DefaultFullDayNotifications": json.RawMessage(full),
-		"MakesUserBusy": busy}, nil
+	return J{"ID": st.ID, "CalendarID": m.CalendarID, "DefaultEventDuration": st.EventDuration,
+		"DefaultPartDayNotifications": json.RawMessage(st.PartDay), "DefaultFullDayNotifications": json.RawMessage(st.FullDay),
+		"MakesUserBusy": st.MakesUserBusy}, nil
 }
 
 // ensureCalendarSettings gives a member a settings row with the defaults
 // when it has none, and returns its ID.
-func ensureCalendarSettings(q querier, m *calMember) (string, error) {
-	var id string
-	err := q.QueryRow(`SELECT id FROM calendar_settings WHERE member_id=?`, m.ID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		id = store.NewID()
-		err = insertCalendarSettings(q, id, m.ID, m.CalendarID)
+func ensureCalendarSettings(cx context.Context, q store.Querier, m *calMember) (string, error) {
+	st, err := store.GetCalendarSettings(cx, q, m.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		st.ID = store.NewID()
+		err = insertCalendarSettings(cx, q, st.ID, m.ID, m.CalendarID)
 	}
-	return id, err
+	return st.ID, err
 }
 
 // calendarNotification is one default notification (CalendarNotificationSettings).
@@ -1087,17 +954,17 @@ func (s *Server) updateCalendarSettings(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	sets, args := []string{}, []any{}
+	var ch store.CalendarSettingsChange
 	if d := req.DefaultEventDuration; d != nil {
 		if *d <= 0 || *d > 24*60 {
 			return nil, errf(422, codeInvalidValue, "Invalid event duration")
 		}
-		sets, args = append(sets, "default_event_duration=?"), append(args, *d)
+		ch.EventDuration = d
 	}
 	for _, f := range []struct {
-		col  string
+		to   **string
 		list *[]calendarNotification
-	}{{"default_part_day_notifications", req.DefaultPartDayNotifications}, {"default_full_day_notifications", req.DefaultFullDayNotifications}} {
+	}{{&ch.PartDay, req.DefaultPartDayNotifications}, {&ch.FullDay, req.DefaultFullDayNotifications}} {
 		if f.list == nil {
 			continue
 		}
@@ -1105,21 +972,22 @@ func (s *Server) updateCalendarSettings(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		sets, args = append(sets, f.col+"=?"), append(args, stored)
+		*f.to = &stored
 	}
 	if b := req.MakesUserBusy; b != nil {
 		if *b != 0 && *b != 1 {
 			return nil, errf(422, codeInvalidValue, "Invalid MakesUserBusy")
 		}
-		sets, args = append(sets, "makes_user_busy=?"), append(args, *b)
+		ch.MakesUserBusy = b
 	}
 	var out J
-	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
+	cx := c.Context()
+	err := s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
 		m, err := c.calendarMember(tx, calID, 0)
 		if err != nil {
 			return err
 		}
-		id, err := ensureCalendarSettings(tx, m)
+		id, err := ensureCalendarSettings(cx, tx, m)
 		if err != nil {
 			return err
 		}
@@ -1131,18 +999,18 @@ func (s *Server) updateCalendarSettings(c *ctx) (J, error) {
 				return err
 			}
 		}
-		if len(sets) > 0 {
-			if _, err := tx.Exec(`UPDATE calendar_settings SET `+strings.Join(sets, ", ")+` WHERE id=?`, append(args, id)...); err != nil {
+		if !ch.Empty() {
+			if err := store.UpdateCalendarSettings(cx, tx, id, ch); err != nil {
 				return err
 			}
-			if err := addCalendarModelEvent(tx, calID, calModelSettings, id, calActionUpdate, m.ID); err != nil {
+			if err := addCalendarModelEvent(cx, tx, calID, calModelSettings, id, calActionUpdate, m.ID); err != nil {
 				return err
 			}
 		}
 		if err := alarms.flush(tx); err != nil {
 			return err
 		}
-		out, err = calendarSettingsJSON(tx, m)
+		out, err = calendarSettingsJSON(cx, tx, m)
 		return err
 	})
 	if err != nil {
@@ -1156,7 +1024,7 @@ func (s *Server) updateCalendarSettings(c *ctx) (J, error) {
 // calendar/v1/{calendarID}/members/{memberID}. caller is the signed-in
 // user's member of the calendar; body is the request as sent. When nil,
 // only the caller's own members can be changed.
-var calendarUpdateOtherMember func(c *ctx, q querier, caller, target *calMember, body map[string]json.RawMessage) (J, error)
+var calendarUpdateOtherMember func(c *ctx, q dbQuerier, caller, target *calMember, body map[string]json.RawMessage) (J, error)
 
 // updateCalendarMember changes a member of a calendar. The caller's own
 // member is served here (updateOwnCalendarMember); another member goes to
@@ -1168,20 +1036,18 @@ func (s *Server) updateCalendarMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	var out J
-	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
+	cx := c.Context()
+	err := s.st.TxContext(store.WithLocks(cx, requestLocks(c)...), func(tx *sql.Tx) error {
 		caller, err := c.calendarMember(tx, calID, 0)
 		if err != nil {
 			return err
 		}
-		target, err := scanCalMember(tx.QueryRow(`SELECT `+calMemberCols+` FROM calendar_members WHERE id=? AND calendar_id=?`, memberID, calID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return errNotFound
-		}
+		target, err := store.CalendarMemberIn(cx, tx, calID, memberID)
 		if err != nil {
-			return err
+			return apiNotFound(err)
 		}
 		if target.UserID == c.userID {
-			out, err = updateOwnCalendarMember(tx, target, body)
+			out, err = updateOwnCalendarMember(cx, tx, target, body)
 			return err
 		}
 		if calendarUpdateOtherMember == nil {
@@ -1203,7 +1069,7 @@ var calendarColor = regexp.MustCompile(`^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$`)
 // Description, Color, Display and Priority. Every member may change these,
 // whatever their permissions (the client's calendar modal offers them for
 // shared calendars too); a member's own Permissions are the owner's to set.
-func updateOwnCalendarMember(q querier, m *calMember, body map[string]json.RawMessage) (J, error) {
+func updateOwnCalendarMember(cx context.Context, q dbQuerier, m *calMember, body map[string]json.RawMessage) (J, error) {
 	var req struct {
 		Name, Description, Color *string
 		Display, Priority        *int
@@ -1249,8 +1115,7 @@ func updateOwnCalendarMember(q querier, m *calMember, body map[string]json.RawMe
 		}
 		m.Priority = *req.Priority
 	}
-	if _, err := q.Exec(`UPDATE calendar_members SET name=?, description=?, color=?, display=?, priority=? WHERE id=?`,
-		m.Name, m.Description, m.Color, m.Display, m.Priority, m.ID); err != nil {
+	if err := store.UpdateCalendarMemberLook(cx, q, m); err != nil {
 		return nil, err
 	}
 	if err := addCalendarUserEvent(q, m.UserID, userEventCalendarMember, calActionUpdate, m.ID); err != nil {
@@ -1299,26 +1164,23 @@ func (s *Server) calendarBookingRoutes() {
 // gone, it becomes the oldest one, as on Proton. A new calendar therefore
 // becomes the default only when it is the first, and deleting the default
 // hands it to the next oldest. Changes are announced on the account loop.
-func ensureDefaultCalendar(q querier, userID string) error {
-	set, err := calendarUserSettingsJSON(q, userID)
+func ensureDefaultCalendar(cx context.Context, q dbQuerier, userID string) error {
+	set, err := calendarUserSettingsJSON(cx, q, userID)
 	if err != nil {
 		return err
 	}
 	cur, _ := set["DefaultCalendarID"].(string)
 	if cur != "" {
-		var n int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM calendars WHERE id=? AND owner_user_id=? AND type=0`, cur, userID).Scan(&n); err != nil {
+		if ok, err := store.OwnsPersonalCalendar(cx, q, userID, cur); err != nil {
 			return err
-		}
-		if n > 0 {
+		} else if ok {
 			return nil
 		}
 	}
 	var next any
-	var id string
-	err = q.QueryRow(`SELECT id FROM calendars WHERE owner_user_id=? AND type=0 ORDER BY created, id LIMIT 1`, userID).Scan(&id)
+	id, err := store.OldestPersonalCalendar(cx, q, userID)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		if cur == "" {
 			return nil
 		}
@@ -1332,10 +1194,7 @@ func ensureDefaultCalendar(q querier, userID string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := q.Exec(`DELETE FROM calendar_user_settings WHERE user_id=?`, userID); err != nil {
-		return err
-	}
-	if _, err := q.Exec(`INSERT INTO calendar_user_settings(user_id,settings) VALUES(?,?)`, userID, string(b)); err != nil {
+	if err := store.PutCalendarUserSettings(cx, q, userID, string(b)); err != nil {
 		return err
 	}
 	return addCalendarUserEvent(q, userID, userEventCalendarUserSettings, calActionUpdate, userID)

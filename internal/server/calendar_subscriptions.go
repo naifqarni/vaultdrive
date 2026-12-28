@@ -81,7 +81,7 @@ func init() {
 		}
 		return J{"CalendarSubscription": sub}, nil
 	}}
-	calendarDeleteHooks = append(calendarDeleteHooks, func(q querier, calendarID string) error {
+	calendarDeleteHooks = append(calendarDeleteHooks, func(q dbQuerier, calendarID string) error {
 		if _, err := q.Exec(`DELETE FROM calendar_subscription_events WHERE calendar_id=?`, calendarID); err != nil {
 			return err
 		}
@@ -115,12 +115,12 @@ func normalizeSubscriptionURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func addCalendarSubscription(q querier, calID, feedURL string, now int64) error {
+func addCalendarSubscription(q dbQuerier, calID, feedURL string, now int64) error {
 	if _, err := q.Exec(`INSERT INTO calendar_subscriptions(calendar_id,url,status,create_time) VALUES(?,?,?,?)`,
 		calID, feedURL, subSyncing, now); err != nil {
 		return err
 	}
-	return addCalendarModelEvent(q, calID, calModelSubscription, calID, calActionCreate, "")
+	return addCalendarModelEvent(context.TODO(), q, calID, calModelSubscription, calID, calActionCreate, "")
 }
 
 func calendarSubscriptionJSON(q querier, calID string) (J, error) {
@@ -739,7 +739,7 @@ func (s *Server) syncCalendarSubscription(ctx context.Context, calID string) err
 				status, now+int64(subscriptionRetry/time.Second), calID); err != nil {
 				return err
 			}
-			return addCalendarModelEvent(tx, calID, calModelSubscription, calID, calActionUpdate, "")
+			return addCalendarModelEvent(ctx, tx, calID, calModelSubscription, calID, calActionUpdate, "")
 		}
 		var oldKey string
 		if err := tx.QueryRow(`SELECT key_id FROM calendar_subscriptions WHERE calendar_id=?`, calID).Scan(&oldKey); err != nil {
@@ -752,7 +752,7 @@ func (s *Server) syncCalendarSubscription(ctx context.Context, calID string) err
 			subOK, now, now+int64(subscriptionEvery/time.Second), keyID, calID); err != nil {
 			return err
 		}
-		return addCalendarModelEvent(tx, calID, calModelSubscription, calID, calActionUpdate, "")
+		return addCalendarModelEvent(ctx, tx, calID, calModelSubscription, calID, calActionUpdate, "")
 	})
 }
 
@@ -818,7 +818,7 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 			if _, err := tx.Exec(`UPDATE calendar_subscription_events SET hash=? WHERE calendar_id=? AND item=?`, h, calID, it.Key); err != nil {
 				return err
 			}
-			if err := addCalendarModelEvent(tx, calID, calModelEvent, old[0], calActionUpdate, ""); err != nil {
+			if err := addCalendarModelEvent(context.TODO(), tx, calID, calModelEvent, old[0], calActionUpdate, ""); err != nil {
 				return err
 			}
 			continue
@@ -836,7 +836,7 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 		if _, err := tx.Exec(`INSERT INTO calendar_subscription_events(calendar_id,item,event_id,hash) VALUES(?,?,?,?)`, calID, it.Key, id, h); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, calID, calModelEvent, id, calActionCreate, ""); err != nil {
+		if err := addCalendarModelEvent(context.TODO(), tx, calID, calModelEvent, id, calActionCreate, ""); err != nil {
 			return err
 		}
 	}
@@ -853,7 +853,7 @@ func applyFeed(tx *sql.Tx, calID, author, keyID string, rekey bool, keys *crypto
 		if _, err := tx.Exec(`DELETE FROM calendar_subscription_events WHERE calendar_id=? AND item=?`, calID, item); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, calID, calModelEvent, old[0], calActionDelete, ""); err != nil {
+		if err := addCalendarModelEvent(context.TODO(), tx, calID, calModelEvent, old[0], calActionDelete, ""); err != nil {
 			return err
 		}
 	}
