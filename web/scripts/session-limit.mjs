@@ -8,7 +8,7 @@
 //   - The page lists the person's other browsers or devices that take a place, each with a Sign
 //     out button (web/session-limit/VdSessionChoice.tsx), next to "Sign out of all other
 //     devices". After signing out one, the page says so and continues as after signing out all.
-//   - Its pictures are ours, in the brand's teal, instead of Proton's purple ones.
+//   - Its pictures are ours, in the brand's Graphite, instead of Proton's purple ones.
 //   - It loads the person's language (web/session-limit/VdPublicLocale.tsx): reached from another
 //     app it was always in English, because the standalone routes skip AccountPublicApp.
 //
