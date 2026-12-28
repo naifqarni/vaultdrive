@@ -74,7 +74,7 @@
 #     and checksums by web/office/install.sh into drive/assets/office.
 #   - the Account app's Single sign-on page shows the organization's OpenID Connect
 #     sign-in (web/scripts/org-sso.mjs, web/org-sso). On an organization's own address the sign-in
-#     page goes straight to its company sign-in (web/scripts/org-signin.mjs). An organization's
+#     page offers a "Sign in with single sign-on" button (web/scripts/org-signin.mjs). An organization's
 #     administrator must set up the organization's key before using the apps (web/scripts/org-setup.mjs).
 #   - Guided first use: a walkthrough of what protects a person's files replaces Proton's
 #     onboarding dialog, with an organization step for admins; "Take the tour again" in the

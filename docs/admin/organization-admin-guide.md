@@ -219,9 +219,12 @@ What members get:
 - Anyone who types an address on the domain is sent to your provider, which must mark the
   address as verified. An address with no account yet gets one on first sign-in, within the
   user limit.
-- **On your organization's own Account address**, opening the address or its sign-in page goes
-  straight to your provider, before the page loads. The owner can still reach the password
-  page at `/login?password=1`; that browser then keeps skipping the provider.
+- **On your organization's own Account address**, the sign-in page shows a **Sign in with
+  single sign-on** button above the password form. It goes to your provider without asking for
+  an address first. Nothing happens on its own: people who sign in with a password, such as the
+  owner, use the form below the button. When single sign-on is required, the button is the
+  page's main action, and the form still refuses everyone but the owner and addresses outside
+  the domain.
 - Accounts that already have a password keep using it, which includes administrators, so
   turning SSO on cannot lock you out.
 - **Require single sign-on** (off by default) moves password users on the domain to the

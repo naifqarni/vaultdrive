@@ -613,8 +613,10 @@ Once verified:
 - **Only the organization's own accounts sign in on its hosts.** Anyone else gets the answer
   an unknown name gets, or, if their own organization has a custom domain, a message that
   sends them there. The organization's people can still use the server's main host.
-- **Sign-in goes straight to the organization's identity provider** when it has one
-  (Single sign-on above), whatever name is typed, except for accounts that have a password.
+- **A name typed on the sign-in page goes to the organization's identity provider** when it
+  has one (Single sign-on above), except for accounts that have a password. The sign-in page
+  also shows a "Sign in with single sign-on" button that goes there without an address;
+  nothing sends the browser there on its own.
   Add `https://account.<domain>/api/auth/sso/callback` to the client's redirect URIs; the
   panel shows it.
 - **Every email links to the address of the organization its recipient belongs to**, whichever
