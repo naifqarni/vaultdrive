@@ -104,7 +104,9 @@ var (
 	reTablePK = regexp.MustCompile(`(?i)\bPRIMARY\s+KEY\s*\(([^)]*)\)`)
 )
 
-var pgCache sync.Map // SQLite statement -> Postgres statement
+// pgCache keeps translations: 4 MiB of statement text, about the 900
+// statements a full test run sends several times over (see stmtcache.go).
+var pgCache = newStmtCache(4<<20, func(v string) int { return len(v) })
 
 // pgQuery translates one statement:
 //   - ? and ?NNN placeholders become $1, $2, ... (outside quotes and comments);
@@ -117,10 +119,9 @@ var pgCache sync.Map // SQLite statement -> Postgres statement
 //
 // ON CONFLICT ... DO UPDATE with excluded.col, COALESCE, || and the
 // rest are the same in both dialects.
-func pgQuery(q string) string {
-	if v, ok := pgCache.Load(q); ok {
-		return v.(string)
-	}
+func pgQuery(q string) string { return pgCache.get(q, translate) }
+
+func translate(q string) string {
 	out := placeholders(q)
 	out = scalarMinMax(out)
 	out = reNotLike.ReplaceAllString(out, `COLLATE "C" NOT ILIKE`)
@@ -132,7 +133,6 @@ func pgQuery(q string) string {
 	if reOrRepl.MatchString(out) {
 		out = orReplace(out)
 	}
-	pgCache.Store(q, out)
 	return out
 }
 

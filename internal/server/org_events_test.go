@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -129,6 +130,14 @@ func TestOrganizationAuditLog(t *testing.T) {
 	}
 	if got := auth(alice, "Emails[]=carol@example.test&Emails[]=bob@example.test"); len(got) != 2 {
 		t.Fatalf("two members: %v", got)
+	}
+	// Any number of addresses, in any case, is one statement.
+	many := "Emails[]=Carol%40Example.test"
+	for i := range 2000 {
+		many += fmt.Sprintf("&Emails[]=nobody%d@example.test", i)
+	}
+	if got := auth(alice, many); len(got) != 1 {
+		t.Fatalf("carol among 2001 addresses: %v", got)
 	}
 	if got := auth(alice, "Emails[]=mallory@example.test"); len(got) != 0 {
 		t.Fatalf("a sign-in from another organization: %v", got)
