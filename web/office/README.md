@@ -83,11 +83,18 @@ app. What protects that plaintext:
   `office.localhost`). The editor shares no localStorage, IndexedDB, cookies or keys with Drive
   and cannot read Drive's page: the session, the user's keys and other files stay out of its
   reach. The office host serves only `/assets/office/*` and the co-editing relay's websocket;
-  everything else there is a 404. A host that has no office host (the single-host
-  `deploy/Caddyfile`, Drive on an IP address) frames the editor from Drive's own origin; the
-  network rules below still hold there, the separation does not: the frame is then same-origin
-  with Drive, so script in it (an exploit in the editor, or a malicious editor build) can reach
-  Drive's page, its storage and its keys, and call the API as the user.
+  everything else there is a 404. Drive's own hosts never serve the editor: `/assets/office/*`
+  on `drive.<domain>` is a 404 in every Caddyfile, so no page of the editor's build (which
+  allows `'unsafe-inline'` and `'unsafe-eval'`) ever runs on Drive's origin, even when opened
+  directly. A host that has no office host (Drive on an IP address, or on a name that does not
+  start with `drive.`) gets no office editor, unless the operator sets
+  `VAULTDRIVE_OFFICE_SAME_ORIGIN=on` (`office_same_origin` in `deploy/Caddyfile` and
+  `deploy/proxy/Caddyfile`; `web/Caddyfile` serves only `drive.<domain>` and has no such mode).
+  Then Drive frames the editor from its own origin: the network rules below still hold, the
+  separation does not, so script in it (an exploit in the editor, or a malicious editor build)
+  can reach Drive's page, its storage and its keys, and call the API as the user. That mode is
+  for trying it out on one machine, never for real data. CryptPad, whose ONLYOFFICE build this
+  is, runs it the same way: on a separate sandbox origin (`httpSafeOrigin`).
 - **No way out.** Every response for `/assets/office/*` carries a Content-Security-Policy
   (`office_headers` in `web/Caddyfile`, the same in `deploy/Caddyfile` and
   `deploy/proxy/Caddyfile`, checked by `deploy/caddyfile_test.go`; `editor.html` repeats it in a
