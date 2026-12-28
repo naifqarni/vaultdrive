@@ -1425,7 +1425,12 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				return err
 			}
 		}
-		invited := joinedByInvitation(tx, r.id)
+		// A failed read must not take an account that joined with its own
+		// for one the organization made: that one gets closed below.
+		invited, err := joinedByInvitation(tx, r.id)
+		if err != nil {
+			return err
+		}
 		if r.userID.Valid {
 			if err := handOverOrgVolumes(tx, org.id, r.userID.String, c.userID); err != nil {
 				return err
