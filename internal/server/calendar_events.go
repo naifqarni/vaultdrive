@@ -138,7 +138,7 @@ func calendarEventMetaJSON(e *calEvent) J {
 
 // calendarEventJSON is an event with its cards (CalendarEvent). The
 // attendee code adds its fields through calendarSyncHooks.eventJSON.
-func calendarEventJSON(q querier, e *calEvent) (J, error) {
+func calendarEventJSON(cx context.Context, q dbQuerier, e *calEvent) (J, error) {
 	out := calendarEventMetaJSON(e)
 	out["CalendarKeyPacket"] = nullStr(e.CalendarKeyPacket)
 	out["CalendarEvents"] = rawJSON(e.CalendarCards, "[]")
@@ -154,7 +154,7 @@ func calendarEventJSON(q querier, e *calEvent) (J, error) {
 		out["Notifications"] = nil
 	}
 	if h := calendarSyncHooks.eventJSON; h != nil {
-		if err := h(q, e.ID, out); err != nil {
+		if err := h(cx, q, e.ID, out); err != nil {
 			return nil, err
 		}
 	}
@@ -163,8 +163,8 @@ func calendarEventJSON(q querier, e *calEvent) (J, error) {
 
 // calendarEventsJSON gives events as userID sees them, with their own
 // reminders and colour.
-func calendarEventsJSON(q dbQuerier, userID string, events []*calEvent, metaOnly bool) ([]J, error) {
-	if err := personalizeEvents(context.TODO(), q, userID, events...); err != nil {
+func calendarEventsJSON(cx context.Context, q dbQuerier, userID string, events []*calEvent, metaOnly bool) ([]J, error) {
+	if err := personalizeEvents(cx, q, userID, events...); err != nil {
 		return nil, err
 	}
 	out := make([]J, 0, len(events))
@@ -173,7 +173,7 @@ func calendarEventsJSON(q dbQuerier, userID string, events []*calEvent, metaOnly
 			out = append(out, calendarEventMetaJSON(e))
 			continue
 		}
-		j, err := calendarEventJSON(q, e)
+		j, err := calendarEventJSON(cx, q, e)
 		if err != nil {
 			return nil, err
 		}
@@ -728,7 +728,7 @@ func (s *Server) listCalendarEvents(c *ctx) (J, error) {
 	if int64(len(events)) > size {
 		events, more = events[:size], 1
 	}
-	out, err := calendarEventsJSON(c.db(), c.userID, events, metaOnly)
+	out, err := calendarEventsJSON(c.Context(), c.db(), c.userID, events, metaOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -747,7 +747,7 @@ func (s *Server) getCalendarEvent(c *ctx) (J, error) {
 	if err := personalizeEvents(c.Context(), c.db(), c.userID, e); err != nil {
 		return nil, err
 	}
-	out, err := calendarEventJSON(c.db(), e)
+	out, err := calendarEventJSON(c.Context(), c.db(), e)
 	if err != nil {
 		return nil, err
 	}
@@ -1194,7 +1194,7 @@ func (s *Server) afterCalendarEventSaved(c *ctx, tx *sql.Tx, hook calendarEventH
 	if err := personalizeEvents(c.Context(), tx, c.userID, e); err != nil {
 		return nil, err
 	}
-	return calendarEventJSON(tx, e)
+	return calendarEventJSON(c.Context(), tx, e)
 }
 
 func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id string, d *syncEventData, raw json.RawMessage) (J, error) {

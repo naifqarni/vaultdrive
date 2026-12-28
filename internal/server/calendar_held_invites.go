@@ -247,7 +247,7 @@ func (s *Server) deliverHeldInvites(c *ctx, q dbQuerier) error {
 		return -1
 	})
 	for _, h := range due {
-		if _, err := placeInviteCopy(q, h.event, c.userID, h.addressID, h.keyPacket); err != nil {
+		if _, err := placeInviteCopy(c.Context(), q, h.event, c.userID, h.addressID, h.keyPacket); err != nil {
 			return err
 		}
 	}
