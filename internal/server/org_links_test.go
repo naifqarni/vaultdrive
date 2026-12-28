@@ -403,3 +403,28 @@ func TestGuestAccounts(t *testing.T) {
 		t.Fatalf("a code mailed to an address no longer invited (%d → %d)", before, n)
 	}
 }
+
+// Two link codes between the same two organizations accepted at once leave
+// one active link: removing it must cut them off (removeOrgLink).
+func TestConcurrentOrgLinkAccepts(t *testing.T) {
+	base, st, _ := newServerWith(t, server.Config{})
+	alice := newPerson(t, st, base, "alice", "alice@acme.test")
+	mallory := newPerson(t, st, base, "mallory", "mallory@rival.test")
+	giveOrgKey(t, alice, "password alice", "Acme")
+	giveOrgKey(t, mallory, "password mallory", "Rival")
+	links := "/core/v4/organizations/links"
+	var codes []string
+	for range 6 {
+		codes = append(codes, alice.ok("POST", links, nil)["LinkCode"].(string))
+	}
+	won, _ := split(t, "accept", race(mallory, len(codes), func(i int) (string, string, any) {
+		return "POST", links + "/accept", J{"LinkCode": codes[i]}
+	}))
+	if len(won) != 1 {
+		t.Fatalf("%d of %d accepts succeeded", len(won), len(codes))
+	}
+	var n int
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM org_links WHERE state=2`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d active links: %v", n, err)
+	}
+}

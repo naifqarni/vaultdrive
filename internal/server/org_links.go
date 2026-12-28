@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -60,17 +61,13 @@ var (
 
 // tenantOf is a user's tenant: their organization, or the user themselves.
 func tenantOf(q querier, userID string) (string, error) {
-	var t string
-	err := q.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&t)
-	return t, err
+	return store.TenantOf(context.TODO(), q, userID)
 }
 
 // isRealOrg reports whether a tenant is an organization that has set up its
 // key, as opposed to a personal account's organization of one.
 func isRealOrg(q querier, tenant string) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=? AND private_key IS NOT NULL AND private_key<>''`, tenant).Scan(&n)
-	return n > 0, err
+	return store.IsRealOrg(context.TODO(), q, tenant)
 }
 
 // orgsLinked reports whether two organizations have an active link.
@@ -78,17 +75,13 @@ func orgsLinked(q querier, a, b string) (bool, error) {
 	if a == "" || b == "" || a == b {
 		return false, nil
 	}
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM org_links WHERE state=?3 AND ((org_a=?1 AND org_b=?2) OR (org_a=?2 AND org_b=?1))`,
-		a, b, orgLinkActive).Scan(&n)
-	return n > 0, err
+	return store.OrgsLinked(context.TODO(), q, a, b, orgLinkActive)
 }
 
 // externalSharing is a tenant's sharing policy for people outside it.
 func externalSharing(q querier, tenant string) (int, error) {
-	var p int
-	err := q.QueryRow(`SELECT external_sharing FROM organizations WHERE id=?`, tenant).Scan(&p)
-	if errors.Is(err, sql.ErrNoRows) {
+	p, err := store.ExternalSharing(context.TODO(), q, tenant)
+	if errors.Is(err, store.ErrNotFound) {
 		return sharingGuestsAndLinked, nil
 	}
 	return p, err
@@ -172,10 +165,8 @@ func (s *Server) checkDirectShare(c *ctx, q querier, inviteeID, shareID string) 
 // the attendees of its events): the calendar belongs to its owner's
 // organization.
 func (s *Server) checkCalendarShare(c *ctx, q querier, inviteeID, calendarID string) error {
-	var t string
-	err := q.QueryRow(`SELECT u.tenant_id FROM calendar_members m JOIN users u ON u.id=m.user_id
-		WHERE m.calendar_id=? AND m.permissions & ? <> 0`, calendarID, calPermSuperOwner).Scan(&t)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	t, err := store.CalendarOwnerTenant(context.TODO(), q, calendarID, calPermSuperOwner)
+	if err != nil {
 		return err
 	}
 	tenants := []string{c.tenantID}
@@ -264,12 +255,11 @@ func (s *Server) checkGuestShare(c *ctx, q querier, shareID string) error {
 // publicLinksAllowed is a tenant's public link policy: whether its
 // members' items may have public links, and whether those links open.
 func publicLinksAllowed(q querier, tenant string) (bool, error) {
-	var on int
-	err := q.QueryRow(`SELECT public_links FROM organizations WHERE id=?`, tenant).Scan(&on)
-	if errors.Is(err, sql.ErrNoRows) {
+	on, err := store.PublicLinks(context.TODO(), q, tenant)
+	if errors.Is(err, store.ErrNotFound) {
 		return true, nil
 	}
-	return on != 0, err
+	return on, err
 }
 
 // linkHolderOff is the SQL condition, on the users row aliased a, under
@@ -369,7 +359,8 @@ func orgLinkJSON(q querier, me, id, a, b string, state int, created, expires, ac
 	}
 	var name string
 	if peer != "" {
-		q.QueryRow(`SELECT name FROM organizations WHERE id=?`, peer).Scan(&name)
+		// The peer's name is for display only: a missing one shows empty.
+		name, _ = store.OrgName(context.TODO(), q, peer)
 	}
 	j := J{"LinkID": id, "State": state, "PeerOrganizationID": nil, "PeerOrganizationName": nil,
 		"RequestedByUs": a == me, "CreateTime": created, "AcceptTime": nil, "ExpireTime": nil}
@@ -390,32 +381,13 @@ func (s *Server) listOrgLinks(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	type row struct {
-		id, a, b                   string
-		state                      int
-		created, expires, accepted int64
-	}
-	rows, err := c.db().QueryContext(c.Context(), `SELECT id, org_a, org_b, state, created, expires, accepted FROM org_links
-		WHERE (org_a=?1 OR org_b=?1) AND (state=?2 OR expires>?3) ORDER BY created`, m.id, orgLinkActive, store.Now())
+	found, err := store.OrgLinks(c.Context(), c.db(), m.id, orgLinkActive, store.Now())
 	if err != nil {
-		return nil, err
-	}
-	var found []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.a, &r.b, &r.state, &r.created, &r.expires, &r.accepted); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		found = append(found, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, r := range found {
-		out = append(out, orgLinkJSON(c.db(), m.id, r.id, r.a, r.b, r.state, r.created, r.expires, r.accepted))
+		out = append(out, orgLinkJSON(c.db(), m.id, r.ID, r.A, r.B, r.State, r.Created, r.Expires, r.Accepted))
 	}
 	return J{"Links": out}, nil
 }
@@ -430,8 +402,7 @@ func (s *Server) requestOrgLink(c *ctx) (J, error) {
 	code := "vdlink-" + newToken()
 	id, now := store.NewID(), store.Now()
 	expires := now + int64(orgLinkCodeTTL.Seconds())
-	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO org_links(id,org_a,org_b,code_hash,state,created,expires) VALUES(?,?,'',?,?,?,?)`,
-		id, m.id, hashToken(code), orgLinkPending, now, expires); err != nil {
+	if err := store.AddOrgLinkRequest(c.Context(), c.db(), id, m.id, hashToken(code), orgLinkPending, now, expires); err != nil {
 		return nil, err
 	}
 	return J{"Link": orgLinkJSON(c.db(), m.id, id, m.id, "", orgLinkPending, now, expires, 0), "LinkCode": code}, nil
@@ -455,9 +426,9 @@ func (s *Server) acceptOrgLink(c *ctx) (J, error) {
 	var created int64
 	now := store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		err := tx.QueryRow(`SELECT id, org_a, created FROM org_links WHERE code_hash=? AND state=? AND expires>?`,
-			hashToken(code), orgLinkPending, now).Scan(&id, &from, &created)
-		if errors.Is(err, sql.ErrNoRows) {
+		var err error
+		id, from, created, err = store.PendingOrgLinkByCode(c.Context(), tx, hashToken(code), orgLinkPending, now)
+		if errors.Is(err, store.ErrNotFound) {
 			return invalid
 		}
 		if err != nil {
@@ -466,12 +437,26 @@ func (s *Server) acceptOrgLink(c *ctx) (J, error) {
 		if from == m.id {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Give this code to the administrator of the other organization")
 		}
+		// One accept at a time per pair of organizations, so that two codes
+		// accepted at once cannot leave two active links between them
+		// (removeOrgLink relies on there being one).
+		pair := []string{from, m.id}
+		slices.Sort(pair)
+		if err := store.LockContext(c.Context(), tx, "orglink:"+pair[0]+":"+pair[1]); err != nil {
+			return err
+		}
 		if ok, err := orgsLinked(tx, from, m.id); err != nil {
 			return err
 		} else if ok {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The two organizations are already linked")
 		}
-		_, err = tx.Exec(`UPDATE org_links SET org_b=?, state=?, code_hash=NULL, accepted=? WHERE id=?`, m.id, orgLinkActive, now, id)
+		err = store.AcceptOrgLink(c.Context(), tx, id, m.id, orgLinkPending, orgLinkActive, now)
+		if errors.Is(err, store.ErrNotFound) {
+			return invalid
+		}
+		if store.UniqueViolation(err) == "org_links_one_active" {
+			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The two organizations are already linked")
+		}
 		return err
 	})
 	if err != nil {
@@ -497,14 +482,15 @@ func (s *Server) removeOrgLink(c *ctx) (J, error) {
 	var state int
 	revoked := 0
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		err := tx.QueryRow(`SELECT org_a, org_b, state FROM org_links WHERE id=? AND (org_a=?2 OR org_b=?2)`, id, m.id).Scan(&a, &b, &state)
-		if errors.Is(err, sql.ErrNoRows) {
+		var err error
+		a, b, state, err = store.OrgLinkOf(c.Context(), tx, id, m.id)
+		if errors.Is(err, store.ErrNotFound) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM org_links WHERE id=?`, id); err != nil {
+		if err := store.DeleteOrgLink(c.Context(), tx, id); err != nil {
 			return err
 		}
 		if state != orgLinkActive || a == "" || b == "" {
@@ -549,60 +535,29 @@ func (s *Server) removeOrgLink(c *ctx) (J, error) {
 // owner's volumes held by accounts of tenant other (not guests: a guest's
 // tenant is the organization hosting it). It returns how many it removed.
 func revokeAcross(tx *sql.Tx, actor, owner, other string) (int, error) {
-	const ofOwner = `share_id IN (SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.tenant_id=?1)`
-	type row struct{ id, shareID, userID, email string }
-	rows, err := tx.Query(`SELECT id, share_id, user_id, email FROM members WHERE `+ofOwner+`
-		AND user_id IN (SELECT id FROM users WHERE tenant_id=?2 AND guest_of='')`, owner, other)
+	cx := context.TODO()
+	members, err := store.MembersAcross(cx, tx, owner, other)
 	if err != nil {
-		return 0, err
-	}
-	var members []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.shareID, &r.userID, &r.email); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		members = append(members, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	notified := map[string]bool{}
 	for _, r := range members {
-		if _, err := tx.Exec(`DELETE FROM members WHERE id=?`, r.id); err != nil {
+		if err := store.DeleteShareMember(cx, tx, r.ID); err != nil {
 			return 0, err
 		}
-		if err := shareActivity(tx, r.shareID, activity{Action: actShareRemove, Actor: actor, Target: r.userID, Detail: r.email}); err != nil {
+		if err := shareActivity(tx, r.ShareID, activity{Action: actShareRemove, Actor: actor, Target: r.UserID, Detail: r.Email}); err != nil {
 			return 0, err
 		}
-		notified[r.userID] = true
+		notified[r.UserID] = true
 	}
-	rows, err = tx.Query(`SELECT DISTINCT invitee_user_id FROM invitations WHERE `+ofOwner+`
-		AND invitee_user_id IN (SELECT id FROM users WHERE tenant_id=?2 AND guest_of='')`, owner, other)
+	invitees, err := store.InviteesAcross(cx, tx, owner, other)
 	if err != nil {
 		return 0, err
 	}
-	var invitees []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		invitees = append(invitees, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	res, err := tx.Exec(`DELETE FROM invitations WHERE `+ofOwner+`
-		AND invitee_user_id IN (SELECT id FROM users WHERE tenant_id=?2 AND guest_of='')`, owner, other)
+	n, err := store.DeleteShareInvitationsAcross(cx, tx, owner, other)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
 	for _, u := range invitees {
 		notified[u] = true
 	}
@@ -670,12 +625,12 @@ func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 					return err
 				}
 			}
-			if _, err := tx.Exec(`UPDATE organizations SET external_sharing=? WHERE id=?`, p, m.id); err != nil {
+			if err := store.SetExternalSharing(c.Context(), tx, m.id, p); err != nil {
 				return err
 			}
 		}
 		if req.PublicLinks != nil {
-			if _, err := tx.Exec(`UPDATE organizations SET public_links=? WHERE id=?`, *req.PublicLinks, m.id); err != nil {
+			if err := store.SetPublicLinks(c.Context(), tx, m.id, *req.PublicLinks); err != nil {
 				return err
 			}
 		}
