@@ -17006,6 +17006,14 @@
 "سيتمكن ${ email } من مشاركة ما شاركه ${ what } معه، وتغيير وصول أي شخص أو إزالته. يُسجَّل ذلك في سجل التدقيق لمؤسستك."
 ]
 },
+"vd:OrgSignIn": {
+"Sign in with single sign-on": [
+"الدخول عبر تسجيل الدخول الموحّد"
+],
+"or use your password": [
+"أو استخدم كلمة المرور"
+]
+},
 "vd:OrgSSO": {
 "Administrators can approve members' new devices": [
 "يستطيع المسؤولون الموافقة على الأجهزة الجديدة للأعضاء"

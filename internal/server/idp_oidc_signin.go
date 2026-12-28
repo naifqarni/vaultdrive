@@ -259,14 +259,6 @@ func (s *Server) ssoRoutes() {
 func (s *Server) anonRawRoute(pattern string, h func(c *ctx)) {
 	s.rawRoute(pattern, func(c *ctx) {
 		if err := s.allowAnon(c.r); err != nil {
-			// The web proxy's question before it serves the Account app
-			// (?direct=1, ssoOrgStart): the page is served, with the
-			// password form, rather than an error in place of the page.
-			if c.r.URL.Query().Get("direct") == "1" {
-				c.w.Header().Set("Cache-Control", "no-store")
-				c.w.WriteHeader(http.StatusNoContent)
-				return
-			}
 			s.writeErr(c.w, c.r, err)
 			return
 		}
@@ -430,10 +422,28 @@ func (s *Server) ssoFail(c *ctx, status int, msg string) {
 	c.w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.w.Header().Set("Cache-Control", "no-store")
 	c.w.WriteHeader(status)
-	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(msg)
-	c.w.Write([]byte(`<!DOCTYPE html><meta charset="utf-8"><title>Sign-in failed</title>` +
+	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace
+	page := `<!DOCTYPE html><meta charset="utf-8"><title>Sign-in failed</title>` +
 		`<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem">` +
-		`<h1 style="font-size:1.25rem">Sign-in failed</h1><p>` + esc + `</p><p>Close this tab and try again.</p>`))
+		`<h1 style="font-size:1.25rem">Sign-in failed</h1><p>` + esc(msg) + `</p><p>Close this tab and try again.</p>`
+	if u := c.orgSignInURL(); u != "" {
+		page += `<p><a href="` + esc(u) + `">Back to sign-in</a></p>`
+	}
+	c.w.Write([]byte(page))
+}
+
+// orgSignInURL is the sign-in page of the organization whose own address
+// this request came to, "" elsewhere. A sign-in started from that page's
+// "Sign in with single sign-on" button (ssoOrgStart) runs in the page's own
+// tab, so a failure has no page behind it to go back to. Every visitor gets
+// the same link, so it says nothing about any account, and it stays on the
+// organization's own address.
+func (c *ctx) orgSignInURL() string {
+	base, ok := c.orgBaseURL()
+	if !ok {
+		return ""
+	}
+	return appURLFrom(base, "account") + "/login"
 }
 
 // ssoOrgStart serves GET /api/auth/sso/org on an organization's own host:
@@ -442,34 +452,24 @@ func (s *Server) ssoFail(c *ctx, status int, msg string) {
 // first. The answer comes back to the Account app as a redirect sign-in.
 func (s *Server) ssoOrgStart(c *ctx) {
 	org, ok := s.hostOrg(c.r)
-	var n int
+	var n, required int
 	if ok {
-		if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=? AND enabled=1`, org).Scan(&n); err != nil {
+		if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*), COALESCE(MAX(required),0) FROM sso_providers WHERE org_id=? AND enabled=1`, org).Scan(&n, &required); err != nil {
 			s.writeErr(c.w, c.r, err)
 			return
 		}
 	}
-	// ?check=1: does this address have one? The sign-in page asks before
-	// coming here (web/scripts/org-signin.mjs).
+	// ?check=1: does this address have one, and does the organization
+	// require it? The sign-in page asks, to show its "Sign in with single
+	// sign-on" button (web/scripts/org-signin.mjs). Both are the
+	// organization's, the same for every visitor: nothing about an account.
 	if c.r.URL.Query().Get("check") == "1" {
 		c.w.Header().Set("Content-Type", "application/json")
 		c.w.Header().Set("Cache-Control", "no-store")
-		if n > 0 {
-			c.w.Write([]byte(`{"SSO":true}`))
-		} else {
-			c.w.Write([]byte(`{"SSO":false}`))
-		}
+		json.NewEncoder(c.w).Encode(J{"SSO": n > 0, "Required": n > 0 && required != 0})
 		return
 	}
 	if n == 0 {
-		// ?direct=1: the web proxy asks before it serves the Account app's
-		// sign-in page on an organization's address (web/Caddyfile,
-		// org_signin). No company sign-in: 204, and the page is served.
-		if c.r.URL.Query().Get("direct") == "1" {
-			c.w.Header().Set("Cache-Control", "no-store")
-			c.w.WriteHeader(http.StatusNoContent)
-			return
-		}
 		s.ssoFail(c, http.StatusNotFound, "This organization has no company sign-in.")
 		return
 	}

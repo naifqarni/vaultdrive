@@ -457,12 +457,6 @@ func TestSSORawRoutesRateLimited(t *testing.T) {
 			t.Fatalf("%s: another address refused", path)
 		}
 	}
-	// The web proxy's question before the Account app is served gets "no
-	// company sign-in", so the page still loads.
-	if w := do("GET", "/auth/sso/org?direct=1", "198.51.100.13"); w.Code != 204 {
-		t.Fatalf("direct over the limit: %d", w.Code)
-	}
-
 	// Back-channel logouts have a larger allowance of their own, and are
 	// then refused with 429 and Retry-After.
 	refused := 0

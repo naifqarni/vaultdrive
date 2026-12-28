@@ -17,7 +17,11 @@
  *      failed" page and no session: a callback with a made-up state, an error from the
  *      provider, a code from another organization's provider, and a code from another
  *      sign-in (PKCE).
- *   f. The administrator offboards the staff member in the provider (disable, sign out):
+ *   f. On the organization's own address the sign-in page offers a "Sign in with single sign-on"
+ *      button and goes nowhere on its own: the IT administrator (the owner) signs in there with
+ *      a password, and the staff member signs in with the button. English and Arabic, light
+ *      and dark.
+ *   g. The administrator offboards the staff member in the provider (disable, sign out):
  *      the provider's back-channel logout ends their open session, and they cannot sign in
  *      again.
  *
@@ -38,9 +42,10 @@
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-import { ApiRecorder, handleOnboarding, readDownload, row, selectItem, signedIn, startMailSink } from './helpers';
+import { ApiRecorder, handleOnboarding, readDownload, row, selectItem, signedIn, sqlRun, startMailSink } from './helpers';
 
 const smtpPort = Number(process.env.E2E_SMTP_PORT || 0);
+const sqlDB = process.env.E2E_SQL_DB || '';
 const adminURL = process.env.E2E_ADMIN_URL || '';
 const adminToken = process.env.E2E_ADMIN_TOKEN || '';
 const keycloakURL = (process.env.E2E_KEYCLOAK_URL || '').replace(/\/$/, '');
@@ -153,6 +158,7 @@ let browser: Browser;
 let mailSink: Awaited<ReturnType<typeof startMailSink>>;
 let admin: { context: BrowserContext; page: Page };
 let callbackURL = '';
+let orgID = '';
 const recorder = new ApiRecorder();
 const serverErrors: string[] = [];
 const shot = (page: Page, name: string) => page.screenshot({ path: `results/company-signin-${name}.png`, fullPage: true });
@@ -258,6 +264,8 @@ test('a. the administrator links the company identity provider and turns single 
     // and sets up the organization's key (as in org-onboarding.spec.ts).
     const created = await operator('POST', '/api/organizations', { Name: orgName, AdminEmail: itAdmin.email, AdminName: 'IT Admin', MaxMembers: 10 });
     expect(created.Invited, JSON.stringify(created)).toBe(true);
+    // The operator sends the invitation once the organization is set up (operator_org_create.go).
+    await operator('POST', `/api/organizations/${created.ID}/invite`);
     const mail = (await mailSink.waitFor(itAdmin.email)).replace(/=\r\n/g, '');
     const token = mail.match(/\/join#token=(?:3D)?([A-Za-z0-9_-]+)/)?.[1];
     expect(token, 'the join link in the invitation').toBeTruthy();
@@ -277,6 +285,7 @@ test('a. the administrator links the company identity provider and turns single 
     const { Organizations } = await operator('GET', `/api/organizations?q=${encodeURIComponent(orgName)}`);
     const org = (Organizations as { ID: string; Name: string }[]).find((o) => o.Name === orgName);
     expect(org, 'the organization').toBeTruthy();
+    orgID = org!.ID;
     await operator('PUT', `/api/organizations/${org!.ID}/sso`, {
         Domain: companyDomain, Issuer: issuer, ClientID: clientID, ClientSecret: 'set-by-the-organization', Enabled: false,
     });
@@ -505,7 +514,127 @@ test('e. answers that do not belong to the sign-in are refused', async () => {
     }
 });
 
-test('f. staff disabled and signed out in the provider lose their open session and cannot sign in', async () => {
+test('f. on the organization\'s own address the sign-in page offers single sign-on, and the owner still signs in with a password', async () => {
+    test.skip(!sqlDB, 'set E2E_SQL_DB');
+    // The organization's own address, as the operator's domain check would leave it. The server
+    // reads its list of addresses every 30 seconds.
+    const orgBase = `co-${run}.${domain}`;
+    const orgUrl = (path = '/') => `http://account.${orgBase}:${port}${path}`;
+    sqlRun(sqlDB, `INSERT INTO org_domains(org_id, domain, verified, checked, created) VALUES(?, ?, 1, 1, 0)`, [orgID, orgBase]);
+    // The provider sends people back to the address they started on.
+    const [client] = (await kc('GET', `/${realm}/clients?clientId=${clientID}`)) as { id: string; redirectUris: string[] }[];
+    await kc('PUT', `/${realm}/clients/${client.id}`, { ...client, redirectUris: [...client.redirectUris, orgUrl('/api/auth/sso/callback')] });
+    const button = (page: Page) => page.getByTestId('org-sso-signin-button');
+    try {
+        const probe = await (await browser.newContext()).newPage();
+        await expect
+            .poll(async () => JSON.parse(await (await probe.goto(orgUrl('/api/auth/sso/org?check=1')))!.text()).SSO, { timeout: 60_000, intervals: [2000] })
+            .toBe(true);
+        await probe.context().close();
+
+        // The page stays: a button for the company sign-in, and the usual form under it.
+        for (const [lang, theme] of [
+            ['en', 'light'],
+            ['en', 'dark'],
+            ['ar', 'light'],
+            ['ar', 'dark'],
+        ] as const) {
+            const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+            const page = await context.newPage();
+            try {
+                await page.goto(orgUrl('/login'));
+                await expect(button(page)).toBeVisible({ timeout: 60_000 });
+                await expect(page.locator('#username')).toBeVisible();
+                expect(new URL(page.url()).host, 'still on the sign-in page').toBe(`account.${orgBase}:${port}`);
+                // The page's own theme and language pickers, at the top.
+                if (theme === 'dark') {
+                    await page.locator('button[aria-expanded]').filter({ hasNotText: /English|عربي/ }).first().click();
+                    await page.getByRole('button', { name: 'Dark' }).click();
+                    await page.keyboard.press('Escape');
+                }
+                if (lang === 'ar') {
+                    await page.locator('button[aria-expanded]').filter({ hasText: 'English' }).first().click();
+                    await page.locator('button[title="عربي"], [role=option][title="عربي"]').first().click();
+                    await expect(page.locator('html')).toHaveAttribute('lang', /^ar/, { timeout: 30_000 });
+                }
+                const name = `org-signin-${lang}-${theme}`;
+                if (lang === 'ar') {
+                    await expect(button(page)).toHaveText('الدخول عبر تسجيل الدخول الموحّد');
+                } else {
+                    await expect(button(page)).toHaveText('Sign in with single sign-on');
+                }
+                await shot(page, name);
+            } finally {
+                await context.close();
+            }
+        }
+
+        // The owner signs in with a password on the organization's address.
+        const owner = await newBrowser();
+        try {
+            await owner.page.goto(orgUrl('/login'));
+            await expect(button(owner.page)).toBeVisible({ timeout: 60_000 });
+            await owner.page.locator('#username').fill(itAdmin.email);
+            await owner.page.keyboard.press('Enter');
+            await owner.page.locator('#password').fill(itAdmin.password);
+            await owner.page.keyboard.press('Enter');
+            await owner.page.waitForURL((u) => /^\/u\/\d+\//.test(u.pathname), { timeout: 90_000 });
+            // The address the page needed before, for the owner's password form, still opens it.
+        } finally {
+            await owner.context.close();
+        }
+        const old = await newBrowser();
+        try {
+            await old.page.goto(orgUrl('/login?password=1'));
+            await expect(old.page.locator('#username')).toBeVisible({ timeout: 60_000 });
+        } finally {
+            await old.context.close();
+        }
+
+        // The staff member presses the button: the provider, then Drive, without typing an address.
+        const b = await newBrowser();
+        try {
+            await b.page.goto(orgUrl('/login'));
+            await button(b.page).click();
+            await b.page.waitForURL((u) => u.origin === new URL(keycloakURL).origin, { timeout: 30_000 });
+            await keycloakSignIn(b.page, staff);
+            await b.page.waitForURL((u) => /^\/u\/\d+\//.test(u.pathname), { timeout: 90_000 });
+            await shot(b.page, 'org-signin-button-done');
+        } finally {
+            await b.context.close();
+        }
+
+        // A sign-in that fails there offers the way back to the organization's sign-in page.
+        const f = await newBrowser();
+        try {
+            await f.page.goto(orgUrl('/api/auth/sso/callback?state=made-up&code=x'));
+            await refusal(f.page);
+            await f.page.getByRole('link', { name: 'Back to sign-in' }).click();
+            await expect(button(f.page)).toBeVisible({ timeout: 60_000 });
+        } finally {
+            await f.context.close();
+        }
+
+        // Single sign-on required: the button is the page's main action (a filled button).
+        sqlRun(sqlDB, `UPDATE sso_providers SET required=1 WHERE org_id=?`, [orgID]);
+        const r = await newBrowser();
+        try {
+            await r.page.goto(orgUrl('/login'));
+            await expect(button(r.page)).toHaveClass(/button-solid-norm/, { timeout: 60_000 });
+            await expect(r.page.locator('#username')).toBeVisible();
+            await shot(r.page, 'org-signin-required');
+        } finally {
+            sqlRun(sqlDB, `UPDATE sso_providers SET required=0 WHERE org_id=?`, [orgID]);
+            await r.context.close();
+        }
+    } finally {
+        // The next test signs in on the main address, which an organization with its own address
+        // does not send to its provider.
+        sqlRun(sqlDB, `DELETE FROM org_domains WHERE org_id=?`, [orgID]);
+    }
+});
+
+test('g. staff disabled and signed out in the provider lose their open session and cannot sign in', async () => {
     const { page } = staffSession;
     await page.goto(hostUrl('drive'));
     await inDrive(page);

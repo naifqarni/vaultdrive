@@ -42,23 +42,6 @@
 # loads may come from, or go to, anywhere but that host. {args[0]} is who else may frame it ('self': ONLYOFFICE frames its own pages).
 # deploy/proxy/Caddyfile and deploy/Caddyfile carry the same snippet (deploy/caddyfile_test.go
 # checks), and e2e/scripts/serve-client.mjs sends the same headers, read from here.
-# An organization's own sign-in address (account.<org>.<domain>) goes straight to its company
-# sign-in, before the Account app loads: the server answers 302 to the identity provider, or
-# 204 where there is none (the server's own address too). ?password, which also sets the
-# vd-password cookie (web/scripts/org-signin.mjs), keeps the password form. As in web/Caddyfile.
-(org_signin) {
-	@orgsignin {
-		method GET
-		path / /login
-		not query password=*
-		not header Cookie *vd-password=1*
-	}
-	forward_auth @orgsignin vaultdrive:8080 {
-		header_up X-Forwarded-For {client_ip}
-		uri /api/auth/sso/org?direct=1
-	}
-}
-
 # The help pages (web/help/README.md): static guides at /help/ (English) and /help/ar/ (Arabic)
 # on the Drive host, built by web/help/build.mjs. They load nothing but their own styles, fonts
 # and screenshots, and run no script. Handled before the app's page fallback, so /help/ never
@@ -261,7 +244,6 @@
 
 		handle @account {
 			route {
-				import org_signin
 				reverse_proxy @appapi vaultdrive:8080 {
 					header_up X-Forwarded-For {client_ip}
 					flush_interval -1
