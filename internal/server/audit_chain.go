@@ -61,7 +61,7 @@ func appendAuditTx(tx querier, r auditRecord) error {
 	if err := store.Lock(tx, "audit:"+r.tenant); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO audit_chain_heads(tenant_id) VALUES(?)`, r.tenant); err != nil {
+	if _, err := tx.Exec(`INSERT INTO audit_chain_heads(tenant_id) VALUES(?) ON CONFLICT DO NOTHING`, r.tenant); err != nil {
 		return err
 	}
 	var seq int64

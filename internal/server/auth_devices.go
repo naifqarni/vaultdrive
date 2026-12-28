@@ -639,7 +639,7 @@ func (s *Server) mailMemberNotice(tx *sql.Tx, c *ctx, userID, kind string, n mem
 // single sign-on account (the address its provider vouched for), once each.
 func memberNoticeRecipients(q querier, userID string) ([]string, error) {
 	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=?
-		UNION SELECT name FROM users WHERE id=? AND sso=1 AND name LIKE '%@%'`, userID, userID)
+		UNION SELECT name FROM users WHERE id=? AND sso=1 AND name COLLATE "C" ILIKE '%@%'`, userID, userID)
 	if err != nil {
 		return nil, err
 	}

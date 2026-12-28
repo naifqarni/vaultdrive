@@ -163,7 +163,7 @@ func TestPasswordResetBySMS(t *testing.T) {
 	}
 	mails.none(t)
 	var action string
-	if err := st.SystemQ("test").QueryRow(`SELECT action FROM audit_events WHERE action LIKE 'account.password_reset%'`).Scan(&action); err != nil || action != "account.password_reset_sms" {
+	if err := st.SystemQ("test").QueryRow(`SELECT action FROM audit_events WHERE action COLLATE "C" ILIKE 'account.password_reset%'`).Scan(&action); err != nil || action != "account.password_reset_sms" {
 		t.Fatalf("audit: %q %v", action, err)
 	}
 

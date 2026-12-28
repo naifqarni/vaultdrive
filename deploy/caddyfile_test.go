@@ -671,3 +671,45 @@ func TestFontCORSOnlyForSiblings(t *testing.T) {
 		}
 	}
 }
+
+// The office editor runs ONLYOFFICE with 'unsafe-inline' and 'unsafe-eval' on decrypted files,
+// so it is served on Drive's own origin only where an operator turned that on for a host with
+// no office.<domain>, and never on drive.<domain> (web/office/README.md, "Security"). Every
+// same-origin copy goes through office_same_origin, which is the same in both files that have
+// one, and web/Caddyfile, whose Drive hosts are all drive.<domain>, has none.
+func TestOfficeEditorNotOnDrivesOriginByDefault(t *testing.T) {
+	want := snippet(t, "Caddyfile", "office_same_origin")
+	if got := snippet(t, "proxy/Caddyfile", "office_same_origin"); got != want {
+		t.Errorf("proxy/Caddyfile: (office_same_origin) differs from deploy/Caddyfile's:\n%s\nwant:\n%s", got, want)
+	}
+	for _, need := range []string{
+		"\"{$VAULTDRIVE_OFFICE_SAME_ORIGIN:off}\" != \"on\"",
+		"header_regexp Host (?i)^drive\\.",
+	} {
+		if !strings.Contains(want, need) {
+			t.Errorf("(office_same_origin) lacks %q", need)
+		}
+	}
+	if strings.Count(want, "respond @") != 2 || strings.Count(want, " 404") != 2 {
+		t.Errorf("(office_same_origin) must answer 404 to both its matchers:\n%s", want)
+	}
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile", "../web/Caddyfile"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(b), "\n")
+		for i, line := range lines {
+			if !strings.Contains(line, `import office_headers "'self'"`) {
+				continue
+			}
+			if file == "../web/Caddyfile" {
+				t.Errorf("%s:%d: serves the office editor on Drive's own origin", file, i+1)
+				continue
+			}
+			if i+1 >= len(lines) || strings.TrimSpace(lines[i+1]) != "import office_same_origin" {
+				t.Errorf("%s:%d: the editor on Drive's own origin is not gated by `import office_same_origin`", file, i+1)
+			}
+		}
+	}
+}

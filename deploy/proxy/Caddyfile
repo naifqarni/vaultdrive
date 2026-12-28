@@ -109,6 +109,21 @@
 	respond /assets/office/oo/document_editor_service_worker.js 404
 }
 
+# The office editor framed from Drive's own origin, for a host that has no office.<domain> (Drive
+# on an IP address, or on a name that does not start with drive.). Off unless
+# VAULTDRIVE_OFFICE_SAME_ORIGIN=on: the editor runs ONLYOFFICE with 'unsafe-inline' and
+# 'unsafe-eval' on the decrypted file, and on Drive's origin a bug in it, or in any page of its
+# build, could read Drive's storage, use the session and reach the user's keys (web/office/README.md,
+# "Security"). Never on a drive.<domain> host: Drive there frames office.<domain>, so a copy on
+# Drive's own origin would only be attack surface. deploy/Caddyfile and deploy/proxy/Caddyfile carry
+# the same snippet (deploy/caddyfile_test.go checks).
+(office_same_origin) {
+	@officeshared_off expression `"{$VAULTDRIVE_OFFICE_SAME_ORIGIN:off}" != "on"`
+	respond @officeshared_off "The office editor runs on its own host, office.<domain>, not on Drive's." 404
+	@officeshared_drive header_regexp Host (?i)^drive\.
+	respond @officeshared_drive "The office editor runs on its own host, office.<domain>, not on Drive's." 404
+}
+
 # Drive may frame only its own hosts (the office editor, the anti-abuse frame): a frame that
 # navigates itself elsewhere, such as a compromised editor taking a document with it, is blocked.
 (drive_frames) {
@@ -390,10 +405,13 @@
 			try_files {path} /urls.html
 			file_server
 		}
-		# The office editor (web/office), for hosts that have no office host: framed by Drive
-		# itself. Its build ships Brotli copies of its large scripts.
+		# The office editor (web/office) on Drive's own origin, only for a host with no office
+		# host and only when VAULTDRIVE_OFFICE_SAME_ORIGIN=on (office_same_origin). Drive on
+		# drive.<domain> frames office.<domain> (@office above). Its build ships Brotli copies
+		# of its large scripts.
 		handle /assets/office/* {
 			import office_headers "'self'"
+			import office_same_origin
 			file_server {
 				precompressed br
 			}

@@ -111,7 +111,7 @@ func TestPublicLinkEmailCodes(t *testing.T) {
 	ep := "/drive/urls/" + token + "/emails"
 	audit := func(action string) int {
 		var n int
-		st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action=? AND target LIKE ?`, action, "%urlID="+urlID+"%").Scan(&n)
+		st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action=? AND target COLLATE "C" ILIKE ?`, action, "%urlID="+urlID+"%").Scan(&n)
 		return n
 	}
 

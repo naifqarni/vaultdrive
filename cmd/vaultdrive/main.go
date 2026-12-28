@@ -330,9 +330,6 @@ func serve(args []string) error {
 	if super {
 		slog.Warn("the server signs in to Postgres as a superuser, which can step around row-level security and run programs on the database machine: give it an ordinary user (docs/storage.md, \"An ordinary database user\")")
 	}
-	if on, why := st.RLS(); !on {
-		slog.Warn("Postgres row-level security is off; organizations are kept apart by the scope check alone", "reason", why)
-	}
 	bs, err := mirror.open(*blocks, *data, log)
 	if err != nil {
 		return err

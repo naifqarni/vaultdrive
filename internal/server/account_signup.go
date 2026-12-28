@@ -141,7 +141,7 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 // address name@domain at its first sign-in) is another spelling of name.
 func (s *Server) nameSpellingTaken(name string) (bool, error) {
 	want := kt.CanonicalEmail(name + "@x")
-	rows, err := s.st.DB.Query(`SELECT name FROM users WHERE name NOT LIKE '%@%'`)
+	rows, err := s.st.DB.Query(`SELECT name FROM users WHERE name COLLATE "C" NOT ILIKE '%@%'`)
 	if err != nil {
 		return false, err
 	}
