@@ -223,6 +223,15 @@ func (s *Server) cloneBlock(oldID, newID string) error {
 	return s.blocks.Copy(context.Background(), oldID, newID)
 }
 
+// copiesAsPhoto reports whether a copy is made as a photo: a file sent
+// with photo metadata, into a photos volume.
+func copiesAsPhoto(cx context.Context, q querier, withPhoto bool, targetVolume string) (bool, error) {
+	if !withPhoto {
+		return false, nil
+	}
+	return isPhotoVolume(cx, q, targetVolume)
+}
+
 // copyLink copies a file, or a folder with everything active below it, into
 // a folder of the same or another volume of the caller.
 //
@@ -235,15 +244,6 @@ func (s *Server) cloneBlock(oldID, newID string) error {
 // "save to timeline" and copy into an album) also gets its photo metadata,
 // with the ContentHash sent for the target, and its related photos are
 // copied beside it as its secondary photos.
-// copiesAsPhoto reports whether a copy is made as a photo: a file sent
-// with photo metadata, into a photos volume.
-func copiesAsPhoto(cx context.Context, q querier, withPhoto bool, targetVolume string) (bool, error) {
-	if !withPhoto {
-		return false, nil
-	}
-	return isPhotoVolume(cx, q, targetVolume)
-}
-
 func (s *Server) copyLink(c *ctx) (J, error) {
 	a, err := c.access()
 	if err != nil {

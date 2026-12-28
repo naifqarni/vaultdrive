@@ -375,6 +375,9 @@ func getAlbum(cx context.Context, q querier, volumeID, id string) (*link, *album
 		return nil, nil, err
 	}
 	a, err := store.GetAlbum(cx, q, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, errNotFound
+	}
 	if err != nil {
 		return nil, nil, err
 	}
