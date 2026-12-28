@@ -443,6 +443,7 @@ func serve(args []string) error {
 	go srv.RunKTCTLogList(ctx)
 	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
 	go srv.RunDomainChecks(ctx, time.Minute)
+	go srv.RunCacheSync(ctx) // other servers' setting changes (cache_sync.go)
 	errc := make(chan error, 3)
 	go func() { errc <- hs.ListenAndServe() }()
 	var ms *http.Server

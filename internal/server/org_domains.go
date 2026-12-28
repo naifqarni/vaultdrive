@@ -728,6 +728,7 @@ func (a *adminAPI) assignOrgDomain(ctx context.Context, id, raw string) (string,
 		return "", err
 	}
 	a.s.reloadOrgHosts(ctx)
+	a.s.announceCacheDrop(cacheHosts, "")
 	if parent := a.s.customerParent(); parent != "" && strings.HasSuffix(domain, "."+parent) {
 		if _, _, _, err := a.s.verifyOrgDomain(ctx, id); err != nil {
 			return "", err
@@ -755,6 +756,7 @@ func (a *adminAPI) deleteOrgDomain(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusNotFound, "This organization has no custom domain")
 	}
 	a.s.reloadOrgHosts(r.Context())
+	a.s.announceCacheDrop(cacheHosts, "")
 	a.s.refreshRealmClient(r.Context(), id)
 	a.record(r, id, "operator.org_domain_removed", "organization="+id)
 	return J{}, nil
@@ -798,6 +800,7 @@ func (s *Server) verifyOrgDomain(ctx context.Context, orgID string) (domain stri
 	}
 	s.reloadOrgHosts(ctx)
 	if verified != was {
+		s.announceCacheDrop(cacheHosts, "")
 		s.refreshRealmClient(ctx, orgID)
 	}
 	return

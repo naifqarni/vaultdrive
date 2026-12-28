@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"database/sql"
 	"path/filepath"
+	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/auditchain"
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
@@ -115,3 +116,24 @@ func (s *Server) ReloadKTCTLogList(ctx context.Context) error { return s.loadKTC
 
 // KTCTStatus is what the operator panel shows of the CT log list.
 func (s *Server) KTCTStatus() map[string]any { return s.ktCTStatus() }
+
+// SeedNetworkCache puts an empty allow-list for tenant in the server's
+// cache, and NetworkCached says whether one is there (cache_sync_test.go).
+func (s *Server) SeedNetworkCache(tenant string) {
+	s.networks.mu.Lock()
+	if s.networks.policies == nil {
+		s.networks.policies = map[string]networkCacheEntry{}
+	}
+	s.networks.policies[tenant] = networkCacheEntry{loaded: time.Now()}
+	s.networks.mu.Unlock()
+}
+
+func (s *Server) NetworkCached(tenant string) bool {
+	s.networks.mu.Lock()
+	defer s.networks.mu.Unlock()
+	_, ok := s.networks.policies[tenant]
+	return ok
+}
+
+// ForgetNetworkPolicy is forgetNetworkPolicy, as an admin's change runs it.
+func (s *Server) ForgetNetworkPolicy(tenant string) { s.forgetNetworkPolicy(tenant) }
