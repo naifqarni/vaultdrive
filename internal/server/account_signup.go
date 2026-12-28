@@ -167,8 +167,33 @@ func (s *Server) spellingTaken(email string) (bool, error) {
 	return false, err
 }
 
+// signupVerifiedFirst reports whether a sign-up must prove its address
+// before the server says anything about it: on a server whose sign-up is
+// not open, whether an address may sign up depends on who invited it (the
+// operator's invitations, an organization's pending shares), and nobody may
+// learn that about an address they cannot read the mail of. Without mail
+// there is nothing to verify with, and no guest can sign up either.
+func (s *Server) signupVerifiedFirst(c *ctx) (bool, error) {
+	if !s.emailVerificationOn() {
+		return false, nil
+	}
+	mode, err := s.signupMode(c.Context())
+	return mode != SignupOpen, err
+}
+
 func (s *Server) emailAvailable(c *ctx) (J, error) {
 	name := strings.TrimSpace(c.r.URL.Query().Get("Name"))
+	if first, err := s.signupVerifiedFirst(c); err != nil {
+		return nil, err
+	} else if first {
+		// The same answer for every address: the code sent next, and the
+		// sign-up after it, are where an address that may not sign up is
+		// refused (sendSignupCode, createUserExternal).
+		if !strings.Contains(name, "@") {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
+		}
+		return J{}, nil
+	}
 	// An address a real organization shared with may become its guest.
 	if host, err := s.guestHostFor(c, name); err != nil {
 		return nil, err
@@ -264,21 +289,47 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 	if !strings.Contains(email, "@") || len(email) > 254 || strings.HasPrefix(strings.ToLower(email), guestPrefix) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
 	}
-	// Someone a real organization shared with becomes its guest (org_guests.go),
-	// whatever the sign-up mode: the invitation lets them in. Only with a
-	// verified address: the guest gets what was shared with that address.
-	host, err := s.guestHostFor(c, email)
+	// Where sign-up is not open, the address is proven first, so that what
+	// follows (an invitation, or none) is only told to its owner.
+	first, err := s.signupVerifiedFirst(c)
 	if err != nil {
 		return nil, err
 	}
-	if host != "" {
-		if !s.emailVerificationOn() {
-			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Guest accounts need email on this server. Ask its administrator to set up mail")
-		}
+	if first {
 		if err := s.requireEmailVerification(c, email, req.Token, req.TokenType); err != nil {
 			return nil, err
 		}
-		return s.signupGuest(c, host, email, req.Auth)
+	}
+	// Someone a real organization shared with becomes its guest (org_guests.go),
+	// whatever the sign-up mode: the invitation lets them in. Only with a
+	// verified address, so only with mail: the guest gets what was shared
+	// with that address.
+	if mail := s.emailVerificationOn(); mail || !first {
+		host, err := s.guestHostFor(c, email)
+		if err != nil {
+			return nil, err
+		}
+		if host != "" && !mail {
+			// Open sign-up tells why at once; it must not hand the
+			// invited address to whoever signs up with it unverified.
+			// (Sign-up that is not open refuses it below, as any other.)
+			mode, err := s.signupMode(c.Context())
+			if err != nil {
+				return nil, err
+			}
+			if mode == SignupOpen {
+				return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Guest accounts need email on this server. Ask its administrator to set up mail")
+			}
+			host = ""
+		}
+		if host != "" {
+			if !first {
+				if err := s.requireEmailVerification(c, email, req.Token, req.TokenType); err != nil {
+					return nil, err
+				}
+			}
+			return s.signupGuest(c, host, email, req.Auth)
+		}
 	}
 	// An address on a domain an organization claimed belongs to that
 	// organization: its accounts come from the organization (members it
@@ -293,8 +344,10 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 	if err := s.signupAllowed(c, email); err != nil {
 		return nil, err
 	}
-	if err := s.requireEmailVerification(c, email, req.Token, req.TokenType); err != nil {
-		return nil, err
+	if !first {
+		if err := s.requireEmailVerification(c, email, req.Token, req.TokenType); err != nil {
+			return nil, err
+		}
 	}
 	return s.insertSignup(c, email, email, req.Auth)
 }

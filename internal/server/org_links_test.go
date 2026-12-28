@@ -2,7 +2,10 @@ package server_test
 
 import (
 	"encoding/base64"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -232,8 +235,39 @@ func TestGuestAccounts(t *testing.T) {
 	invite("mallory@rival.test")
 
 	// Sign-up is closed, yet the invited address may sign up, as a guest.
+	// Until an address is proven, nobody learns whether it was invited: an
+	// address nobody invited gets the same answers, but no mail, and a
+	// guessed code is refused as a wrong one is.
 	stranger := base.ok("POST", "/auth/v4/sessions", nil)
-	base.as(stranger["UID"].(string), stranger["AccessToken"].(string)).refused("GET", "/core/v4/users/availableExternal?Name=nobody@outside.test", nil, 422, 12087)
+	sb := base.as(stranger["UID"].(string), stranger["AccessToken"].(string))
+	refusal := map[string]string{}
+	for _, a := range []string{"nobody@outside.test", "gina@outside.test"} {
+		sb.ok("GET", "/core/v4/users/availableExternal?Name="+a, nil)
+		sb.ok("POST", "/core/v4/users/code", J{"Type": "email", "Destination": J{"Address": a}})
+		status, _, res, _ := sb.callJSON("POST", "/core/v4/users/external", J{"Email": a, "Type": 1, "Auth": verifierFor(t, sb, "x")},
+			map[string]string{"x-pm-human-verification-token": a + ":000000", "x-pm-human-verification-token-type": "email"})
+		refusal[a] = fmt.Sprint(status, " ", res["Code"], " ", res["Error"])
+	}
+	for {
+		m := mails.next(t) // the invitations' mail, then the code
+		if m.to == "nobody@outside.test" {
+			t.Fatalf("mail to an address nobody invited: %s", m.subject)
+		}
+		if m.to == "gina@outside.test" && sixDigits.MatchString(m.subject) {
+			break
+		}
+	}
+	if refusal["nobody@outside.test"] != refusal["gina@outside.test"] || strings.HasPrefix(refusal["gina@outside.test"], "200") {
+		t.Fatalf("a wrong code: %v", refusal)
+	}
+	// Nor whether an address has an account.
+	for _, a := range []string{"nobody@outside.test", "alice@acme.test"} {
+		status, res := sb.call("PUT", "/core/v4/users/check", J{"Token": a + ":000000", "TokenType": "email"})
+		refusal[a] = fmt.Sprint(status, " ", res["Code"], " ", res["Error"])
+	}
+	if refusal["nobody@outside.test"] != refusal["alice@acme.test"] {
+		t.Fatalf("checking a wrong code: %v", refusal)
+	}
 	_, gUser := signupAs(t, base, mails, "gina@outside.test", "gina's password")
 	if gUser["Name"] != "gina@outside.test" || gUser["MaxSpace"] != float64(0) {
 		t.Fatalf("guest user: %v", gUser)
@@ -356,5 +390,16 @@ func TestGuestAccounts(t *testing.T) {
 	// (This also removes the pending invitation by email.)
 	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 1, "RemoveOutsideAccess": 1})
 	s := base.ok("POST", "/auth/v4/sessions", nil)
-	base.as(s["UID"].(string), s["AccessToken"].(string)).refused("GET", "/core/v4/users/availableExternal?Name=gina@outside.test", nil, 422, 12087)
+	sb = base.as(s["UID"].(string), s["AccessToken"].(string))
+	mailed := func() (n int) {
+		st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM mail_outbox WHERE recipient='gina@outside.test' AND kind='signup_code'`).Scan(&n)
+		return n
+	}
+	before := mailed()
+	sb.ok("GET", "/core/v4/users/availableExternal?Name=gina@outside.test", nil)
+	sb.ok("POST", "/core/v4/users/code", J{"Type": "email", "Destination": J{"Address": "gina@outside.test"}})
+	time.Sleep(300 * time.Millisecond)
+	if n := mailed(); n != before {
+		t.Fatalf("a code mailed to an address no longer invited (%d → %d)", before, n)
+	}
 }
