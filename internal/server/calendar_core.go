@@ -995,7 +995,7 @@ func (s *Server) updateCalendarSettings(c *ctx) (J, error) {
 		// that have none of their own.
 		var alarms *alarmTracker
 		if req.DefaultPartDayNotifications != nil || req.DefaultFullDayNotifications != nil {
-			if alarms, err = trackCalendarAlarms(tx, calID, m.ID); err != nil {
+			if alarms, err = trackCalendarAlarms(c.Context(), tx, calID, m.ID); err != nil {
 				return err
 			}
 		}
@@ -1007,7 +1007,7 @@ func (s *Server) updateCalendarSettings(c *ctx) (J, error) {
 				return err
 			}
 		}
-		if err := alarms.flush(tx); err != nil {
+		if err := alarms.flush(c.Context(), tx); err != nil {
 			return err
 		}
 		out, err = calendarSettingsJSON(cx, tx, m)

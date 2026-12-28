@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,28 +65,28 @@ type alarmTracker struct {
 // trackEventAlarms snapshots the alarms of the events with these UIDs in a
 // calendar (a series and its single edits go together), for every member.
 // Call it before the events change and flush after.
-func trackEventAlarms(q querier, calID string, uids ...string) (*alarmTracker, error) {
-	return newAlarmTracker(q, &alarmTracker{calID: calID, uids: uids})
+func trackEventAlarms(cx context.Context, q dbQuerier, calID string, uids ...string) (*alarmTracker, error) {
+	return newAlarmTracker(cx, q, &alarmTracker{calID: calID, uids: uids})
 }
 
 // trackMemberEventAlarms is trackEventAlarms for one member's alarms only:
 // a change to their personal part.
-func trackMemberEventAlarms(q querier, calID, memberID string, uids ...string) (*alarmTracker, error) {
-	return newAlarmTracker(q, &alarmTracker{calID: calID, uids: uids, memberID: memberID})
+func trackMemberEventAlarms(cx context.Context, q dbQuerier, calID, memberID string, uids ...string) (*alarmTracker, error) {
+	return newAlarmTracker(cx, q, &alarmTracker{calID: calID, uids: uids, memberID: memberID})
 }
 
 // trackCalendarAlarms snapshots the alarms of every event of a calendar, for
 // one member (memberID) or all (""): for a change of default reminders, or
 // a subscription sync that rewrites many events.
-func trackCalendarAlarms(q querier, calID, memberID string) (*alarmTracker, error) {
-	return newAlarmTracker(q, &alarmTracker{calID: calID, all: true, memberID: memberID})
+func trackCalendarAlarms(cx context.Context, q dbQuerier, calID, memberID string) (*alarmTracker, error) {
+	return newAlarmTracker(cx, q, &alarmTracker{calID: calID, all: true, memberID: memberID})
 }
 
-func newAlarmTracker(q querier, t *alarmTracker) (*alarmTracker, error) {
+func newAlarmTracker(cx context.Context, q store.Querier, t *alarmTracker) (*alarmTracker, error) {
 	now := store.Now()
 	t.lo, t.hi = now-alarmLoopBehind, now+alarmLoopAhead
 	var err error
-	t.before, err = t.alarms(q)
+	t.before, err = t.alarms(cx, q)
 	return t, err
 }
 
@@ -101,11 +100,11 @@ func newAlarmTracker(q querier, t *alarmTracker) (*alarmTracker, error) {
 // runs out, every two days, or on a reload; the calendar loop's Refresh is
 // not read for alarms), so the changes past the bound are left for that
 // refetch: the reminders about to fire are the ones kept up to date.
-func (t *alarmTracker) flush(q dbQuerier) error {
+func (t *alarmTracker) flush(cx context.Context, q dbQuerier) error {
 	if t == nil {
 		return nil
 	}
-	after, err := t.alarms(q)
+	after, err := t.alarms(cx, q)
 	if err != nil {
 		return err
 	}
@@ -122,7 +121,7 @@ func (t *alarmTracker) flush(q dbQuerier) error {
 	}
 	for _, ch := range limitAlarmChanges(changes) {
 		member, _, _ := strings.Cut(ch.key, " ")
-		if err := addCalendarModelEvent(context.TODO(), q, t.calID, calModelAlarm, ch.key, ch.action, member); err != nil {
+		if err := addCalendarModelEvent(cx, q, t.calID, calModelAlarm, ch.key, ch.action, member); err != nil {
 			return err
 		}
 	}
@@ -198,16 +197,16 @@ func parseAlarmObject(s string) (memberID, eventID string, fire int64, trigger s
 }
 
 // alarms computes the tracked alarms as they are now, as alarmObject keys.
-func (t *alarmTracker) alarms(q querier) (map[string]bool, error) {
+func (t *alarmTracker) alarms(cx context.Context, q store.Querier) (map[string]bool, error) {
 	out := map[string]bool{}
 	if !t.all && len(t.uids) == 0 {
 		return out, nil
 	}
-	events, err := t.events(q)
+	events, err := t.events(cx, q)
 	if err != nil || len(events) == 0 {
 		return out, err
 	}
-	members, err := alarmMembers(q, t.calID, t.memberID)
+	members, err := alarmMembers(cx, q, t.calID, t.memberID)
 	if err != nil || len(members) == 0 {
 		return out, err
 	}
@@ -215,7 +214,7 @@ func (t *alarmTracker) alarms(q querier) (map[string]bool, error) {
 	for i, e := range events {
 		ids[i] = e.ID
 	}
-	own, err := personalNotificationsByMember(q, ids)
+	own, err := store.PersonalNotificationsByMember(cx, q, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -229,30 +228,12 @@ func (t *alarmTracker) alarms(q querier) (map[string]bool, error) {
 }
 
 // events reads the tracked events.
-func (t *alarmTracker) events(q querier) ([]busyEvent, error) {
+func (t *alarmTracker) events(cx context.Context, q store.Querier) ([]busyEvent, error) {
 	if t.all {
 		lo, hi := t.lo-alarmMaxLag-calWindowSlack, t.hi+alarmMaxLead+calWindowSlack
-		rows, err := q.Query(`SELECT `+busyEventCols+` FROM calendar_events
-			WHERE calendar_id=?1 AND (
-				(start_time < ?3 AND COALESCE(series_end, CASE WHEN COALESCE(rrule,'')='' THEN end_time END, ?2) >= ?2)
-				OR (recurrence_id IS NOT NULL AND recurrence_id >= ?2 AND recurrence_id < ?3))
-			ORDER BY start_time, id`, t.calID, lo, hi)
-		if err != nil {
-			return nil, err
-		}
-		return scanBusyEvents(rows)
+		return store.CalendarEventsInWindow(cx, q, t.calID, lo, hi)
 	}
-	uids := dedupe(t.uids)
-	args := []any{t.calID}
-	for _, u := range uids {
-		args = append(args, u)
-	}
-	rows, err := q.Query(`SELECT `+busyEventCols+` FROM calendar_events
-		WHERE calendar_id=? AND uid IN (?`+strings.Repeat(",?", len(uids)-1)+`) ORDER BY start_time, id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	return scanBusyEvents(rows)
+	return store.CalendarEventsWithUIDs(cx, q, t.calID, dedupe(t.uids))
 }
 
 func dedupe(list []string) []string {
@@ -277,72 +258,23 @@ type alarmMember struct {
 // alarmMembers reads the members of a calendar (or the one named) who may
 // read its events, as GET .../alarms requires, with their default reminders
 // and the time zone of their account, in one query.
-func alarmMembers(q querier, calID, memberID string) ([]alarmMember, error) {
-	where, args := "", []any{calID, calPermRead}
-	if memberID != "" {
-		where, args = " AND m.id=?", append(args, memberID)
-	}
-	rows, err := q.Query(`SELECT m.id, m.user_id, cs.default_part_day_notifications, cs.default_full_day_notifications, us.settings
-		FROM calendar_members m
-		LEFT JOIN calendar_settings cs ON cs.member_id=m.id
-		LEFT JOIN calendar_user_settings us ON us.user_id=m.user_id
-		WHERE m.calendar_id=? AND m.permissions & ? <> 0`+where+` ORDER BY m.id`, args...)
+func alarmMembers(cx context.Context, q store.Querier, calID, memberID string) ([]alarmMember, error) {
+	rows, err := store.AlarmMembers(cx, q, calID, calPermRead, memberID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []alarmMember
-	for rows.Next() {
-		var m alarmMember
-		var part, full, settings sql.NullString
-		if err := rows.Scan(&m.id, &m.userID, &part, &full, &settings); err != nil {
-			return nil, err
-		}
+	out := make([]alarmMember, 0, len(rows))
+	for _, r := range rows {
+		m := alarmMember{id: r.ID, userID: r.UserID}
+		part, full := r.PartDay.String, r.FullDay.String
 		// A member without a settings row has the defaults (alarmDefaults).
-		if !part.Valid {
-			part.String, full.String = calDefaultPartDayNotifications, calDefaultFullDayNotifications
+		if !r.PartDay.Valid {
+			part, full = calDefaultPartDayNotifications, calDefaultFullDayNotifications
 		}
-		m.defaults = map[bool][]string{false: deviceTriggers(part.String), true: deviceTriggers(full.String)}
+		m.defaults = map[bool][]string{false: deviceTriggers(part), true: deviceTriggers(full)}
 		// As alarmViewerTZ without a Timezone parameter.
-		m.tz, _ = mergeCalendarUserSettings(settings)["PrimaryTimezone"].(string)
+		m.tz, _ = mergeCalendarUserSettings(r.UserSettings)["PrimaryTimezone"].(string)
 		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-// personalNotificationsByMember returns the reminders members set for some
-// events (their personal parts), by member and event ID.
-func personalNotificationsByMember(q querier, eventIDs []string) (map[string]map[string]sql.NullString, error) {
-	out := map[string]map[string]sql.NullString{}
-	const chunk = 200
-	for len(eventIDs) > 0 {
-		ids := eventIDs[:min(chunk, len(eventIDs))]
-		eventIDs = eventIDs[len(ids):]
-		args := make([]any, len(ids))
-		for i, id := range ids {
-			args[i] = id
-		}
-		rows, err := q.Query(`SELECT p.member_id, p.event_id, p.notifications FROM calendar_event_personal p
-			WHERE p.event_id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var member, id string
-			var n sql.NullString
-			if err := rows.Scan(&member, &id, &n); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if out[member] == nil {
-				out[member] = map[string]sql.NullString{}
-			}
-			out[member][id] = n
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }
@@ -374,12 +306,12 @@ func calendarAlarmEntries(calID string, self *calMember, co *coalesced) []J {
 // withEventAlarms runs fn, a change to the events with these UIDs in a
 // calendar, and writes the alarm entries it caused.
 func withEventAlarms(q dbQuerier, calID string, uids []string, fn func() error) error {
-	t, err := trackEventAlarms(q, calID, uids...)
+	t, err := trackEventAlarms(context.TODO(), q, calID, uids...)
 	if err != nil {
 		return err
 	}
 	if err := fn(); err != nil {
 		return err
 	}
-	return t.flush(q)
+	return t.flush(context.TODO(), q)
 }
