@@ -31,6 +31,7 @@ ADMIN GET /app.js
 ADMIN GET /fonts/ibm-plex-mono-latin-400-normal.woff2
 ADMIN GET /fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2
 ADMIN GET /fonts/ibm-plex-sans-latin-400-normal.woff2
+ADMIN GET /ledger-accents.css
 ADMIN GET /ledger-themes.css
 ADMIN GET /{$}
 ADMIN POST /api/enroll

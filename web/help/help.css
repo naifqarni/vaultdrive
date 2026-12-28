@@ -1,5 +1,5 @@
 /* FSS help pages: the Ledger look (ui-redesign/final/FINAL.md, ledger.css) for reading.
-   Ink on warm paper; blue only for links and focus; Plex for every script; mono only for
+   Ink on warm paper; links and focus in the Graphite accent (web/ledger/ledger-accents.css), underlined; Plex for every script; mono only for
    real values. tokens.css (type, space, radius, fonts) comes first in the same stylesheet.
    Logical properties only: RTL comes from <html dir>. No scripts: the pages are light
    whatever the system prefers (the dark palette is kept for :root[data-theme="dark"], which only
@@ -7,7 +7,7 @@
 
    Colours are the generated Ledger themes (ui-redesign/final/themes.css), the ones these
    pages use, with their contrast checked in contrast-report.txt: text 17.5:1 and 15.6:1,
-   text-weak 6.3:1 and 8.8:1, signal-text (links) 6.5:1 and 9.1:1, focus 5.4:1 and 9.0:1
+   text-weak 6.3:1 and 8.8:1, signal-text (links, Graphite) 10.1:1 and 12.3:1, focus the same,
    on bg, light and dark. text-hint (4.4:1) is not used for text here. */
 
 :root{
@@ -15,7 +15,7 @@
   --line:#e9e6e2; --line-strong:#d8d5d2; --line-control:#8e8c88; --rule:#1b1916;
   --text:#1b1916; --text-weak:#62605d;
   --ink:#1b1916; --text-on-ink:#ffffff;
-  --signal-text:#2858bf; --signal-soft:#ebf1fe; --signal-line:#c0d3f8; --focus:#2f64d6; --signal:#2f64d6;
+  --signal-text:#3e424c; --signal-soft:#eceef4; --signal-line:#c6cbd4; --focus:#3e424c; --signal:#434851;
   --warning:#884d01; --warning-soft:#fff1df; --warning-line:#ebcba7;
   --mark-tile:#1b1b1a; --mark-tile-line:#1b1b1a; --mark-sheet:#ffffff; --mark-fold:#2f64d6;
   --hair-w:1px; --focus-w:2px;
@@ -34,7 +34,7 @@
   --line:#2d2b28; --line-strong:#3c3a37; --line-control:#716e6b; --rule:#a7a4a0;
   --text:#ece9e5; --text-weak:#b3b1ad;
   --ink:#ece9e5; --text-on-ink:#111111;
-  --signal-text:#8fb4fb; --signal-soft:#20304f; --signal-line:#30497b; --focus:#8db4ff; --signal:#6392f1;
+  --signal-text:#cdd1d9; --signal-soft:#24262c; --signal-line:#4a4d54; --focus:#cdd1d9; --signal:#c7cbd3;
   --warning:#f1ad71; --warning-soft:#2f210c; --warning-line:#5c4221;
   --mark-tile:#2e2e2c; --mark-tile-line:#4a4a46;
 }
