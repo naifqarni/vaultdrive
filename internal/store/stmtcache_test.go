@@ -92,3 +92,28 @@ func TestStmtCacheConcurrent(t *testing.T) {
 		t.Errorf("%d bytes kept, over the budget", b)
 	}
 }
+
+func TestScopedTablesOfShapes(t *testing.T) {
+	for q, want := range map[string]string{
+		`SELECT COUNT(*) FROM legal_holds h, volumes v WHERE v.id=?`:                   "volumes",
+		`SELECT 1 FROM users u, links, shares AS s WHERE u.id=s.id`:                    "links,shares",
+		`DELETE FROM office_log l USING office_rooms r WHERE l.room=r.id`:              "office_log,office_rooms",
+		`DELETE FROM users USING links WHERE users.id=links.id`:                        "links",
+		`SELECT * FROM public.links`:                                                   "links",
+		`SELECT * FROM "links" l JOIN "public"."shares" s ON s.id=l.id`:                "links,shares",
+		`SELECT * FROM ONLY volumes`:                                                   "volumes",
+		`TRUNCATE TABLE blocks`:                                                        "blocks",
+		`TRUNCATE revisions`:                                                           "revisions",
+		`UPDATE links SET a=1, b=2 FROM shares s WHERE s.id=links.id`:                  "links,shares",
+		`SELECT a, b FROM users WHERE id IN (SELECT user_id FROM volumes)`:             "volumes",
+		`SELECT * FROM users u JOIN members m USING (user_id)`:                         "members",
+		`INSERT INTO favorites(a) VALUES(?) ON CONFLICT(a) DO UPDATE SET a=excluded.a`: "favorites",
+		`SELECT * FROM users WHERE name=? ORDER BY name`:                               "",
+		`SELECT * FROM users u, (SELECT 1) x WHERE true`:                               "",
+		`SELECT * FROM users WHERE id=?, links`:                                        "",
+	} {
+		if got := strings.Join(findScopedTables(q), ","); got != want {
+			t.Errorf("findScopedTables(%q) = %q, want %q", q, got, want)
+		}
+	}
+}
