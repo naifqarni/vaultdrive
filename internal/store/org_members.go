@@ -170,3 +170,116 @@ func OrgAddressSignature(ctx context.Context, q Querier, keyID string) (string, 
 	}
 	return sig, err
 }
+
+// NewMemberAccount is a sub-user an admin creates with a password: the
+// account (named "member-<member ID>" until it has an address) and its
+// membership.
+type NewMemberAccount struct {
+	MemberID, UserID, OrgID, DisplayName string
+	SRPSalt, SRPVerifier                 []byte
+	MaxSpace                             int64
+	Role, Private                        int
+	MaxVPN, MaxAI, MaxLumo               int64
+	TemporaryPassword                    bool
+}
+
+// CreateMemberAccount adds the account and its enabled membership.
+func CreateMemberAccount(ctx context.Context, q Querier, m NewMemberAccount, now int64) error {
+	ctx = ctxWrite(ctx)
+	if _, err := q.ExecContext(ctx, `INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
+		m.UserID, "member-"+m.MemberID, m.DisplayName, m.SRPSalt, m.SRPVerifier, m.MaxSpace, now); err != nil {
+		return err
+	}
+	temp := 0
+	if m.TemporaryPassword {
+		temp = 1
+	}
+	_, err := q.ExecContext(ctx, `INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,temporary_password,created)
+		VALUES(?,?,?,?,?,1,0,?,?,?,?,?)`, m.MemberID, m.OrgID, m.UserID, m.Role, m.Private, m.MaxVPN, m.MaxAI, m.MaxLumo, temp, now)
+	return err
+}
+
+// LoginNameTaken reports whether an account signs in with this name.
+func LoginNameTaken(ctx context.Context, q Querier, name string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE name=?1`, name).Scan(&n)
+	return n > 0, err
+}
+
+// NextAddressOrd is the place a new address of the account takes, from 1.
+func NextAddressOrd(ctx context.Context, q Querier, userID string) (int, error) {
+	var ord int
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(ord),0)+1 FROM addresses WHERE user_id=?`, userID).Scan(&ord)
+	return ord, err
+}
+
+// AddMemberAddress adds an address to an account. A taken email is
+// refused by the unique index (IsUniqueViolation).
+func AddMemberAddress(ctx context.Context, q Querier, id, userID, email string, ord int, unvouched bool) error {
+	u := 0
+	if unvouched {
+		u = 1
+	}
+	_, err := q.ExecContext(ctxWrite(ctx), `INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,?,?)`, id, userID, email, ord, u)
+	return err
+}
+
+// RenameLogin changes an account's sign-in name, only while it is still
+// placeholder.
+func RenameLogin(ctx context.Context, q Querier, userID, name, placeholder string) error {
+	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE users SET name=? WHERE id=? AND name=?`, name, userID, placeholder)
+	return err
+}
+
+// SetAddressOrd moves one of an account's addresses; ErrNotFound if the
+// address is not the account's.
+func SetAddressOrd(ctx context.Context, q Querier, userID, addressID string, ord int) error {
+	return affected(q.ExecContext(ctxWrite(ctx), `UPDATE addresses SET ord=? WHERE id=? AND user_id=?`, ord, addressID, userID))
+}
+
+// UserKeyCount is how many user keys an account has.
+func UserKeyCount(ctx context.Context, q Querier, userID string) (int, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_keys WHERE user_id=?`, userID).Scan(&n)
+	return n, err
+}
+
+// MemberPrivate is 1 for a private member, who sets up their own keys.
+func MemberPrivate(ctx context.Context, q Querier, memberID string) (int, error) {
+	var private int
+	err := q.QueryRowContext(ctx, `SELECT private FROM org_members WHERE id=?`, memberID).Scan(&private)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return private, err
+}
+
+// AddMemberUserKey adds an account's primary user key with the
+// organization's copy of it.
+func AddMemberUserKey(ctx context.Context, q Querier, keyID, userID, privateKey, orgPrivateKey, orgToken string) error {
+	ctx = ctxWrite(ctx)
+	if _, err := q.ExecContext(ctx, `INSERT INTO user_keys(id,user_id,private_key,is_primary) VALUES(?,?,?,1)`, keyID, userID, privateKey); err != nil {
+		return err
+	}
+	_, err := q.ExecContext(ctx, `INSERT INTO org_member_keys(key_id,org_private_key,org_token) VALUES(?,?,?)`, keyID, orgPrivateKey, orgToken)
+	return err
+}
+
+// SetKeySalt sets the salt an account's key passphrase comes from.
+func SetKeySalt(ctx context.Context, q Querier, userID, salt string) error {
+	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE users SET key_salt=? WHERE id=?`, salt, userID)
+	return err
+}
+
+// SetSRPVerifier sets an account's password verifier.
+func SetSRPVerifier(ctx context.Context, q Querier, userID string, salt, verifier []byte) error {
+	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID)
+	return err
+}
+
+// AddOrgAddressSignature records the organization's signature over a new
+// address key.
+func AddOrgAddressSignature(ctx context.Context, q Querier, keyID, signature string) error {
+	_, err := q.ExecContext(ctxWrite(ctx), `INSERT INTO org_address_keys(key_id,org_signature) VALUES(?,?)`, keyID, signature)
+	return err
+}
