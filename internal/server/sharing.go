@@ -503,7 +503,7 @@ func (s *Server) updateInvitation(c *ctx) (J, error) {
 		return nil, err
 	}
 	// A guest only ever views (org_guests.go).
-	if err := refuseGuestWrite(c.db(), guestInvitation, c.r.PathValue("invitationID"), sh.ID, req.Permissions); err != nil {
+	if err := refuseGuestWrite(c.db(), store.GuestInvitation, c.r.PathValue("invitationID"), sh.ID, req.Permissions); err != nil {
 		return nil, err
 	}
 	return J{}, changed(c.db().Exec(`UPDATE invitations SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("invitationID"), sh.ID))
@@ -596,7 +596,7 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 		if err := sh.mayManageMember(tx, c.userID, c.r.PathValue("memberID")); err != nil {
 			return err
 		}
-		if err := refuseGuestWrite(tx, guestMember, c.r.PathValue("memberID"), sh.ID, req.Permissions); err != nil {
+		if err := refuseGuestWrite(tx, store.GuestMember, c.r.PathValue("memberID"), sh.ID, req.Permissions); err != nil {
 			return err
 		}
 		if err := changed(tx.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("memberID"), sh.ID)); err != nil {
