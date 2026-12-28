@@ -18,12 +18,12 @@ func TestPgQuery(t *testing.T) {
 		{`SELECT '?', "a?" FROM t -- what?
 WHERE x=?`, `SELECT '?', "a?" FROM t -- what?
 WHERE x=$1`},
-		{`INSERT OR IGNORE INTO t(a) VALUES(?)`, `INSERT INTO t(a) VALUES($1) ON CONFLICT DO NOTHING`},
-		{`SELECT 1 WHERE lower(a) LIKE ? ESCAPE '\' OR b NOT like ?`, `SELECT 1 WHERE lower(a) COLLATE "C" ILIKE $1 ESCAPE '\' OR b COLLATE "C" NOT ILIKE $2`},
 		{`SELECT 1`, `SELECT 1`},
 		// No longer rewritten: written for Postgres everywhere (TestSQLiteDialectRatchet).
 		{`UPDATE t SET a=MAX(a, b)`, `UPDATE t SET a=MAX(a, b)`},
 		{`INSERT OR REPLACE INTO t(a) VALUES(?)`, `INSERT OR REPLACE INTO t(a) VALUES($1)`},
+		{`INSERT OR IGNORE INTO t(a) VALUES(?)`, `INSERT OR IGNORE INTO t(a) VALUES($1)`},
+		{`SELECT 1 WHERE a LIKE ?`, `SELECT 1 WHERE a LIKE $1`},
 	} {
 		if got := pgQuery(c[0]); got != c[1] {
 			t.Errorf("pgQuery(%q)\n got %q\nwant %q", c[0], got, c[1])

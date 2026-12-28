@@ -109,7 +109,7 @@ var errNotInvitable = errf(http.StatusUnprocessableEntity, codeNotExists,
 func userByEmail(q querier, email string) (string, error) {
 	var uid string
 	err := q.QueryRow(`SELECT a.user_id FROM addresses a JOIN users u ON u.id=a.user_id
-		WHERE lower(a.email)=lower(?) AND a.email NOT LIKE 'guest:%' AND u.guest_of=''`, strings.TrimSpace(email)).Scan(&uid)
+		WHERE lower(a.email)=lower(?) AND a.email COLLATE "C" NOT ILIKE 'guest:%' AND u.guest_of=''`, strings.TrimSpace(email)).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errNotInvitable
 	}
@@ -345,7 +345,7 @@ func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
 		if _, err := tx.Exec(`UPDATE users SET max_space=? WHERE id=?`, inv.maxSpace, c.userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO org_invited_members(member_id) VALUES(?)`, inv.id); err != nil {
+		if _, err := tx.Exec(`INSERT INTO org_invited_members(member_id) VALUES(?) ON CONFLICT DO NOTHING`, inv.id); err != nil {
 			return err
 		}
 		if err := addUserEvent(tx, c.userID, userEventUser); err != nil {
@@ -984,7 +984,7 @@ func (s *Server) searchMembersSummary(c *ctx) (J, error) {
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
 	rows, err := c.db().Query(`SELECT m.id, COALESCE(NULLIF(u.display_name,''), u.name), a.email FROM org_members m
 		JOIN users u ON u.id=m.user_id JOIN addresses a ON a.user_id=m.user_id
-		WHERE m.org_id=? AND (lower(a.email) LIKE ? ESCAPE '\' OR lower(COALESCE(u.display_name,'')) LIKE ? ESCAPE '\')
+		WHERE m.org_id=? AND (lower(a.email) COLLATE "C" ILIKE ? ESCAPE '\' OR lower(COALESCE(u.display_name,'')) COLLATE "C" ILIKE ? ESCAPE '\')
 		ORDER BY a.email LIMIT ?`, org.id, pattern, pattern, limit)
 	if err != nil {
 		return nil, err
@@ -1354,7 +1354,7 @@ func detachOrgAddresses(tx *sql.Tx, orgID, uid string) error {
 		return err
 	}
 	rows, err := tx.Query(`SELECT a.id, a.email, a.unvouched FROM addresses a JOIN users u ON u.id=a.user_id
-		WHERE a.user_id=? AND lower(a.email)<>lower(u.name) AND a.email NOT LIKE 'guest:%' AND a.email NOT LIKE 'left:%'`, uid)
+		WHERE a.user_id=? AND lower(a.email)<>lower(u.name) AND a.email COLLATE "C" NOT ILIKE 'guest:%' AND a.email COLLATE "C" NOT ILIKE 'left:%'`, uid)
 	if err != nil {
 		return err
 	}

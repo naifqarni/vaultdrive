@@ -299,7 +299,7 @@ func savePhoto(tx *sql.Tx, volumeID string, l *link, p *photoCommit) error {
 			return err
 		}
 		for _, t := range p.Tags {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO photo_tags(link_id,tag) VALUES(?,?)`, l.ID, t); err != nil {
+			if _, err := tx.Exec(`INSERT INTO photo_tags(link_id,tag) VALUES(?,?) ON CONFLICT DO NOTHING`, l.ID, t); err != nil {
 				return err
 			}
 		}
@@ -1244,7 +1244,7 @@ func (s *Server) changeTags(c *ctx, add bool) (J, error) {
 		for _, t := range req.Tags {
 			q := `DELETE FROM photo_tags WHERE link_id=? AND tag=?`
 			if add {
-				q = `INSERT OR IGNORE INTO photo_tags(link_id,tag) VALUES(?,?)`
+				q = `INSERT INTO photo_tags(link_id,tag) VALUES(?,?) ON CONFLICT DO NOTHING`
 			}
 			if _, err := tx.Exec(q, l.ID, t); err != nil {
 				return err
@@ -1320,7 +1320,7 @@ func (s *Server) favoritePhoto(c *ctx) (J, error) {
 				}
 			}
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO photo_tags(link_id,tag) VALUES(?,?)`, l.ID, tagFavorite); err != nil {
+		if _, err := tx.Exec(`INSERT INTO photo_tags(link_id,tag) VALUES(?,?) ON CONFLICT DO NOTHING`, l.ID, tagFavorite); err != nil {
 			return err
 		}
 		for _, id := range relatedIDs {

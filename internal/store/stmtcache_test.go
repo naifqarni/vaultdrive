@@ -53,18 +53,12 @@ func TestStmtCachesStayBounded(t *testing.T) {
 	base := `SELECT id FROM links WHERE volume_id=? AND id IN (`
 	for n := 1; n <= 2000; n += 2 {
 		q := base + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `)`
-		pgQuery(q)
 		scopedTablesOf(q)
 	}
-	for name, used := range map[string]func() (int, int){"pgCache": pgCache.stats, "tablesCache": tablesCache.stats} {
-		if _, b := used(); b > 4<<20 {
-			t.Errorf("%s holds %d bytes, over its 4 MiB budget", name, b)
-		}
+	if _, b := tablesCache.stats(); b > 4<<20 {
+		t.Errorf("tablesCache holds %d bytes, over its 4 MiB budget", b)
 	}
-	if n, _ := pgCache.stats(); n >= 1000 {
-		t.Errorf("pgCache kept all %d list lengths, want the oldest dropped", n)
-	}
-	// The translation is still right for a list too long to keep.
+	// Placeholders are numbered right in a long list.
 	q := base + strings.TrimSuffix(strings.Repeat("?,", 40000), ",") + `)`
 	if got := pgQuery(q); !strings.HasSuffix(got, ",$40000,$40001)") {
 		t.Errorf("long list translated to ...%s", got[len(got)-30:])

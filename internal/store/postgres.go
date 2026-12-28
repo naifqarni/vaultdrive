@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -17,18 +16,15 @@ import (
 
 // Postgres support.
 //
-// The handlers write SQL in the SQLite dialect against Store.DB. Instead of
-// a second copy of every query, a Postgres Store hands out a *sql.DB whose
-// driver translates each statement on the way through (see pgQuery). The
-// schema migrations are plain Postgres SQL and run as they are. The
-// translation is small because the code keeps to SQL that both databases share; the parts
-// it covers are listed on each function.
+// The handlers write Postgres SQL against Store.DB, with ? placeholders that
+// the driver numbers on the way through (see pgQuery), and booleans passed
+// and returned as 0 and 1 (pgArg, pgRows).
 //
 // Store.Tx runs transactions at READ COMMITTED, each first taking the locks
 // named in its context, and retries those Postgres aborts with a deadlock
-// or serialization error (see TxContext). Differences that remain: case-insensitive
-// columns compare with a Unicode collation where SQLite's NOCASE folds only
-// ASCII.
+// or serialization error (see TxContext). Case-insensitive columns (user
+// names, addresses) use the nocase collation of the schema; Postgres refuses
+// LIKE on them, so their patterns are written COLLATE "C" ILIKE.
 
 // OpenPostgres opens the Postgres database at dsn (a postgres:// URL or a
 // "key=value" string) and brings its schema up to date by running the
@@ -91,36 +87,11 @@ func OpenPostgresReadOnly(dsn string) (*Store, error) {
 	return &Store{DB: db, Dialect: "postgres", rls: rls}, nil
 }
 
-var (
-	reNotLike = regexp.MustCompile(`(?i)\bNOT\s+LIKE\b`)
-	reLike    = regexp.MustCompile(`(?i)(^|[^I])\bLIKE\b`)
-	reOrIgn   = regexp.MustCompile(`(?i)^(\s*INSERT)\s+OR\s+IGNORE\b`)
-)
-
-// pgCache keeps translations: 4 MiB of statement text, about the 900
-// statements a full test run sends several times over (see stmtcache.go).
-var pgCache = newStmtCache(4<<20, func(v string) int { return len(v) })
-
-// pgQuery translates one statement:
-//   - ? and ?NNN placeholders become $1, $2, ... (outside quotes and comments);
-//   - INSERT OR IGNORE becomes INSERT ... ON CONFLICT DO NOTHING;
-//   - x LIKE y becomes x COLLATE "C" ILIKE y: SQLite's LIKE ignores case,
-//     and Postgres refuses LIKE on the case-insensitive collation.
-//
-// ON CONFLICT ... DO UPDATE with excluded.col, COALESCE, || and the
-// rest are the same in both dialects.
-func pgQuery(q string) string { return pgCache.get(q, translate) }
-
-func translate(q string) string {
-	out := placeholders(q)
-	out = reNotLike.ReplaceAllString(out, `COLLATE "C" NOT ILIKE`)
-	out = reLike.ReplaceAllString(out, `${1}COLLATE "C" ILIKE`)
-	if reOrIgn.MatchString(out) {
-		out = reOrIgn.ReplaceAllString(out, "$1")
-		out = strings.TrimRight(strings.TrimSpace(out), ";") + " ON CONFLICT DO NOTHING"
-	}
-	return out
-}
+// pgQuery turns ? and ?NNN placeholders into Postgres's $1, $2, ...
+// (outside quotes and comments), as sqlx.Rebind does. The rest of every
+// statement is Postgres SQL already (TestSQLiteDialectRatchet). It takes
+// about a microsecond, so nothing is cached.
+func pgQuery(q string) string { return placeholders(q) }
 
 func placeholders(q string) string {
 	if !strings.Contains(q, "?") {

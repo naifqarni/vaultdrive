@@ -5,9 +5,9 @@ import (
 	"sync"
 )
 
-// stmtCache remembers what was worked out from a statement's text (its
-// Postgres translation, the scoped tables it names), so the work is done
-// once per statement rather than once per call.
+// stmtCache remembers what was worked out from a statement's text (the
+// scoped tables it names), so the work is done once per statement rather
+// than once per call.
 //
 // It is bounded by the bytes it holds and drops the least recently used
 // statements first. A bound is needed because statement text is not a fixed
