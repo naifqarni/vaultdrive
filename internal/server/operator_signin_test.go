@@ -230,7 +230,8 @@ func TestOperatorLogAppendOnly(t *testing.T) {
 		{"removed at the end", `DELETE FROM operator_audit WHERE seq=(SELECT MAX(seq) FROM operator_audit)`, "the log ends at entry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx, err := st.DB.Begin()
+			// Dropping the triggers needs the owner: a system scope.
+			tx, err := st.DB.BeginTx(store.System(context.Background(), "test: tamper with the log"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

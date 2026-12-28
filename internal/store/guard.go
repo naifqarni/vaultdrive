@@ -20,6 +20,13 @@ import (
 //     statements for the same tenant costs one round trip in all, not one
 //     each; inside a transaction the setting is local to it.
 //
+// Outside a transaction the settings are the session's, and remembered on
+// this side: that is only sound while the Postgres session stays this
+// connection's own, from one statement to the next. Direct connections and
+// session-mode poolers keep it so; a transaction-mode pooler (PgBouncer
+// pool_mode=transaction) does not, and is not supported (docs/storage.md,
+// "Connection poolers"; session advisory locks and LISTEN need the same).
+//
 // The scope of a transaction is the one its context carried when it began
 // (Store.TxContext): statements run on *sql.Tx without a context of their
 // own still have it.
@@ -81,29 +88,39 @@ type guardConn struct {
 
 // before checks a statement's scope and readies the connection for it.
 func (c *guardConn) before(ctx context.Context, q string) error {
+	// ROLLBACK TO SAVEPOINT undoes the settings made since the savepoint,
+	// so after it what the connection has is not known: the next
+	// statement sets its own again.
+	if isRollbackTo(q) {
+		defer func() { c.sessKnown, c.localSet = false, false }()
+	}
 	scope := ScopeOf(ctx)
 	if scope.IsZero() && c.inTx {
 		scope = c.txScope
 	}
-	tables, err := checkScope(scope, q)
-	if err != nil {
+	if _, err := checkScope(scope, q); err != nil {
 		return err
 	}
 	role := c.pg.appRole()
 	if role == "" {
 		return nil
 	}
-	// A statement on other tables keeps the connection's role, which may
-	// read and write every table, unless it runs under a system scope:
-	// those run as the owner, so that schema changes and maintenance
-	// always have the owner's rights.
-	_, sys := scope.System()
-	if len(tables) == 0 && !sys {
-		return nil
-	}
-	want := pgState{role: "none"}
-	if !sys {
-		want = pgState{role: role, tenants: strings.Join(scope.tenants, ",")}
+	// Every statement runs as the role its scope calls for, whatever tables
+	// the text seemed to name: scopedTablesOf reads only the first table
+	// after FROM or JOIN, so a comma join or a DELETE ... USING can name a
+	// scoped table it does not see, and such a statement must not run as
+	// the owner a system statement left the connection as, which bypasses
+	// row-level security. A system scope runs as the owner, so that schema
+	// changes and maintenance always have the owner's rights; a tenant
+	// scope as the application role with its tenants; no scope as the
+	// application role with none, so a scoped table the check missed shows
+	// no rows and takes no writes. The application role may read and write
+	// every table, so other statements are unaffected.
+	want := pgState{role: role}
+	if _, sys := scope.System(); sys {
+		want = pgState{role: "none"}
+	} else if !scope.IsZero() {
+		want.tenants = strings.Join(scope.tenants, ",")
 	}
 	cur, known := c.sess, c.sessKnown
 	if c.localSet {
@@ -151,7 +168,7 @@ func (c *guardConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, 
 	if err != nil {
 		return nil, err
 	}
-	return &guardStmt{Stmt: st, c: c, q: q, ctx: ctx}, nil
+	return &guardStmt{Stmt: st, c: c, q: q}, nil
 }
 
 func (c *guardConn) Close() error { return c.inner.Close() }
@@ -242,26 +259,24 @@ func (t *guardTx) Rollback() error {
 	return t.inner.Rollback()
 }
 
-// guardStmt is a prepared statement. Its scope is the one it runs with, or
-// the one it was prepared with.
-type guardStmt struct {
-	driver.Stmt
-	c   *guardConn
-	q   string
-	ctx context.Context
+// isRollbackTo reports a ROLLBACK TO [SAVEPOINT] statement.
+func isRollbackTo(q string) bool {
+	f := strings.Fields(q)
+	return len(f) >= 2 && strings.EqualFold(f[0], "ROLLBACK") && strings.EqualFold(f[1], "TO")
 }
 
-func (s *guardStmt) scoped(ctx context.Context) context.Context {
-	if ScopeOf(ctx).IsZero() {
-		if sc := ScopeOf(s.ctx); !sc.IsZero() {
-			return WithScope(ctx, sc)
-		}
-	}
-	return ctx
+// guardStmt is a prepared statement. Its scope is the one it runs with (in
+// a transaction, the transaction's when it runs with none), never the one
+// it was prepared with: database/sql prepares a statement again on another
+// connection with whichever caller's context runs it then, so that scope
+// may be another caller's, even a system one.
+type guardStmt struct {
+	driver.Stmt
+	c *guardConn
+	q string
 }
 
 func (s *guardStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	ctx = s.scoped(ctx)
 	if err := s.c.before(ctx, s.q); err != nil {
 		return nil, err
 	}
@@ -272,7 +287,6 @@ func (s *guardStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (
 }
 
 func (s *guardStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	ctx = s.scoped(ctx)
 	if err := s.c.before(ctx, s.q); err != nil {
 		return nil, err
 	}

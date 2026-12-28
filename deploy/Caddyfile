@@ -30,6 +30,21 @@
 	respond /assets/office/oo/document_editor_service_worker.js 404
 }
 
+# The office editor framed from Drive's own origin, for a host that has no office.<domain> (Drive
+# on an IP address, or on a name that does not start with drive.). Off unless
+# VAULTDRIVE_OFFICE_SAME_ORIGIN=on: the editor runs ONLYOFFICE with 'unsafe-inline' and
+# 'unsafe-eval' on the decrypted file, and on Drive's origin a bug in it, or in any page of its
+# build, could read Drive's storage, use the session and reach the user's keys (web/office/README.md,
+# "Security"). Never on a drive.<domain> host: Drive there frames office.<domain>, so a copy on
+# Drive's own origin would only be attack surface. deploy/Caddyfile and deploy/proxy/Caddyfile carry
+# the same snippet (deploy/caddyfile_test.go checks).
+(office_same_origin) {
+	@officeshared_off expression `"{$VAULTDRIVE_OFFICE_SAME_ORIGIN:off}" != "on"`
+	respond @officeshared_off "The office editor runs on its own host, office.<domain>, not on Drive's." 404
+	@officeshared_drive header_regexp Host (?i)^drive\.
+	respond @officeshared_drive "The office editor runs on its own host, office.<domain>, not on Drive's." 404
+}
+
 # The help pages (web/help/README.md): static guides at /help/ (English) and /help/ar/ (Arabic)
 # on the Drive host, built by web/help/build.mjs. They load nothing but their own styles, fonts
 # and screenshots, and run no script. Handled before the app's page fallback, so /help/ never
@@ -128,7 +143,30 @@
 	# covered by one of these prefixes.
 	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /source /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
+	@office header_regexp officebase Host (?i)^office\.([^:]+)(:[0-9]+)?$
+
 	route {
+		# office.<domain>: the office editor alone, framed by drive.<domain> (Drive on
+		# drive.<domain> frames office.<domain>), and the co-editing relay's websocket;
+		# everything else on that host is a 404. Its certificate comes on demand: the server
+		# answers yes for the office host of its own domain and of a verified organization's.
+		handle @office {
+			route {
+				reverse_proxy /api/drive/v2/office/ws vaultdrive:8080 {
+					header_up X-Forwarded-For {client_ip}
+					flush_interval -1
+				}
+				root * /srv/web
+				handle /assets/office/* {
+					import office_headers drive.{re.officebase.1}{re.officebase.2}
+					file_server {
+						precompressed br
+					}
+				}
+				respond 404
+			}
+		}
+
 		handle @api {
 			reverse_proxy vaultdrive:8080 {
 				header_up X-Forwarded-For {client_ip}
@@ -164,10 +202,12 @@
 			try_files {path} /urls.html
 			file_server
 		}
-		# The office editor (web/office), if the web client has it. One host here, so Drive
-		# frames it from its own origin; the separate-hosts setups give it office.<domain>.
+		# The office editor (web/office) on Drive's own origin, only for a host with no office
+		# host and only when VAULTDRIVE_OFFICE_SAME_ORIGIN=on (office_same_origin). Drive on
+		# drive.<domain> frames office.<domain> (@office above).
 		handle /assets/office/* {
 			import office_headers "'self'"
+			import office_same_origin
 			file_server {
 				precompressed br
 			}

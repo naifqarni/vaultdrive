@@ -374,7 +374,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 		}
 		// Make an implied Owner explicit before changing anything.
 		if _, ok := held[roleOwner]; ok {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?)`, r.id, roleOwner, held[roleOwner]); err != nil {
+			if _, err := tx.Exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?) ON CONFLICT DO NOTHING`, r.id, roleOwner, held[roleOwner]); err != nil {
 				return err
 			}
 		}
@@ -387,7 +387,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 			}
 		}
 		for _, id := range req.Add {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?)`, r.id, id, store.Now()); err != nil {
+			if _, err := tx.Exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?) ON CONFLICT DO NOTHING`, r.id, id, store.Now()); err != nil {
 				return err
 			}
 		}
@@ -472,6 +472,6 @@ func syncRolesWithAdmin(tx *sql.Tx, memberID string, admin bool) error {
 	if holdsOrgKeyRole(stored) {
 		return nil
 	}
-	_, err = tx.Exec(`INSERT OR IGNORE INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?)`, memberID, roleOwner, store.Now())
+	_, err = tx.Exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?) ON CONFLICT DO NOTHING`, memberID, roleOwner, store.Now())
 	return err
 }

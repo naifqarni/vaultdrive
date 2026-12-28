@@ -92,6 +92,9 @@ services:
       VAULTDRIVE_LANDING_HOSTS: ${VAULTDRIVE_LANDING_HOSTS:-landing.localhost}
       VAULTDRIVE_CONTACT_EMAIL: ${VAULTDRIVE_CONTACT_EMAIL:-}
       VAULTDRIVE_APPS_DOMAIN: ${VAULTDRIVE_APPS_DOMAIN:-}
+      # on: serve the office editor on Drive's own origin for a host with no office.<domain>
+      # (deploy/proxy/Caddyfile, office_same_origin). Off by default; see web/office/README.md.
+      VAULTDRIVE_OFFICE_SAME_ORIGIN: ${VAULTDRIVE_OFFICE_SAME_ORIGIN:-off}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # The web app builds: web/drive, web/account, web/calendar,

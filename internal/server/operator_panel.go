@@ -293,7 +293,7 @@ func (a *adminAPI) users(r *http.Request) (any, error) {
 	where, args := "", []any{}
 	if q != "" {
 		// A name or address containing q, or an exact user or organization ID.
-		where = `WHERE LOWER(u.name) LIKE ? ESCAPE '\' OR u.id=? OR u.tenant_id=? OR u.id IN (SELECT user_id FROM addresses WHERE LOWER(email) LIKE ? ESCAPE '\')`
+		where = `WHERE LOWER(u.name) COLLATE "C" ILIKE ? ESCAPE '\' OR u.id=? OR u.tenant_id=? OR u.id IN (SELECT user_id FROM addresses WHERE LOWER(email) COLLATE "C" ILIKE ? ESCAPE '\')`
 		args = append(args, likePattern(q), r.URL.Query().Get("q"), r.URL.Query().Get("q"), likePattern(q))
 	}
 	var total int64
@@ -447,7 +447,7 @@ func (a *adminAPI) auditLog(r *http.Request) (any, error) {
 	where, args := "", []any{}
 	if q != "" {
 		raw := strings.TrimSpace(r.URL.Query().Get("q"))
-		where = `WHERE e.tenant_id=? OR e.actor_user=? OR LOWER(e.action) LIKE ? ESCAPE '\' OR LOWER(COALESCE(u.name,'')) LIKE ? ESCAPE '\'`
+		where = `WHERE e.tenant_id=? OR e.actor_user=? OR LOWER(e.action) COLLATE "C" ILIKE ? ESCAPE '\' OR LOWER(COALESCE(u.name,'')) COLLATE "C" ILIKE ? ESCAPE '\'`
 		args = append(args, raw, raw, strings.TrimPrefix(likePattern(q), "%"), likePattern(q))
 	}
 	const from = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user LEFT JOIN organizations o ON o.id=e.tenant_id `
@@ -702,7 +702,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	offset, q := page(r)
 	where, args := "WHERE "+sharedOrg, []any{}
 	if q != "" {
-		where += ` AND (LOWER(o.name) LIKE ? ESCAPE '\' OR o.id=?)`
+		where += ` AND (LOWER(o.name) COLLATE "C" ILIKE ? ESCAPE '\' OR o.id=?)`
 		args = append(args, likePattern(q), r.URL.Query().Get("q"))
 	}
 	var total int64

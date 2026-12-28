@@ -207,14 +207,11 @@
 		root * /srv/apps/drive
 		# The guides (web/help), from /srv/apps/help.
 		import help_pages /srv/apps
-		# The office editor (web/office) is served from office.<domain> (office_site). Drive
-		# keeps a copy for hosts that have no office host, framed by Drive itself.
-		handle /assets/office/* {
-			import office_headers "'self'"
-			file_server {
-				precompressed br
-			}
-		}
+		# The office editor (web/office) is served from office.<domain> (office_site) only.
+		# Every host here is drive.<domain>, whose Drive frames office.<domain>; a copy on
+		# Drive's own origin would run ONLYOFFICE ('unsafe-inline', 'unsafe-eval') next to
+		# Drive's storage and keys for no use (web/office/README.md, "Security").
+		respond /assets/office/* 404
 		handle /assets/* {
 			file_server
 		}

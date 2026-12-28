@@ -68,7 +68,7 @@ func TestPostgresReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`CREATE SCHEMA IF NOT EXISTS reopen_test`); err != nil {
+	if _, err := st.SystemQ("test: make a schema").Exec(`CREATE SCHEMA IF NOT EXISTS reopen_test`); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -79,7 +79,7 @@ func TestPostgresReopen(t *testing.T) {
 	scoped := dsn + sep + "search_path=reopen_test"
 	defer func() {
 		if st, err := OpenPostgres(dsn); err == nil {
-			st.DB.Exec(`DROP SCHEMA reopen_test CASCADE`)
+			st.SystemQ("test: drop the schema").Exec(`DROP SCHEMA reopen_test CASCADE`)
 			st.Close()
 		}
 	}()

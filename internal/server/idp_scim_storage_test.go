@@ -345,7 +345,7 @@ func TestSCIMStorageTiers(t *testing.T) {
 		t.Errorf("applied %d, released %d", audits("storage.tier_applied"), audits("storage.tier_released"))
 	}
 	var over int
-	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='storage.tier_applied' AND target LIKE '%max_space=1,%'`, acme).Scan(&over)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='storage.tier_applied' AND target COLLATE "C" ILIKE '%max_space=1,%'`, acme).Scan(&over)
 	if over != 1 {
 		t.Errorf("the lowering is not in the audit log: %d", over)
 	}

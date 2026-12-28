@@ -673,7 +673,7 @@ func (s *Server) reportRecentlyAccessed(c *ctx) (J, error) {
 		}
 		at := min(it.AccessTime, store.Now()) // a clock that runs ahead must not pin an item to the top
 		if _, err := c.db().Exec(`INSERT INTO recently_accessed(user_id,volume_id,link_id,access_time) VALUES(?,?,?,?)
-			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET access_time=MAX(recently_accessed.access_time, excluded.access_time)`,
+			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET access_time=GREATEST(recently_accessed.access_time, excluded.access_time)`,
 			c.userID, it.VolumeID, it.LinkID, at); err != nil {
 			return nil, err
 		}

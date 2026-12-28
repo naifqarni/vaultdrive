@@ -92,3 +92,35 @@ func TestStmtCacheConcurrent(t *testing.T) {
 		t.Errorf("%d bytes kept, over the budget", b)
 	}
 }
+
+func TestScopedTablesOfShapes(t *testing.T) {
+	for q, want := range map[string]string{
+		`SELECT COUNT(*) FROM legal_holds h, volumes v WHERE v.id=?`:                   "volumes",
+		`SELECT 1 FROM users u, links, shares AS s WHERE u.id=s.id`:                    "links,shares",
+		`DELETE FROM office_log l USING office_rooms r WHERE l.room=r.id`:              "office_log,office_rooms",
+		`DELETE FROM users USING (SELECT 1) x, links`:                                  "links",
+		`SELECT * FROM users u, (SELECT 1) x, links`:                                   "links",
+		`SELECT * FROM generate_series(1,2) g, links`:                                  "links",
+		`SELECT * FROM users a JOIN shares b ON true, links`:                           "shares,links",
+		`SELECT * FROM (links) JOIN (members m JOIN shares s ON true) ON true`:         "links,members,shares",
+		`SELECT * FROM/**/links`:                                                       "links",
+		"SELECT * FROM -- c\nlinks":                                                    "links",
+		`SELECT * FROM users "u", links`:                                               "links",
+		`SELECT * FROM public.links`:                                                   "links",
+		`SELECT * FROM vaultdrive.public."Links"`:                                      "links",
+		`SELECT * FROM U&"links"`:                                                      "links",
+		`SELECT * FROM users$x, links`:                                                 "links",
+		`TRUNCATE users, links`:                                                        "links",
+		`TABLE volumes`:                                                                "volumes",
+		`COPY blocks TO STDOUT`:                                                        "blocks",
+		`LOCK TABLE revisions`:                                                         "revisions",
+		`WITH x AS (SELECT * FROM links) SELECT * FROM x`:                              "links",
+		`SELECT * FROM users WHERE name=? ORDER BY name`:                               "",
+		`SELECT photo_tags_count FROM users`:                                           "",
+		`INSERT INTO favorites(a) VALUES(?) ON CONFLICT(a) DO UPDATE SET a=excluded.a`: "favorites",
+	} {
+		if got := strings.Join(findScopedTables(q), ","); got != want {
+			t.Errorf("findScopedTables(%q) = %q, want %q", q, got, want)
+		}
+	}
+}

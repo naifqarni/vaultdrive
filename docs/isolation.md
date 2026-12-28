@@ -160,9 +160,10 @@ We would rather you hear these from us:
   organizations on purpose. Each route's own check and the cross-organization
   sweep keep them apart.
 - **Row-level security needs a database user that may create roles.** The
-  server sets it up itself when it starts on Postgres. When its database user
-  may not create roles, the server logs the statements an administrator
-  runs to allow it, and runs with the scope check alone until then.
+  server sets it up itself when it starts on Postgres. When it cannot (its
+  database user may not create or take on the role, or the role bypasses
+  row-level security), the server does not start, and its error gives the
+  statements an administrator runs to allow it.
 - **A signed-in person's scope includes every organization that shared
   something with them.** Within that, the route's access check decides what
   they may open, as before.

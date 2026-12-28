@@ -435,7 +435,8 @@ const server = http.createServer((req, res) => {
         return;
     }
     const file = normalize(join(root, decodeURIComponent(pathname)));
-    // The editor framed by Drive on Drive's own origin (no office host, as on 127.0.0.1).
+    // The editor framed by Drive on Drive's own origin (no office host, as on 127.0.0.1): what
+    // deploy/Caddyfile serves only with VAULTDRIVE_OFFICE_SAME_ORIGIN=on (office_same_origin).
     const host = req.headers.host || '';
     // Proton Docs' old apps (docs.*, docs-editor.*) are not served in production: no headers.
     const proton = root === docsDist || root === editorDist;

@@ -431,7 +431,7 @@ func (s *Server) ktClaim(ctx context.Context, next int64, claims, emails map[str
 func ktPendingLists(q querier) ([]ktPending, error) {
 	rows, err := q.Query(`SELECT l.address_id, a.email, l.revision, l.data FROM signed_key_lists l
 		JOIN addresses a ON a.id=l.address_id JOIN users u ON u.id=a.user_id
-		WHERE l.min_epoch_id IS NULL AND a.unvouched=0 AND a.email NOT LIKE ?
+		WHERE l.min_epoch_id IS NULL AND a.unvouched=0 AND a.email COLLATE "C" NOT ILIKE ?
 		ORDER BY u.created, l.address_id, l.revision`, guestPrefix+"%")
 	if err != nil {
 		return nil, err
