@@ -81,7 +81,7 @@ func init() {
 		}
 		return J{"CalendarSubscription": sub}, nil
 	}}
-	calendarDeleteHooks = append(calendarDeleteHooks, func(q dbQuerier, calendarID string) error {
+	calendarDeleteHooks = append(calendarDeleteHooks, func(cx context.Context, q dbQuerier, calendarID string) error {
 		if _, err := q.Exec(`DELETE FROM calendar_subscription_events WHERE calendar_id=?`, calendarID); err != nil {
 			return err
 		}

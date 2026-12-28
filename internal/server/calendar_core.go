@@ -223,7 +223,7 @@ func (s *Server) deleteCalendar(c *ctx) (J, error) {
 // calendarDeleteHooks.
 func deleteCalendarRows(cx context.Context, q dbQuerier, calID string) error {
 	for _, h := range calendarDeleteHooks {
-		if err := h(q, calID); err != nil {
+		if err := h(cx, q, calID); err != nil {
 			return err
 		}
 	}
@@ -236,7 +236,7 @@ const maxCalendarsPerUser = 25
 
 // calendarDeleteHooks run first when a calendar is deleted, to delete rows
 // of tables this file does not know.
-var calendarDeleteHooks []func(q dbQuerier, calendarID string) error
+var calendarDeleteHooks []func(cx context.Context, q dbQuerier, calendarID string) error
 
 // armoredSplit joins a key packet and a data packet (base64, as the client
 // sends a calendar passphrase) into an armored PGP message.
@@ -847,12 +847,12 @@ func cleanLostCalendars(cx context.Context, q dbQuerier, userID string) error {
 
 // calendarMemberDeleteHooks run first when a member is removed from a
 // calendar, to delete rows of tables this file does not know.
-var calendarMemberDeleteHooks []func(q dbQuerier, memberID string) error
+var calendarMemberDeleteHooks []func(cx context.Context, q dbQuerier, memberID string) error
 
 // deleteCalendarMemberRows deletes a member and the rows that name it.
 func deleteCalendarMemberRows(cx context.Context, q dbQuerier, memberID string) error {
 	for _, h := range calendarMemberDeleteHooks {
-		if err := h(q, memberID); err != nil {
+		if err := h(cx, q, memberID); err != nil {
 			return err
 		}
 	}

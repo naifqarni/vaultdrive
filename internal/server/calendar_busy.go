@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	"github.com/naifqarni/vaultdrive/internal/calrecur"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Busy schedules and alarms (calendar_collab.go's share of the Calendar
@@ -421,7 +422,7 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 		ids[i] = e.ID
 	}
 	// The caller's own reminders, where they set some (calendar_personal.go).
-	parts, err := personalParts(c.db(), c.userID, ids)
+	parts, err := store.UserPersonalParts(c.Context(), c.db(), c.userID, ids)
 	if err != nil {
 		return nil, err
 	}

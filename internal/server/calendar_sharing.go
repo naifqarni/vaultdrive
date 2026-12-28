@@ -89,7 +89,7 @@ func init() {
 		}
 		return J{"Member": calendarMemberJSON(target)}, nil
 	}
-	calendarDeleteHooks = append(calendarDeleteHooks, func(q dbQuerier, calendarID string) error {
+	calendarDeleteHooks = append(calendarDeleteHooks, func(cx context.Context, q dbQuerier, calendarID string) error {
 		_, err := q.Exec(`DELETE FROM calendar_invitations WHERE calendar_id=?`, calendarID)
 		return err
 	})
