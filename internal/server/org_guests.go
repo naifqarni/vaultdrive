@@ -316,16 +316,10 @@ func (s *Server) removeGuest(c *ctx) (J, error) {
 	return J{}, nil
 }
 
-// Where refuseGuestWrite looks for the guest: a pending invitation or a
-// member of the share.
-var (
-	guestInvitation = store.GuestInvitation
-	guestMember     = store.GuestMember
-)
-
 // refuseGuestWrite refuses permissions other than viewing for the
 // invitation or member id of shareID when it is a guest: a guest only ever
-// views, as inviteUser makes sure too.
+// views, as inviteUser makes sure too. which is store.GuestInvitation or
+// store.GuestMember.
 func refuseGuestWrite(q querier, which func(context.Context, store.Querier, string, string) (bool, error), id, shareID string, perms int) error {
 	guest, err := which(context.TODO(), q, id, shareID)
 	if err != nil {
