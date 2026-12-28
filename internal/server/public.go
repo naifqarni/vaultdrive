@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ProtonMail/go-srp"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/srpmod"
@@ -582,7 +581,7 @@ func (s *Server) publicInfo(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv, err := srp.NewServerFromSigned(srpmod.Signed, verifier, 2048)
+	srv, srpSecret, err := newSRPServer(verifier)
 	if err != nil {
 		return nil, err
 	}
@@ -591,7 +590,7 @@ func (s *Server) publicInfo(c *ctx) (J, error) {
 		return nil, err
 	}
 	session := newToken()
-	if err := s.putSRP(session, &srpSession{server: srv, user: "url:" + u.ID, name: "url:" + u.Token, expires: time.Now().Add(srpSessionTTL)}); err != nil {
+	if err := s.putSRP(c.Context(), session, &srpSession{server: srv, secret: srpSecret, verifier: verifier, user: "url:" + u.ID, name: "url:" + u.Token, expires: time.Now().Add(srpSessionTTL)}); err != nil {
 		return nil, err
 	}
 
@@ -621,7 +620,7 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 	limits := s.loginLimits(c.r, "url:"+token)
 	wrong := errf(422, codeNotAllowedToGrant, "Incorrect password")
 
-	sess := s.takeSRP(req.SRPSession)
+	sess := s.takeSRP(c.Context(), req.SRPSession)
 	if s.limited(limits) {
 		return nil, errf(422, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	}

@@ -420,6 +420,7 @@ const (
 	SealTOTP            = "totp"
 	SealOperatorTOTP    = "operators.totp"
 	SealSSOClientSecret = "sso_providers.client_secret"
+	SealSRPChallenge    = "srp_challenges.state"
 )
 
 // sealedColumn is a column that holds a secret. Every column listed is
@@ -442,6 +443,8 @@ var sealedColumns = []sealedColumn{
 	{table: "operators", id: "id", column: "totp_secret", purpose: SealOperatorTOTP},
 	{table: "operators", id: "id", column: "totp_pending", purpose: SealOperatorTOTP},
 	{table: "sso_providers", id: "org_id", column: "client_secret", purpose: SealSSOClientSecret},
+	// A waiting SRP challenge's secret ephemeral (minutes).
+	{table: "srp_challenges", id: "id", column: "state", purpose: SealSRPChallenge},
 }
 
 type sealedRow struct {

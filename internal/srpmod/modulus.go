@@ -9,6 +9,7 @@ package srpmod
 
 import (
 	_ "embed"
+	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -58,4 +59,13 @@ func SignatureHash(packet []byte) (string, error) {
 		return "", fmt.Errorf("srpmod: unknown hash algorithm %d", packet[5])
 	}
 	return name, nil
+}
+
+// Modulus is the modulus itself, little endian as go-srp takes it.
+func Modulus() []byte {
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(asc)))
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
