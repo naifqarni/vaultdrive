@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Contact groups and teams.
@@ -41,59 +44,28 @@ const userEventContacts = 4 // contacts or a contact group changed (target: labe
 var errTeamReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"Only the team's owner or an organization admin in it can change this team")
 
-type contactGroup struct {
-	ID, OwnerID string
-	Team        bool
-	Realm       bool // made from a group of the organization's realm (idp_realm_groups.go)
+// groupQuerier is what the contact group checks run on: a *sql.Tx or the
+// request's c.db().
+type groupQuerier interface {
+	querier
+	store.Querier
 }
 
 // colleagues maps the user IDs of the other enabled, unsuspended members of
 // userID's organization to their primary address (lower case).
-func colleagues(q querier, userID string) (map[string]string, error) {
-	rows, err := q.Query(`SELECT m.user_id, a.email
-		FROM org_members me
-		JOIN org_members m ON m.org_id=me.org_id AND m.id<>me.id AND m.state=1
-		JOIN users u ON u.id=m.user_id AND u.suspended=0
-		JOIN addresses a ON a.user_id=u.id AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=u.id)
-		WHERE me.user_id=? AND me.state=1`, userID)
-	if err != nil {
-		return nil, err
+func colleagues(cx context.Context, q store.Querier, userID string) (map[string]string, error) {
+	col, err := store.Colleagues(cx, q, userID)
+	for id, e := range col {
+		col[id] = strings.ToLower(e)
 	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, email string
-		if err := rows.Scan(&id, &email); err != nil {
-			return nil, err
-		}
-		out[id] = strings.ToLower(email)
-	}
-	return out, rows.Err()
+	return col, err
 }
 
 // visibleGroups lists the contact groups userID sees: their own, and the
 // teams of colleagues that hold one of userID's addresses.
-func visibleGroups(q querier, userID string) ([]contactGroup, error) {
-	rows, err := q.Query(`SELECT id, user_id, team, realm_group<>'' FROM labels WHERE type=2 AND user_id=?
-		UNION SELECT l.id, l.user_id, l.team, l.realm_group<>'' FROM labels l
-		WHERE l.type=2 AND l.team=1 AND l.user_id<>? AND EXISTS(SELECT 1 FROM contact_group_members g
-			JOIN addresses a ON a.email=g.email COLLATE NOCASE WHERE g.label_id=l.id AND a.user_id=?)`, userID, userID, userID)
+func visibleGroups(cx context.Context, q store.Querier, userID string) ([]store.ContactGroup, error) {
+	all, err := store.CandidateGroups(cx, q, userID)
 	if err != nil {
-		return nil, err
-	}
-	var all []contactGroup
-	for rows.Next() {
-		var g contactGroup
-		var team int
-		if err := rows.Scan(&g.ID, &g.OwnerID, &team, &g.Realm); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		g.Team = team == 1
-		all = append(all, g)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	var col map[string]string
@@ -101,7 +73,7 @@ func visibleGroups(q querier, userID string) ([]contactGroup, error) {
 	for _, g := range all {
 		if g.OwnerID != userID {
 			if col == nil {
-				if col, err = colleagues(q, userID); err != nil {
+				if col, err = colleagues(cx, q, userID); err != nil {
 					return nil, err
 				}
 			}
@@ -115,41 +87,24 @@ func visibleGroups(q querier, userID string) ([]contactGroup, error) {
 	return out, nil
 }
 
-func groupMembers(q querier, labelID string) ([]string, error) {
-	rows, err := q.Query(`SELECT email FROM contact_group_members WHERE label_id=? ORDER BY email`, labelID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
 // groupLabels maps each address (lower case) to the IDs of the contact
 // groups userID sees it in. In a colleague's team that is the owner and the
 // members who are in the organization.
-func groupLabels(q querier, userID string) (map[string][]string, error) {
-	groups, err := visibleGroups(q, userID)
+func groupLabels(cx context.Context, q store.Querier, userID string) (map[string][]string, error) {
+	groups, err := visibleGroups(cx, q, userID)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string][]string{}
 	var col map[string]string
 	for _, g := range groups {
-		members, err := groupMembers(q, g.ID)
+		members, err := store.GroupMembers(cx, q, g.ID)
 		if err != nil {
 			return nil, err
 		}
 		if g.OwnerID != userID {
 			if col == nil {
-				if col, err = colleagues(q, userID); err != nil {
+				if col, err = colleagues(cx, q, userID); err != nil {
 					return nil, err
 				}
 			}
@@ -175,24 +130,6 @@ func groupLabels(q querier, userID string) (map[string][]string, error) {
 		}
 	}
 	return out, nil
-}
-
-// orgAddresses lists userID's addresses, lower case.
-func orgAddresses(q querier, userID string) ([]string, error) {
-	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=?`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			return nil, err
-		}
-		out = append(out, strings.ToLower(e))
-	}
-	return out, rows.Err()
 }
 
 // applyGroupLabels adds the contact groups of each contact email in list.
@@ -233,70 +170,68 @@ func hasLabel(j J, id string) bool {
 
 // manageGroup checks that userID may change the contact group id, and
 // returns it.
-func manageGroup(q querier, userID, id string) (contactGroup, error) {
+func manageGroup(cx context.Context, q groupQuerier, userID, id string) (store.ContactGroup, error) {
 	if strings.HasPrefix(id, orgGroupPrefix) {
-		return contactGroup{}, errOrgContactReadOnly
+		return store.ContactGroup{}, errOrgContactReadOnly
 	}
-	groups, err := visibleGroups(q, userID)
+	groups, err := visibleGroups(cx, q, userID)
 	if err != nil {
-		return contactGroup{}, err
+		return store.ContactGroup{}, err
 	}
 	for _, g := range groups {
 		if g.ID != id {
 			continue
 		}
 		if g.Realm {
-			return contactGroup{}, errRealmManaged
+			return store.ContactGroup{}, errRealmManaged
 		}
 		if g.OwnerID == userID {
 			return g, nil
 		}
 		// Another member's team takes an administrator of the same
 		// organization whose roles may change groups.
-		var adminID string
-		err := q.QueryRow(`SELECT me.id FROM org_members me JOIN org_members o ON o.org_id=me.org_id
-			WHERE me.user_id=? AND me.role=2 AND me.state=1 AND o.user_id=?`, userID, g.OwnerID).Scan(&adminID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return contactGroup{}, errTeamReadOnly
+		adminID, err := store.AdminMemberOver(cx, q, userID, g.OwnerID)
+		if errors.Is(err, store.ErrNotFound) {
+			return store.ContactGroup{}, errTeamReadOnly
 		}
 		if err != nil {
-			return contactGroup{}, err
+			return store.ContactGroup{}, err
 		}
 		if ok, err := memberGrants(q, adminID, "account.group.update"); err != nil {
-			return contactGroup{}, err
+			return store.ContactGroup{}, err
 		} else if !ok {
-			return contactGroup{}, errTeamReadOnly
+			return store.ContactGroup{}, errTeamReadOnly
 		}
 		return g, nil
 	}
-	return contactGroup{}, errNotFound
+	return store.ContactGroup{}, errNotFound
 }
 
 // notifyGroup announces a change of contact group id to its owner and to the
 // members of the owner's organization in it.
-func notifyGroup(q querier, id string, extraEmails ...string) error {
-	var owner string
-	if err := q.QueryRow(`SELECT user_id FROM labels WHERE id=?`, id).Scan(&owner); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		return err
+func notifyGroup(cx context.Context, q groupQuerier, id string, extraEmails ...string) error {
+	l, err := store.GetLabel(cx, q, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
 	}
-	return notifyGroupOf(q, id, owner, extraEmails...)
-}
-
-func notifyGroupOf(q querier, id, owner string, extraEmails ...string) error {
-	members, err := groupMembers(q, id)
 	if err != nil {
 		return err
 	}
-	col, err := colleagues(q, owner)
+	return notifyGroupOf(cx, q, id, l.UserID, extraEmails...)
+}
+
+func notifyGroupOf(cx context.Context, q groupQuerier, id, owner string, extraEmails ...string) error {
+	members, err := store.GroupMembers(cx, q, id)
+	if err != nil {
+		return err
+	}
+	col, err := colleagues(cx, q, owner)
 	if err != nil {
 		return err
 	}
 	byEmail := map[string]string{}
 	for uid := range col {
-		addrs, err := orgAddresses(q, uid)
+		addrs, err := store.UserAddresses(cx, q, uid)
 		if err != nil {
 			return err
 		}
@@ -333,61 +268,48 @@ func (s *Server) contactGroupRoutes() {
 }
 
 // emailOfContactEmail finds the address of one of userID's contact emails.
-func emailOfContactEmail(q querier, userID, id string) (string, error) {
+func emailOfContactEmail(cx context.Context, q store.Querier, userID, id string) (string, error) {
 	if strings.HasPrefix(id, orgContactEmailPrefix) {
-		o, err := orgContactByID(q, userID, orgContactPrefix+strings.TrimPrefix(id, orgContactEmailPrefix))
+		o, err := orgContactByID(cx, q, userID, orgContactPrefix+strings.TrimPrefix(id, orgContactEmailPrefix))
 		return o.Email, err
 	}
-	var email string
-	err := q.QueryRow(`SELECT email FROM contact_emails WHERE id=? AND user_id=?`, id, userID).Scan(&email)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", errNotFound
-	}
-	return email, err
+	email, err := store.ContactEmailAddress(cx, q, userID, id)
+	return email, apiNotFound(err)
 }
 
 // emailsOfContact lists the addresses of one of userID's contacts.
-func emailsOfContact(q querier, userID, id string) ([]string, error) {
+func emailsOfContact(cx context.Context, q store.Querier, userID, id string) ([]string, error) {
 	if isOrgContactID(id) {
-		o, err := orgContactByID(q, userID, id)
+		o, err := orgContactByID(cx, q, userID, id)
 		return []string{o.Email}, err
 	}
-	var n int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM contacts WHERE id=? AND user_id=?`, id, userID).Scan(&n); err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return nil, errNotFound
-	}
-	rows, err := q.Query(`SELECT email FROM contact_emails WHERE contact_id=? AND user_id=?`, id, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	list, err := store.ContactAddresses(cx, q, userID, id)
+	return list, apiNotFound(err)
 }
 
-func (s *Server) setGroupMembers(c *ctx, labelID string, ids []string, add bool, emailsOf func(querier, string, string) ([]string, error)) (J, error) {
+// apiNotFound is err with store.ErrNotFound as the API's not found, for an
+// answer per item of a batch.
+func apiNotFound(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return errNotFound
+	}
+	return err
+}
+
+func (s *Server) setGroupMembers(c *ctx, labelID string, ids []string, add bool, emailsOf func(context.Context, store.Querier, string, string) ([]string, error)) (J, error) {
 	if labelID == "" || len(ids) == 0 || len(ids) > maxBatch {
 		return nil, errBadInput
 	}
+	cx := c.Context()
 	responses := []J{}
-	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	err := s.st.TxContext(cx, func(tx *sql.Tx) error {
 		responses = responses[:0]
-		if _, err := manageGroup(tx, c.userID, labelID); err != nil {
+		if _, err := manageGroup(cx, tx, c.userID, labelID); err != nil {
 			return err
 		}
 		var touched []string
 		for _, id := range ids {
-			emails, err := emailsOf(tx, c.userID, id)
+			emails, err := emailsOf(cx, tx, c.userID, id)
 			resp := J{"Code": codeOK}
 			var ae *apiError
 			if errors.As(err, &ae) {
@@ -398,9 +320,9 @@ func (s *Server) setGroupMembers(c *ctx, labelID string, ids []string, add bool,
 			for _, e := range emails {
 				e = strings.ToLower(strings.TrimSpace(e))
 				if add {
-					_, err = tx.Exec(`INSERT INTO contact_group_members(label_id,email) VALUES(?,?) ON CONFLICT DO NOTHING`, labelID, e)
+					err = store.AddGroupMember(cx, tx, labelID, e)
 				} else {
-					_, err = tx.Exec(`DELETE FROM contact_group_members WHERE label_id=? AND email=?`, labelID, e)
+					err = store.RemoveGroupMember(cx, tx, labelID, e)
 				}
 				if err != nil {
 					return err
@@ -409,7 +331,7 @@ func (s *Server) setGroupMembers(c *ctx, labelID string, ids []string, add bool,
 			}
 			responses = append(responses, J{"ID": id, "Response": resp})
 		}
-		return notifyGroup(tx, labelID, touched...)
+		return notifyGroup(cx, tx, labelID, touched...)
 	})
 	if err != nil {
 		return nil, err
@@ -426,8 +348,8 @@ func (s *Server) labelContactEmails(add bool) func(c *ctx) (J, error) {
 		if err := c.body(&req); err != nil {
 			return nil, err
 		}
-		return s.setGroupMembers(c, req.LabelID, req.ContactEmailIDs, add, func(q querier, userID, id string) ([]string, error) {
-			e, err := emailOfContactEmail(q, userID, id)
+		return s.setGroupMembers(c, req.LabelID, req.ContactEmailIDs, add, func(cx context.Context, q store.Querier, userID, id string) ([]string, error) {
+			e, err := emailOfContactEmail(cx, q, userID, id)
 			if err != nil {
 				return nil, err
 			}
@@ -452,11 +374,11 @@ func (s *Server) labelContacts(add bool) func(c *ctx) (J, error) {
 // contactGroupEvents is the Labels part of a core event page for the
 // contact groups ids: each one userID still sees, as it is now, and a
 // deletion for the others.
-func (s *Server) contactGroupEvents(q querier, userID string, ids []string) ([]J, error) {
+func (s *Server) contactGroupEvents(cx context.Context, q store.Querier, userID string, ids []string) ([]J, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	groups, err := visibleGroups(q, userID)
+	groups, err := visibleGroups(cx, q, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +397,7 @@ func (s *Server) contactGroupEvents(q querier, userID string, ids []string) ([]J
 			out = append(out, J{"ID": id, "Action": 0})
 			continue
 		}
-		l, err := s.labelJSON(q, id)
+		l, err := s.labelJSON(cx, q, id)
 		if errors.Is(err, errNotFound) {
 			out = append(out, J{"ID": id, "Action": 0})
 			continue

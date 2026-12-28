@@ -450,7 +450,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		// The apps reload contacts and contact emails, and update the
 		// contact groups named (contact_groups.go).
 		res["Refresh"] = refreshContacts
-		labels, err := s.contactGroupEvents(c.db(), c.userID, p.groups)
+		labels, err := s.contactGroupEvents(c.Context(), c.db(), c.userID, p.groups)
 		if err != nil {
 			return nil, err
 		}
