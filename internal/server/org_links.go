@@ -441,7 +441,11 @@ func (s *Server) acceptOrgLink(c *ctx) (J, error) {
 		} else if ok {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The two organizations are already linked")
 		}
-		return store.AcceptOrgLink(c.Context(), tx, id, m.id, orgLinkActive, now)
+		err = store.AcceptOrgLink(c.Context(), tx, id, m.id, orgLinkPending, orgLinkActive, now)
+		if errors.Is(err, store.ErrNotFound) {
+			return invalid
+		}
+		return err
 	})
 	if err != nil {
 		return nil, err

@@ -110,10 +110,19 @@ func PendingOrgLinkByCode(ctx context.Context, q Querier, codeHash string, pendi
 	return id, from, created, err
 }
 
-// AcceptOrgLink makes a link active between its asker and orgID, and
-// forgets its code.
-func AcceptOrgLink(ctx context.Context, q Querier, id, orgID string, active int, now int64) error {
-	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE org_links SET org_b=?, state=?, code_hash=NULL, accepted=? WHERE id=?`, orgID, active, now, id)
+// AcceptOrgLink makes a pending link active between its asker and orgID,
+// and forgets its code. Only one accept wins: ErrNotFound when the link is
+// no longer pending (another accept, run at the same time, took it).
+func AcceptOrgLink(ctx context.Context, q Querier, id, orgID string, pending, active int, now int64) error {
+	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE org_links SET org_b=?, state=?, code_hash=NULL, accepted=?
+		WHERE id=? AND state=? AND code_hash IS NOT NULL`, orgID, active, now, id, pending)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
 	return err
 }
 

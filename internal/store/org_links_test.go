@@ -64,8 +64,13 @@ func TestOrgLinks(t *testing.T) {
 	if ok, _ := OrgsLinked(ctx, q, "o1", "o2", 1); ok {
 		t.Fatal("linked before accept")
 	}
-	if err := AcceptOrgLink(cctx, q, "L1", "o2", 1, 60); err != nil {
+	if err := AcceptOrgLink(cctx, q, "L1", "o2", 0, 1, 60); err != nil {
 		t.Fatal(err)
+	}
+	// A second accept of the same link, as one racing the first would be,
+	// changes nothing.
+	if err := AcceptOrgLink(ctx, q, "L1", "o3", 0, 1, 70); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second accept: %v", err)
 	}
 	if ok, err := OrgsLinked(ctx, q, "o2", "o1", 1); err != nil || !ok {
 		t.Fatalf("linked: %v %v", ok, err)
