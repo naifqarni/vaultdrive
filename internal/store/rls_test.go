@@ -231,6 +231,9 @@ func TestTenantMoveTriggersRunAsOwner(t *testing.T) {
 		}
 		insecure = append(insecure, f)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	if len(insecure) > 0 {
 		t.Errorf("trigger functions not SECURITY DEFINER: %v", insecure)
