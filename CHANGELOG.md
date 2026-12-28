@@ -18,6 +18,11 @@ manual step).
 
 ### Added
 
+- Office files (.docx, .xlsx, .pptx) can be co-edited by people connected
+  to different servers: a room, its members and its edits since the last
+  save are kept in Postgres, and a room now outlives a server restart. The
+  encrypted edits are stored in the database (and its backups) until two
+  minutes after the next save. See docs/office-relay.md.
 - Docs can be edited live by people connected to different servers
   sharing one database: the servers relay updates, presence and commits to
   each other through Postgres. See docs/multiple-servers.md.

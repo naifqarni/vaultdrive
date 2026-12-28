@@ -17,8 +17,8 @@ import (
 // vaultdrive extension. The browsers encrypt every message with a key derived
 // from the file's content session key, which the server never has: the
 // relay orders and forwards ciphertext. It keeps the messages since the last
-// saved revision in memory only (internal/officerelay), never in the
-// database.
+// saved revision in the database (office_rooms.go), so that the editors of
+// one file can be connected to different servers.
 
 const officeWSPath = "/drive/v2/office/ws"
 
@@ -30,7 +30,8 @@ func (s *Server) officeRoutes() {
 		}
 		s.officeSecret = secret
 	}
-	s.office = officerelay.NewHub()
+	s.officeRooms = newOfficeRooms(s)
+	s.office = officerelay.NewHub(s.officeRooms)
 	if s.cfg.RealtimeRecheck > 0 {
 		s.office.RecheckInterval = s.cfg.RealtimeRecheck
 	}
@@ -156,6 +157,12 @@ func (s *Server) officeConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.writeErr(w, r, err)
+		return
+	}
+	// The rooms' events reach this server's connections through its
+	// listener (RunOfficeSync); without it an editor would hear nothing.
+	if !s.officeRooms.listening.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, J{"Code": 503, "Error": "Office editing is starting, try again"})
 		return
 	}
 	if s.OnSuccess != nil {

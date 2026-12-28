@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -143,7 +144,22 @@ func newServerWith(t testing.TB, cfg server.Config) (*client, *store.Store, *ser
 	}
 	hs := httptest.NewServer(h)
 	t.Cleanup(hs.Close)
+	startOfficeSync(t, srv)
 	return &client{t: t, base: hs.URL}, st, srv
+}
+
+// startOfficeSync runs the office rooms' listener for the test, and waits
+// until it listens.
+func startOfficeSync(t testing.TB, srv *server.Server) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { srv.RunOfficeSync(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	for start := time.Now(); !srv.OfficeListening(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("the office rooms' listener did not start")
+		}
+	}
 }
 
 func checkUsageCounters(t testing.TB, st *store.Store) {

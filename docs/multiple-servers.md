@@ -14,6 +14,7 @@ and what is still missing. It grows as each part lands.
 | Sign-in state: failed attempts, SRP challenges, used security-key challenges, email and phone codes, the hourly text message budget | Postgres (`store/auth_state.go`) | PR 479 |
 | Background jobs | each runs on one server at a time (below) | this page |
 | Live document editing (Docs) | rooms on each server, relayed through Postgres (below) | this page |
+| Office co-editing (.docx, .xlsx, .pptx) | rooms, their log and members in Postgres (below) | this page |
 
 ## Background jobs
 
@@ -82,6 +83,24 @@ Rights are read again from the database by whichever server holds the
 connection, so access taken away ends every server's connections within
 30 seconds, as before.
 
+## Office co-editing
+
+An office file's room (its members, the order of edits, the last
+checkpoint and the edits since) is kept in Postgres (`office_rooms`,
+`office_log`, `office_members`), and each server holds its own
+connections. Every change locks the room's row and is announced over
+`NOTIFY` (`vaultdrive_office`, `RunOfficeSync`) in the same transaction, so
+every server hears every change once, in the room's order, its own
+included. An edit too large for one message is read back from the log.
+
+Each server touches its connections every 10 seconds. A member nobody has
+touched for 45 seconds (its server stopped) is dropped as if it had left,
+by whichever server sweeps first, so the others' edit lock moves on. A
+connection whose member was dropped is closed, and its editor joins again.
+A server whose listening connection drops closes its office connections;
+the editors reconnect to the same room. A server refuses office
+connections (503) until it listens.
+
 ## Still missing
 
 Until these land, run one server:
@@ -91,6 +110,3 @@ Until these land, run one server:
   check yet that they match;
 - rate limits for sign-up mail, text messages and anonymous sign-in are
   per server;
-- office files (.docx, .xlsx, .pptx) are co-edited only when everyone
-  editing one is on the same server: the office relay keeps its rooms in
-  memory.

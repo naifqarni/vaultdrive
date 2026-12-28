@@ -6,10 +6,10 @@
 // message a sequence number, keeps it until a writer saves a revision that
 // contains it (a checkpoint), and forwards it. See docs/office-relay.md.
 //
-// Rooms live in memory only, with no database tables: a room, with its
-// sequence counter, checkpoint and log, is kept while anyone is connected and
-// for Hub.Retention after the last connection closes, then dropped. A server
-// restart drops every room; the editors then reload the saved file.
+// A room's state (members, sequence counter, checkpoint, log) is kept by a
+// Backend (backend.go), so that its connections can be spread over several
+// servers; the Hub keeps this server's connections and gives each what
+// happens in its room.
 package officerelay
 
 import (
@@ -21,7 +21,6 @@ import (
 	"net/http"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -52,9 +51,12 @@ const (
 	// that one connection cannot flood the others until the relay closes
 	// them as too slow.
 	DefaultPresenceRate = 256 << 10
-	maxRevLength        = 256
-	sendQueue           = 256
-	maxFailedChecks     = 5 // rights checks in a row that may fail to answer
+	// A backend shared by several servers drops a member whose server has
+	// not touched it for a few of these (the server stopped).
+	DefaultTouchInterval = 10 * time.Second
+	maxRevLength         = 256
+	sendQueue            = 256
+	maxFailedChecks      = 5 // rights checks in a row that may fail to answer
 )
 
 // Error codes sent as {"t":"error","code":...}.
@@ -102,11 +104,10 @@ type Member struct {
 	Write bool   `json:"write"`
 }
 
-// Hub holds the rooms. Its fields may be changed before the first
-// connection, for tests.
+// Hub holds this server's connections, by room. Its fields may be changed
+// before the first connection, for tests.
 type Hub struct {
 	Now           func() time.Time
-	Retention     time.Duration // how long an empty room is kept
 	MaxMessage    int
 	MaxPresence   int
 	MaxLogBytes   int
@@ -119,63 +120,60 @@ type Hub struct {
 	MaxUserConns     int
 	RecheckInterval  time.Duration
 	WriteRecheck     time.Duration
-	PresenceRate     int // bytes of presence per second and connection
+	PresenceRate     int           // bytes of presence per second and connection
+	TouchInterval    time.Duration // how often a connection tells the backend it is still there
 
-	totalLog atomic.Int64 // the length of d in every room's log
+	backend Backend
 
 	mu        sync.Mutex
 	rooms     map[Key]*room
 	userConns map[string]int // user ID -> connections, in all rooms
 }
 
-// NewHub creates a hub with the default limits.
-func NewHub() *Hub {
-	return &Hub{
-		Now: time.Now, Retention: DefaultRetention,
+// NewHub creates a hub with the default limits and its rooms in b. A
+// Memory backend delivers to this hub; any other backend's events are given
+// to Deliver by its owner.
+func NewHub(b Backend) *Hub {
+	h := &Hub{
+		Now: time.Now, backend: b,
 		MaxMessage: DefaultMaxMessage, MaxPresence: DefaultMaxPresence,
 		MaxLogBytes: DefaultMaxLogBytes, MaxLogEntries: DefaultMaxLogEntries,
 		PingInterval: 30 * time.Second, WriteTimeout: time.Minute,
 		MaxTotalLogBytes: DefaultMaxTotalLogBytes, MaxRoomConns: DefaultMaxRoomConns, MaxUserConns: DefaultMaxUserConns,
 		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck, PresenceRate: DefaultPresenceRate,
-		rooms: map[Key]*room{}, userConns: map[string]int{},
+		TouchInterval: DefaultTouchInterval,
+		rooms:         map[Key]*room{}, userConns: map[string]int{},
 	}
+	if m, ok := b.(*Memory); ok {
+		m.deliver = h.Deliver
+	}
+	return h
 }
 
-type entry struct {
-	Seq  int64  `json:"seq"`
-	From int    `json:"from"`
-	D    string `json:"d"`
+func (h *Hub) limits() Limits {
+	return Limits{MaxRoomConns: h.MaxRoomConns, MaxLogEntries: h.MaxLogEntries, MaxLogBytes: h.MaxLogBytes, MaxTotalLogBytes: h.MaxTotalLogBytes}
 }
 
-type checkpoint struct {
-	Rev string `json:"rev"`
-	Seq int64  `json:"seq"`
-}
-
+// room is this server's connections to one file.
 type room struct {
-	key Key
-	// A random name for this room's lifetime, in every welcome: an editor
-	// that reconnects learns from it whether its room, with the edits it has
-	// already sent, still exists, or was dropped (a server restart) and
-	// started again.
-	id string
-	// Guarded by Hub.mu: connections counted in (joining or joined), and
-	// since when the room has had none.
-	users      int
-	emptySince time.Time
+	key   Key
+	users int // guarded by Hub.mu: connections joining or joined
 
-	mu       sync.Mutex // guards the rest
-	conns    map[*conn]bool
-	lastID   int
-	seq      int64
-	cp       checkpoint
-	log      []entry
-	logBytes int
+	mu    sync.Mutex // guards conns and the connections' delivery state
+	conns map[*conn]bool
 }
 
 type conn struct {
-	m    Member
-	out  chan []byte
+	m   Member
+	out chan []byte
+	// Delivery (guarded by the room's lock): a connection gets what
+	// happens in the room from its own join on (seen), and once its
+	// welcome is queued (ready); what comes between waits in held.
+	nonce string
+	seen  bool
+	ready bool
+	held  [][]byte
+
 	drop func(reason string) // closes the connection from this side
 	once sync.Once
 
@@ -184,6 +182,7 @@ type conn struct {
 	pBudget float64
 	pAt     time.Time
 
+	key      Key
 	check    func() (bool, error)
 	validRev func(string) bool
 	authMu   sync.Mutex // guards the rest
@@ -197,6 +196,8 @@ const (
 	closeSlow    = "Client is not reading fast enough"
 	closeRevoked = "Access to the file changed"
 	closeFull    = "Too many connections"
+	// The editor reconnects (it does after closeSlow) and catches up.
+	closeResync = closeSlow
 )
 
 // enqueue queues a frame. A connection that cannot keep up is dropped: it
@@ -279,7 +280,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, s Session) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	closing := make(chan struct{})
-	c := &conn{m: Member{User: s.UserID, Name: s.Name, Write: s.Write}, out: make(chan []byte, sendQueue),
+	c := &conn{m: Member{User: s.UserID, Name: s.Name, Write: s.Write}, out: make(chan []byte, sendQueue), key: s.Key,
 		check: s.Check, validRev: s.ValidRev, checked: h.Now()}
 	c.drop = func(reason string) {
 		go func() {
@@ -323,12 +324,18 @@ func (h *Hub) writeLoop(ctx context.Context, ws *websocket.Conn, c *conn, cancel
 	defer ping.Stop()
 	recheck := time.NewTicker(h.RecheckInterval)
 	defer recheck.Stop()
+	touch := time.NewTicker(h.TouchInterval)
+	defer touch.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-recheck.C:
 			h.recheck(c, 0)
+		case <-touch.C:
+			if !h.backend.Touch(c.key, c.m.ID) {
+				c.close(closeResync)
+			}
 		case msg := <-c.out:
 			wctx, wcancel := context.WithTimeout(ctx, h.WriteTimeout)
 			err := ws.Write(wctx, websocket.MessageText, msg)
@@ -351,99 +358,179 @@ func (h *Hub) writeLoop(ctx context.Context, ws *websocket.Conn, c *conn, cancel
 
 // join adds a connection to its file's room, gives it an ID, sends it the
 // welcome and tells the others. It returns nil when the room, or the user,
-// has as many connections as it may.
+// has as many connections as it may, or the backend fails.
 func (h *Hub) join(key Key, c *conn) *room {
+	c.key = key
 	h.mu.Lock()
-	rm := h.rooms[key]
-	if (rm != nil && rm.users >= h.MaxRoomConns) || h.userConns[c.m.User] >= h.MaxUserConns {
+	if h.userConns[c.m.User] >= h.MaxUserConns {
 		h.mu.Unlock()
 		return nil
 	}
+	rm := h.rooms[key]
 	if rm == nil {
-		rm = &room{key: key, id: newRoomID(), conns: map[*conn]bool{}}
+		rm = &room{key: key, conns: map[*conn]bool{}}
 		h.rooms[key] = rm
 	}
 	rm.users++
 	h.userConns[c.m.User]++
 	h.mu.Unlock()
 
+	c.nonce = newRoomID()
 	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	rm.lastID++
-	c.m.ID = rm.lastID
-	members := []Member{c.m}
-	for o := range rm.conns {
-		members = append(members, o.m)
+	rm.conns[c] = true
+	rm.mu.Unlock()
+	st, err := h.backend.Join(key, c.m, c.nonce, h.limits())
+	rm.mu.Lock()
+	if err != nil {
+		delete(rm.conns, c)
+		rm.mu.Unlock()
+		h.release(rm, c)
+		return nil
 	}
-	slices.SortFunc(members, func(a, b Member) int { return a.ID - b.ID })
-	log := rm.log
-	if log == nil {
-		log = []entry{}
+	c.m.ID = st.You
+	if st.Log == nil {
+		st.Log = []Entry{}
 	}
+	slices.SortFunc(st.Members, func(a, b Member) int { return a.ID - b.ID })
 	c.enqueue(marshal(struct {
 		T       string     `json:"t"`
 		Room    string     `json:"room"`
 		You     int        `json:"you"`
 		Write   bool       `json:"write"`
 		Members []Member   `json:"members"`
-		CP      checkpoint `json:"cp"`
-		Log     []entry    `json:"log"`
+		CP      Checkpoint `json:"cp"`
+		Log     []Entry    `json:"log"`
 		Seq     int64      `json:"seq"`
-	}{"welcome", rm.id, c.m.ID, c.m.Write, members, rm.cp, log, rm.seq}))
-	rm.broadcast(marshal(struct {
-		T      string `json:"t"`
-		Member Member `json:"member"`
-	}{"join", c.m}), c)
-	rm.conns[c] = true
+	}{"welcome", st.Room, c.m.ID, c.m.Write, st.Members, st.CP, st.Log, st.Seq}))
+	for _, msg := range c.held {
+		c.enqueue(msg)
+	}
+	c.held, c.ready = nil, true
+	rm.mu.Unlock()
 	return rm
 }
 
-// leave removes a connection and tells the others. An empty room is kept for
-// Retention, so that a late joiner still gets the unsaved changes.
+// leave removes a connection, and tells the others through the backend.
 func (h *Hub) leave(rm *room, c *conn) {
 	rm.mu.Lock()
 	delete(rm.conns, c)
-	rm.broadcast(marshal(struct {
-		T  string `json:"t"`
-		ID int    `json:"id"`
-	}{"leave", c.m.ID}), nil)
 	rm.mu.Unlock()
+	if err := h.backend.Leave(rm.key, c.m.ID); err != nil {
+		// A shared backend drops the member once nobody touches it.
+		_ = err
+	}
+	h.release(rm, c)
+}
 
+// release gives back the places a connection held, and drops the room when
+// it was the last.
+func (h *Hub) release(rm *room, c *conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.userConns[c.m.User]--; h.userConns[c.m.User] <= 0 {
 		delete(h.userConns, c.m.User)
 	}
-	rm.users--
-	if rm.users == 0 {
-		rm.emptySince = h.Now()
-		time.AfterFunc(h.Retention, h.Sweep)
+	if rm.users--; rm.users == 0 && h.rooms[rm.key] == rm {
+		delete(h.rooms, rm.key)
 	}
 }
 
-// Sweep drops the rooms that have been empty for Retention. It runs on its
-// own after each room empties; tests call it with a fake clock.
-func (h *Hub) Sweep() {
+// Deliver gives an event in a room to this server's connections to it. The
+// backend calls it in the room's order.
+func (h *Hub) Deliver(key Key, ev Event) {
+	h.mu.Lock()
+	rm := h.rooms[key]
+	h.mu.Unlock()
+	if rm == nil {
+		return
+	}
+	var msg []byte
+	switch ev.Kind {
+	case EventJoin:
+		msg = marshal(struct {
+			T      string `json:"t"`
+			Member Member `json:"member"`
+		}{"join", ev.Member})
+	case EventLeave:
+		msg = marshal(struct {
+			T  string `json:"t"`
+			ID int    `json:"id"`
+		}{"leave", ev.ID})
+	case EventEdit:
+		// The sender gets its own edit back: that is how it learns the order.
+		msg = marshal(struct {
+			T string `json:"t"`
+			Entry
+		}{"m", ev.Entry})
+	case EventCP:
+		msg = marshal(struct {
+			T string `json:"t"`
+			Checkpoint
+		}{"cp", ev.CP})
+	case EventPresence:
+		msg = marshal(struct {
+			T    string `json:"t"`
+			From int    `json:"from"`
+			D    string `json:"d"`
+		}{"p", ev.From, ev.D})
+	default:
+		return
+	}
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	for c := range rm.conns {
+		switch {
+		case ev.Kind == EventJoin && c.nonce == ev.Nonce:
+			c.seen = true // its own join: everything after it is news
+		case !c.seen:
+			// It joined after this happened: its welcome has it.
+		case ev.Kind == EventPresence && c.m.ID == ev.From:
+		case !c.ready:
+			c.held = append(c.held, msg)
+		default:
+			c.enqueue(msg)
+		}
+	}
+}
+
+// Has reports whether this server has connections to the file's room.
+func (h *Hub) Has(key Key) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	now := h.Now()
-	for k, rm := range h.rooms {
-		if rm.users == 0 && now.Sub(rm.emptySince) >= h.Retention {
-			rm.mu.Lock()
-			h.totalLog.Add(-int64(rm.logBytes))
-			rm.log, rm.logBytes = nil, 0
-			rm.mu.Unlock()
-			delete(h.rooms, k)
-		}
-	}
+	return h.rooms[key] != nil
 }
 
-// broadcast sends a frame to every connection but skip. The caller holds rm.mu.
-func (rm *room) broadcast(msg []byte, skip *conn) {
-	for o := range rm.conns {
-		if o != skip {
-			o.enqueue(msg)
+// ResyncRoom closes the connections to one room, when one of its events
+// could not be delivered: the editors reconnect and catch up.
+func (h *Hub) ResyncRoom(key Key) {
+	h.mu.Lock()
+	rm := h.rooms[key]
+	h.mu.Unlock()
+	if rm == nil {
+		return
+	}
+	rm.mu.Lock()
+	for c := range rm.conns {
+		c.close(closeResync)
+	}
+	rm.mu.Unlock()
+}
+
+// Resync closes every connection, when the backend's events may have been
+// missed: the editors reconnect and catch up from the welcome.
+func (h *Hub) Resync() {
+	h.mu.Lock()
+	rooms := make([]*room, 0, len(h.rooms))
+	for _, rm := range h.rooms {
+		rooms = append(rooms, rm)
+	}
+	h.mu.Unlock()
+	for _, rm := range rooms {
+		rm.mu.Lock()
+		for c := range rm.conns {
+			c.close(closeResync)
 		}
+		rm.mu.Unlock()
 	}
 }
 
@@ -508,52 +595,19 @@ func (rm *room) message(h *Hub, c *conn, d string) {
 		c.enqueue(errorFrame(ErrBadMessage))
 		return
 	}
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	if len(rm.log) >= h.MaxLogEntries || rm.logBytes+len(d) > h.MaxLogBytes {
-		c.enqueue(errorFrame(ErrLogFull))
-		return
+	if err := h.backend.Edit(rm.key, c.m.ID, d, h.limits()); err != nil {
+		c.enqueue(errorFrame(ErrLogFull)) // over a limit, or the backend failed: the editor sends it again
 	}
-	if h.totalLog.Add(int64(len(d))) > h.MaxTotalLogBytes {
-		h.totalLog.Add(-int64(len(d)))
-		c.enqueue(errorFrame(ErrLogFull))
-		return
-	}
-	rm.seq++
-	e := entry{Seq: rm.seq, From: c.m.ID, D: d}
-	rm.log = append(rm.log, e)
-	rm.logBytes += len(d)
-	// The sender gets its own message back: that is how it learns the order.
-	rm.broadcast(marshal(struct {
-		T string `json:"t"`
-		entry
-	}{"m", e}), nil)
 }
 
 func (rm *room) checkpoint(h *Hub, c *conn, rev string, seq int64) {
-	// Asked outside the room's lock: it reads the database.
 	if !c.m.Write || rev == "" || utf8.RuneCountInString(rev) > maxRevLength || (c.validRev != nil && !c.validRev(rev)) {
 		c.enqueue(errorFrame(ErrBadCheckpoint))
 		return
 	}
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	if seq <= rm.cp.Seq || seq > rm.seq {
+	if err := h.backend.Checkpoint(rm.key, rev, seq); err != nil {
 		c.enqueue(errorFrame(ErrBadCheckpoint))
-		return
 	}
-	rm.cp = checkpoint{Rev: rev, Seq: seq}
-	i := 0
-	for i < len(rm.log) && rm.log[i].Seq <= seq {
-		rm.logBytes -= len(rm.log[i].D)
-		h.totalLog.Add(-int64(len(rm.log[i].D)))
-		i++
-	}
-	rm.log = slices.Clone(rm.log[i:]) // let the dropped entries be freed
-	rm.broadcast(marshal(struct {
-		T string `json:"t"`
-		checkpoint
-	}{"cp", rm.cp}), nil)
 }
 
 // presenceAllowed takes n bytes from the connection's presence allowance.
@@ -588,12 +642,5 @@ func (rm *room) presence(h *Hub, c *conn, d string) {
 		c.enqueue(errorFrame(ErrBadMessage))
 		return
 	}
-	msg := marshal(struct {
-		T    string `json:"t"`
-		From int    `json:"from"`
-		D    string `json:"d"`
-	}{"p", c.m.ID, d})
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	rm.broadcast(msg, c)
+	h.backend.Presence(rm.key, c.m.ID, d)
 }

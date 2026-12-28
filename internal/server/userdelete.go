@@ -262,7 +262,8 @@ var userColumns = map[string]string{
 	"albums.volume_id": "volume", "photo_tag_migrations.volume_id": "volume", "doc_commits.volume_id": "volume",
 	"doc_updates.volume_id": "volume", "doc_locks.volume_id": "volume", "doc_threads.volume_id": "volume",
 	"doc_recents.volume_id": "volume", "volume_usage.volume_id": "volume", "activity.volume_id": "volume",
-	"favorites.volume_id": "volume",
+	"favorites.volume_id": "volume", "office_rooms.volume_id": "volume", "office_log.volume_id": "volume",
+	"office_members.volume_id": "volume",
 
 	"invitations.share_id": "share", "external_invitations.share_id": "share", "members.share_id": "share",
 	"share_urls.share_id": "share", "devices.share_id": "share",
@@ -323,6 +324,10 @@ var userColumnsIgnored = map[string]bool{
 	"recently_accessed.link_id": true, "favorites.link_id": true, "search_extracts.link_id": true, "search_issues.link_id": true,
 	"search_leases.link_id": true, "doc_commits.link_id": true, "doc_updates.link_id": true,
 	"doc_locks.link_id": true, "doc_threads.link_id": true, "doc_recents.link_id": true,
+	"office_rooms.link_id": true, "office_log.link_id": true, "office_members.link_id": true,
+	// A member of an office room: the room goes with its volume, and the
+	// member with its connection.
+	"office_members.user_id":            true,
 	"photo_tag_migrations.last_link_id": true, "volumes.share_id": true, "links.active_revision_id": true,
 	"search_issues.revision_id": true, "org_members.org_key_signature_address_id": true,
 	"org_members.org_key_encryption_address_id": true, "session_info.parent_uid": true, "session_forks.parent_uid": true,
