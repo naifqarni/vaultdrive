@@ -625,8 +625,10 @@ Once verified:
   (`PUT /api/organizations/{id}/domain/main-address` with `{"Hours": n}`; `DELETE` ends it
   early). Both are in the audit log. Native apps of the organization's people must use the
   organization's own API hosts (`drive-api.<domain>`, `account-api.<domain>`).
-- **Sign-in goes straight to the organization's identity provider** when it has one
-  (Single sign-on above), whatever name is typed, except for accounts that have a password.
+- **A name typed on the sign-in page goes to the organization's identity provider** when it
+  has one (Single sign-on above), except for accounts that have a password. The sign-in page
+  also shows a "Sign in with single sign-on" button that goes there without an address;
+  nothing sends the browser there on its own.
   Add `https://account.<domain>/api/auth/sso/callback` to the client's redirect URIs; the
   panel shows it.
 - **Every email links to the address of the organization its recipient belongs to**, whichever

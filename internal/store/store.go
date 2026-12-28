@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Store wraps the database handle.
@@ -38,6 +40,9 @@ type Store struct {
 
 	// rls is the row-level security setup (rls.go).
 	rls *rlsConfig
+
+	// listenCfg opens the connections Listen keeps, outside the pool.
+	listenCfg *pgx.ConnConfig
 
 	// secrets seals the secrets kept in the database (secrets.go); nil
 	// until SetSecretsKeys.
@@ -63,6 +68,25 @@ func OpenURL(spec, dataDir string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.DB.Close() }
+
+// Another opens a second Store on the same database, with a pool of its
+// own and the same row-level security role: for tests that hold a
+// transaction open while the server works.
+func (s *Store) Another() (*Store, error) {
+	if s.listenCfg == nil {
+		return nil, errors.New("store: needs a database opened with OpenPostgres")
+	}
+	// Without setting the database up again (OpenPostgres): that would
+	// replace the row-level security policies under the running server.
+	o, err := OpenPostgresReadOnly(s.listenCfg.ConnString())
+	if err != nil {
+		return nil, err
+	}
+	if s.rls != nil {
+		o.rls.role.Store(s.rls.role.Load())
+	}
+	return o, nil
+}
 
 // NewID returns a random URL-safe identifier. It never contains '~', which
 // clients use to join identifiers into composite UIDs.

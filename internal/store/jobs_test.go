@@ -76,3 +76,60 @@ func TestLockSession(t *testing.T) {
 	}
 	r2()
 }
+
+// Locks, jobs and listeners keep connections outside the pool: with a pool
+// of one, the statements run while they are held still get a connection.
+func TestHeldConnectionsLeaveThePool(t *testing.T) {
+	st := openTest(t)
+	st.DB.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	listening := make(chan struct{})
+	lctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go st.Listen(lctx, "held_test", func() { close(listening) }, func(string) {})
+	<-listening
+	release, err := st.LockSession(ctx, "held", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ran, err := st.TryJob(ctx, "held", func(ctx context.Context) error {
+		var n int
+		return st.DB.QueryRowContext(ctx, `SELECT 1`).Scan(&n)
+	})
+	if err != nil || !ran {
+		t.Fatalf("job with the pool's one connection: %v %v", ran, err)
+	}
+}
+
+// A wait given up on ends its backend too, not only its connection.
+func TestLockSessionGivenUpEndsBackend(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	release, err := st.LockSession(ctx, "given-up", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if _, err := st.LockSession(short, "given-up", nil); err == nil {
+		t.Fatal("took a held lock")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err := st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity
+			WHERE datname=current_database() AND application_name='vaultdrive: lock' AND wait_event_type='Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d backends still wait for the lock", waiting)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}

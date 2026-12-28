@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -21,12 +22,10 @@ import (
 // file now. ok is false when it is gone; a database error keeps the
 // connection (err), since refusing would drop every editor on a hiccup.
 func (s *Server) fileAccessNow(userID, urlID, volumeID, linkID string) (perms int, ok bool, err error) {
-	var a *access
-	if urlID != "" {
-		a, err = s.publicAccessIn(s.st.SystemQ("live editing: re-check access"), urlID, volumeID)
-	} else {
-		a, err = s.volumeAccessIn(s.st.SystemQ("live editing: re-check access"), userID, volumeID)
-	}
+	// With the person's own scope, as their requests have, rather than one
+	// that crosses every organization: row-level security bounds the
+	// re-check as it bounds their requests.
+	q, err := s.actingQ(context.Background(), userID, urlID)
 	var api *apiError
 	if errors.As(err, &api) {
 		return 0, false, nil
@@ -34,14 +33,26 @@ func (s *Server) fileAccessNow(userID, urlID, volumeID, linkID string) (perms in
 	if err != nil {
 		return 0, false, err
 	}
-	var state int
-	if err := s.st.SystemQ("live editing: re-check access").QueryRow(`SELECT state FROM links WHERE volume_id=? AND id=?`, volumeID, linkID).Scan(&state); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, false, nil
-		}
+	var a *access
+	if urlID != "" {
+		a, err = s.publicAccessIn(q, urlID, volumeID)
+	} else {
+		a, err = s.volumeAccessIn(q, userID, volumeID)
+	}
+	if errors.As(err, &api) {
+		return 0, false, nil
+	}
+	if err != nil {
 		return 0, false, err
 	}
-	perms, err = a.perms(s.st.SystemQ("live editing: re-check access"), linkID)
+	_, state, err := store.LinkParent(context.Background(), q, volumeID, linkID)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	perms, err = a.perms(q, linkID)
 	if err != nil {
 		return 0, false, err
 	}

@@ -510,10 +510,10 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 				thumbs = []J{}
 			}
 		} else {
-			if rev, err = getRevision(q, l.ID, l.ActiveRevisionID.String); err != nil {
+			if rev, err = getRevision(context.TODO(), q, l.ID, l.ActiveRevisionID.String); err != nil {
 				return nil, err
 			}
-			if thumbs, err = s.thumbnailsJSON(q, rev.ID, "EncryptedSize"); err != nil {
+			if thumbs, err = s.thumbnailsJSON(context.TODO(), q, rev.ID, "EncryptedSize"); err != nil {
 				return nil, err
 			}
 		}
@@ -1475,7 +1475,7 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 // two blocks with the same kind and index, in one statement or while an
 // earlier detached block is still waiting for removal, must not collide.
 // Postgres tables have a rowid column too (see the schema, internal/store/migrations).
-const detachBlocks = `UPDATE blocks SET revision_id='', idx=-rowid WHERE `
+const detachBlocks = store.DetachBlocksSQL
 
 // removeOrphanBlocks deletes the stored data of blocks whose revision is gone.
 func (s *Server) removeOrphanBlocks() {

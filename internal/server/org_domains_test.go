@@ -394,8 +394,8 @@ func TestOrgDomainSignIn(t *testing.T) {
 	}
 }
 
-// On an organization's host, sign-in goes straight to its identity provider
-// whatever name is typed; accounts with a password keep it.
+// On an organization's host, any name typed goes to its identity provider,
+// except accounts with a password; the page's button goes there without one.
 func TestOrgDomainSingleSignOn(t *testing.T) {
 	idp := newFakeIdP(t)
 	s := newOrgDomainSetup(t)
@@ -464,26 +464,33 @@ func TestOrgDomainSingleSignOn(t *testing.T) {
 		t.Fatalf("Acme's domain on the main host: %v", res)
 	}
 
-	// Acme's sign-in page goes straight to its provider, without an address,
-	// and the answer comes back to this tab as a redirect sign-in.
-	for host, want := range map[string]string{"account.acme.test": `{"SSO":true}`, "account.vault.test": `{"SSO":false}`, "account.rival.test": `{"SSO":false}`} {
-		if status, body := rawGet(t, s.c.base+"/api/auth/sso/org?check=1", map[string]string{"Host": host}); status != 200 || body != want {
+	// Acme's sign-in page shows a "Sign in with single sign-on" button
+	// (?check=1); pressed, it goes to its provider without an address, and
+	// the answer comes back to this tab as a redirect sign-in. Nothing goes
+	// there on its own: the sign-in page itself is a static page.
+	for host, want := range map[string]string{"account.acme.test": `{"Required":false,"SSO":true}`, "account.vault.test": `{"Required":false,"SSO":false}`, "account.rival.test": `{"Required":false,"SSO":false}`} {
+		if status, body := rawGet(t, s.c.base+"/api/auth/sso/org?check=1", map[string]string{"Host": host}); status != 200 || strings.TrimSpace(body) != want {
 			t.Errorf("check on %s: %d %s", host, status, body)
 		}
 	}
-	if status, _ := rawGet(t, s.c.base+"/api/auth/sso/org", map[string]string{"Host": "account.vault.test"}); status != 404 {
-		t.Errorf("company sign-in on the main host: %d", status)
+	// Where the organization requires it, the button is the page's main action.
+	if _, err := s.st.DB.Exec(`UPDATE sso_providers SET required=1 WHERE org_id=?`, s.acme); err != nil {
+		t.Fatal(err)
 	}
-	// ?direct=1, the web proxy's question before it serves the sign-in page:
-	// 204 (serve the page) where there is no company sign-in, the provider
-	// where there is one.
-	for _, host := range []string{"account.vault.test", "account.rival.test"} {
-		if status, _ := rawGet(t, s.c.base+"/api/auth/sso/org?direct=1", map[string]string{"Host": host}); status != 204 {
-			t.Errorf("direct on %s: %d", host, status)
-		}
+	if _, body := rawGet(t, s.c.base+"/api/auth/sso/org?check=1", map[string]string{"Host": "account.acme.test"}); strings.TrimSpace(body) != `{"Required":true,"SSO":true}` {
+		t.Errorf("check with single sign-on required: %s", body)
 	}
-	if status, loc := rawGet(t, s.c.base+"/api/auth/sso/org?direct=1", map[string]string{"Host": "account.acme.test"}); status != 302 || !strings.HasPrefix(loc, idp.URL) {
-		t.Errorf("direct on acme: %d %s", status, loc)
+	if _, err := s.st.DB.Exec(`UPDATE sso_providers SET required=0 WHERE org_id=?`, s.acme); err != nil {
+		t.Fatal(err)
+	}
+	// No company sign-in: the "Sign-in failed" page, without a way back on
+	// the server's main address (there is no organization page to go to).
+	if status, body := rawGet(t, s.c.base+"/api/auth/sso/org", map[string]string{"Host": "account.vault.test"}); status != 404 || strings.Contains(body, "Back to sign-in") {
+		t.Errorf("company sign-in on the main host: %d %s", status, body)
+	}
+	if status, body := rawGet(t, s.c.base+"/api/auth/sso/org", map[string]string{"Host": "account.rival.test"}); status != 404 ||
+		!strings.Contains(body, `<a href="https://account.rival.test/login">Back to sign-in</a>`) {
+		t.Errorf("company sign-in on an organization without one: %d %s", status, body)
 	}
 	status, loc := rawGet(t, s.c.base+"/api/auth/sso/org", map[string]string{"Host": "account.acme.test"})
 	u, _ := url.Parse(loc)
