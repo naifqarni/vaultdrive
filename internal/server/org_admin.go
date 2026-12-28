@@ -372,14 +372,9 @@ type unprivRow struct {
 }
 
 func getUnpriv(q querier, memberID string) (unprivRow, bool, error) {
-	var u unprivRow
-	err := q.QueryRow(`SELECT state, admin_email, invitation_email, invitation_data, invitation_signature, private_keys, activation_token, private_intent
-		FROM org_unprivatizations WHERE member_id=?`, memberID).
-		Scan(&u.state, &u.adminEmail, &u.invitationEmail, &u.invitationData, &u.invitationSig, &u.privateKeys, &u.activationToken, &u.privateIntent)
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, false, nil
-	}
-	return u, err == nil, err
+	u, ok, err := store.GetUnprivatization(context.TODO(), q, memberID)
+	return unprivRow{state: u.State, adminEmail: u.AdminEmail, invitationEmail: u.InvitationEmail, invitationData: u.InvitationData,
+		invitationSig: u.InvitationSig, privateKeys: u.PrivateKeys, activationToken: u.ActivationToken, privateIntent: u.PrivateIntent}, ok, err
 }
 
 // unprivatizationJSON is Member.Unprivatization, as admins see it.
@@ -410,8 +405,7 @@ func nullString(v sql.NullString) any {
 
 // primaryEmail is the first address of a user.
 func primaryEmail(q querier, userID string) string {
-	var email string
-	q.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord LIMIT 1`, userID).Scan(&email)
+	email, _ := store.FirstAddressEmail(context.TODO(), q, userID)
 	return publicEmail(email)
 }
 
@@ -430,23 +424,22 @@ func (s *Server) requestUnprivatization(c *ctx) (J, error) {
 		if !r.userID.Valid || r.private == 0 {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only private users can be asked to let the organization manage their keys")
 		}
-		var hasKey int
-		tx.QueryRow(`SELECT private_key IS NOT NULL FROM organizations WHERE id=?`, org.id).Scan(&hasKey)
-		if hasKey == 0 {
+		hasKey, err := store.OrgHasKey(c.Context(), tx, org.id)
+		if err != nil {
+			return err
+		}
+		if !hasKey {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up the organization key first")
 		}
-		_, err := tx.Exec(`INSERT INTO org_unprivatizations(member_id,state,admin_email,invitation_email,invitation_data,invitation_signature,created)
-			VALUES(?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET state=excluded.state, admin_email=excluded.admin_email,
-			invitation_email=excluded.invitation_email, invitation_data=excluded.invitation_data, invitation_signature=excluded.invitation_signature,
-			private_keys=NULL, activation_token=NULL, created=excluded.created`,
-			r.id, unprivPending, primaryEmail(tx, c.userID), primaryEmail(tx, r.userID.String), req.InvitationData, req.InvitationSignature, store.Now())
-		return err
+		return store.PutUnprivatizationRequest(c.Context(), tx, store.UnprivatizationRequest{MemberID: r.id, State: unprivPending,
+			AdminEmail: primaryEmail(tx, c.userID), InvitationEmail: primaryEmail(tx, r.userID.String), InvitationData: req.InvitationData,
+			Signature: req.InvitationSignature}, store.Now())
 	})
 }
 
 func (s *Server) cancelUnprivatization(c *ctx) (J, error) {
 	return s.updateOrgMember(c, func(tx *sql.Tx, _ orgMembership, r memberRow) error {
-		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, r.id); err != nil {
+		if err := store.DeleteUnprivatization(c.Context(), tx, r.id); err != nil {
 			return err
 		}
 		// A managed invitation or sign-in through the identity provider
@@ -455,13 +448,9 @@ func (s *Server) cancelUnprivatization(c *ctx) (J, error) {
 		if !r.userID.Valid || r.private == 1 {
 			return nil
 		}
-		res, err := tx.Exec(`UPDATE org_members SET private=1 WHERE id=? AND private=0 AND NOT EXISTS
-			(SELECT 1 FROM user_keys k JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=?)`, r.id, r.userID.String)
-		if err != nil {
+		made, err := store.MakePrivateIfNoOrgCopies(c.Context(), tx, r.id, r.userID.String)
+		if err != nil || !made {
 			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return nil
 		}
 		// As when a member is made private: nobody stays signed in as them.
 		return endAdminSessionsOf(tx, r.userID.String)
@@ -496,8 +485,10 @@ func (s *Server) getOwnUnprivatization(c *ctx) (J, error) {
 			"AdminEmail": u.adminEmail, "OrgKeyFingerprintSignature": nil, "OrgPublicKey": nil, "PrivateIntent": true,
 		}, nil
 	}
-	var orgKey, fpSig sql.NullString
-	c.db().QueryRow(`SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, m.id).Scan(&orgKey, &fpSig)
+	orgKey, fpSig, err := store.OrgKeyAndFingerprint(c.Context(), c.db(), m.id)
+	if err != nil {
+		return nil, err
+	}
 	var pub any
 	if orgKey.Valid {
 		if p, err := armoredPublicKey(orgKey.String); err == nil {
@@ -553,15 +544,14 @@ func (s *Server) acceptUnprivatization(c *ctx) (J, error) {
 			}
 			ids[id] = true
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND active=1`, c.userID).Scan(&n); err != nil {
+		n, err := store.ActiveUserKeyCount(c.Context(), tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if len(ids) != n {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Every user key must be included")
 		}
-		if _, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
-			unprivReady, string(keys), req.OrgActivationToken, m.memberID); err != nil {
+		if err := store.AnswerUnprivatization(c.Context(), tx, m.memberID, unprivReady, string(keys), req.OrgActivationToken); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, m.id)
@@ -585,22 +575,14 @@ func (s *Server) ownUserKey(userID, armored string) error {
 }
 
 func (s *Server) userKeyByFingerprint(q querier, userID, fingerprint string) (string, error) {
-	rows, err := q.Query(`SELECT id, private_key FROM user_keys WHERE user_id=? AND active=1`, userID)
+	keys, err := store.ActiveUserKeys(context.TODO(), q, userID)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, pk string
-		if err := rows.Scan(&id, &pk); err != nil {
-			return "", err
+	for _, uk := range keys {
+		if k, err := crypto.NewKeyFromArmored(uk.PrivateKey); err == nil && k.GetFingerprint() == fingerprint {
+			return uk.ID, nil
 		}
-		if k, err := crypto.NewKeyFromArmored(pk); err == nil && k.GetFingerprint() == fingerprint {
-			return id, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
 	}
 	return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "The key is not one of the account's keys")
 }
@@ -619,8 +601,7 @@ func (s *Server) rejectUnprivatization(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization manages your account keys")
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=? AND member_id IN
-			(SELECT id FROM org_members WHERE id=? AND private=1)`, m.memberID, m.memberID); err != nil {
+		if err := store.DeclineUnprivatization(c.Context(), tx, m.memberID); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, m.id)
@@ -667,7 +648,7 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 		if !ok || u.state != unprivReady {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not accepted to let the organization manage their keys")
 		}
-		uid := r.userID.String
+		uid, cx := r.userID.String, c.Context()
 		for _, k := range req.UserKeys {
 			key, err := parseLockedKey(k.OrgPrivateKey)
 			if err != nil {
@@ -680,15 +661,13 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO org_member_keys(key_id, org_private_key, org_token) VALUES(?,?,?)
-				ON CONFLICT(key_id) DO UPDATE SET org_private_key=excluded.org_private_key, org_token=excluded.org_token`, id, k.OrgPrivateKey, k.OrgToken); err != nil {
+			if err := store.PutOrgMemberKey(cx, tx, id, k.OrgPrivateKey, k.OrgToken); err != nil {
 				return err
 			}
 		}
 		for _, k := range req.AddressKeys {
-			var token sql.NullString
-			err := tx.QueryRow(`SELECT k.token FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE k.id=? AND a.user_id=?`, k.AddressKeyID, uid).Scan(&token)
-			if errors.Is(err, sql.ErrNoRows) || (err == nil && !token.Valid) {
+			token, err := store.UserAddressKeyToken(cx, tx, uid, k.AddressKeyID)
+			if errors.Is(err, store.ErrNotFound) || (err == nil && !token.Valid) {
 				return errf(http.StatusUnprocessableEntity, codeNotExists, "Address key not found")
 			}
 			if err != nil {
@@ -698,17 +677,16 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE address_keys SET token=? WHERE id=?`, joined, k.AddressKeyID); err != nil {
+			if err := store.SetAddressKeyToken(cx, tx, k.AddressKeyID, joined); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO org_address_keys(key_id, org_signature) VALUES(?,?) ON CONFLICT(key_id) DO UPDATE SET org_signature=excluded.org_signature`,
-				k.AddressKeyID, k.OrgSignature); err != nil {
+			if err := store.PutOrgAddressSignature(cx, tx, k.AddressKeyID, k.OrgSignature); err != nil {
 				return err
 			}
 		}
 		if a := req.OrganizationKeyActivation; a != nil && r.role == memberRoleAdmin {
-			var token string
-			if err := tx.QueryRow(`SELECT token FROM organizations WHERE id=? AND token IS NOT NULL`, org.id).Scan(&token); err != nil {
+			token, err := store.PasswordlessOrgToken(cx, tx, org.id)
+			if err != nil {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization key is not passwordless")
 			}
 			data, err := tokenDataPacket(token)
@@ -724,20 +702,18 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 		// administrator could not relock them all when changing the
 		// member's password (replaceUserKeys). A key the member added after
 		// accepting is not in the copies they gave.
-		var missing int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys k LEFT JOIN org_member_keys mk ON mk.key_id=k.id
-			WHERE k.user_id=? AND k.active=1 AND mk.key_id IS NULL`, uid).Scan(&missing); err != nil {
+		missing, err := store.MissingOrgKeyCopies(cx, tx, uid)
+		if err != nil {
 			return err
 		}
 		if missing > 0 {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
 				"Every user key needs the organization's copy. Cancel the request and ask the user again")
 		}
-		if _, err := tx.Exec(`UPDATE org_members SET private=0 WHERE id=?`, r.id); err != nil {
+		if err := store.SetMemberPrivate(cx, tx, r.id, 0); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, r.id)
-		return err
+		return store.DeleteUnprivatization(cx, tx, r.id)
 	})
 }
 
@@ -858,11 +834,10 @@ func (s *Server) privatizeMember(c *ctx) (J, error) {
 		if err := endAdminSessionsOf(tx, r.userID.String); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, r.id); err != nil {
+		if err := store.DeleteUnprivatization(c.Context(), tx, r.id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE org_members SET private=1 WHERE id=?`, r.id)
-		return err
+		return store.SetMemberPrivate(c.Context(), tx, r.id, 1)
 	})
 }
 
