@@ -1,6 +1,8 @@
 package server
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 
 	"github.com/naifqarni/vaultdrive/internal/cryptocompat"
@@ -177,9 +179,14 @@ func (s *Server) requireDriveKeys(c *ctx, armoredKeys ...string) error {
 // shared drive, else its owner's.
 func volumeProfileTenant(q querier, volumeID string) (string, error) {
 	var org, owner string
+	// A volume that can't be read is refused: its profile can't be known,
+	// and the caller's alone may be the weaker one.
 	err := q.QueryRow(`SELECT org_id, user_id FROM volumes WHERE id=?`, volumeID).Scan(&org, &owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNotFound
+	}
 	if err != nil || org != "" {
-		return org, ignoreNoRows(err)
+		return org, err
 	}
 	return userOrgID(q, owner)
 }
@@ -215,7 +222,9 @@ func (s *Server) driveProfileIn(c *ctx, volumeID string) (string, error) {
 		return "", err
 	}
 	if volumeID != "" {
-		vt, err := volumeProfileTenant(s.st.SystemQ("crypto profile: volume owner"), volumeID)
+		// Every caller has passed the access check on volumeID, so the
+		// request's own scope reaches it.
+		vt, err := volumeProfileTenant(c.db(), volumeID)
 		if err != nil {
 			return "", err
 		}

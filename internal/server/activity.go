@@ -334,6 +334,13 @@ type feedQuery struct {
 // feed reads one page of a user's activity: the entries they may see,
 // whether more may follow, and the ID of the last entry scanned, from which
 // the next page continues.
+//
+// It reads across organizations (a system scope) on purpose: the person
+// sees the entries naming them (target_user) from organizations whose
+// shares they have since left, such as being removed from one, which the
+// scope of their requests no longer reaches. Every read is bounded by the
+// person: their own volumes and memberships, entries naming them, and
+// canSeeActivity on each entry.
 func (s *Server) feed(fq feedQuery) (rows []activityRow, more bool, last int64, err error) {
 	st, err := loadActivitySettings(s.st.SystemQ("activity emails"), fq.userID)
 	if err != nil {
