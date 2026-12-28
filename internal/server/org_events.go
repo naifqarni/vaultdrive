@@ -465,7 +465,7 @@ func (s *Server) listOrgAuthEvents(c *ctx) (J, error) {
 	sort.Strings(actions)
 	f := orgEventFilter(c, org.id, actions)
 	// Only members of this organization, whatever addresses are asked for.
-	f.MemberEmails = emails
+	f.MembersOnly, f.MemberEmails = true, emails
 	f.IP = strings.TrimSpace(q.Get("IP"))
 	size, _ := strconv.Atoi(q.Get("PageSize"))
 	if size <= 0 || size > 100 {

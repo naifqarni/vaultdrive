@@ -8,14 +8,16 @@ import (
 
 // OrgEventFilter picks an organization's audit events: one of Actions, in
 // a time range, and optionally by the actor's address (Email), a detail
-// matching Search (a LIKE pattern, lower case, escaped with \), actors
-// among the members with MemberEmails, or a client IP.
+// matching Search (a LIKE pattern, lower case, escaped with \), or a
+// client IP. MembersOnly keeps only actors that are members of the
+// organization with one of MemberEmails (none when it is empty).
 type OrgEventFilter struct {
 	OrgID        string
 	Actions      []string
 	Start, End   *int64
 	Email        string
 	Search       string
+	MembersOnly  bool
 	MemberEmails []string
 	IP           string
 	Asc          bool
@@ -59,10 +61,14 @@ func (f OrgEventFilter) where() (string, []any) {
 			WHERE m.org_id=? AND LOWER(COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email, '')) COLLATE "C" ILIKE ? ESCAPE '\')))`,
 			append(args, f.Search, f.OrgID, f.Search)
 	}
-	if f.MemberEmails != nil {
+	if f.MembersOnly {
+		emails := f.MemberEmails
+		if emails == nil {
+			emails = []string{} // ANY of an empty array: no actor at all
+		}
 		// Only members of this organization, whatever addresses are asked for.
 		w, args = w+` AND e.actor_user IN (SELECT m.user_id FROM org_members m JOIN addresses ma ON ma.user_id=m.user_id
-		WHERE m.org_id=? AND LOWER(ma.email) = ANY(?))`, append(args, f.OrgID, f.MemberEmails)
+		WHERE m.org_id=? AND LOWER(ma.email) = ANY(?))`, append(args, f.OrgID, emails)
 	}
 	if f.IP != "" {
 		w, args = w+` AND e.client_ip=?`, append(args, f.IP)

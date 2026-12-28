@@ -104,11 +104,14 @@ func TestOrgEvents(t *testing.T) {
 	if ev, total, _ := OrgEvents(ctx, q, OrgEventFilter{OrgID: "o1", Actions: all, Search: "%new@%", Limit: 5}); total != 1 || ev[0].Target != "id=m2" {
 		t.Fatalf("search by member address: %+v %d", ev, total)
 	}
-	if _, total, _ := OrgEvents(ctx, q, OrgEventFilter{OrgID: "o1", Actions: all, MemberEmails: []string{"ann@x"}, IP: "1.1.1.1"}); total != 1 {
+	if _, total, _ := OrgEvents(ctx, q, OrgEventFilter{OrgID: "o1", Actions: all, MembersOnly: true, MemberEmails: []string{"ann@x"}, IP: "1.1.1.1"}); total != 1 {
 		t.Fatalf("members and IP: %d", total)
 	}
-	if _, total, _ := OrgEvents(ctx, q, OrgEventFilter{OrgID: "o1", Actions: all, MemberEmails: []string{"someone@else"}}); total != 0 {
+	if _, total, _ := OrgEvents(ctx, q, OrgEventFilter{OrgID: "o1", Actions: all, MembersOnly: true, MemberEmails: []string{"someone@else"}}); total != 0 {
 		t.Fatalf("not a member: %d", total)
+	}
+	if _, total, _ := OrgEvents(ctx, q, OrgEventFilter{OrgID: "o1", Actions: all, MembersOnly: true}); total != 0 {
+		t.Fatalf("members only, no addresses: %d", total)
 	}
 	if e, err := OrgMemberShownEmail(ctx, q, "o1", "m2"); err != nil || e != "new@x" {
 		t.Fatalf("shown email: %q %v", e, err)
