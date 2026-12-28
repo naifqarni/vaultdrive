@@ -59,7 +59,7 @@ type srpProof struct {
 // returns the server proof.
 func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
-	sess := s.takeSRP(p.SRPSession)
+	sess := s.takeSRP(c.Context(), p.SRPSession)
 	// Re-authentication counts against the signed-in account, like a login.
 	limits := s.loginLimits(c.r, "user:"+c.userID)
 	if s.limited(limits) {

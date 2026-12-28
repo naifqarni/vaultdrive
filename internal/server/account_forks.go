@@ -214,7 +214,7 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 	}
 	// The organization's session limits, by the app that pulls
 	// (org_session_limits.go).
-	defer lockSignIns(userID.String)()
+	defer s.lockSignIns(userID.String)()
 	join, kind, err := s.forkPullLimit(c, userID.String, parentUID.String, childKind, independent != 0, byAdmin != 0)
 	if err != nil {
 		return nil, err
