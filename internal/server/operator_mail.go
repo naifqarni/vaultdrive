@@ -92,7 +92,7 @@ func (a *adminAPI) mailList(r *http.Request) (any, error) {
 		}
 	}
 	if q != "" {
-		conds, args = append(conds, `LOWER(recipient) LIKE ? ESCAPE '\'`), append(args, likePattern(q))
+		conds, args = append(conds, `LOWER(recipient) COLLATE "C" ILIKE ? ESCAPE '\'`), append(args, likePattern(q))
 	}
 	where := ""
 	if len(conds) > 0 {

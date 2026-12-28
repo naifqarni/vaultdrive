@@ -115,7 +115,7 @@ func (s *Server) updateAddress(c *ctx) (J, error) {
 		return nil, errNotFound
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO address_settings(address_id, display_name, signature) VALUES(?, '', '')`, id); err != nil {
+		if _, err := tx.Exec(`INSERT INTO address_settings(address_id, display_name, signature) VALUES(?, '', '') ON CONFLICT DO NOTHING`, id); err != nil {
 			return err
 		}
 		if req.DisplayName != nil {
@@ -925,7 +925,7 @@ func (s *Server) putVerifiedEpoch(c *ctx) (J, error) {
 	if req.Data == "" || req.Signature == "" {
 		return nil, errBadInput
 	}
-	_, err := c.db().Exec(`INSERT OR REPLACE INTO kt_verified_epochs(address_id, data, signature) VALUES(?,?,?)`, id, req.Data, req.Signature)
+	_, err := c.db().Exec(`INSERT INTO kt_verified_epochs(address_id, data, signature) VALUES(?,?,?) ON CONFLICT(address_id) DO UPDATE SET data=excluded.data, signature=excluded.signature`, id, req.Data, req.Signature)
 	return J{}, err
 }
 

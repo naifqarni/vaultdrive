@@ -31,7 +31,7 @@ func AddressTaken(q Querier, vrf *kt.VRFKey, email string) (bool, error) {
 	want := kt.CanonicalEmail(email)
 	// Unvouched outside addresses and guests stay out of key transparency,
 	// so they take no spelling from anyone.
-	rows, err := q.Query(`SELECT email FROM addresses WHERE lower(email) LIKE ? AND unvouched=0 AND email NOT LIKE 'guest:%'`,
+	rows, err := q.Query(`SELECT email FROM addresses WHERE lower(email) COLLATE "C" ILIKE ? AND unvouched=0 AND email COLLATE "C" NOT ILIKE 'guest:%'`,
 		"%@"+strings.ToLower(email[at+1:]))
 	if err != nil {
 		return false, err

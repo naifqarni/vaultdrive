@@ -76,7 +76,7 @@ func (s *Server) usernamesForEmail(c *ctx, email string) ([]string, error) {
 	ids := map[string]bool{}
 	// Recovery emails live in the settings document (account_settings.go).
 	// The LIKE only narrows the rows; each one is checked exactly below.
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT user_id, data FROM user_settings WHERE LOWER(data) LIKE ? ESCAPE '\'`,
+	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT user_id, data FROM user_settings WHERE LOWER(data) COLLATE "C" ILIKE ? ESCAPE '\'`,
 		"%"+likeEscape(email)+"%")
 	if err != nil {
 		return nil, err

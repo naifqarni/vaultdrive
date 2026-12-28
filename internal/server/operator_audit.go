@@ -162,7 +162,7 @@ func (a *adminAPI) operatorLog(r *http.Request) (any, error) {
 	offset, q := page(r)
 	where, args := "", []any{}
 	if q != "" {
-		where = `WHERE LOWER(operator_name)=? OR LOWER(action) LIKE ? ESCAPE '\' OR LOWER(target) LIKE ? ESCAPE '\'`
+		where = `WHERE LOWER(operator_name)=? OR LOWER(action) COLLATE "C" ILIKE ? ESCAPE '\' OR LOWER(target) COLLATE "C" ILIKE ? ESCAPE '\'`
 		args = append(args, q, strings.TrimPrefix(likePattern(q), "%"), likePattern(q))
 	}
 	var total int64

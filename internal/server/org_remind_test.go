@@ -65,7 +65,7 @@ func TestOrganizationRemindersReachMembers(t *testing.T) {
 		t.Fatalf("recovery reminder with a phrase set: %v", res)
 	}
 	var kinds int
-	st.SystemQ("test").QueryRow(`SELECT COUNT(DISTINCT kind) FROM mail_outbox WHERE kind LIKE 'reminder_%'`).Scan(&kinds)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(DISTINCT kind) FROM mail_outbox WHERE kind COLLATE "C" ILIKE 'reminder_%'`).Scan(&kinds)
 	if kinds != 2 {
 		t.Fatalf("reminder kinds in the outbox: %d", kinds)
 	}

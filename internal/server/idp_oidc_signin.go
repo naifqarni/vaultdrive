@@ -159,7 +159,7 @@ func realmDomainsFree(q querier, orgID string, domains []string) error {
 // domain by domain would cut off that organization's new members.
 func domainListedByRealm(q querier, orgID, domain string) (bool, error) {
 	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE org_id<>? AND match_by='realm' AND (' ' || realm_domains || ' ') LIKE ?`,
+	err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE org_id<>? AND match_by='realm' AND (' ' || realm_domains || ' ') COLLATE "C" ILIKE ?`,
 		orgID, "% "+domain+" %").Scan(&n)
 	return n > 0, err
 }

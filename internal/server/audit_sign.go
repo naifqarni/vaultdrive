@@ -178,7 +178,7 @@ func (s *Server) openAuditChain() error {
 	pub := base64.StdEncoding.EncodeToString(s.auditSigner.Public())
 	switch {
 	case recorded == "":
-		if _, err := s.st.DB.Exec(`INSERT OR IGNORE INTO audit_signing_key(id,key_id,public_key) VALUES(1,?,?)`, mine, pub); err != nil {
+		if _, err := s.st.DB.Exec(`INSERT INTO audit_signing_key(id,key_id,public_key) VALUES(1,?,?) ON CONFLICT DO NOTHING`, mine, pub); err != nil {
 			return err
 		}
 		if err := s.st.DB.QueryRow(`SELECT key_id FROM audit_signing_key WHERE id=1`).Scan(&recorded); err != nil {
