@@ -1083,7 +1083,7 @@ func movePhoto(tx *sql.Tx, volumeID, parentID string, l *link, m *photoMove, res
 	if m.OriginalHash != nil && *m.OriginalHash != l.NameHash.String {
 		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 	}
-	if err := nameConflict(tx, volumeID, parentID, m.Hash, l.ID); err != nil {
+	if err := nameConflict(context.TODO(), tx, volumeID, parentID, m.Hash, l.ID); err != nil {
 		return err
 	}
 	sig, sigEmail, nameSigEmail := l.NodePassSig, nullStr(l.SigEmail), nullStr(l.NameSigEmail)
@@ -1902,7 +1902,7 @@ func albumNameConflict(q querier, volumeID, albumID, hash string) error {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	return nameConflict(q, volumeID, albumID, hash, "")
+	return nameConflict(context.TODO(), q, volumeID, albumID, hash, "")
 }
 
 func (s *Server) removeFromAlbum(c *ctx) (J, error) {

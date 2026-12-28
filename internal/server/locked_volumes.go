@@ -345,7 +345,7 @@ func (s *Server) moveMainShare(ctx context.Context, tx *sql.Tx, from, into, into
 	if root.Type != linkFolder || root.State != stateActive || root.ParentID.Valid {
 		return "", errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The share's root folder cannot be restored")
 	}
-	if err := nameConflict(tx, into, intoRoot, m.Hash, ""); err != nil {
+	if err := nameConflict(ctx, tx, into, intoRoot, m.Hash, ""); err != nil {
 		return "", err
 	}
 	height, err := store.SubtreeHeight(ctx, tx, from, root.ID)

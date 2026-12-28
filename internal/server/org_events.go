@@ -475,7 +475,10 @@ func (s *Server) listOrgAuthEvents(c *ctx) (J, error) {
 		return nil, err
 	}
 	q := c.r.URL.Query()
-	var emails []any
+	// One array parameter, not a "?" per address: the statement's text stays
+	// the same whatever the number of addresses, so a request cannot make
+	// the database driver prepare and keep a new statement per list length.
+	var emails []string
 	for _, e := range append(q["Emails[]"], q["Emails"]...) {
 		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
 			emails = append(emails, e)
@@ -494,8 +497,8 @@ func (s *Server) listOrgAuthEvents(c *ctx) (J, error) {
 	where, args := orgEventQuery(c, org.id, actions)
 	// Only members of this organization, whatever addresses are asked for.
 	where += ` AND e.actor_user IN (SELECT m.user_id FROM org_members m JOIN addresses ma ON ma.user_id=m.user_id
-		WHERE m.org_id=? AND LOWER(ma.email) IN (` + strings.TrimSuffix(strings.Repeat("?,", len(emails)), ",") + `))`
-	args = append(append(args, org.id), emails...)
+		WHERE m.org_id=? AND LOWER(ma.email) = ANY(?))`
+	args = append(args, org.id, emails)
 	if ip := strings.TrimSpace(q.Get("IP")); ip != "" {
 		where, args = where+` AND e.client_ip=?`, append(args, ip)
 	}
