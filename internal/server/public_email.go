@@ -122,10 +122,20 @@ func urlEmails(q querier, urlID string) ([]string, error) {
 	return out, rows.Err()
 }
 
+// urlRestricted reports whether a link takes only listed addresses. Gates
+// ask restrictedQ, never the request's scope: row-level security shows the
+// list through the link's organization, so a request whose scope missed it
+// would see no list and let anyone through.
 func urlRestricted(q querier, urlID string) (bool, error) {
 	var n int
 	err := q.QueryRow(`SELECT COUNT(*) FROM share_url_emails WHERE share_url_id=?`, urlID).Scan(&n)
 	return n > 0, err
+}
+
+// restrictedQ reads whether a link the caller already resolved (u.ID, from
+// its token) is restricted, whatever the request's scope.
+func (s *Server) restrictedQ(c *ctx) store.Q {
+	return s.st.With(store.System(c.Context(), "public link: is the link restricted"))
 }
 
 // validEmail is a loose check: one @, something on both sides, no spaces
@@ -248,7 +258,7 @@ func (s *Server) linkCodeStatus(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	restricted, err := urlRestricted(c.db(), u.ID)
+	restricted, err := urlRestricted(s.restrictedQ(c), u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -504,7 +514,7 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 // listed address or who manages the share. It returns the verified address
 // ("" when none was needed or the caller is a user).
 func (s *Server) emailGate(c *ctx, u *shareURL) (string, error) {
-	restricted, err := urlRestricted(c.db(), u.ID)
+	restricted, err := urlRestricted(s.restrictedQ(c), u.ID)
 	if err != nil || !restricted {
 		return "", err
 	}
@@ -602,7 +612,7 @@ func (s *Server) tokenGate(c *ctx, u *shareURL) error {
 // link passed the gate when it was opened, and counts; so does a grant or a
 // signed-in user who passes. Anyone else is asked for a code.
 func (s *Server) visitorGate(c *ctx, u *shareURL) error {
-	restricted, err := urlRestricted(s.st.With(c.Context()), u.ID)
+	restricted, err := urlRestricted(s.restrictedQ(c), u.ID)
 	if err != nil || !restricted {
 		return err
 	}

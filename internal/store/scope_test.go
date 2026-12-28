@@ -253,6 +253,28 @@ func TestScopedTablesCoverVolumeData(t *testing.T) {
 	if err := fks.Err(); err != nil {
 		t.Fatal(err)
 	}
+	// A policy that goes through a parent table is only as tight as the
+	// parent's: the parent must have a policy itself, or EXISTS on it would
+	// match every organization's rows. users is the one parent without a
+	// policy, and the user_id path filters on its tenant_id itself.
+	parents := map[string]string{"volume_id": "volumes", "share_id": "shares", "link_id": "links",
+		"share_url_id": "share_urls", "thread_id": "doc_threads", "revision_id": "revisions", "user_id": "users"}
+	for table, p := range ScopedTables {
+		if p.via == "" || p == guardOnly {
+			continue
+		}
+		parent, ok := parents[p.via]
+		if !ok {
+			t.Errorf("ScopedTables[%s] goes by %s, which this test does not know", table, p.via)
+			continue
+		}
+		if parent == "users" {
+			continue
+		}
+		if pp, ok := ScopedTables[parent]; !ok || pp == guardOnly {
+			t.Errorf("ScopedTables[%s] goes through %s, which has no row-level security", table, parent)
+		}
+	}
 	for c := range notDriveData {
 		table, _, _ := strings.Cut(c, ".")
 		if !slices.Contains(tables, table) {
@@ -365,6 +387,10 @@ func TestPostgresRowLevelSecurity(t *testing.T) {
 		`INSERT INTO doc_comments(id, thread_id, type, content, created, modified) VALUES('planted', 'th-b', 1, 'c', 0, 0)`,
 		`INSERT INTO upload_activity(revision_id, at) VALUES('r-b', 1) ON CONFLICT(revision_id) DO NOTHING`,
 		`INSERT INTO bookmarks(user_id, share_url_id, address_id, address_key_id, created, modified) VALUES('u-b', 'su-a', 'a', 'ak', 0, 0)`,
+		`INSERT INTO share_url_codes(share_url_id, email, code_hash, expires) VALUES('su-b', 'y@example.com', 'h', 0)`,
+		`INSERT INTO share_url_grants(token_hash, share_url_id, email, expires) VALUES('planted', 'su-b', 'y@example.com', 0)`,
+		`UPDATE bookmarks SET user_id='u-b' WHERE user_id='u-a'`,
+		`UPDATE doc_comments SET thread_id='th-b' WHERE id='cm-a'`,
 	} {
 		if _, err := a.Exec(w); err == nil {
 			t.Errorf("tenant a wrote into b's rows: %s", w)
