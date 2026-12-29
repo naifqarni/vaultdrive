@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -67,25 +68,21 @@ const pqUpgradeWindow = 15 * time.Minute
 
 // openPQUpgrade starts the window for the session that just signed in.
 func (s *Server) openPQUpgrade(uid string) error {
-	_, err := s.st.DB.Exec(`UPDATE session_info SET pq_upgrade_until=? WHERE uid=?`, time.Now().Add(pqUpgradeWindow).Unix(), uid)
-	return err
+	return store.OpenPQUpgrade(context.TODO(), s.st.DB, uid, time.Now().Add(pqUpgradeWindow).Unix())
 }
 
 // inheritPQUpgrade gives a forked session what is left of its parent's
 // window: the Account app signs in and hands Drive a fork, and Drive runs
 // the upgrade. A fork of a session whose window has closed gets none.
 func (s *Server) inheritPQUpgrade(parentUID, uid string) error {
-	_, err := s.st.DB.Exec(`UPDATE session_info SET pq_upgrade_until=COALESCE((SELECT p.pq_upgrade_until FROM session_info p WHERE p.uid=?1), 0)
-		WHERE uid=?2`, parentUID, uid)
-	return err
+	return store.InheritPQUpgrade(context.TODO(), s.st.DB, parentUID, uid)
 }
 
 // pqUpgradeOpen reports whether the session signed in (or was forked from a
 // session that signed in) within pqUpgradeWindow.
 func pqUpgradeOpen(q querier, uid string) (bool, error) {
-	var until int64
-	err := q.QueryRow(`SELECT pq_upgrade_until FROM session_info WHERE uid=?`, uid).Scan(&until)
-	if errors.Is(err, sql.ErrNoRows) {
+	until, err := store.PQUpgradeUntil(context.TODO(), q, uid)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -100,29 +97,16 @@ func pqUpgradeOpen(q querier, uid string) (bool, error) {
 // (crypto_profile.go) makes the next sign-in add one key of the new profile,
 // and the sign-in window lets in that upgrade and nothing more.
 func firstKeyOfProfile(q querier, userID, addressID, profile string) (bool, error) {
-	var rows *sql.Rows
+	var keys []string
 	var err error
 	if addressID == "" {
-		rows, err = q.Query(`SELECT private_key FROM user_keys WHERE user_id=? AND key_version=6 AND active=1`, userID)
+		keys, err = store.V6UserKeys(context.TODO(), q, userID)
 	} else {
-		rows, err = q.Query(`SELECT private_key FROM address_keys WHERE address_id=? AND key_version=6`, addressID)
+		keys, err = store.V6AddressKeys(context.TODO(), q, addressID)
 	}
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			return false, err
-		}
-		keys = append(keys, k)
-	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	rows.Close()
 	for _, k := range keys {
 		if info, err := cryptocompat.InspectKey(k); err == nil && keyProfile(info) == profile {
 			return false, nil
@@ -211,9 +195,8 @@ func (s *Server) isProfileKey(q querier, userID, armored string) bool {
 // the user's primary user key, when that key is a v6 key of the user's
 // crypto profile, and nil otherwise.
 func (s *Server) primaryUserKeyIDs(q querier, userID string) ([]uint64, error) {
-	var armored string
-	err := q.QueryRow(`SELECT private_key FROM user_keys WHERE user_id=? AND is_primary=1 ORDER BY id LIMIT 1`, userID).Scan(&armored)
-	if errors.Is(err, sql.ErrNoRows) {
+	armored, err := store.PrimaryUserKey(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
@@ -274,10 +257,8 @@ func (s *Server) tokenUpgradeAllowed(c *ctx, tokens []struct{ AddressKeyID, KeyP
 		if all, _ := toPrimary(ids); !all {
 			return false, nil
 		}
-		var token string
-		err = s.st.DB.QueryRow(`SELECT k.token FROM address_keys k JOIN addresses a ON a.id=k.address_id
-			WHERE k.id=? AND a.user_id=?`, t.AddressKeyID, c.userID).Scan(&token)
-		if errors.Is(err, sql.ErrNoRows) {
+		token, err := store.OwnAddressKeyToken(c.Context(), s.st.DB, c.userID, t.AddressKeyID)
+		if errors.Is(err, store.ErrNotFound) {
 			return false, nil
 		}
 		if err != nil {
@@ -315,9 +296,8 @@ func errV6NotEnabled() error {
 // v6KeysEnabled reports whether the user opted in to post-quantum keys
 // (UserSettings.Flags.SupportPgpV6Keys).
 func v6KeysEnabled(q querier, userID string) (bool, error) {
-	var raw string
-	err := q.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
+	raw, err := store.UserSettingsData(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -369,10 +349,8 @@ func (s *Server) checkV6Opt(c *ctx, value any) error {
 	if v == 1 {
 		return nil
 	}
-	var n int
-	if err := s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM user_keys WHERE user_id=? AND key_version=6) +
-		(SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=? AND k.key_version=6)`,
-		c.userID, c.userID).Scan(&n); err != nil {
+	n, err := store.V6KeyCount(c.Context(), s.st.DB, c.userID)
+	if err != nil {
 		return err
 	}
 	if n > 0 {
@@ -418,8 +396,8 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 				return err
 			}
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+		n, err := store.UserKeyCount(context.TODO(), tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if n == 0 {
@@ -429,21 +407,15 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 			return err
 		}
 		// A user has a single primary key, whatever its version.
-		if primary == 1 {
-			if _, err := tx.Exec(`UPDATE user_keys SET is_primary=0 WHERE user_id=?`, c.userID); err != nil {
-				return err
-			}
-		} else {
+		if primary != 1 {
 			primary = 0
 		}
-		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary,key_version) VALUES(?,?,?,?,?)`,
-			id, c.userID, body.PrivateKey, primary, version); err != nil {
+		if err := store.AddUserKey(context.TODO(), tx, id, c.userID, body.PrivateKey, primary == 1, version); err != nil {
 			return err
 		}
 		// A request to manage the keys that the member already answered
 		// holds copies of the old keys only: it waits for a new answer.
-		if _, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=NULL, activation_token=NULL
-			WHERE state=? AND member_id IN (SELECT id FROM org_members WHERE user_id=?)`, unprivPending, unprivReady, c.userID); err != nil {
+		if err := store.ResetUnprivatizations(context.TODO(), tx, c.userID, unprivReady, unprivPending); err != nil {
 			return err
 		}
 		return markMnemonicOutdated(tx, c.userID)
@@ -496,8 +468,8 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 			if _, _, err := s.ownAddressKeyIn(tx, c.userID, t.AddressKeyID); err != nil {
 				return err
 			}
-			var token string
-			if err := tx.QueryRow(`SELECT token FROM address_keys WHERE id=?`, t.AddressKeyID).Scan(&token); err != nil {
+			token, err := store.OwnAddressKeyToken(context.TODO(), tx, c.userID, t.AddressKeyID)
+			if err != nil {
 				return err
 			}
 			data, err := tokenDataPacket(token)
@@ -510,12 +482,16 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 				return err
 			}
 			if upgrade {
-				if _, err := tx.Exec(`UPDATE address_keys SET token_before_upgrade=token, signature_before_upgrade=signature WHERE id=?`, t.AddressKeyID); err != nil {
+				if err := store.KeepTokenBeforeUpgrade(context.TODO(), tx, t.AddressKeyID); err != nil {
 					return err
 				}
 			}
-			if _, err := tx.Exec(`UPDATE address_keys SET token=?, signature=? WHERE id=?`, armored, t.Signature, t.AddressKeyID); err != nil {
+			ok, err := store.SetMemberAddressKeyToken(context.TODO(), tx, c.userID, t.AddressKeyID, armored, t.Signature)
+			if err != nil {
 				return err
+			}
+			if !ok {
+				return errNotFound
 			}
 		}
 		return nil
@@ -534,8 +510,7 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 // user key) would fail for good, and that is the only way back for a
 // managed member, who has no recovery phrase.
 func refuseKeyOrgCannotOpen(q querier, userID string) error {
-	var managed int
-	err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND private=0`, userID).Scan(&managed)
+	managed, err := store.ManagedMemberships(context.TODO(), q, userID)
 	if err != nil {
 		return err
 	}
