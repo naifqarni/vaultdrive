@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Office co-editing: a relay for the web app's office editor (.xlsx, .docx,
@@ -98,11 +100,11 @@ func (s *Server) officeRights(userID, volumeID, linkID string) (*link, bool, err
 // (officerelay.Session), so a token or a connection does not outlive the
 // rights behind it.
 func (s *Server) officeCheck(claims *officerelay.Claims) (bool, error) {
-	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, claims.SessionUID, claims.UserID).Scan(&n); err != nil {
+	alive, err := store.SessionOfUser(context.TODO(), s.st.DB, claims.SessionUID, claims.UserID)
+	if err != nil {
 		return false, err
 	}
-	if n == 0 {
+	if !alive {
 		return false, officerelay.ErrRevoked
 	}
 	_, write, err := s.officeRights(claims.UserID, claims.VolumeID, claims.LinkID)
@@ -122,16 +124,18 @@ func (s *Server) officeRevision(volumeID, linkID, rev string) bool {
 	if !ok {
 		return false
 	}
-	var n int
-	err := s.st.SystemQ("office editor: checkpoint revision").QueryRow(`SELECT COUNT(*) FROM revisions WHERE id=? AND volume_id=? AND link_id=? AND state<>0`, id, volumeID, linkID).Scan(&n)
-	return err == nil && n == 1
+	live, err := store.LiveRevision(context.TODO(), s.st.SystemQ("office editor: checkpoint revision"), volumeID, linkID, id)
+	return err == nil && live
 }
 
 // officeName is how the other editors see a user: the display name, else the
 // first address, else the user name.
 func (s *Server) officeName(userID string) (string, error) {
-	var name, display string
-	if err := s.st.DB.QueryRow(`SELECT name, display_name FROM users WHERE id=?`, userID).Scan(&name, &display); err != nil {
+	name, display, err := store.UserNames(context.TODO(), s.st.DB, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		err = fmt.Errorf("user %s: no row", userID)
+	}
+	if err != nil {
 		return "", err
 	}
 	if display != "" {
