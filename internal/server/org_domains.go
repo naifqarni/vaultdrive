@@ -196,21 +196,15 @@ type orgHosts struct {
 
 func (s *Server) loadOrgHosts(ctx context.Context) (orgHosts, error) {
 	m := orgHosts{byBase: map[string]string{}, home: map[string]orgHome{}}
-	rows, err := s.st.DB.QueryContext(context.WithoutCancel(ctx), `SELECT domain, org_id, home_used, main_until FROM org_domains WHERE verified=1`)
+	hosts, err := store.VerifiedOrgHosts(context.WithoutCancel(ctx), s.st.DB)
 	if err != nil {
 		return m, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var d, org string
-		var h orgHome
-		if err := rows.Scan(&d, &org, &h.used, &h.mainUntil); err != nil {
-			return m, err
-		}
-		m.byBase[d] = org
-		m.home[org] = h
+	for _, h := range hosts {
+		m.byBase[h.Domain] = h.OrgID
+		m.home[h.OrgID] = orgHome{used: h.HomeUsed, mainUntil: h.MainUntil}
 	}
-	return m, rows.Err()
+	return m, nil
 }
 
 // hostName is the lower-case host of a Host header or URL host, without its
@@ -255,8 +249,7 @@ func (s *Server) hostOrgBase(r *http.Request) (orgID, base string, ok bool) {
 // accounts, and elsewhere every account but those of an organization whose
 // own address works (orgHomeOnly).
 func (s *Server) mayUseHost(r *http.Request, userID string) (bool, error) {
-	var tenant string
-	err := s.st.DB.QueryRowContext(r.Context(), `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant)
+	tenant, err := store.TenantOf(r.Context(), s.st.DB, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -311,11 +304,11 @@ func (s *Server) ssoProviderOnHost(c *ctx, email string) (ssoProvider, bool, err
 	// email domain may be a public one (gmail.com) that must not send every
 	// such address on the server's main host to its provider.
 	if ok && !onOrgHost {
-		var n int
-		if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM org_domains WHERE org_id=? AND verified=1`, p.orgID).Scan(&n); err != nil {
+		own, err := store.OrgHasVerifiedDomain(c.Context(), c.db(), p.orgID)
+		if err != nil {
 			return ssoProvider{}, false, err
 		}
-		if n > 0 {
+		if own {
 			return ssoProvider{}, false, nil
 		}
 	}
@@ -542,13 +535,11 @@ func (s *Server) tlsHostAllowed(ctx context.Context, host string) (bool, error) 
 	if s.isOwnHost(host) {
 		return true, nil
 	}
-	cands := []any{host, host}
+	other := host
 	if label, parent, ok := strings.Cut(host, "."); ok && orgHostLabels[label] {
-		cands[1] = parent
+		other = parent
 	}
-	var n int
-	err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM org_domains WHERE verified=1 AND (domain=? OR domain=?)`, cands...).Scan(&n)
-	return n > 0, err
+	return store.IsVerifiedDomain(ctx, s.st.DB, host, other)
 }
 
 // ---- The operator's admin panel (operator_panel.go) ----
@@ -590,51 +581,39 @@ type DomainEntry struct {
 // no operator credential, or from GET /api/domains with an operator's API
 // token. It holds names only: no keys, people or settings.
 func ListDomains(ctx context.Context, st *store.Store) ([]DomainEntry, error) {
-	rows, err := st.SystemQ("certificate list").QueryContext(ctx, `SELECT d.org_id, COALESCE(o.name,''), d.domain, d.verified FROM org_domains d
-		JOIN organizations o ON o.id=d.org_id ORDER BY d.domain`)
+	all, err := store.DomainList(ctx, st.SystemQ("certificate list"))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	list := []DomainEntry{}
-	for rows.Next() {
-		var e DomainEntry
-		if err := rows.Scan(&e.OrganizationID, &e.Organization, &e.Domain, &e.Verified); err != nil {
-			return nil, err
-		}
-		e.Hosts = []string{}
+	for _, d := range all {
+		e := DomainEntry{OrganizationID: d.OrgID, Organization: d.OrgName, Domain: d.Domain, Verified: d.Verified, Hosts: []string{}}
 		for _, l := range customerHosts {
 			e.Hosts = append(e.Hosts, l+"."+e.Domain)
 		}
 		list = append(list, e)
 	}
-	return list, rows.Err()
+	return list, nil
 }
 
 // orgDomain shows an organization's custom domain and what the customer
 // has to point at the server.
 func (a *adminAPI) orgDomain(r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	var found int
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
+	if _, err := store.OrgNameByID(r.Context(), a.s.st.DB, id); errors.Is(err, store.ErrNotFound) {
+		return nil, adminErr(http.StatusNotFound, "No such organization")
+	} else if err != nil {
 		return nil, err
 	}
-	if found == 0 {
-		return nil, adminErr(http.StatusNotFound, "No such organization")
-	}
 	out := J{"Domain": nil, "Target": a.s.ownHost(), "CustomerParent": a.s.customerParent()}
-	var d string
-	var verified bool
-	var checked, created, homeUsed, mainUntil int64
-	var checkErr string
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT domain, verified, checked, check_error, created, home_used, main_until FROM org_domains WHERE org_id=?`, id).
-		Scan(&d, &verified, &checked, &checkErr, &created, &homeUsed, &mainUntil)
-	if errors.Is(err, sql.ErrNoRows) {
+	od, err := store.GetOrgDomain(r.Context(), a.s.st.DB, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	d, verified, checked, checkErr, created, homeUsed, mainUntil := od.Domain, od.Verified, od.Checked, od.CheckError, od.Created, od.HomeUsed, od.MainUntil
 	scheme := "http"
 	if a.s.cfg.PublicURL == "" || strings.HasPrefix(a.s.cfg.PublicURL, "https://") {
 		scheme = "https"
@@ -710,28 +689,13 @@ func (a *adminAPI) assignOrgDomain(ctx context.Context, id, raw string) (string,
 		return "", err
 	}
 	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
-		var found int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
-			return err
-		}
-		if found == 0 {
+		if _, err := store.OrgNameByID(context.TODO(), tx, id); errors.Is(err, store.ErrNotFound) {
 			return adminErr(http.StatusNotFound, "No such organization")
-		}
-		rows, err := tx.Query(`SELECT domain FROM org_domains WHERE org_id<>?`, id)
-		if err != nil {
+		} else if err != nil {
 			return err
 		}
-		var others []string
-		for rows.Next() {
-			var d string
-			if err := rows.Scan(&d); err != nil {
-				rows.Close()
-				return err
-			}
-			others = append(others, d)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		others, err := store.OtherOrgDomains(context.TODO(), tx, id)
+		if err != nil {
 			return err
 		}
 		for _, o := range others {
@@ -740,14 +704,7 @@ func (a *adminAPI) assignOrgDomain(ctx context.Context, id, raw string) (string,
 			}
 		}
 		// The same domain again keeps its check; another one starts over.
-		_, err = tx.Exec(`INSERT INTO org_domains(org_id,domain,verified,checked,check_error,created) VALUES(?,?,0,0,'',?)
-			ON CONFLICT(org_id) DO UPDATE SET verified=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.verified ELSE 0 END,
-			checked=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.checked ELSE 0 END,
-			check_error=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.check_error ELSE '' END,
-			home_used=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.home_used ELSE 0 END,
-			main_until=CASE WHEN org_domains.domain=excluded.domain THEN org_domains.main_until ELSE 0 END,
-			domain=excluded.domain`, id, domain, store.Now())
-		return err
+		return store.SetOrgDomain(context.TODO(), tx, id, domain, store.Now())
 	})
 	if err != nil {
 		return "", err
@@ -773,12 +730,10 @@ func orDefault(s, def string) string {
 // organization's people sign in on the server's main host again.
 func (a *adminAPI) deleteOrgDomain(r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	res, err := a.s.st.DB.ExecContext(r.Context(), `DELETE FROM org_domains WHERE org_id=?`, id)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if err := store.DeleteOrgDomain(r.Context(), a.s.st.DB, id); errors.Is(err, store.ErrNotFound) {
 		return nil, adminErr(http.StatusNotFound, "This organization has no custom domain")
+	} else if err != nil {
+		return nil, err
 	}
 	a.s.reloadOrgHosts(r.Context())
 	a.s.announceCacheDrop(cacheHosts, "")
@@ -792,7 +747,7 @@ func (a *adminAPI) deleteOrgDomain(r *http.Request) (any, error) {
 func (a *adminAPI) checkOrgDomain(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	domain, verified, _, err := a.s.verifyOrgDomain(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, adminErr(http.StatusNotFound, "This organization has no custom domain")
 	}
 	if err != nil {
@@ -811,16 +766,22 @@ func (a *adminAPI) checkOrgDomain(r *http.Request) (any, error) {
 // organization's realm in our single sign-on gets its sign-in addresses
 // again (idp_realm.go).
 func (s *Server) verifyOrgDomain(ctx context.Context, orgID string) (domain string, verified bool, problem string, err error) {
-	var was bool
-	if err = s.st.DB.QueryRowContext(ctx, `SELECT domain, verified FROM org_domains WHERE org_id=?`, orgID).Scan(&domain, &was); err != nil {
-		return
+	od, err := store.GetOrgDomain(ctx, s.st.DB, orgID)
+	if err != nil {
+		return "", false, "", err
 	}
+	domain, was := od.Domain, od.Verified
 	if cerr := s.checkOrgDomain(ctx, domain); cerr != nil {
 		problem = cerr.Error()
 	}
+	// A check cut short (the operator's request went away, or the server is
+	// stopping) proves nothing: keep the last result rather than record a
+	// failure that would switch a working address off.
+	if err := ctx.Err(); err != nil {
+		return "", false, "", err
+	}
 	verified = problem == ""
-	if _, err = s.st.DB.ExecContext(ctx, `UPDATE org_domains SET verified=?, checked=?, check_error=? WHERE org_id=? AND domain=?`,
-		boolInt(verified), store.Now(), problem, orgID, domain); err != nil {
+	if err = store.SetOrgDomainCheck(ctx, s.st.DB, orgID, domain, verified, store.Now(), problem); err != nil {
 		return
 	}
 	s.reloadOrgHosts(ctx)
@@ -842,21 +803,8 @@ const (
 // week whose last check is older than a few minutes.
 func (s *Server) CheckPendingDomains(ctx context.Context) {
 	now := s.now()
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT org_id FROM org_domains WHERE verified=0 AND created>? AND checked<?`,
-		now.Add(-domainRecheckFor).Unix(), now.Add(-domainRecheckEvery).Unix())
+	ids, err := store.PendingDomainOrgs(ctx, s.st.DB, now.Add(-domainRecheckFor).Unix(), now.Add(-domainRecheckEvery).Unix())
 	if err != nil {
-		s.log.Error("custom domains: listing domains to check", "err", err)
-		return
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		s.log.Error("custom domains: listing domains to check", "err", err)
 		return
 	}
