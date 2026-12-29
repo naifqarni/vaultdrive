@@ -1286,8 +1286,7 @@ func (s *Server) trashLinks(c *ctx) (J, error) {
 		if l.State != stateActive {
 			return errf(422, codeInvalidRequirements, "The item is not active")
 		}
-		now := store.Now()
-		if _, err := tx.Exec(`UPDATE links SET state=2, trashed=?, modified=? WHERE id=?`, now, now, l.ID); err != nil {
+		if err := store.TrashLink(context.TODO(), tx, l.ID, store.Now()); err != nil {
 			return err
 		}
 		l.State = stateTrashed
@@ -1319,9 +1318,7 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 	order := make([]int, len(ids))
 	for i, id := range ids {
 		order[i] = i
-		if err := c.db().QueryRow(`WITH RECURSIVE up(id, d) AS (SELECT ?2, 0 UNION ALL
-			SELECT l.parent_id, up.d+1 FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 AND l.parent_id IS NOT NULL AND up.d<1000)
-			SELECT MAX(d) FROM up`, a.volumeID, id).Scan(&depth[i]); err != nil {
+		if depth[i], err = store.SortDepth(c.Context(), c.db(), a.volumeID, id); err != nil {
 			return nil, err
 		}
 	}
@@ -1345,20 +1342,23 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 		// A folder further up still in the trash would hide the item: it
 		// would leave the trash without showing up anywhere.
 		for cur, depth := l.ParentID.String, 0; cur != "" && depth < 1000; depth++ {
-			var parent sql.NullString
-			var state int
-			if err := tx.QueryRow(`SELECT parent_id, state FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent, &state); err != nil {
+			parent, state, err := store.LinkParent(context.TODO(), tx, volumeID, cur)
+			if errors.Is(err, store.ErrNotFound) {
+				// The folder above is gone: nowhere to come back to.
+				return errf(422, codeInvalidRequirements, "The parent folder is not available")
+			}
+			if err != nil {
 				return err
 			}
 			if state == stateTrashed {
 				return errf(422, codeInvalidRequirements, "The parent folder is not available")
 			}
-			cur = parent.String
+			cur = parent
 		}
 		if err := nameConflict(c.Context(), tx, volumeID, l.ParentID.String, l.NameHash.String, l.ID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE links SET state=1, trashed=NULL, modified=? WHERE id=?`, store.Now(), l.ID); err != nil {
+		if err := store.RestoreLink(context.TODO(), tx, l.ID, store.Now()); err != nil {
 			return err
 		}
 		l.State = stateActive
@@ -1396,10 +1396,7 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 		return err
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(detachBlocks+`revision_id IN (SELECT id FROM revisions WHERE link_id=?)`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM revisions WHERE link_id=?`, id); err != nil {
+		if err := store.DropLinkRevisions(context.TODO(), tx, id); err != nil {
 			return err
 		}
 		if err := deleteSharesOf(tx, volumeID, id); err != nil {
@@ -1408,7 +1405,7 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 		// The link first: on Postgres the relay holds it (FOR SHARE) while
 		// it stores a document's updates or commit, so this waits for those
 		// and the next statement, which reads anew, removes them too.
-		if _, err := tx.Exec(`DELETE FROM links WHERE volume_id=? AND id=?`, volumeID, id); err != nil {
+		if err := store.DeleteLinkRow(context.TODO(), tx, volumeID, id); err != nil {
 			return err
 		}
 		if err := deleteDocumentData(tx, volumeID, id); err != nil {
@@ -1429,32 +1426,22 @@ const detachBlocks = store.DetachBlocksSQL
 
 // removeOrphanBlocks deletes the stored data of blocks whose revision is gone.
 func (s *Server) removeOrphanBlocks() {
-	rows, err := s.st.SystemQ("clean-up of abandoned uploads").Query(`SELECT id, storage_key FROM blocks WHERE revision_id=''`)
+	ctx := store.System(context.Background(), "clean-up of abandoned uploads")
+	q := s.st.With(ctx)
+	orphans, err := store.OrphanBlocks(ctx, q)
 	if err != nil {
 		s.log.Error("list orphan blocks", "err", err)
 		return
 	}
-	var ids, keys []string
-	for rows.Next() {
-		var id, key string
-		if err := rows.Scan(&id, &key); err != nil {
-			rows.Close()
-			s.log.Error("list orphan blocks", "err", err)
-			return
-		}
-		ids, keys = append(ids, id), append(keys, blockKey(id, key))
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		s.log.Error("list orphan blocks", "err", err)
-		return
-	}
-	for i, id := range ids {
-		if err := s.blocks.Delete(context.Background(), keys[i]); err != nil {
-			s.log.Error("remove block", "id", id, "err", err)
+	for _, b := range orphans {
+		if err := s.blocks.Delete(context.Background(), blockKey(b.ID, b.StorageKey)); err != nil {
+			s.log.Error("remove block", "id", b.ID, "err", err)
 			continue
 		}
-		s.st.SystemQ("clean-up of abandoned uploads").Exec(`DELETE FROM blocks WHERE id=?`, id)
+		if err := store.DeleteOrphanBlock(ctx, q, b.ID); err != nil {
+			// The next clean-up deletes it again, which finds no data.
+			s.log.Error("forget removed block", "id", b.ID, "err", err)
+		}
 	}
 }
 
@@ -1500,11 +1487,11 @@ func (s *Server) deleteDraftLinks(c *ctx) (J, error) {
 		// A visitor of a public link removes only the uploads their own
 		// link session started, not the owner's or other people's.
 		if c.publicURL != "" {
-			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM public_created WHERE link_id=? AND uid=?`, l.ID, c.uid).Scan(&n); err != nil {
+			mine, err := store.CreatedInLinkSession(context.TODO(), tx, l.ID, c.uid)
+			if err != nil {
 				return err
 			}
-			if n == 0 {
+			if !mine {
 				return errf(422, codeNotAllowed, "Only items you created can be removed this way")
 			}
 		}
@@ -1536,28 +1523,23 @@ func (s *Server) listTrash(c *ctx) (J, error) {
 	if page < 0 {
 		page = 0
 	}
-	rows, err := c.db().Query(`SELECT id, parent_id FROM links WHERE volume_id=? AND state=2 ORDER BY seq LIMIT ? OFFSET ?`, volumeID, size, page*size)
+	items, err := store.TrashPage(c.Context(), c.db(), volumeID, size, page*size)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	ids, parents := []string{}, []string{}
-	for rows.Next() {
-		var id, parent string
-		if err := rows.Scan(&id, &parent); err != nil {
-			return nil, err
-		}
-		ids, parents = append(ids, id), append(parents, parent)
+	for _, t := range items {
+		ids, parents = append(ids, t.ID), append(parents, t.ParentID)
 	}
 	trash := []J{}
 	if len(ids) > 0 {
-		var shareID string
-		if err := c.db().QueryRow(`SELECT share_id FROM volumes WHERE id=?`, volumeID).Scan(&shareID); err != nil {
+		shareID, err := store.VolumeMainShare(c.Context(), c.db(), volumeID)
+		if err != nil {
 			return nil, err
 		}
 		trash = append(trash, J{"ShareID": shareID, "LinkIDs": ids, "ParentIDs": parents})
 	}
-	return J{"Trash": trash}, rows.Err()
+	return J{"Trash": trash}, nil
 }
 
 func (s *Server) emptyTrash(c *ctx) (J, error) {
@@ -1570,21 +1552,8 @@ func (s *Server) emptyTrash(c *ctx) (J, error) {
 	}
 	volumeID := a.volumeID
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT `+linkCols+` FROM links WHERE volume_id=? AND state=2`, volumeID)
+		links, err := store.TrashedLinks(context.TODO(), tx, volumeID)
 		if err != nil {
-			return err
-		}
-		var links []*link
-		for rows.Next() {
-			l, err := scanLink(rows)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-			links = append(links, l)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		for _, l := range links {
@@ -1611,8 +1580,8 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 		return nil, err
 	}
 	volumeID := a.volumeID
-	var id int64
-	if err := c.db().QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=?`, volumeID).Scan(&id); err != nil {
+	id, err := store.LatestVolumeEvent(c.Context(), c.db(), volumeID)
+	if err != nil {
 		return nil, err
 	}
 	return J{"EventID": strconv.FormatInt(id, 10)}, nil
@@ -1636,10 +1605,8 @@ func (s *Server) listEventsV1(c *ctx) (J, error) {
 // or removed from (the activity log names them). Any other volume, such as
 // another organization's, counts as missing.
 func wasInVolume(q querier, tenant, userID, volumeID string) bool {
-	var n int
-	return q.QueryRow(`SELECT COUNT(*) FROM volumes v WHERE v.id=?1 AND v.state=1
-		AND (v.tenant_id=?2 OR EXISTS (SELECT 1 FROM activity a WHERE a.volume_id=?1 AND a.target_user=?3))`,
-		volumeID, tenant, userID).Scan(&n) == nil && n > 0
+	ok, err := store.WasInVolume(context.TODO(), q, tenant, userID, volumeID)
+	return err == nil && ok
 }
 
 // legacyEvents serves the legacy volume and share event routes. With a share
