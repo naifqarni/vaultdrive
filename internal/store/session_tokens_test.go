@@ -50,7 +50,7 @@ func TestSessionTokens(t *testing.T) {
 		if err != nil || r.RefreshHash != old || r.PrevRefreshHash != "" || r.Created != 10 || r.Used {
 			t.Fatalf("%s before: %+v %v", table, r, err)
 		}
-		// Writes go through even when the request has gone away.
+		// Writes outside a transaction go through even when the request has gone away.
 		if err := MarkSessionTokensUsed(cctx, q, table, uid); err != nil {
 			t.Fatal(err)
 		}

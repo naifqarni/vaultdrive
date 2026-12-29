@@ -149,6 +149,11 @@ func (s *Server) rotateSession(ctx context.Context, table, uid, presented string
 		// A suspended account or a disabled member keeps no session.
 		if table == "sessions" {
 			userID, err := store.SessionOwner(ctx, tx, uid)
+			if errors.Is(err, store.ErrNotFound) {
+				// Ended (signed out) since the first read.
+				res = refreshUnknown
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -193,6 +198,11 @@ func (s *Server) rotateSession(ctx context.Context, table, uid, presented string
 			// Rotated concurrently (possible under READ COMMITTED):
 			// the token is now the previous one.
 			again, err := store.SessionRefreshState(ctx, tx, table, uid)
+			if errors.Is(err, store.ErrNotFound) {
+				// Not rotated but ended, since the first read.
+				res = refreshUnknown
+				return nil
+			}
 			if err != nil {
 				return err
 			}
