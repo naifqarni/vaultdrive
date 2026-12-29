@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -26,8 +27,8 @@ func (s *Server) recoveryContactsBlocked(q querier, userID string) (string, erro
 	if refused, err := s.passwordRefusedBySSO(q, userID); err != nil || refused {
 		return "Your organization requires single sign-on and recovers your account: it can't have recovery contacts", err
 	}
-	var managed int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND private=0`, userID).Scan(&managed); err != nil {
+	managed, err := store.ManagedMemberships(context.TODO(), q, userID)
+	if err != nil {
 		return "", err
 	}
 	if managed > 0 {
@@ -69,8 +70,11 @@ func (s *Server) recoveryContactTarget(c *ctx, email string) (accessTarget, erro
 	} else if !ok {
 		return accessTarget{}, errContactOutsideOrg
 	}
-	var stored string
-	if err := c.db().QueryRow(`SELECT email FROM addresses WHERE id=?`, addressID).Scan(&stored); err != nil {
+	stored, err := store.AddressEmailByID(c.Context(), c.db(), addressID)
+	if errors.Is(err, store.ErrNotFound) {
+		return accessTarget{}, errNoSuchContact
+	}
+	if err != nil {
 		return accessTarget{}, err
 	}
 	return accessTarget{userID: userID, addressID: addressID, email: publicEmail(stored)}, nil
@@ -83,21 +87,17 @@ var errContactOutsideOrg = errf(http.StatusUnprocessableEntity, codeNotAllowed, 
 // organization manages its keys (whose administrator could open a token
 // encrypted to it).
 func contactOpen(q querier, userID string) (bool, error) {
-	var suspended, scimSuspended int
-	var name, closedOrg, guestOf string
-	err := q.QueryRow(`SELECT suspended, scim_suspended, name, closed_org, guest_of FROM users WHERE id=?`, userID).
-		Scan(&suspended, &scimSuspended, &name, &closedOrg, &guestOf)
-	if err != nil {
-		return false, ignoreNoRows(err)
-	}
-	if suspended != 0 || scimSuspended != 0 || closedOrg != "" || guestOf != "" || name == "deleted-"+userID {
+	st, err := store.GetContactStanding(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
-	var unfit int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND (state=0 OR private=0)`, userID).Scan(&unfit); err != nil {
+	if err != nil {
 		return false, err
 	}
-	return unfit == 0, nil
+	if st.Suspended != 0 || st.SCIMSuspended != 0 || st.ClosedOrg != "" || st.GuestOf != "" || st.Name == "deleted-"+userID {
+		return false, nil
+	}
+	return st.UnfitMemberships == 0, nil
 }
 
 // contactAllowed says whether target may be owner's recovery contact as
@@ -105,9 +105,8 @@ func contactOpen(q querier, userID string) (bool, error) {
 // others, the contact must be an enabled member of it. An account alone in
 // its own organization may name any account it can reach.
 func contactAllowed(q querier, owner, target string) (bool, error) {
-	var orgID string
-	err := q.QueryRow(`SELECT org_id FROM org_members WHERE user_id=?`, owner).Scan(&orgID)
-	if errors.Is(err, sql.ErrNoRows) {
+	orgID, err := store.MembershipOrg(context.TODO(), q, owner)
+	if errors.Is(err, store.ErrNotFound) {
 		return true, nil
 	}
 	if err != nil {
@@ -117,9 +116,7 @@ func contactAllowed(q querier, owner, target string) (bool, error) {
 	if err != nil || !others {
 		return !others, err
 	}
-	var n int
-	err = q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND org_id=? AND state=1`, target, orgID).Scan(&n)
-	return n > 0, err
+	return store.EnabledMemberOf(context.TODO(), q, target, orgID)
 }
 
 // contactStillAllowed checks, before help is asked or given, that the
@@ -155,10 +152,9 @@ func (s *Server) checkAccessPayload(q querier, owner string, target accessTarget
 	if req.TriggerDelay != 0 {
 		return out, errNoDelegatedAccess
 	}
-	err := q.QueryRow(`SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id
-		WHERE a.id=? AND a.user_id=? AND k.is_primary=1 AND k.id NOT IN (SELECT key_id FROM inactive_address_keys)
-		ORDER BY k.id LIMIT 1`, req.SourceAddressID, owner).Scan(&out.signatureKey)
-	if errors.Is(err, sql.ErrNoRows) {
+	var err error
+	out.signatureKey, err = store.ActivePrimaryAddressKeyOf(context.TODO(), q, owner, req.SourceAddressID)
+	if errors.Is(err, store.ErrNotFound) {
 		return out, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid source address")
 	} else if err != nil {
 		return out, err
@@ -189,9 +185,8 @@ func checkUserKeyCopies(q querier, owner string, copies []struct{ UserKeyID, Pri
 			return "", invalid
 		}
 		seen[k.UserKeyID] = true
-		var stored string
-		err := q.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=? AND active=1`, k.UserKeyID, owner).Scan(&stored)
-		if errors.Is(err, sql.ErrNoRows) {
+		stored, err := store.ActiveUserKeyOf(context.TODO(), q, owner, k.UserKeyID)
+		if errors.Is(err, store.ErrNotFound) {
 			return "", invalid
 		} else if err != nil {
 			return "", err
@@ -255,23 +250,18 @@ func checkMessageTo(q querier, armored, addressID string) error {
 // activeAddressKeyIDs are the OpenPGP key IDs (primary keys and subkeys)
 // of an address's active keys.
 func activeAddressKeyIDs(q querier, addressID string) (map[uint64]bool, error) {
-	rows, err := q.Query(`SELECT public_key FROM address_keys WHERE address_id=? AND id NOT IN (SELECT key_id FROM inactive_address_keys)`, addressID)
+	pubs, err := store.ActiveAddressPublicKeys(context.TODO(), q, addressID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[uint64]bool{}
-	for rows.Next() {
-		var pub string
-		if err := rows.Scan(&pub); err != nil {
-			return nil, err
-		}
+	for _, pub := range pubs {
 		ids, _ := cryptocompat.KeyIDs(pub)
 		for _, id := range ids {
 			out[id] = true
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // hasKeysToRecover says whether the owner has an inactive user key (one a
@@ -283,11 +273,11 @@ func hasKeysToRecover(q querier, owner, userKeys string) (bool, error) {
 		return false, err
 	}
 	for _, k := range copies {
-		var n int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE id=? AND user_id=? AND active=0`, k.UserKeyID, owner).Scan(&n); err != nil {
+		locked, err := store.InactiveUserKeyOf(context.TODO(), q, owner, k.UserKeyID)
+		if err != nil {
 			return false, err
 		}
-		if n > 0 {
+		if locked {
 			return true, nil
 		}
 	}
@@ -336,8 +326,7 @@ func resetDelegatedAccessesTx(tx *sql.Tx, userID string) error {
 // setAccessStateTx sets an access's state, ends any request for help on
 // it, and tells both sides.
 func setAccessStateTx(tx *sql.Tx, a *delegatedAccess, state int) error {
-	if _, err := tx.Exec(`UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=NULL, updated=?
-		WHERE id=?`, state, store.Now(), a.id); err != nil {
+	if err := store.ForceAccessState(context.TODO(), tx, a.id, state, store.Now()); err != nil {
 		return err
 	}
 	return accessEventsTx(tx, a)
@@ -374,23 +363,16 @@ func (s *Server) accountNoticeAddresses(c *ctx, userID string) []string {
 	if r, err := s.verifiedRecoveryEmail(s.st.DB, userID); err == nil && r != "" {
 		to = append(to, r)
 	}
-	rows, err := s.st.DB.QueryContext(c.bg(), `SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
+	emails, err := store.UserEmailsInOrder(c.bg(), s.st.DB, userID)
 	if err != nil {
+		s.log.Error("recovery contact notice", "err", err)
 		return to
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var e string
-		if rows.Scan(&e) != nil {
-			break
-		}
+	for _, e := range emails {
 		e = normEmail(publicEmail(e))
 		if s.outsideAddress(e, c.serverBaseURL()) && !containsString(to, e) {
 			to = append(to, e)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		s.log.Error("recovery contact notice", "err", err)
 	}
 	return to
 }
@@ -413,8 +395,8 @@ func (s *Server) noticeAccount(c *ctx, userID, subject, body string) {
 
 // accessOwnerEmail is the owner's address the access was made from.
 func (s *Server) accessOwnerEmail(c *ctx, a *delegatedAccess) string {
-	var e string
-	if err := s.st.DB.QueryRowContext(c.bg(), `SELECT email FROM addresses WHERE id=?`, a.sourceAddress).Scan(&e); err != nil {
+	e, err := store.AddressEmailByID(c.bg(), s.st.DB, a.sourceAddress)
+	if err != nil {
 		return "someone"
 	}
 	return publicEmail(e)

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -132,29 +133,38 @@ type delegatedAccess struct {
 	created                                 int64
 }
 
-const accessColumns = `id, source_user_id, source_address_id, signature_key_id, target_user_id, target_address_id, target_email,
-	skl_revision, types, state, user_key_token, user_keys, recovery_token, recoverable_time, created`
+// fromStoreAccess is a stored access, as the server reads it.
+func fromStoreAccess(a *store.DelegatedAccess) *delegatedAccess {
+	return &delegatedAccess{id: a.ID, source: a.Source, sourceAddress: a.SourceAddress, signatureKey: a.SignatureKey,
+		target: a.Target, targetAddress: a.TargetAddress, targetEmail: a.TargetEmail, sklRevision: a.SKLRevision,
+		types: a.Types, state: a.State, userKeyToken: a.UserKeyToken, userKeys: a.UserKeys,
+		recoveryToken: a.RecoveryToken, recoverableTime: a.RecoverableTime, created: a.Created}
+}
 
-func scanAccess(row interface{ Scan(...any) error }) (*delegatedAccess, error) {
-	a := &delegatedAccess{}
-	err := row.Scan(&a.id, &a.source, &a.sourceAddress, &a.signatureKey, &a.target, &a.targetAddress, &a.targetEmail,
-		&a.sklRevision, &a.types, &a.state, &a.userKeyToken, &a.userKeys, &a.recoveryToken, &a.recoverableTime, &a.created)
-	return a, err
+// toStore is the access as the store writes it.
+func (a *delegatedAccess) toStore() *store.DelegatedAccess {
+	return &store.DelegatedAccess{ID: a.id, Source: a.source, SourceAddress: a.sourceAddress, SignatureKey: a.signatureKey,
+		Target: a.target, TargetAddress: a.targetAddress, TargetEmail: a.targetEmail, SKLRevision: a.sklRevision,
+		Types: a.types, State: a.state, UserKeyToken: a.userKeyToken, UserKeys: a.userKeys,
+		RecoveryToken: a.recoveryToken, RecoverableTime: a.recoverableTime, Created: a.created}
 }
 
 // Which side of an access the caller must be on (loadAccess).
 const (
-	accessOwner   = "source_user_id"
-	accessContact = "target_user_id"
+	accessOwner   = store.AccessOwner
+	accessContact = store.AccessContact
 )
 
 // loadAccess finds an access by ID that the user is on the given side of.
-func loadAccess(q querier, id, userID, side string) (*delegatedAccess, error) {
-	a, err := scanAccess(q.QueryRow(`SELECT `+accessColumns+` FROM delegated_accesses WHERE id=? AND `+side+`=?`, id, userID))
-	if errors.Is(err, sql.ErrNoRows) {
+func loadAccess(q querier, id, userID string, side store.AccessSide) (*delegatedAccess, error) {
+	a, err := store.GetAccess(context.TODO(), q, id, userID, side)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errAccessNotFound
 	}
-	return a, err
+	if err != nil {
+		return nil, err
+	}
+	return fromStoreAccess(a), nil
 }
 
 // loadEitherAccess finds an access the user is the owner or the contact of,
@@ -171,21 +181,16 @@ func loadEitherAccess(q querier, id, userID string) (*delegatedAccess, bool, err
 	return a, false, err
 }
 
-func listAccesses(q querier, side, userID string) ([]*delegatedAccess, error) {
-	rows, err := q.Query(`SELECT `+accessColumns+` FROM delegated_accesses WHERE `+side+`=? ORDER BY created, id`, userID)
+func listAccesses(q querier, side store.AccessSide, userID string) ([]*delegatedAccess, error) {
+	list, err := store.Accesses(context.TODO(), q, userID, side)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*delegatedAccess
-	for rows.Next() {
-		a, err := scanAccess(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
+	out := make([]*delegatedAccess, 0, len(list))
+	for _, a := range list {
+		out = append(out, fromStoreAccess(a))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func nullable[T any](v T, ok bool) any {
@@ -207,8 +212,8 @@ func outgoingJSON(a *delegatedAccess) J {
 
 // incomingJSON is an access as its contact sees it (IncomingDelegatedAccessOutput).
 func incomingJSON(q querier, a *delegatedAccess) (J, error) {
-	var email string
-	if err := q.QueryRow(`SELECT email FROM addresses WHERE id=?`, a.sourceAddress).Scan(&email); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	email, err := store.AddressEmailOf(context.TODO(), q, a.sourceAddress)
+	if err != nil {
 		return nil, err
 	}
 	var token any
@@ -245,7 +250,7 @@ func (s *Server) listIncomingAccess(c *ctx) (J, error) {
 	return s.listAccessJSON(c, accessContact)
 }
 
-func (s *Server) listAccessJSON(c *ctx, side string) (J, error) {
+func (s *Server) listAccessJSON(c *ctx, side store.AccessSide) (J, error) {
 	out := []J{}
 	// An administrator's session as a member sees none, as in the clients.
 	if byAdmin, _, err := s.sessionByAdmin(c); err != nil || byAdmin != 0 {
@@ -370,23 +375,15 @@ func (s *Server) addRecoveryContact(c *ctx) (J, error) {
 		targetAddress: target.addressID, targetEmail: target.email, types: accessTypeRecovery, state: accessStateEnabled,
 		userKeyToken: req.UserKeyToken, userKeys: checked.userKeys, created: store.Now()}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM delegated_accesses WHERE source_user_id=?`, c.userID).Scan(&n); err != nil {
+		ok, why, err := store.AddAccess(context.TODO(), tx, a.toStore(), maxRecoveryContacts)
+		if err != nil {
 			return err
 		}
-		if n >= maxRecoveryContacts {
+		if !ok && why == "max" {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You can have at most 5 recovery contacts")
 		}
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM delegated_accesses WHERE source_user_id=? AND target_user_id=?`, c.userID, target.userID).Scan(&n); err != nil {
-			return err
-		} else if n > 0 {
+		if !ok {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "This person is already your recovery contact")
-		}
-		if _, err := tx.Exec(`INSERT INTO delegated_accesses(id, source_user_id, source_address_id, signature_key_id, skl_revision,
-			target_user_id, target_address_id, target_email, types, state, user_key_token, user_keys, created, updated)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, a.id, a.source, a.sourceAddress, a.signatureKey, a.sklRevision,
-			a.target, a.targetAddress, a.targetEmail, a.types, a.state, a.userKeyToken, a.userKeys, a.created, a.created); err != nil {
-			return err
 		}
 		if err := accessEventsTx(tx, a); err != nil {
 			return err
@@ -438,14 +435,14 @@ func (s *Server) updateRecoveryContact(c *ctx) (J, error) {
 	}
 	changed := req.UserKeyToken != a.userKeyToken || checked.userKeys != a.userKeys
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE delegated_accesses SET source_address_id=?, signature_key_id=?, skl_revision=?, target_address_id=?,
-			target_email=?, state=?, user_key_token=?, user_keys=?, recovery_token=NULL, recoverable_time=NULL, updated=?
-			WHERE id=? AND source_user_id=? AND state=?`, req.SourceAddressID, checked.signatureKey, checked.sklRevision, target.addressID,
-			target.email, accessStateEnabled, req.UserKeyToken, checked.userKeys, store.Now(), a.id, c.userID, a.state)
+		ok, err := store.RenewAccess(context.TODO(), tx, &store.DelegatedAccess{ID: a.id, Source: c.userID,
+			SourceAddress: req.SourceAddressID, SignatureKey: checked.signatureKey, SKLRevision: checked.sklRevision,
+			TargetAddress: target.addressID, TargetEmail: target.email, UserKeyToken: req.UserKeyToken, UserKeys: checked.userKeys},
+			a.state, accessStateEnabled, store.Now())
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		if !ok {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This recovery contact changed meanwhile. Please try again")
 		}
 		if err := accessEventsTx(tx, a); err != nil {
@@ -518,11 +515,11 @@ func (s *Server) deleteAccess(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		res, err := tx.Exec(`DELETE FROM delegated_accesses WHERE id=?`, a.id)
+		ok, err := store.DeleteAccess(context.TODO(), tx, a.id, c.userID)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		if !ok {
 			return errAccessNotFound
 		}
 		if err := accessEventsTx(tx, a); err != nil {
@@ -549,15 +546,14 @@ func (s *Server) resetAccess(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=NULL, updated=?
-			WHERE id=? AND state=?`, accessStateEnabled, store.Now(), a.id, accessStateRecoverable)
+		ok, err := store.SetAccessState(context.TODO(), tx, a.id, c.userID, accessStateRecoverable, accessStateEnabled, nil, store.Now())
 		if err != nil {
 			return err
 		}
 		if err := accessEventsTx(tx, a); err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		if !ok {
 			return nil
 		}
 		return s.auditRecoveryContact(tx, c, auditRecord{action: "account.recovery_contact_reset", target: a.id})
@@ -608,12 +604,11 @@ func (s *Server) askRecovery(c *ctx) (J, error) {
 	}
 	now := store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=?, updated=?
-			WHERE id=? AND state=?`, accessStateRecoverable, now, now, a.id, accessStateEnabled)
+		ok, err := store.SetAccessState(context.TODO(), tx, a.id, c.userID, accessStateEnabled, accessStateRecoverable, now, now)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		if !ok {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This recovery contact changed meanwhile. Please try again")
 		}
 		if err := accessEventsTx(tx, a); err != nil {
@@ -671,12 +666,11 @@ func (s *Server) approveRecovery(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE delegated_accesses SET recovery_token=?, updated=? WHERE id=? AND target_user_id=? AND state=? AND recovery_token IS NULL`,
-			req.RecoveryToken, store.Now(), a.id, c.userID, accessStateRecoverable)
+		ok, err := store.SetRecoveryToken(context.TODO(), tx, a.id, c.userID, req.RecoveryToken, accessStateRecoverable, store.Now())
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		if !ok {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This person hasn't asked you for help")
 		}
 		if err := accessEventsTx(tx, a); err != nil {
@@ -766,8 +760,9 @@ func (s *Server) auditRecoveryContact(tx *sql.Tx, c *ctx, r auditRecord) error {
 // gone (deleted, or the user is no longer on it).
 func delegatedAccessEvents(q querier, userID string, targets map[int][]string, res J) error {
 	for _, k := range []struct {
-		kind        int
-		field, side string
+		kind  int
+		field string
+		side  store.AccessSide
 	}{{userEventOutgoingAccess, "OutgoingDelegatedAccess", accessOwner}, {userEventIncomingAccess, "IncomingDelegatedAccess", accessContact}} {
 		seen := map[string]bool{}
 		var out []J
@@ -776,12 +771,12 @@ func delegatedAccessEvents(q querier, userID string, targets map[int][]string, r
 				continue
 			}
 			seen[id] = true
-			var n int
-			if err := q.QueryRow(`SELECT COUNT(*) FROM delegated_accesses WHERE id=? AND `+k.side+`=?`, id, userID).Scan(&n); err != nil {
+			on, err := store.OnAccess(context.TODO(), q, id, userID, k.side)
+			if err != nil {
 				return err
 			}
 			action := eventActionDelete
-			if n > 0 {
+			if on {
 				action = eventActionUpdate
 			}
 			out = append(out, J{"ID": id, "Action": action})
