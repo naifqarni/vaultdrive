@@ -81,10 +81,6 @@ func (o *officeRooms) tx(key officerelay.Key, fn func(ctx context.Context, tx *s
 	return o.s.st.TxContext(ctx, func(tx *sql.Tx) error { return fn(ctx, tx) })
 }
 
-// dbNow is the database's clock, in unix seconds: every server's member
-// times and the sweep's cutoff come from one clock.
-const dbNow = `CAST(EXTRACT(EPOCH FROM now()) AS bigint)`
-
 // maxMemberName bounds a member's name as the others see it, so that a join
 // always fits in one notification.
 const maxMemberName = 200
@@ -110,71 +106,42 @@ func (o *officeRooms) Join(key officerelay.Key, m officerelay.Member, nonce stri
 	var st officerelay.State
 	err := o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
 		st = officerelay.State{}
-		if _, err := tx.Exec(`INSERT INTO office_rooms(volume_id, link_id, room_id) VALUES(?,?,?) ON CONFLICT (volume_id, link_id) DO NOTHING`,
-			key.VolumeID, key.LinkID, store.NewID()); err != nil {
+		// context.TODO() inside the transaction: it keeps the
+		// transaction's scope.
+		room, err := store.OpenOfficeRoom(context.TODO(), tx, key.VolumeID, key.LinkID, store.NewID())
+		if err != nil {
 			return err
 		}
-		var last int64
-		if err := tx.QueryRow(`SELECT room_id, seq, cp_rev, cp_seq, last_member FROM office_rooms WHERE volume_id=? AND link_id=? FOR UPDATE`,
-			key.VolumeID, key.LinkID).Scan(&st.Room, &st.Seq, &st.CP.Rev, &st.CP.Seq, &last); err != nil {
-			return err
-		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM office_members WHERE volume_id=? AND link_id=?`, key.VolumeID, key.LinkID).Scan(&n); err != nil {
+		st.Room, st.Seq, st.CP.Rev, st.CP.Seq = room.Room, room.Seq, room.CPRev, room.CPSeq
+		n, err := store.OfficeMemberCount(context.TODO(), tx, key.VolumeID, key.LinkID)
+		if err != nil {
 			return err
 		}
 		if n >= lim.MaxRoomConns {
 			return officerelay.ErrFull
 		}
-		m.ID = int(last + 1)
+		m.ID = int(room.LastMember + 1)
 		if r := []rune(m.Name); len(r) > maxMemberName {
 			m.Name = string(r[:maxMemberName])
 		}
-		write := 0
-		if m.Write {
-			write = 1
-		}
-		if _, err := tx.Exec(`INSERT INTO office_members(volume_id, link_id, id, user_id, name, write, server, seen) VALUES(?,?,?,?,?,?,?,`+dbNow+`)`,
-			key.VolumeID, key.LinkID, m.ID, m.User, m.Name, write, o.server); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE office_rooms SET last_member=?, empty_since=0 WHERE volume_id=? AND link_id=?`, m.ID, key.VolumeID, key.LinkID); err != nil {
+		if err := store.AddOfficeMember(context.TODO(), tx, key.VolumeID, key.LinkID,
+			store.OfficeMember{ID: m.ID, User: m.User, Name: m.Name, Write: m.Write}, o.server); err != nil {
 			return err
 		}
 		st.You = m.ID
-		rows, err := tx.Query(`SELECT id, user_id, name, write FROM office_members WHERE volume_id=? AND link_id=? ORDER BY id`, key.VolumeID, key.LinkID)
+		members, err := store.OfficeMembers(context.TODO(), tx, key.VolumeID, key.LinkID)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var mm officerelay.Member
-			var w int
-			if err := rows.Scan(&mm.ID, &mm.User, &mm.Name, &w); err != nil {
-				rows.Close()
-				return err
-			}
-			mm.Write = w != 0
-			st.Members = append(st.Members, mm)
+		for _, mm := range members {
+			st.Members = append(st.Members, officerelay.Member{ID: mm.ID, User: mm.User, Name: mm.Name, Write: mm.Write})
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		rows, err = tx.Query(`SELECT seq, member, d FROM office_log WHERE volume_id=? AND link_id=? AND seq>? ORDER BY seq`, key.VolumeID, key.LinkID, st.CP.Seq)
+		log, err := store.OfficeLogAfter(context.TODO(), tx, key.VolumeID, key.LinkID, st.CP.Seq)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var e officerelay.Entry
-			if err := rows.Scan(&e.Seq, &e.From, &e.D); err != nil {
-				rows.Close()
-				return err
-			}
-			st.Log = append(st.Log, e)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
+		for _, e := range log {
+			st.Log = append(st.Log, officerelay.Entry{Seq: e.Seq, From: e.From, D: e.D})
 		}
 		return o.notify(ctx, tx, officeMsg{Volume: key.VolumeID, Link: key.LinkID, Kind: officerelay.EventJoin, Member: &m, Nonce: nonce})
 	})
@@ -190,22 +157,12 @@ func (o *officeRooms) Leave(key officerelay.Key, id int) error {
 // leaveTx removes a member, if it is still there, and tells everyone.
 func (o *officeRooms) leaveTx(ctx context.Context, tx *sql.Tx, key officerelay.Key, id int) error {
 	// The room's row first, as every other change takes it.
-	var one int
-	if err := tx.QueryRow(`SELECT 1 FROM office_rooms WHERE volume_id=? AND link_id=? FOR UPDATE`, key.VolumeID, key.LinkID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+	if _, err := store.LockOfficeRoom(context.TODO(), tx, key.VolumeID, key.LinkID); errors.Is(err, store.ErrNotFound) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	res, err := tx.Exec(`DELETE FROM office_members WHERE volume_id=? AND link_id=? AND id=?`, key.VolumeID, key.LinkID, id)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE office_rooms SET empty_since=`+dbNow+` WHERE volume_id=? AND link_id=?
-		AND NOT EXISTS (SELECT 1 FROM office_members WHERE volume_id=? AND link_id=?)`,
-		key.VolumeID, key.LinkID, key.VolumeID, key.LinkID); err != nil {
+	if ok, err := store.RemoveOfficeMember(context.TODO(), tx, key.VolumeID, key.LinkID, id); err != nil || !ok {
 		return err
 	}
 	return o.notify(ctx, tx, officeMsg{Volume: key.VolumeID, Link: key.LinkID, Kind: officerelay.EventLeave, ID: id})
@@ -220,8 +177,7 @@ func (o *officeRooms) Edit(key officerelay.Key, from int, d string, lim officere
 	// edits in different rooms fail to serialize.
 	{
 		ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), 5*time.Second)
-		var total int64
-		err := o.s.st.With(ctx).QueryRowContext(ctx, `SELECT COALESCE(SUM(log_bytes),0) FROM office_rooms WHERE volume_id=?`, key.VolumeID).Scan(&total)
+		total, err := store.OfficeVolumeLogBytes(ctx, o.s.st.With(ctx), key.VolumeID)
 		cancel()
 		if err != nil {
 			return err
@@ -231,30 +187,22 @@ func (o *officeRooms) Edit(key officerelay.Key, from int, d string, lim officere
 		}
 	}
 	return o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
-		var seq, entries, bytes int64
-		if err := tx.QueryRow(`SELECT seq, log_entries, log_bytes FROM office_rooms WHERE volume_id=? AND link_id=? FOR UPDATE`,
-			key.VolumeID, key.LinkID).Scan(&seq, &entries, &bytes); err != nil {
+		room, err := store.LockOfficeRoom(context.TODO(), tx, key.VolumeID, key.LinkID)
+		if err != nil {
 			return err
 		}
 		// Only from a member still in the room (one dropped as gone, whose
 		// server came back, reconnects first).
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM office_members WHERE volume_id=? AND link_id=? AND id=?`, key.VolumeID, key.LinkID, from).Scan(&n); err != nil {
+		if ok, err := store.IsOfficeMember(context.TODO(), tx, key.VolumeID, key.LinkID, from); err != nil {
 			return err
-		}
-		if n == 0 {
+		} else if !ok {
 			return officerelay.ErrLogLimit
 		}
-		if entries >= int64(lim.MaxLogEntries) || bytes+size > int64(lim.MaxLogBytes) {
+		if room.LogEntries >= int64(lim.MaxLogEntries) || room.LogBytes+size > int64(lim.MaxLogBytes) {
 			return officerelay.ErrLogLimit
 		}
-		seq++
-		if _, err := tx.Exec(`INSERT INTO office_log(volume_id, link_id, seq, member, d, created) VALUES(?,?,?,?,?,`+dbNow+`)`,
-			key.VolumeID, key.LinkID, seq, from, d); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE office_rooms SET seq=?, log_entries=log_entries+1, log_bytes=log_bytes+? WHERE volume_id=? AND link_id=?`,
-			seq, size, key.VolumeID, key.LinkID); err != nil {
+		seq := room.Seq + 1
+		if err := store.AppendOfficeLog(context.TODO(), tx, key.VolumeID, key.LinkID, seq, from, d); err != nil {
 			return err
 		}
 		return o.notify(ctx, tx, officeMsg{Volume: key.VolumeID, Link: key.LinkID, Kind: officerelay.EventEdit, Seq: seq, From: from, D: &d})
@@ -263,30 +211,21 @@ func (o *officeRooms) Edit(key officerelay.Key, from int, d string, lim officere
 
 func (o *officeRooms) Checkpoint(key officerelay.Key, from int, rev string, seq int64) error {
 	return o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
-		var last, cp int64
-		if err := tx.QueryRow(`SELECT seq, cp_seq FROM office_rooms WHERE volume_id=? AND link_id=? FOR UPDATE`,
-			key.VolumeID, key.LinkID).Scan(&last, &cp); errors.Is(err, sql.ErrNoRows) {
+		room, err := store.LockOfficeRoom(context.TODO(), tx, key.VolumeID, key.LinkID)
+		if errors.Is(err, store.ErrNotFound) {
 			return officerelay.ErrCheckpointRefused
 		} else if err != nil {
 			return err
 		}
-		if seq <= cp || seq > last {
+		if seq <= room.CPSeq || seq > room.Seq {
 			return officerelay.ErrCheckpointRefused
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM office_members WHERE volume_id=? AND link_id=? AND id=?`, key.VolumeID, key.LinkID, from).Scan(&n); err != nil {
+		if ok, err := store.IsOfficeMember(context.TODO(), tx, key.VolumeID, key.LinkID, from); err != nil {
 			return err
-		}
-		if n == 0 {
+		} else if !ok {
 			return officerelay.ErrCheckpointRefused // dropped as gone: it reconnects first
 		}
-		var entries, bytes int64
-		if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(d)),0) FROM office_log WHERE volume_id=? AND link_id=? AND seq>? AND seq<=?`,
-			key.VolumeID, key.LinkID, cp, seq).Scan(&entries, &bytes); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE office_rooms SET cp_rev=?, cp_seq=?, log_entries=log_entries-?, log_bytes=log_bytes-? WHERE volume_id=? AND link_id=?`,
-			rev, seq, entries, bytes, key.VolumeID, key.LinkID); err != nil {
+		if err := store.SetOfficeCheckpoint(context.TODO(), tx, key.VolumeID, key.LinkID, rev, room.CPSeq, seq); err != nil {
 			return err
 		}
 		return o.notify(ctx, tx, officeMsg{Volume: key.VolumeID, Link: key.LinkID, Kind: officerelay.EventCP, Rev: rev, Seq: seq})
@@ -311,105 +250,70 @@ func (o *officeRooms) Presence(key officerelay.Key, from int, d string) {
 func (o *officeRooms) Touch(key officerelay.Key, id int) bool {
 	ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), 5*time.Second)
 	defer cancel()
-	res, err := o.s.st.With(ctx).ExecContext(ctx, `UPDATE office_members SET seen=`+dbNow+` WHERE volume_id=? AND link_id=? AND id=? AND server=?`,
-		key.VolumeID, key.LinkID, id, o.server)
+	ok, err := store.TouchOfficeMember(ctx, o.s.st.With(ctx), key.VolumeID, key.LinkID, id, o.server)
 	if err != nil {
 		o.s.log.Error("office editor: touching a member", "err", err)
 		return true // asked again next time; the sweep decides
 	}
-	n, err := res.RowsAffected()
-	return err != nil || n > 0
+	return ok
 }
 
 // sweep drops members whose server stopped touching them, log rows well
 // past their checkpoint, and rooms empty for longer than the retention.
 // Every server runs it; each row goes once.
 func (o *officeRooms) sweep() error {
-	type gone struct {
-		key officerelay.Key
-		id  int
-	}
-	var stale []gone
 	ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), time.Minute)
 	defer cancel()
 	q := o.s.st.With(ctx)
-	var now int64
-	if err := q.QueryRowContext(ctx, `SELECT `+dbNow).Scan(&now); err != nil {
-		return err
-	}
-	rows, err := q.QueryContext(ctx, `SELECT volume_id, link_id, id FROM office_members WHERE seen<?`, now-officeMemberTTL)
+	now, err := store.DBNow(ctx, q)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var g gone
-		if err := rows.Scan(&g.key.VolumeID, &g.key.LinkID, &g.id); err != nil {
-			rows.Close()
-			return err
-		}
-		stale = append(stale, g)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	stale, err := store.StaleOfficeMembers(ctx, q, now-officeMemberTTL)
+	if err != nil {
 		return err
 	}
 	for _, g := range stale {
-		if err := o.tx(g.key, func(ctx context.Context, tx *sql.Tx) error {
+		key := officerelay.Key{VolumeID: g.VolumeID, LinkID: g.LinkID}
+		if err := o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
 			// Touched since it was read: still there.
-			var seen int64
-			if err := tx.QueryRow(`SELECT seen FROM office_members WHERE volume_id=? AND link_id=? AND id=?`, g.key.VolumeID, g.key.LinkID, g.id).Scan(&seen); errors.Is(err, sql.ErrNoRows) {
+			seen, err := store.OfficeMemberSeen(context.TODO(), tx, g)
+			if errors.Is(err, store.ErrNotFound) {
 				return nil
 			} else if err != nil || seen >= now-officeMemberTTL {
 				return err
 			}
-			return o.leaveTx(ctx, tx, g.key, g.id)
+			return o.leaveTx(ctx, tx, key, g.ID)
 		}); err != nil {
 			return err
 		}
 	}
-	if _, err := q.ExecContext(ctx, `DELETE FROM office_log l USING office_rooms r
-		WHERE l.volume_id=r.volume_id AND l.link_id=r.link_id AND l.seq<=r.cp_seq AND l.created<?`, now-officeLogGrace); err != nil {
+	if err := store.DropSavedOfficeLog(ctx, q, now-officeLogGrace); err != nil {
 		return err
 	}
 	// Rooms empty for longer than the retention, one at a time under the
 	// room's lock: a join may be reopening one meanwhile.
-	var old []officerelay.Key
-	rows, err = q.QueryContext(ctx, `SELECT volume_id, link_id FROM office_rooms WHERE empty_since>0 AND empty_since<?`, now-officeRoomRetention)
+	old, err := store.EmptyOfficeRooms(ctx, q, now-officeRoomRetention)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var k officerelay.Key
-		if err := rows.Scan(&k.VolumeID, &k.LinkID); err != nil {
-			rows.Close()
-			return err
-		}
-		old = append(old, k)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for _, k := range old {
-		if err := o.tx(k, func(ctx context.Context, tx *sql.Tx) error {
-			var empty int64
-			if err := tx.QueryRow(`SELECT empty_since FROM office_rooms WHERE volume_id=? AND link_id=? FOR UPDATE`, k.VolumeID, k.LinkID).Scan(&empty); errors.Is(err, sql.ErrNoRows) {
+		key := officerelay.Key{VolumeID: k.VolumeID, LinkID: k.LinkID}
+		if err := o.tx(key, func(ctx context.Context, tx *sql.Tx) error {
+			room, err := store.LockOfficeRoom(context.TODO(), tx, k.VolumeID, k.LinkID)
+			if errors.Is(err, store.ErrNotFound) {
 				return nil
 			} else if err != nil {
 				return err
 			}
-			var members int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM office_members WHERE volume_id=? AND link_id=?`, k.VolumeID, k.LinkID).Scan(&members); err != nil {
+			members, err := store.OfficeMemberCount(context.TODO(), tx, k.VolumeID, k.LinkID)
+			if err != nil {
 				return err
 			}
-			if empty == 0 || empty >= now-officeRoomRetention || members > 0 {
+			if room.EmptySince == 0 || room.EmptySince >= now-officeRoomRetention || members > 0 {
 				return nil // reopened
 			}
-			if _, err := tx.Exec(`DELETE FROM office_log WHERE volume_id=? AND link_id=?`, k.VolumeID, k.LinkID); err != nil {
-				return err
-			}
-			_, err := tx.Exec(`DELETE FROM office_rooms WHERE volume_id=? AND link_id=?`, k.VolumeID, k.LinkID)
-			return err
+			return store.DeleteOfficeRoom(context.TODO(), tx, k.VolumeID, k.LinkID)
 		}); err != nil {
 			return err
 		}
@@ -527,5 +431,7 @@ func (s *Server) officeDeliver(key officerelay.Key, m officeMsg) {
 func (s *Server) officeReadBack(m officeMsg, d *string) error {
 	ctx, cancel := context.WithTimeout(store.System(context.Background(), "office editor: rooms"), 10*time.Second)
 	defer cancel()
-	return s.st.With(ctx).QueryRowContext(ctx, `SELECT d FROM office_log WHERE volume_id=? AND link_id=? AND seq=?`, m.Volume, m.Link, m.Seq).Scan(d)
+	var err error
+	*d, err = store.OfficeLogEntryAt(ctx, s.st.With(ctx), m.Volume, m.Link, m.Seq)
+	return err
 }
