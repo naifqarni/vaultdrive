@@ -59,7 +59,7 @@ func CalendarEventsWithUIDs(ctx context.Context, q Querier, calendarID string, u
 
 func scanBusyEvents(rows *sql.Rows) ([]BusyEvent, error) {
 	defer rows.Close()
-	var out []BusyEvent
+	out := []BusyEvent{}
 	for rows.Next() {
 		var e BusyEvent
 		var fullDay int
@@ -125,7 +125,7 @@ func AlarmMembers(ctx context.Context, q Querier, calendarID string, perm int, m
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AlarmMember
+	out := []AlarmMember{}
 	for rows.Next() {
 		var m AlarmMember
 		if err := rows.Scan(&m.ID, &m.UserID, &m.PartDay, &m.FullDay, &m.UserSettings); err != nil {

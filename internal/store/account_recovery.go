@@ -53,7 +53,7 @@ func MnemonicKeys(ctx context.Context, q Querier, userID string) ([]MnemonicKey,
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MnemonicKey
+	out := []MnemonicKey{}
 	for rows.Next() {
 		var k MnemonicKey
 		if err := rows.Scan(&k.ID, &k.PrivateKey, &k.Salt); err != nil {
@@ -172,7 +172,7 @@ func RecoverySecrets(ctx context.Context, q Querier, userID string) ([]RecoveryS
 		return nil, err
 	}
 	defer rows.Close()
-	var out []RecoverySecret
+	out := []RecoverySecret{}
 	for rows.Next() {
 		var r RecoverySecret
 		if err := rows.Scan(&r.KeyID, &r.Secret, &r.Signature); err != nil {

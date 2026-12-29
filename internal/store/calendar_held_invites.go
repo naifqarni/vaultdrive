@@ -63,7 +63,7 @@ func UserHeldInvites(ctx context.Context, q Querier, userID string) ([]*HeldInvi
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*HeldInvite
+	out := []*HeldInvite{}
 	for rows.Next() {
 		h := HeldInvite{InviteeUserID: userID}
 		if err := rows.Scan(&h.ID, &h.SharedEventID, &h.AddressID, &h.SenderID, &h.KeyPacket, &h.Created, &h.Expires,

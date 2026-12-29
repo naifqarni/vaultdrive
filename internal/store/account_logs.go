@@ -32,7 +32,7 @@ func AuthLogs(ctx context.Context, q Querier, userID string, since int64, action
 		return 0, nil, err
 	}
 	defer rows.Close()
-	var out []AuthLogEntry
+	out := []AuthLogEntry{}
 	for rows.Next() {
 		var e AuthLogEntry
 		if err := rows.Scan(&e.Time, &e.Action, &e.IP, &e.TwoFactor); err != nil {
@@ -64,7 +64,7 @@ func SettingsContaining(ctx context.Context, q Querier, pattern string) ([]Setti
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SettingsRow
+	out := []SettingsRow{}
 	for rows.Next() {
 		var r SettingsRow
 		if err := rows.Scan(&r.UserID, &r.Data); err != nil {

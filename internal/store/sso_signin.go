@@ -53,7 +53,7 @@ func SSOProvidersByIssuer(ctx context.Context, q Querier, issuer string) ([]SSOP
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SSOProvider
+	out := []SSOProvider{}
 	for rows.Next() {
 		p, err := scanSSOProvider(rows)
 		if err != nil {

@@ -106,7 +106,7 @@ func CandidateGroups(ctx context.Context, q Querier, userID string) ([]ContactGr
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ContactGroup
+	out := []ContactGroup{}
 	for rows.Next() {
 		var g ContactGroup
 		if err := rows.Scan(&g.ID, &g.OwnerID, &g.Team, &g.Realm); err != nil {

@@ -80,7 +80,7 @@ func OrgLinks(ctx context.Context, q Querier, orgID string, active int, now int6
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OrgLink
+	out := []OrgLink{}
 	for rows.Next() {
 		var l OrgLink
 		if err := rows.Scan(&l.ID, &l.A, &l.B, &l.State, &l.Created, &l.Expires, &l.Accepted); err != nil {
@@ -154,7 +154,7 @@ func MembersAcross(ctx context.Context, q Querier, owner, other string) ([]Acros
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AcrossMember
+	out := []AcrossMember{}
 	for rows.Next() {
 		var r AcrossMember
 		if err := rows.Scan(&r.ID, &r.ShareID, &r.UserID, &r.Email); err != nil {

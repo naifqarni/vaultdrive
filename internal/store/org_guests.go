@@ -57,7 +57,7 @@ func TenantsInvitingEmail(ctx context.Context, q Querier, email string) ([]strin
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	out := []string{}
 	for rows.Next() {
 		var t string
 		var at int64
@@ -169,7 +169,7 @@ func OrgGuests(ctx context.Context, q Querier, orgID string) ([]Guest, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Guest
+	out := []Guest{}
 	for rows.Next() {
 		var g Guest
 		if err := rows.Scan(&g.ID, &g.Name, &g.Created, &g.Shares, &g.Pending, &g.Keys); err != nil {

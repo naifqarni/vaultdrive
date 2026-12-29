@@ -44,7 +44,7 @@ func OrgMemberSessionRules(ctx context.Context, q Querier, orgID string) ([]Memb
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MemberSessionRule
+	out := []MemberSessionRule{}
 	for rows.Next() {
 		var r MemberSessionRule
 		if err := rows.Scan(&r.MemberID, &r.Exempt, &r.Web, &r.Device, &r.Updated); err != nil {
@@ -89,7 +89,7 @@ func UserSessions(ctx context.Context, q Querier, userID string) ([]UserSession,
 		return nil, err
 	}
 	defer rows.Close()
-	var out []UserSession
+	out := []UserSession{}
 	for rows.Next() {
 		var r UserSession
 		if err := rows.Scan(&r.UID, &r.Created, &r.Seen, &r.Rotated, &r.Parent, &r.SignIn, &r.Kind, &r.AppVersion, &r.Pending, &r.ByAdmin, &r.Label, &r.Limit); err != nil {

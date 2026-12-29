@@ -53,7 +53,7 @@ func Revisions(ctx context.Context, q Querier, linkID string) ([]*Revision, erro
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Revision
+	out := []*Revision{}
 	for rows.Next() {
 		v, err := ScanRevision(rows)
 		if err != nil {
@@ -78,7 +78,7 @@ func Thumbnails(ctx context.Context, q Querier, revisionID string) ([]Thumbnail,
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Thumbnail
+	out := []Thumbnail{}
 	for rows.Next() {
 		var t Thumbnail
 		if err := rows.Scan(&t.ID, &t.Type, &t.Hash, &t.Size); err != nil {
@@ -105,7 +105,7 @@ func RevisionBlocks(ctx context.Context, q Querier, revisionID string, from, lim
 		return nil, err
 	}
 	defer rows.Close()
-	var out []RevisionBlock
+	out := []RevisionBlock{}
 	for rows.Next() {
 		var b RevisionBlock
 		if err := rows.Scan(&b.ID, &b.Index, &b.Hash, &b.EncSignature, &b.SigEmail); err != nil {

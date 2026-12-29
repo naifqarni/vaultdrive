@@ -25,7 +25,7 @@ func CalendarKeys(ctx context.Context, q Querier, calendarID string) ([]Calendar
 		return nil, err
 	}
 	defer rows.Close()
-	var out []CalendarKey
+	out := []CalendarKey{}
 	for rows.Next() {
 		k := CalendarKey{CalendarID: calendarID}
 		if err := rows.Scan(&k.ID, &k.PassphraseID, &k.PrivateKey, &k.Flags); err != nil {
@@ -111,7 +111,7 @@ func CalendarPassphrases(ctx context.Context, q Querier, calendarID string) ([]C
 		return nil, err
 	}
 	defer rows.Close()
-	var out []CalendarPassphrase
+	out := []CalendarPassphrase{}
 	for rows.Next() {
 		var p CalendarPassphrase
 		if err := rows.Scan(&p.ID, &p.Flags); err != nil {

@@ -65,7 +65,7 @@ func HeldOrgVolumes(ctx context.Context, q Querier, orgID, userID string) ([]Hel
 		return nil, err
 	}
 	defer rows.Close()
-	var out []HeldVolume
+	out := []HeldVolume{}
 	for rows.Next() {
 		var v HeldVolume
 		if err := rows.Scan(&v.ID, &v.ShareID); err != nil {
@@ -144,7 +144,7 @@ func LeaverMemberships(ctx context.Context, q Querier, orgID, userID string) ([]
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Membership
+	out := []Membership{}
 	for rows.Next() {
 		var m Membership
 		if err := rows.Scan(&m.ID, &m.ShareID, &m.Email); err != nil {
@@ -180,7 +180,7 @@ func publicLinkRefs(ctx context.Context, q Querier, query string, args ...any) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []PublicLinkRef
+	out := []PublicLinkRef{}
 	for rows.Next() {
 		var r PublicLinkRef
 		if err := rows.Scan(&r.ID, &r.ShareID, &r.VolumeID, &r.LinkID); err != nil {
@@ -220,7 +220,7 @@ func OwnedCalendarURLs(ctx context.Context, q Querier, userID string) ([]Calenda
 		return nil, err
 	}
 	defer rows.Close()
-	var out []CalendarURLRef
+	out := []CalendarURLRef{}
 	for rows.Next() {
 		var r CalendarURLRef
 		if err := rows.Scan(&r.ID, &r.CalendarID); err != nil {

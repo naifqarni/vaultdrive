@@ -54,7 +54,7 @@ func OrphanBlocks(ctx context.Context, q Querier) ([]OrphanBlock, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OrphanBlock
+	out := []OrphanBlock{}
 	for rows.Next() {
 		var b OrphanBlock
 		if err := rows.Scan(&b.ID, &b.StorageKey); err != nil {
@@ -90,7 +90,7 @@ func TrashPage(ctx context.Context, q Querier, volumeID string, limit, offset in
 		return nil, err
 	}
 	defer rows.Close()
-	var out []TrashItem
+	out := []TrashItem{}
 	for rows.Next() {
 		var t TrashItem
 		var parent sql.NullString
@@ -110,7 +110,7 @@ func TrashedLinks(ctx context.Context, q Querier, volumeID string) ([]*Link, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Link
+	out := []*Link{}
 	for rows.Next() {
 		l, err := ScanLink(rows)
 		if err != nil {

@@ -95,7 +95,7 @@ func OrgEvents(ctx context.Context, q Querier, f OrgEventFilter) ([]OrgEvent, in
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []OrgEvent
+	out := []OrgEvent{}
 	for rows.Next() {
 		var r OrgEvent
 		if err := rows.Scan(&r.At, &r.Action, &r.Target, &r.IP, &r.Email, &r.Display); err != nil {

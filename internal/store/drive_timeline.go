@@ -131,7 +131,7 @@ func Timeline(ctx context.Context, q Querier, t TimelineQuery) ([]TimelinePhoto,
 		return nil, err
 	}
 	defer rows.Close()
-	var out []TimelinePhoto
+	out := []TimelinePhoto{}
 	for rows.Next() {
 		var p TimelinePhoto
 		if err := rows.Scan(&p.LinkID, &p.RevisionID, &p.Hash, &p.CaptureTime, &p.ContentHash); err != nil {

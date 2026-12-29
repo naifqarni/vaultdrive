@@ -118,7 +118,7 @@ func AlbumItems(ctx context.Context, q Querier, albumID, volumeID string) ([]Alb
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AlbumItem
+	out := []AlbumItem{}
 	for rows.Next() {
 		var it AlbumItem
 		var child int
@@ -200,7 +200,7 @@ func SharedAlbums(ctx context.Context, q Querier, userID string, after int64, li
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AlbumRef
+	out := []AlbumRef{}
 	for rows.Next() {
 		var r AlbumRef
 		var seq int64

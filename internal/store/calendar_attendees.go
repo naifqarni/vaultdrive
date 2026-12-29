@@ -30,7 +30,7 @@ func SharedAttendees(ctx context.Context, q Querier, sharedID string, offset, li
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*CalendarAttendee
+	out := []*CalendarAttendee{}
 	for rows.Next() {
 		var a CalendarAttendee
 		if err := rows.Scan(&a.ID, &a.Token, &a.Status, &a.UpdateTime, &a.Comment); err != nil {

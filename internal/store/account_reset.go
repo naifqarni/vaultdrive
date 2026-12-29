@@ -154,7 +154,7 @@ func ResetUserKeys(ctx context.Context, q Querier, userID string) ([]ResetUserKe
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ResetUserKey
+	out := []ResetUserKey{}
 	for rows.Next() {
 		var k ResetUserKey
 		if err := rows.Scan(&k.ID, &k.PrivateKey, &k.Primary, &k.Active); err != nil {
@@ -180,7 +180,7 @@ func OwnSessionStarts(ctx context.Context, q Querier, userID string) ([]SessionS
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SessionStart
+	out := []SessionStart{}
 	for rows.Next() {
 		var st SessionStart
 		if err := rows.Scan(&st.Created, &st.AppVersion); err != nil {

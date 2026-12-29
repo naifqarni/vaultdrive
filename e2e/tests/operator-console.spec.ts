@@ -256,6 +256,12 @@ test('c2. Operators: a new API token is shown once, and works', async () => {
     await page.getByRole('textbox', { name: 'Label' }).fill(`ci-${run}`);
     await page.getByRole('spinbutton', { name: 'Days' }).fill('1');
     await page.getByRole('button', { name: 'Make token' }).click();
+    // A token outlives the session that made it, so the operator confirms with their password
+    // and a code (confirmOperator).
+    const confirm = page.locator('#dialog form');
+    await confirm.getByLabel('Your password').fill(operatorPassword);
+    await confirm.getByLabel('Code from your authenticator app').fill(await freshCode());
+    await confirm.getByRole('button', { name: 'Make token' }).click();
     // The page is drawn again with the new token in its list; the secret stays on screen.
     const secret = page.locator('#page code.secret');
     await expect(secret).toHaveText(/^vdop_/, { timeout: 15_000 });

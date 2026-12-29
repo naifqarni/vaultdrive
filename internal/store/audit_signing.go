@@ -73,7 +73,7 @@ func AuditHeadsToSign(ctx context.Context, q Querier) ([]AuditHeadToSign, error)
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AuditHeadToSign
+	out := []AuditHeadToSign{}
 	for rows.Next() {
 		var h AuditHeadToSign
 		if err := rows.Scan(&h.Tenant, &h.SignedSeq, &h.Grown); err != nil {
@@ -110,7 +110,7 @@ func AuditCheckpointsDue(ctx context.Context, q Querier, cutoff int64) ([]auditc
 		return nil, err
 	}
 	defer rows.Close()
-	var out []auditchain.Checkpoint
+	out := []auditchain.Checkpoint{}
 	for rows.Next() {
 		var c auditchain.Checkpoint
 		if err := rows.Scan(&c.Tenant, &c.Seq, &c.Hash, &c.Time, &c.KeyID, &c.Signature); err != nil {

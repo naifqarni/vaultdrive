@@ -27,7 +27,7 @@ func Devices(ctx context.Context, q Querier, userID string) ([]Device, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Device
+	out := []Device{}
 	for rows.Next() {
 		d := Device{UserID: userID}
 		if err := rows.Scan(&d.ID, &d.VolumeID, &d.ShareID, &d.LinkID, &d.Type, &d.SyncState, &d.Name, &d.LastSync, &d.Created, &d.Modified); err != nil {

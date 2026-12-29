@@ -88,7 +88,7 @@ func ShareMembers(ctx context.Context, q Querier, shareID string) ([]ShareMember
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ShareMember
+	out := []ShareMember{}
 	for rows.Next() {
 		var m ShareMember
 		if err := rows.Scan(&m.ID, &m.UserID, &m.Email, &m.Perms, &m.Created); err != nil {

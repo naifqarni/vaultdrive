@@ -456,7 +456,7 @@ type sealedRow struct {
 // sealedRows reads every non-empty value of the inventory's columns.
 func (s *Store) sealedRows(ctx context.Context) ([]sealedRow, error) {
 	q := s.With(System(ctx, "secrets at rest"))
-	var out []sealedRow
+	out := []sealedRow{}
 	for _, c := range sealedColumns {
 		rows, err := q.QueryContext(ctx, `SELECT `+c.id+`, `+c.column+` FROM `+c.table+` WHERE `+c.column+` IS NOT NULL`)
 		if err != nil {

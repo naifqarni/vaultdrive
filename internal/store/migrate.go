@@ -52,7 +52,7 @@ func parseMigrations(fsys fs.FS, dir string) ([]Migration, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Migration
+	out := []Migration{}
 	seen := map[int64]string{}
 	for _, e := range entries {
 		m := reMigrationFile.FindStringSubmatch(e.Name())
@@ -128,7 +128,7 @@ func applied(q querier) (map[int64]bool, error) {
 // migrated by a newer vaultdrive.
 func pendingFrom(all []Migration, done map[int64]bool) ([]Migration, error) {
 	known := map[int64]bool{}
-	var out []Migration
+	out := []Migration{}
 	for _, m := range all {
 		known[m.Version] = true
 		if !done[m.Version] {

@@ -28,7 +28,7 @@ func RealmRoleMembers(ctx context.Context, q Querier, orgID string) ([]RealmRole
 		return nil, err
 	}
 	defer rows.Close()
-	var out []RealmRoleMember
+	out := []RealmRoleMember{}
 	for rows.Next() {
 		var m RealmRoleMember
 		if err := rows.Scan(&m.MemberID, &m.UserID, &m.Email, &m.Role, &m.KeyState, &m.ByIdP); err != nil {
@@ -153,7 +153,7 @@ func RealmTeamLabels(ctx context.Context, q Querier, prefix string) ([]RealmTeam
 		return nil, err
 	}
 	defer rows.Close()
-	var out []RealmTeamLabel
+	out := []RealmTeamLabel{}
 	for rows.Next() {
 		var l RealmTeamLabel
 		if err := rows.Scan(&l.ID, &l.UserID, &l.Name, &l.Key); err != nil {

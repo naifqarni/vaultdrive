@@ -63,7 +63,7 @@ func OrgMembers(ctx context.Context, q Querier, orgID, onlyMember string, limit,
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var list []OrgMember
+	list := []OrgMember{}
 	for rows.Next() {
 		r, err := scanOrgMember(rows)
 		if err != nil {
@@ -100,7 +100,7 @@ func MemberUserKeys(ctx context.Context, q Querier, userID string) ([]MemberUser
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MemberUserKey
+	out := []MemberUserKey{}
 	for rows.Next() {
 		var k MemberUserKey
 		if err := rows.Scan(&k.ID, &k.PrivateKey, &k.Primary, &k.Active, &k.OrgPrivateKey, &k.OrgToken); err != nil {
@@ -121,7 +121,7 @@ func UserAddressesInOrder(ctx context.Context, q Querier, userID string) ([]IDEm
 		return nil, err
 	}
 	defer rows.Close()
-	var out []IDEmail
+	out := []IDEmail{}
 	for rows.Next() {
 		var a IDEmail
 		if err := rows.Scan(&a.ID, &a.Email); err != nil {

@@ -205,7 +205,7 @@ func PhotoAlbumEntries(ctx context.Context, q Querier, linkID string) ([]AlbumEn
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AlbumEntry
+	out := []AlbumEntry{}
 	for rows.Next() {
 		var e AlbumEntry
 		if err := rows.Scan(&e.AlbumID, &e.Hash, &e.ContentHash, &e.Added); err != nil {

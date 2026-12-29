@@ -56,7 +56,7 @@ func OrgLegalHolds(ctx context.Context, q Querier, orgID string) ([]LegalHold, e
 		return nil, err
 	}
 	defer rows.Close()
-	var out []LegalHold
+	out := []LegalHold{}
 	for rows.Next() {
 		h, err := scanHold(rows)
 		if err != nil {

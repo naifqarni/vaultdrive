@@ -56,7 +56,7 @@ func Bookmarks(ctx context.Context, q Querier, userID string) ([]Bookmark, error
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Bookmark
+	out := []Bookmark{}
 	for rows.Next() {
 		b := Bookmark{UserID: userID}
 		if err := rows.Scan(&b.ShareURLID, &b.EncryptedURLPassword, &b.AddressID, &b.AddressKeyID, &b.Created, &b.Modified); err != nil {

@@ -18,7 +18,7 @@ func strings1(ctx context.Context, q Querier, query string, args ...any) ([]stri
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	out := []string{}
 	for rows.Next() {
 		var s string
 		if err := rows.Scan(&s); err != nil {

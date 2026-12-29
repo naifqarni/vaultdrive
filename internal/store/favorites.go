@@ -28,7 +28,7 @@ func Favorites(ctx context.Context, q Querier, userID string) ([]Favorite, error
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Favorite
+	out := []Favorite{}
 	for rows.Next() {
 		var f Favorite
 		if err := rows.Scan(&f.VolumeID, &f.LinkID, &f.Created, &f.LinkState); err != nil {
