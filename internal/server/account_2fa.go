@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
@@ -95,19 +96,11 @@ func (s *Server) account2FARoutes() {
 // A database error is returned, never read as "no limit": callers refuse
 // the request rather than treat a limited session as a full one.
 func (s *Server) sessionLimit(uid string) (string, error) {
-	var kind string
-	err := s.st.DB.QueryRow(`SELECT kind FROM session_limits WHERE uid=?`, uid).Scan(&kind)
-	return kind, ignoreNoRows(err)
+	return store.SessionLimitKind(context.TODO(), s.st.DB, uid)
 }
 
 func (s *Server) setSessionLimit(uid, kind string) error {
-	if kind == "" {
-		_, err := s.st.DB.Exec(`DELETE FROM session_limits WHERE uid=?`, uid)
-		return err
-	}
-	_, err := s.st.DB.Exec(`INSERT INTO session_limits(uid,kind) VALUES(?,?)
-		ON CONFLICT(uid) DO UPDATE SET kind=excluded.kind`, uid, kind)
-	return err
+	return store.SetSessionLimitKind(context.TODO(), s.st.DB, uid, kind)
 }
 
 // checkLimit refuses a route that a limited session may not call.
@@ -143,10 +136,7 @@ func (s *Server) checkLimit(c *ctx, kind string) error {
 
 // twoFactorEnabled returns the 2FA.Enabled bitmask of a user.
 func (s *Server) twoFactorEnabled(userID string) (int, error) {
-	var totp, keys int
-	err := s.st.DB.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM totp WHERE user_id=?1 AND secret IS NOT NULL),
-		(SELECT COUNT(*) FROM fido2_keys WHERE user_id=?1)`, userID).Scan(&totp, &keys)
+	totp, keys, err := store.SecondFactorCounts(context.TODO(), s.st.DB, userID)
 	enabled := 0
 	if totp > 0 {
 		enabled |= twoFactorTOTP
@@ -235,8 +225,7 @@ func (s *Server) authSecondFactor(c *ctx) (J, error) {
 		}
 		// When, for reactivating the recovery phrase right after sign-in
 		// (setMnemonic). It does not unlock the "password" scope.
-		if _, err := c.db().Exec(`INSERT INTO session_info(uid,second_factor_at) VALUES(?,?)
-			ON CONFLICT(uid) DO UPDATE SET second_factor_at=excluded.second_factor_at`, c.uid, store.Now()); err != nil {
+		if err := store.SetSecondFactorAt(c.Context(), c.db(), c.uid, store.Now()); err != nil {
 			return nil, err
 		}
 	}
@@ -310,8 +299,8 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 // signInSecondFactorRecent reports whether the session gave its second
 // factor to sign in within the "password" scope's lifetime.
 func (s *Server) signInSecondFactorRecent(c *ctx) bool {
-	var at int64
-	if err := c.db().QueryRow(`SELECT second_factor_at FROM session_info WHERE uid=?`, c.uid).Scan(&at); err != nil {
+	at, err := store.SecondFactorAt(c.Context(), c.db(), c.uid)
+	if err != nil {
 		return false // no row, or the database failed: not proven
 	}
 	return at > 0 && at >= time.Now().Add(-passwordScopeTTL).Unix()
@@ -327,17 +316,15 @@ func (s *Server) hasTwoFactorScope(c *ctx) bool {
 	if enabled == 0 {
 		return true
 	}
-	var until int64
-	if err := c.db().QueryRow(`SELECT until FROM session_scope_2fa WHERE uid=?`, c.uid).Scan(&until); err != nil {
+	until, err := store.TwoFactorScopeUntil(c.Context(), c.db(), c.uid)
+	if err != nil {
 		return false // no row, or the database failed: not proven
 	}
 	return until >= store.Now()
 }
 
 func (s *Server) grantTwoFactorScope(uid string, until int64) error {
-	_, err := s.st.DB.Exec(`INSERT INTO session_scope_2fa(uid,until) VALUES(?,?)
-		ON CONFLICT(uid) DO UPDATE SET until=excluded.until`, uid, until)
-	return err
+	return store.GrantTwoFactorScope(context.TODO(), s.st.DB, uid, until)
 }
 
 // TOTP (RFC 6238 with SHA-1, 6 digits, 30 second steps, as the web client
@@ -386,10 +373,9 @@ func isDigits(s string) bool {
 func (s *Server) checkTOTPOrRecoveryCode(userID, code string) (bool, error) {
 	code = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(code), " ", ""))
 	if isDigits(code) && len(code) == totpDigits {
-		var secret string
-		var last int64
-		err := s.st.DB.QueryRow(`SELECT secret, last_step FROM totp WHERE user_id=? AND secret IS NOT NULL`, userID).Scan(&secret, &last)
-		if errors.Is(err, sql.ErrNoRows) {
+		cx := context.TODO()
+		secret, last, err := store.TOTPSeed(cx, s.st.DB, userID)
+		if errors.Is(err, store.ErrNotFound) {
 			return false, nil
 		}
 		if err != nil {
@@ -406,19 +392,9 @@ func (s *Server) checkTOTPOrRecoveryCode(userID, code string) (bool, error) {
 			return false, nil
 		}
 		// The step is recorded only if no other request used it meanwhile.
-		res, err := s.st.DB.Exec(`UPDATE totp SET last_step=? WHERE user_id=? AND last_step<?`, step, userID, step)
-		if err != nil {
-			return false, err
-		}
-		n, _ := res.RowsAffected()
-		return n == 1, nil
+		return store.UseTOTPStep(cx, s.st.DB, userID, step)
 	}
-	res, err := s.st.DB.Exec(`DELETE FROM totp_recovery_codes WHERE user_id=? AND code_hash=?`, userID, hashToken(code))
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	return store.SpendRecoveryCode(context.TODO(), s.st.DB, userID, hashToken(code))
 }
 
 func (s *Server) totpSecret(c *ctx) (J, error) {
@@ -438,8 +414,7 @@ func (s *Server) totpSecret(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.db().Exec(`INSERT INTO totp(user_id,pending) VALUES(?,?)
-		ON CONFLICT(user_id) DO UPDATE SET pending=excluded.pending`, c.userID, sealed); err != nil {
+	if err := store.SetPendingTOTP(c.Context(), c.db(), c.userID, sealed); err != nil {
 		return nil, err
 	}
 	return J{"Secret": secret}, nil
@@ -457,10 +432,8 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pending sql.NullString
-	var secret sql.NullString
-	err = c.db().QueryRow(`SELECT pending, secret FROM totp WHERE user_id=?`, c.userID).Scan(&pending, &secret)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	pending, secret, err := store.TOTPState(c.Context(), c.db(), c.userID)
+	if err != nil {
 		return nil, err
 	}
 	if secret.Valid {
@@ -479,13 +452,14 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 	}
 	codes := make([]string, recoveryCodeCount)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE totp SET secret=pending, pending=NULL, last_step=? WHERE user_id=?`, step, c.userID); err != nil {
+		cx := context.TODO()
+		if err := store.ConfirmTOTP(cx, tx, c.userID, step); err != nil {
 			return err
 		}
 		if err := clearTwoFactorReset(tx, c.userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM totp_recovery_codes WHERE user_id=?`, c.userID); err != nil {
+		if err := store.DeleteRecoveryCodes(cx, tx, c.userID); err != nil {
 			return err
 		}
 		for i := range codes {
@@ -494,7 +468,7 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 				return err
 			}
 			codes[i] = hex.EncodeToString(b)
-			if _, err := tx.Exec(`INSERT INTO totp_recovery_codes(user_id,code_hash) VALUES(?,?)`, c.userID, hashToken(codes[i])); err != nil {
+			if err := store.AddRecoveryCode(cx, tx, c.userID, hashToken(codes[i])); err != nil {
 				return err
 			}
 		}
@@ -528,11 +502,7 @@ func (s *Server) settingsResponse(userID, proof string) (J, error) {
 }
 
 func (s *Server) removeTOTP(tx *sql.Tx, userID string) error {
-	if _, err := tx.Exec(`DELETE FROM totp WHERE user_id=?`, userID); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`DELETE FROM totp_recovery_codes WHERE user_id=?`, userID)
-	return err
+	return store.DeleteTOTP(context.TODO(), tx, userID)
 }
 
 func (s *Server) disableTOTP(c *ctx) (J, error) {
@@ -570,8 +540,7 @@ func (s *Server) disableTwoFactor(c *ctx) (J, error) {
 		if err := s.removeTOTP(tx, c.userID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`DELETE FROM fido2_keys WHERE user_id=?`, c.userID)
-		return err
+		return store.DeleteSecurityKeys(context.TODO(), tx, c.userID)
 	})
 	if err != nil {
 		return nil, err
@@ -590,14 +559,14 @@ func (s *Server) disableTwoFactor(c *ctx) (J, error) {
 // they opened as members of their organization): whoever holds one signs
 // in again, with the password and without the factor, as the user will.
 func DisableTwoFactor(st *store.Store, userName string) error {
-	var userID, tenant string
-	if err := st.DB.QueryRow(`SELECT id, tenant_id FROM users WHERE name=?`, userName).Scan(&userID, &tenant); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	userID, tenant, err := store.UserIDAndTenant(context.TODO(), st.DB, userName)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("no user %q", userName)
 		}
 		return err
 	}
-	err := st.Tx(func(tx *sql.Tx) error {
+	err = st.Tx(func(tx *sql.Tx) error {
 		if err := resetSecondFactorsTx(tx, userID, time.Now().Unix()); err != nil {
 			return err
 		}
