@@ -141,4 +141,16 @@ func TestAccountExtras(t *testing.T) {
 	if !try("a1", "a2", "a3") {
 		t.Fatal("refused a second order")
 	}
+	// A negative place (left by the old reorder) doesn't block a new order.
+	if _, err := q.ExecContext(ctx, `UPDATE addresses SET ord=-3 WHERE id='a3'`); err != nil {
+		t.Fatal(err)
+	}
+	if !try("a2", "a3", "a1") {
+		t.Fatal("refused a full list over a negative place")
+	}
+	var ords []string
+	if ords, err = strings1(ctx, q, `SELECT id || ':' || ord FROM addresses WHERE user_id='u1' ORDER BY ord`); err != nil ||
+		len(ords) != 3 || ords[0] != "a2:1" || ords[1] != "a3:2" || ords[2] != "a1:3" {
+		t.Fatalf("places: %v %v", ords, err)
+	}
 }

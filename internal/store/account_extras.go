@@ -125,16 +125,24 @@ func UserAddressCount(ctx context.Context, q Querier, userID string) (int, error
 // OrderAddresses puts an account's addresses in the order given, which
 // must name each of them exactly once. It reports false, changing nothing
 // it keeps, when the list doesn't: run it in a transaction and roll back.
-// Places are 1, 2, ...: while it runs, the moved addresses hold negative
-// ones, so an address named twice is caught.
+// Places become 1, 2, ..., whatever they were before.
 func OrderAddresses(ctx context.Context, q Querier, userID string, ids []string) (bool, error) {
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			return false, nil
+		}
+		seen[id] = true
+	}
 	ctx = ctxWrite(ctx)
 	n, err := UserAddressCount(ctx, q, userID)
 	if err != nil || n != len(ids) {
 		return false, err
 	}
+	// As many distinct IDs as addresses, each one the account's: every
+	// address is named once.
 	for i, id := range ids {
-		res, err := q.ExecContext(ctx, `UPDATE addresses SET ord=? WHERE id=? AND user_id=? AND ord>=0`, -1-i, id, userID)
+		res, err := q.ExecContext(ctx, `UPDATE addresses SET ord=? WHERE id=? AND user_id=?`, i+1, id, userID)
 		if err != nil {
 			return false, err
 		}
@@ -143,6 +151,5 @@ func OrderAddresses(ctx context.Context, q Querier, userID string, ids []string)
 			return false, err
 		}
 	}
-	_, err = q.ExecContext(ctx, `UPDATE addresses SET ord=-ord WHERE user_id=?`, userID)
-	return err == nil, err
+	return true, nil
 }
