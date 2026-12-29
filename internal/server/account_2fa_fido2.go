@@ -16,6 +16,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -139,20 +140,15 @@ type registeredKey struct {
 }
 
 func (s *Server) listKeys(userID string) ([]registeredKey, error) {
-	rows, err := s.st.DB.Query(`SELECT id, name, format FROM fido2_keys WHERE user_id=? ORDER BY created, id`, userID)
+	keys, err := store.SecurityKeys(context.TODO(), s.st.DB, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []registeredKey
-	for rows.Next() {
-		var k registeredKey
-		if err := rows.Scan(&k.id, &k.name, &k.format); err != nil {
-			return nil, err
-		}
-		out = append(out, k)
+	for _, k := range keys {
+		out = append(out, registeredKey{id: k.ID, name: k.Name, format: k.Format})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func credentialIDBytes(id string) []byte {
@@ -212,8 +208,11 @@ func (s *Server) fido2RegistrationOptions(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var name string
-	if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
+	name, err := store.UserName(c.Context(), c.db(), c.userID)
+	if errors.Is(err, store.ErrNotFound) {
+		err = fmt.Errorf("no account %s for a signed-in session", c.userID)
+	}
+	if err != nil {
 		return nil, err
 	}
 	selection := J{"requireResidentKey": false, "residentKey": "discouraged", "userVerification": "discouraged"}
@@ -362,22 +361,22 @@ func (s *Server) fido2Register(c *ctx) (J, error) {
 	}
 	id := base64.RawURLEncoding.EncodeToString(ad.credID)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM fido2_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+		cx := context.TODO()
+		n, err := store.SecurityKeyCount(cx, tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if n >= maxSecurityKeys {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Too many security keys")
 		}
-		var exists int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM fido2_keys WHERE id=?`, id).Scan(&exists); err != nil {
+		exists, err := store.SecurityKeyRegistered(cx, tx, id)
+		if err != nil {
 			return err
 		}
-		if exists > 0 {
+		if exists {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "This security key is already registered")
 		}
-		if _, err := tx.Exec(`INSERT INTO fido2_keys(id,user_id,public_key,name,format,sign_count,created) VALUES(?,?,?,?,?,?,?)`,
-			id, c.userID, ad.coseKey, req.Name, format, ad.signCount, store.Now()); err != nil {
+		if err := store.AddSecurityKey(cx, tx, id, c.userID, ad.coseKey, req.Name, format, ad.signCount, store.Now()); err != nil {
 			return err
 		}
 		return clearTwoFactorReset(tx, c.userID)
@@ -400,12 +399,8 @@ func (s *Server) fido2Remove(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := c.db().Exec(`DELETE FROM fido2_keys WHERE id=? AND user_id=?`, c.r.PathValue("credentialID"), c.userID)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, errNotFound
+	if err := store.DeleteSecurityKey(c.Context(), c.db(), c.userID, c.r.PathValue("credentialID")); err != nil {
+		return nil, notFound(err)
 	}
 	return s.settingsResponse(c.userID, proof)
 }
@@ -419,12 +414,8 @@ func (s *Server) fido2Rename(c *ctx) (J, error) {
 	if req.Name == "" || len(req.Name) > maxKeyNameLength {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid security key name")
 	}
-	res, err := c.db().Exec(`UPDATE fido2_keys SET name=? WHERE id=? AND user_id=?`, req.Name, c.r.PathValue("credentialID"), c.userID)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, errNotFound
+	if err := store.RenameSecurityKey(c.Context(), c.db(), c.userID, c.r.PathValue("credentialID"), req.Name); err != nil {
+		return nil, notFound(err)
 	}
 	return s.settingsResponse(c.userID, "")
 }
@@ -440,10 +431,8 @@ func (s *Server) verifyFIDO2Assertion(c *ctx, userID string, a *fido2Assertion) 
 		return false, errFIDO2
 	}
 	id := base64.RawURLEncoding.EncodeToString(credID)
-	var coseRaw []byte
-	var count int64
-	err := c.db().QueryRow(`SELECT public_key, sign_count FROM fido2_keys WHERE id=? AND user_id=?`, id, userID).Scan(&coseRaw, &count)
-	if errors.Is(err, sql.ErrNoRows) {
+	coseRaw, count, err := store.SecurityKeyForAssertion(c.Context(), c.db(), userID, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -469,8 +458,8 @@ func (s *Server) verifyFIDO2Assertion(c *ctx, userID string, a *fido2Assertion) 
 	if !key.verify(append(append([]byte{}, adRaw...), cdHash[:]...), sig) {
 		return false, nil
 	}
-	_, err = c.db().Exec(`UPDATE fido2_keys SET sign_count=? WHERE id=?`, ad.signCount, id)
-	return err == nil, err
+	// Two answers with the same counter: only the first gets through.
+	return store.AdvanceSignCount(c.Context(), c.db(), userID, id, ad.signCount)
 }
 
 // COSE public keys (RFC 9053) for the three algorithms offered at
