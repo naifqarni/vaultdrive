@@ -119,7 +119,10 @@ func UseChallenge(ctx context.Context, q Querier, challenge []byte, expires int6
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 // Kinds of one-time code.
@@ -154,7 +157,10 @@ func SpendCode(ctx context.Context, q Querier, kind, ident string, hash []byte) 
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 // DeleteCode forgets a code.

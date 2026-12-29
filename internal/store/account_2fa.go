@@ -96,7 +96,10 @@ func UseTOTPStep(ctx context.Context, q Querier, userID string, step int64) (boo
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 // SpendRecoveryCode deletes a user's recovery code with that hash, and
@@ -107,7 +110,10 @@ func SpendRecoveryCode(ctx context.Context, q Querier, userID, codeHash string) 
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 // SetPendingTOTP stores a sealed seed waiting to be confirmed.

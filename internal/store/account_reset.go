@@ -128,7 +128,10 @@ func SpendResetCode(ctx context.Context, q Querier, userID, channel, codeHash st
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 // DeleteResetCodeOn removes an account's reset code sent through channel.
