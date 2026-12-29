@@ -845,7 +845,7 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	taken, err := s.nameTaken(email)
+	taken, err := s.nameTaken(c.Context(), email)
 	if err != nil {
 		return nil, err
 	}

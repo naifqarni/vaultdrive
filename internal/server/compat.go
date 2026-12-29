@@ -104,7 +104,7 @@ func (s *Server) checkSignupCode(c *ctx) (J, error) {
 		}
 	}
 	if email != "" {
-		taken, err := s.nameTaken(email)
+		taken, err := s.nameTaken(c.Context(), email)
 		if err != nil {
 			return nil, err
 		}
