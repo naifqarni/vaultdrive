@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,7 +16,8 @@ import (
 // (docs/backup-restore.md).
 //
 // The store gets the secrets key (VAULTDRIVE_SECRETS_KEY, or the key file)
-// when there is one; only serve makes a new key file.
+// when there is one. On a database no server has used yet, a command
+// makes the default key file the way serve would (firstSecretsKey).
 func openStore(dir, db string) (*store.Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -31,10 +33,53 @@ func openStore(dir, db string) (*store.Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if keys == nil {
+		if keys, err = firstSecretsKey(st, dir); err != nil {
+			st.Close()
+			return nil, err
+		}
+	}
 	if keys != nil {
 		st.SetSecretsKeys(keys)
 	}
 	return st, nil
+}
+
+// firstSecretsKey makes the default key file DATA/secrets.key, as serve does
+// on its first start, for a command run on a database that no server has
+// tied to a key yet: "user add" before the first "serve" must seal the new
+// account's VRF key (account.LoadVRFKey). Only when no key is configured at
+// all (no VAULTDRIVE_SECRETS_KEY or VAULTDRIVE_SECRETS_KEY_FILE) and the
+// database has no key check row: a database a server has already used keeps
+// failing without its key, rather than getting a second one. CheckSecrets
+// then writes the check row and refuses if anything in the database was
+// sealed with another key, and the new file is removed again.
+func firstSecretsKey(st *store.Store, dir string) (*store.SecretsKeys, error) {
+	src := secretsKeySource(dir)
+	if src.Env != "" || src.File != "" {
+		return nil, nil
+	}
+	ctx := context.Background()
+	checked, err := st.SecretsKeyChecked(ctx)
+	if err != nil || checked {
+		return nil, err
+	}
+	keys, created, err := store.LoadSecretsKeys(src, true)
+	if err != nil {
+		return nil, err
+	}
+	st.SetSecretsKeys(keys)
+	if err := st.CheckSecrets(ctx); err != nil {
+		st.SetSecretsKeys(nil)
+		if created {
+			_ = os.Remove(src.Path())
+		}
+		return nil, err
+	}
+	if created {
+		fmt.Fprintf(os.Stderr, "made a new secrets key in %s: keep a copy apart from your backups (docs/backup-restore.md)\n", src.Path())
+	}
+	return keys, nil
 }
 
 // secretsKeySource is where the secrets key comes from: the environment
