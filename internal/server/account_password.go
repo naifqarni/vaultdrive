@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"net/http"
@@ -33,11 +34,7 @@ func (s *Server) accountPasswordRoutes() {
 		s.handle("PUT "+p, true, s.unlockScope)
 	}
 	s.handle("PUT /core/v4/users/lock", true, func(c *ctx) (J, error) {
-		if _, err := c.db().Exec(`DELETE FROM session_scope_2fa WHERE uid=?`, c.uid); err != nil {
-			return nil, err
-		}
-		_, err := c.db().Exec(`UPDATE session_info SET scope_until=0 WHERE uid=?`, c.uid)
-		return J{}, err
+		return J{}, store.LockSession(c.Context(), c.db(), c.uid)
 	})
 	for _, p := range []string{"/core/v4/auth/scopes", "/auth/v4/scopes"} {
 		s.handle("GET "+p, true, s.getScopes)
@@ -83,8 +80,8 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 }
 
 func (s *Server) hasPasswordScope(c *ctx) bool {
-	var until int64
-	if err := c.db().QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until); err != nil {
+	until, err := store.SessionScopeUntil(c.Context(), c.db(), c.uid)
+	if err != nil {
 		return false // no row, or the database failed: not unlocked
 	}
 	return until >= store.Now()
@@ -130,8 +127,7 @@ func (s *Server) unlockScope(c *ctx) (J, error) {
 		return nil, err
 	}
 	until := time.Now().Add(passwordScopeTTL).Unix()
-	if _, err := c.db().Exec(`INSERT INTO session_info(uid,scope_until) VALUES(?,?)
-		ON CONFLICT(uid) DO UPDATE SET scope_until=excluded.scope_until`, c.uid, until); err != nil {
+	if err := store.GrantPasswordScope(c.Context(), c.db(), c.uid, until); err != nil {
 		return nil, err
 	}
 	// An enroll-only session has no factor yet, so the factor scope would
@@ -218,12 +214,11 @@ func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`UPDATE users SET key_salt=? WHERE id=?`, req.KeySalt, c.userID); err != nil {
+		if err := store.SetKeySalt(context.TODO(), tx, c.userID, req.KeySalt); err != nil {
 			return err
 		}
 		if verifier != nil {
-			_, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, srpSalt, verifier, c.userID)
-			return err
+			return store.SetUserSRP(context.TODO(), tx, c.userID, srpSalt, verifier)
 		}
 		return nil
 	})
@@ -257,7 +252,7 @@ func (s *Server) updateLoginPassword(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.db().Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, c.userID); err != nil {
+	if err := store.SetUserSRP(c.Context(), c.db(), c.userID, salt, verifier); err != nil {
 		return nil, err
 	}
 	if err := s.endOtherSessions(c); err != nil {
