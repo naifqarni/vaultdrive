@@ -601,9 +601,8 @@ func (s *Server) canRead(rights readRights, q querier, userID, volumeID, linkID 
 	if a == nil {
 		return false, nil
 	}
-	var state int
-	err := q.QueryRow(`SELECT state FROM links WHERE volume_id=? AND id=?`, volumeID, linkID).Scan(&state)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && state == stateDraft) {
+	_, state, err := store.LinkParent(context.TODO(), q, volumeID, linkID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && state == stateDraft) {
 		return false, nil
 	}
 	if err != nil {
@@ -644,15 +643,11 @@ func (s *Server) reportRecentlyAccessed(c *ctx) (J, error) {
 			continue
 		}
 		at := min(it.AccessTime, store.Now()) // a clock that runs ahead must not pin an item to the top
-		if _, err := c.db().Exec(`INSERT INTO recently_accessed(user_id,volume_id,link_id,access_time) VALUES(?,?,?,?)
-			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET access_time=GREATEST(recently_accessed.access_time, excluded.access_time)`,
-			c.userID, it.VolumeID, it.LinkID, at); err != nil {
+		if err := store.RecordRecentlyAccessed(c.Context(), c.db(), c.userID, it.VolumeID, it.LinkID, at); err != nil {
 			return nil, err
 		}
 	}
-	_, err := c.db().Exec(`DELETE FROM recently_accessed WHERE user_id=?1 AND rowid NOT IN
-		(SELECT rowid FROM recently_accessed WHERE user_id=?1 ORDER BY access_time DESC, link_id LIMIT ?2)`, c.userID, recentlyAccessedKept)
-	return J{}, err
+	return J{}, store.TrimRecentlyAccessed(c.Context(), c.db(), c.userID, recentlyAccessedKept)
 }
 
 // ---- Search ----
@@ -775,45 +770,26 @@ func (s *Server) extractionQueue(c *ctx) (J, error) {
 			upToDate = append(upToDate, J{"Extractor": ex.Name, "UpToDate": true})
 			continue
 		}
-		rows, err := c.db().Query(`SELECT r.volume_id, r.link_id, (SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=r.volume_id AND link_id=r.link_id), COALESCE(l.active_revision_id,''),
-			e.version, e.revision_id, e.link_event, i.version, i.revision_id, i.link_event, q.client_uid, q.deadline
-			FROM recently_accessed r
-			JOIN volumes v ON v.id=r.volume_id AND v.state=1
-			JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=1
-			LEFT JOIN search_extracts e ON e.user_id=r.user_id AND e.volume_id=r.volume_id AND e.link_id=r.link_id AND e.extractor=?2
-			LEFT JOIN search_issues i ON i.user_id=r.user_id AND i.volume_id=r.volume_id AND i.link_id=r.link_id AND i.extractor=?2
-			LEFT JOIN search_leases q ON q.user_id=r.user_id AND q.volume_id=r.volume_id AND q.link_id=r.link_id AND q.extractor=?2
-			WHERE r.user_id=?1 ORDER BY r.access_time DESC, r.link_id`, c.userID, ex.Name)
+		rows, err := store.SearchQueueItems(c.Context(), c.db(), c.userID, ex.Name)
 		if err != nil {
 			return nil, err
 		}
 		type item struct{ volumeID, linkID string }
 		var candidates, due []item
 		pending := false // work is left that this answer does not hand out
-		for rows.Next() {
-			var it item
-			var lastEvent int64
-			var revID string
-			var eVer, eRev, iVer, iRev, leaseUID sql.NullString
-			var eMod, iMod, deadline sql.NullInt64
-			if err := rows.Scan(&it.volumeID, &it.linkID, &lastEvent, &revID, &eVer, &eRev, &eMod, &iVer, &iRev, &iMod, &leaseUID, &deadline); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if eVer.Valid && eRev.String == revID && eMod.Int64 == lastEvent && !semverLess(eVer.String, ex.Version) {
+		for _, r := range rows {
+			it := item{r.VolumeID, r.LinkID}
+			if r.ExtractVersion.Valid && r.ExtractRevision.String == r.ActiveRevisionID && r.ExtractEvent.Int64 == r.LastEvent && !semverLess(r.ExtractVersion.String, ex.Version) {
 				continue // the extract is current
 			}
-			if iVer.Valid && iRev.String == revID && iMod.Int64 == lastEvent && !semverLess(iVer.String, ex.Version) {
+			if r.IssueVersion.Valid && r.IssueRevision.String == r.ActiveRevisionID && r.IssueEvent.Int64 == r.LastEvent && !semverLess(r.IssueVersion.String, ex.Version) {
 				continue // extraction failed on this very state; retrying would fail again
 			}
-			if leaseUID.Valid && leaseUID.String != req.ClientUID && deadline.Int64 > now {
+			if r.LeaseClientUID.Valid && r.LeaseClientUID.String != req.ClientUID && r.LeaseDeadline.Int64 > now {
 				pending = true // another client is working on it
 				continue
 			}
 			candidates = append(candidates, it)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return nil, err
 		}
 		for _, it := range candidates {
 			ok, err := s.canRead(rights, c.db(), c.userID, it.volumeID, it.linkID)
@@ -830,9 +806,7 @@ func (s *Server) extractionQueue(c *ctx) (J, error) {
 			due = append(due, it)
 		}
 		for _, it := range due {
-			if _, err := c.db().Exec(`INSERT INTO search_leases(user_id,volume_id,link_id,extractor,client_uid,deadline) VALUES(?,?,?,?,?,?)
-				ON CONFLICT(user_id,volume_id,link_id,extractor) DO UPDATE SET client_uid=excluded.client_uid, deadline=excluded.deadline`,
-				c.userID, it.volumeID, it.linkID, ex.Name, req.ClientUID, now+searchLease); err != nil {
+			if err := store.LeaseSearchItem(c.Context(), c.db(), c.userID, it.volumeID, it.linkID, ex.Name, req.ClientUID, now+searchLease); err != nil {
 				return nil, err
 			}
 			queue = append(queue, J{"VolumeID": it.volumeID, "LinkID": it.linkID, "Extractors": []string{ex.Name}})
@@ -876,8 +850,7 @@ func (s *Server) extractTarget(q querier, userID, volumeID, linkID string, revis
 	if err != nil {
 		return nil, "", 0, err
 	}
-	var lastEvent int64
-	err = q.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=? AND link_id=?`, volumeID, linkID).Scan(&lastEvent)
+	lastEvent, err := store.LastLinkEvent(context.TODO(), q, volumeID, linkID)
 	return l, rev, lastEvent, err
 }
 
@@ -975,20 +948,17 @@ func (s *Server) submitExtractedData(c *ctx) (J, error) {
 				return err
 			}
 			keys := it.Payload.SearchBlobKeyForNodeKey
-			if _, err := tx.Exec(`INSERT INTO search_extracts(volume_id,link_id,extractor,version,revision_id,link_event,blob_id,data,
-				user_id,key_user,key_v1,key_v2,client_uid,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-				ON CONFLICT(user_id,volume_id,link_id,extractor) DO UPDATE SET version=excluded.version, revision_id=excluded.revision_id,
-				link_event=excluded.link_event, blob_id=excluded.blob_id, data=excluded.data,
-				key_user=excluded.key_user, key_v1=excluded.key_v1, key_v2=excluded.key_v2, client_uid=excluded.client_uid, created=excluded.created`,
-				l.VolumeID, l.ID, it.Extractor.Name, it.Extractor.Version, revID, lastEvent, store.NewID(), it.Payload.ExtractedData,
-				c.userID, it.Payload.SearchBlobKeyForUser, optStr(keys.SearchBlobKeyForV1NodeKey), optStr(keys.SearchBlobKeyForV2NodeKey),
-				req.ClientUID, store.Now()); err != nil {
+			if err := store.SaveSearchExtract(context.TODO(), tx, store.SearchExtract{UserID: c.userID, VolumeID: l.VolumeID, LinkID: l.ID,
+				Extractor: it.Extractor.Name, Version: it.Extractor.Version, RevisionID: revID, LinkEvent: lastEvent, BlobID: store.NewID(),
+				Data: it.Payload.ExtractedData, KeyUser: it.Payload.SearchBlobKeyForUser, KeyV1: optStr(keys.SearchBlobKeyForV1NodeKey),
+				KeyV2: optStr(keys.SearchBlobKeyForV2NodeKey), ClientUID: req.ClientUID, Created: store.Now()}); err != nil {
 				return err
 			}
-			for _, table := range []string{"search_issues", "search_leases"} {
-				if _, err := tx.Exec(`DELETE FROM `+table+` WHERE user_id=? AND volume_id=? AND link_id=? AND extractor=?`, c.userID, l.VolumeID, l.ID, it.Extractor.Name); err != nil {
-					return err
-				}
+			if err := store.DeleteSearchIssue(context.TODO(), tx, c.userID, l.VolumeID, l.ID, it.Extractor.Name); err != nil {
+				return err
+			}
+			if err := store.DeleteSearchLease(context.TODO(), tx, c.userID, l.VolumeID, l.ID, it.Extractor.Name); err != nil {
+				return err
 			}
 			return nil
 		})
@@ -1056,31 +1026,8 @@ func (s *Server) listExtractedData(c *ctx) (J, error) {
 		}
 		anchor = a
 	}
-	rows, err := c.db().Query(`SELECT r.volume_id, r.link_id, r.access_time, e.version, e.blob_id, e.data, e.key_user, e.key_v1, e.key_v2
-		FROM recently_accessed r
-		JOIN volumes v ON v.id=r.volume_id AND v.state=1
-		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=1
-		LEFT JOIN search_extracts e ON e.user_id=r.user_id AND e.volume_id=r.volume_id AND e.link_id=r.link_id AND e.extractor=?2
-		WHERE r.user_id=?1 AND (r.access_time<?3 OR (r.access_time=?3 AND r.link_id>?4))
-		ORDER BY r.access_time DESC, r.link_id LIMIT ?5`, c.userID, extractorNodeMetadata, afterTime, afterID, searchPageSize+1)
+	page, err := store.RecentExtracts(c.Context(), c.db(), c.userID, extractorNodeMetadata, afterTime, afterID, searchPageSize+1)
 	if err != nil {
-		return nil, err
-	}
-	type row struct {
-		volumeID, linkID                         string
-		accessTime                               int64
-		version, blobID, data, keyUser, kV1, kV2 sql.NullString
-	}
-	var page []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.volumeID, &r.linkID, &r.accessTime, &r.version, &r.blobID, &r.data, &r.keyUser, &r.kV1, &r.kV2); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		page = append(page, r)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
 	more := len(page) > searchPageSize
@@ -1091,24 +1038,24 @@ func (s *Server) listExtractedData(c *ctx) (J, error) {
 	complete := true
 	rights := readRights{}
 	for _, r := range page {
-		anchor = s.newAnchor(c.userID, r.accessTime, r.linkID)
-		ok, err := s.canRead(rights, c.db(), c.userID, r.volumeID, r.linkID)
+		anchor = s.newAnchor(c.userID, r.AccessTime, r.LinkID)
+		ok, err := s.canRead(rights, c.db(), c.userID, r.VolumeID, r.LinkID)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			continue // access was lost since the node was opened
 		}
-		if !r.version.Valid {
+		if !r.Version.Valid {
 			complete = false
 			continue
 		}
 		items = append(items, J{
-			"VolumeID": r.volumeID, "LinkID": r.linkID, "ExtractedBlobDataID": r.blobID.String, "LastAccessedAt": r.accessTime,
-			"Extractor": J{"Name": extractorNodeMetadata, "Version": r.version.String},
+			"VolumeID": r.VolumeID, "LinkID": r.LinkID, "ExtractedBlobDataID": r.BlobID.String, "LastAccessedAt": r.AccessTime,
+			"Extractor": J{"Name": extractorNodeMetadata, "Version": r.Version.String},
 			"ExtractedSearchDataPayload": J{
-				"ExtractedData": r.data.String, "SearchBlobKeyForUser": nullStr(r.keyUser),
-				"SearchBlobKeyForNodeKey": J{"SearchBlobKeyForV1NodeKey": nullStr(r.kV1), "SearchBlobKeyForV2NodeKey": nullStr(r.kV2)},
+				"ExtractedData": r.Data.String, "SearchBlobKeyForUser": nullStr(r.KeyUser),
+				"SearchBlobKeyForNodeKey": J{"SearchBlobKeyForV1NodeKey": nullStr(r.KeyV1), "SearchBlobKeyForV2NodeKey": nullStr(r.KeyV2)},
 			},
 		})
 	}
@@ -1152,14 +1099,12 @@ func (s *Server) reportExtractionIssues(c *ctx) (J, error) {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO search_issues(user_id,volume_id,link_id,extractor,version,revision_id,link_event,reason,client_uid,created)
-				VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,volume_id,link_id,extractor) DO UPDATE SET version=excluded.version,
-				revision_id=excluded.revision_id, link_event=excluded.link_event, reason=excluded.reason,
-				client_uid=excluded.client_uid, created=excluded.created`,
-				c.userID, l.VolumeID, l.ID, it.Extractor.Name, it.Extractor.Version, revID, lastEvent, it.Reason, it.ClientUID, store.Now()); err != nil {
+			if err := store.SaveSearchIssue(context.TODO(), tx, store.SearchIssue{UserID: c.userID, VolumeID: l.VolumeID, LinkID: l.ID,
+				Extractor: it.Extractor.Name, Version: it.Extractor.Version, RevisionID: revID, LinkEvent: lastEvent, Reason: it.Reason,
+				ClientUID: it.ClientUID, Created: store.Now()}); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`DELETE FROM search_leases WHERE user_id=? AND volume_id=? AND link_id=? AND extractor=?`, c.userID, l.VolumeID, l.ID, it.Extractor.Name); err != nil {
+			if err := store.DeleteSearchLease(context.TODO(), tx, c.userID, l.VolumeID, l.ID, it.Extractor.Name); err != nil {
 				return err
 			}
 		}

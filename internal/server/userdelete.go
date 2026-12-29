@@ -24,9 +24,9 @@ import (
 // among other things to clean up the throwaway accounts that client test
 // runs sign up.
 func DeleteUser(st *store.Store, userName string) error {
-	var userID, tenant string
-	if err := st.DB.QueryRow(`SELECT id, tenant_id FROM users WHERE name=?`, userName).Scan(&userID, &tenant); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	userID, tenant, err := store.UserIDAndTenant(context.Background(), st.DB, userName)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("no user %q", userName)
 		}
 		return err
@@ -49,14 +49,13 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 	if err := refuseIfUserHeld(tx, userID); err != nil { // org_holds.go
 		return err
 	}
-	var orgID, memberID string
-	err := tx.QueryRow(`SELECT org_id, id FROM org_members WHERE user_id=?`, userID).Scan(&orgID, &memberID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	orgID, memberID, err := store.AccountMembership(context.TODO(), tx, userID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
 	if err == nil {
-		var others int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND id<>?`, orgID, memberID).Scan(&others); err != nil {
+		others, err := store.OtherMemberCount(context.TODO(), tx, orgID, memberID)
+		if err != nil {
 			return err
 		}
 		if others > 0 {
@@ -69,37 +68,16 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 		// removing a guest) no longer sees under row-level security.
 		// Its keys' organization copies are found through its key rows, so
 		// they go before deleteUserData deletes those.
-		for _, q := range []string{
-			`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
-			`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,
-		} {
-			if _, err := tx.Exec(q, userID); err != nil {
-				return err
-			}
+		if err := store.DeleteAccountOrgKeyCopies(context.TODO(), tx, userID); err != nil {
+			return err
 		}
 		if err := deleteUserData(tx, userID, true); err != nil {
 			return err
 		}
-		for _, q := range []struct{ sql, arg string }{
-			{`DELETE FROM org_role_assignments WHERE member_id=?`, memberID},
-			{`DELETE FROM org_invited_members WHERE member_id=?`, memberID},
-			{`DELETE FROM org_unprivatizations WHERE member_id=?`, memberID},
-			{`DELETE FROM org_join_tokens WHERE member_id=?`, memberID},
-			{`DELETE FROM sso_logins WHERE org_id=?`, orgID},
-			{`DELETE FROM sso_providers WHERE org_id=?`, orgID},
-			{`DELETE FROM sso_subjects WHERE org_id=?`, orgID},
-			{`DELETE FROM org_realms WHERE org_id=?`, orgID},
-			{`DELETE FROM scim_users WHERE org_id=?`, orgID},
-			{`DELETE FROM scim_tokens WHERE org_id=?`, orgID},
-			{`DELETE FROM org_members WHERE org_id=?`, orgID},
-			{`DELETE FROM organizations WHERE id=?`, orgID},
-		} {
-			if _, err := tx.Exec(q.sql, q.arg); err != nil {
-				return err
-			}
+		if err := store.DeleteSoleMemberOrganization(context.TODO(), tx, orgID, memberID); err != nil {
+			return err
 		}
-		_, err := tx.Exec(`DELETE FROM users WHERE id=?`, userID)
-		return err
+		return store.DeleteUserRow(context.TODO(), tx, userID)
 	}
 	return deleteUserTx(tx, userID)
 }
@@ -110,53 +88,20 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 func deleteOrganizationTx(tx *sql.Tx, orgID string) error {
 	// Checked first: once its members are gone, a hold on the organization
 	// no longer reaches their accounts (refuseIfUserHeld).
-	var holds int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM legal_holds WHERE org_id=? AND released=0`, orgID).Scan(&holds); err != nil {
+	holds, err := store.ActiveHoldCount(context.TODO(), tx, orgID)
+	if err != nil {
 		return err
 	}
 	if holds > 0 {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed,
 			"This organization is under a legal hold and cannot be deleted until its administrators release it")
 	}
-	rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, orgID)
+	users, err := store.OrgAccountUsers(context.TODO(), tx, orgID)
 	if err != nil {
 		return err
 	}
-	var users []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		users = append(users, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := store.DeleteOrganizationRows(context.TODO(), tx, orgID); err != nil {
 		return err
-	}
-	const members = `(SELECT id FROM org_members WHERE org_id=?)`
-	const memberUsers = `(SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`
-	for _, q := range []string{
-		`DELETE FROM org_role_assignments WHERE member_id IN ` + members,
-		`DELETE FROM org_invited_members WHERE member_id IN ` + members,
-		`DELETE FROM org_unprivatizations WHERE member_id IN ` + members,
-		`DELETE FROM org_join_tokens WHERE member_id IN ` + members,
-		`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id IN ` + memberUsers + `)`,
-		`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id IN ` + memberUsers + `)`,
-		`DELETE FROM sso_logins WHERE org_id=?`,
-		`DELETE FROM sso_providers WHERE org_id=?`,
-		`DELETE FROM sso_subjects WHERE org_id=?`,
-		`DELETE FROM org_realms WHERE org_id=?`,
-		`DELETE FROM scim_users WHERE org_id=?`,
-		`DELETE FROM scim_tokens WHERE org_id=?`,
-		`DELETE FROM org_domains WHERE org_id=?`,
-		`DELETE FROM org_members WHERE org_id=?`,
-		`DELETE FROM organizations WHERE id=?`,
-	} {
-		if _, err := tx.Exec(q, orgID); err != nil {
-			return err
-		}
 	}
 	for _, u := range users {
 		if err := deleteUserTx(tx, u); err != nil {
@@ -175,25 +120,16 @@ func PruneUsers(st *store.Store, prefix string, olderThan time.Duration) ([]stri
 	}
 	cutoff := store.Now() - int64(olderThan/time.Second)
 	pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
-	rows, err := st.DB.Query(`SELECT name FROM users WHERE name COLLATE "C" ILIKE ? ESCAPE '\' AND created<=? ORDER BY name`, pattern, cutoff)
+	matches, err := store.UserNamesLike(context.Background(), st.DB, pattern, cutoff)
 	if err != nil {
 		return nil, err
 	}
 	var names []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for _, n := range matches {
 		// LIKE ignores case; the prefix must match exactly.
 		if strings.HasPrefix(n, prefix) {
 			names = append(names, n)
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	var deleted []string
 	for _, n := range names {
@@ -340,8 +276,8 @@ func deleteUserTx(tx *sql.Tx, userID string) error {
 	if err := refuseIfUserHeld(tx, userID); err != nil {
 		return err
 	}
-	var orgs int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=?`, userID).Scan(&orgs); err != nil {
+	orgs, err := store.AccountMembershipCount(context.TODO(), tx, userID)
+	if err != nil {
 		return err
 	}
 	if orgs > 0 {
@@ -371,25 +307,12 @@ func deleteUserData(tx *sql.Tx, userID string, keepUser bool) error {
 // collectOwnedIDs adds to sets the ids each query of owned lists for id.
 func collectOwnedIDs(tx *sql.Tx, owned []ownedIDs, id string, sets map[string][]any) error {
 	for _, o := range owned {
-		args := make([]any, strings.Count(o.query, "?"))
-		for i := range args {
-			args[i] = id
-		}
-		rows, err := tx.Query(o.query, args...)
+		ids, err := store.OwnedIDs(context.TODO(), tx, o.query, id)
 		if err != nil {
 			return fmt.Errorf("%s ids: %w", o.set, err)
 		}
-		for rows.Next() {
-			var v string
-			if err := rows.Scan(&v); err != nil {
-				rows.Close()
-				return err
-			}
+		for _, v := range ids {
 			sets[o.set] = append(sets[o.set], v)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -414,15 +337,9 @@ func deleteOwnedRows(tx *sql.Tx, sets map[string][]any, skip func(tableColumn st
 		return cols[i] < cols[j]
 	})
 	for _, tc := range cols {
-		ids := sets[userColumns[tc]]
 		table, col, _ := strings.Cut(tc, ".")
-		for len(ids) > 0 {
-			n := min(len(ids), 500)
-			q := fmt.Sprintf(`DELETE FROM %s WHERE %s IN (?%s)`, table, col, strings.Repeat(",?", n-1))
-			if _, err := tx.Exec(q, ids[:n]...); err != nil {
-				return fmt.Errorf("%s: %w", tc, err)
-			}
-			ids = ids[n:]
+		if err := store.DeleteWhereIn(context.TODO(), tx, table, col, sets[userColumns[tc]]); err != nil {
+			return fmt.Errorf("%s: %w", tc, err)
 		}
 	}
 	return nil
