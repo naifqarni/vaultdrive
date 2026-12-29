@@ -105,31 +105,16 @@ func (s *Server) publicEmailRoutes() {
 }
 
 // urlEmails lists the addresses a link is restricted to; none means open.
-func urlEmails(q querier, urlID string) ([]string, error) {
-	rows, err := q.Query(`SELECT email FROM share_url_emails WHERE share_url_id=? ORDER BY email`, urlID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+func urlEmails(ctx context.Context, q store.Querier, urlID string) ([]string, error) {
+	return store.LinkEmails(ctx, q, urlID)
 }
 
 // urlRestricted reports whether a link takes only listed addresses. Gates
 // ask restrictedQ, never the request's scope: row-level security shows the
 // list through the link's organization, so a request whose scope missed it
 // would see no list and let anyone through.
-func urlRestricted(q querier, urlID string) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM share_url_emails WHERE share_url_id=?`, urlID).Scan(&n)
-	return n > 0, err
+func urlRestricted(q store.Querier, urlID string) (bool, error) {
+	return store.LinkRestricted(context.TODO(), q, urlID)
 }
 
 // restrictedQ reads whether a link the caller already resolved (u.ID, from
@@ -163,7 +148,7 @@ func (s *Server) getURLEmails(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	emails, err := urlEmails(c.db(), u.ID)
+	emails, err := urlEmails(c.Context(), c.db(), u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -199,50 +184,25 @@ func (s *Server) setURLEmails(c *ctx) (J, error) {
 	}
 	sort.Strings(emails)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM share_url_emails WHERE share_url_id=?`, u.ID); err != nil {
-			return err
-		}
 		// Saving the list starts the daily code counts over, so it is how
 		// the owner opens a link that too many wrong codes locked.
-		if _, err := tx.Exec(`UPDATE share_urls SET code_window=0, code_sends=0, code_fails=0 WHERE id=?`, u.ID); err != nil {
+		if err := store.ReplaceLinkEmails(context.TODO(), tx, u.ID, emails, store.Now()); err != nil {
 			return err
 		}
-		now := store.Now()
-		for _, e := range emails {
-			if _, err := tx.Exec(`INSERT INTO share_url_emails(share_url_id,email,created) VALUES(?,?,?)`, u.ID, e, now); err != nil {
-				return err
-			}
+		// Lifted (no addresses): grants and codes have nothing left to
+		// guard. Otherwise addresses taken off the list lose their codes,
+		// grants and open sessions, and so do sessions opened before the
+		// link was restricted. Such sessions stay and answer 2501, as after
+		// a password change (public.go).
+		if err := store.ForgetLinkEmailsBut(context.TODO(), tx, u.ID, emails); err != nil {
+			return err
 		}
 		if len(emails) == 0 {
-			// Lifted: grants and codes have nothing left to guard.
-			if _, err := tx.Exec(`DELETE FROM share_url_codes WHERE share_url_id=?`, u.ID); err != nil {
-				return err
-			}
-			_, err := tx.Exec(`DELETE FROM share_url_grants WHERE share_url_id=?`, u.ID)
-			return err
-		}
-		// Addresses taken off the list lose their codes, grants and open
-		// sessions, and so do sessions opened before the link was
-		// restricted. Such sessions stay and answer 2501, as after a
-		// password change (public.go).
-		in := strings.TrimSuffix(strings.Repeat("?,", len(emails)), ",")
-		args := []any{u.ID}
-		for _, e := range emails {
-			args = append(args, e)
-		}
-		for _, q := range []string{
-			`DELETE FROM share_url_codes WHERE share_url_id=? AND email NOT IN (` + in + `)`,
-			`DELETE FROM share_url_grants WHERE share_url_id=? AND email NOT IN (` + in + `)`,
-		} {
-			if _, err := tx.Exec(q, args...); err != nil {
-				return err
-			}
+			return nil
 		}
 		// A session with no link shows to no organization, so only a system
 		// scope may make one (as in public.go); u is the caller's own link.
-		_, err := tx.ExecContext(store.System(c.Context(), "public link: end the sessions of a changed link"),
-			`UPDATE public_sessions SET share_url_id='' WHERE share_url_id=? AND email NOT IN (`+in+`)`, args...)
-		return err
+		return store.EndLinkSessionsBut(store.System(c.Context(), "public link: end the sessions of a changed link"), tx, u.ID, emails)
 	})
 	if err != nil {
 		return nil, err
@@ -282,9 +242,8 @@ func (s *Server) linkCodeHash(urlID, email, code string) string {
 // owner's change, the number of addresses).
 func (s *Server) auditLink(c *ctx, u *shareURL, action, detail string) {
 	ctx := context.WithoutCancel(c.Context())
-	var tenant string
-	if err := c.db().QueryRowContext(ctx, `SELECT `+linkPolicyTenant("us", "us.tenant_id")+` FROM shares sh JOIN volumes v ON v.id=sh.volume_id
-		JOIN users us ON us.id=v.user_id WHERE sh.id=?`, u.ShareID).Scan(&tenant); err != nil {
+	tenant, err := store.LinkTenantOfShare(ctx, c.db(), u.ShareID)
+	if err != nil {
 		s.log.Error("audit: link tenant", "err", err, "action", action)
 		return
 	}
@@ -306,7 +265,7 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 	if !validEmail(email) {
 		return nil, errf(422, codeInvalidValue, "Enter a valid email address")
 	}
-	emails, err := urlEmails(c.db(), u.ID)
+	emails, err := urlEmails(c.Context(), c.db(), u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +286,7 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 	// made-up addresses cannot use them up and keep the listed people from
 	// getting one; but every request, listed address or not, is refused
 	// once they are spent, so the refusal does not tell the list.
-	if spent, err := s.linkReached(c.Context(), "share_urls", "code_sends", linkCodeDaySendsURL, `id=?`, u.ID); err != nil {
+	if spent, err := s.linkReached(c.Context(), store.LinkCounterOf(u.ID), store.CodeSends, linkCodeDaySendsURL); err != nil {
 		return nil, err
 	} else if spent {
 		s.auditLink(c, u, "drive.public_link_code_refused", "email="+email+",reason=link_daily")
@@ -345,15 +304,14 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 	}
 	// The address's daily codes: past them, the same answer and no mail,
 	// so the person is not flooded and the list still cannot be probed.
-	if ok, _, err := s.linkDaily(c.Context(), "share_url_emails", "code_sends", linkCodeDaySendsEmail,
-		`share_url_id=? AND email=?`, u.ID, email); err != nil {
+	if ok, _, err := s.linkDaily(c.Context(), store.AddressCounterOf(u.ID, email), store.CodeSends, linkCodeDaySendsEmail); err != nil {
 		return nil, err
 	} else if !ok {
 		s.auditLink(c, u, "drive.public_link_code_refused", "email="+email+",reason=address_daily")
 		return answer, nil
 	}
 	// Spent by requests at the same time: answered as sent, and not mailed.
-	if ok, _, err := s.linkDaily(c.Context(), "share_urls", "code_sends", linkCodeDaySendsURL, `id=?`, u.ID); err != nil {
+	if ok, _, err := s.linkDaily(c.Context(), store.LinkCounterOf(u.ID), store.CodeSends, linkCodeDaySendsURL); err != nil {
 		return nil, err
 	} else if !ok {
 		s.auditLink(c, u, "drive.public_link_code_refused", "email="+email+",reason=link_daily")
@@ -364,9 +322,7 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
-	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO share_url_codes(share_url_id,email,code_hash,expires,tries) VALUES(?,?,?,?,0)
-		ON CONFLICT(share_url_id,email) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, tries=0`,
-		u.ID, email, s.linkCodeHash(u.ID, email, code), s.now().Add(linkCodeTTL).Unix()); err != nil {
+	if err := store.PutLinkCode(c.Context(), c.db(), u.ID, email, s.linkCodeHash(u.ID, email, code), s.now().Add(linkCodeTTL).Unix()); err != nil {
 		return nil, err
 	}
 	subject, body := linkCodeMail(s.mailLang(s.st.DB, email, ""), s.brand(), code)
@@ -391,7 +347,7 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 		return nil, errf(422, codeTooManyAttempts, "Too many wrong codes. Please try again later")
 	}
 	// A link with too many wrong codes today takes none, right or wrong.
-	if locked, err := s.linkReached(c.Context(), "share_urls", "code_fails", linkCodeDayFailsURL, `id=?`, u.ID); err != nil {
+	if locked, err := s.linkReached(c.Context(), store.LinkCounterOf(u.ID), store.CodeFails, linkCodeDayFailsURL); err != nil {
 		return nil, err
 	} else if locked {
 		return nil, errLinkCodeLocked
@@ -408,8 +364,7 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 		return nil, wrong
 	}
 	// An address that had its day's wrong codes gets no more comparisons.
-	if capped, err := s.linkReached(c.Context(), "share_url_emails", "code_fails", linkCodeDayFailsEmail,
-		`share_url_id=? AND email=?`, u.ID, email); err != nil {
+	if capped, err := s.linkReached(c.Context(), store.AddressCounterOf(u.ID, email), store.CodeFails, linkCodeDayFailsEmail); err != nil {
 		return nil, err
 	} else if capped {
 		return miss()
@@ -417,43 +372,39 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 	// Take one of the code's tries before comparing, in one statement, so
 	// that guesses sent at the same time each spend a try: reading the count
 	// first let a burst of parallel guesses all see it at zero.
-	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE share_url_codes SET tries=tries+1
-		WHERE share_url_id=? AND email=? AND tries<? AND expires>=?`, u.ID, email, linkCodeMaxTries, s.now().Unix())
-	if err != nil {
+	if took, err := store.TakeLinkCodeTry(c.Context(), s.st.DB, u.ID, email, linkCodeMaxTries, s.now().Unix()); err != nil {
 		return nil, err
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return nil, err
-	} else if n == 0 {
+	} else if !took {
 		// No code, or one that expired or has no tries left.
-		s.st.DB.ExecContext(c.Context(), `DELETE FROM share_url_codes WHERE share_url_id=? AND email=? AND (tries>=? OR expires<?)`,
-			u.ID, email, linkCodeMaxTries, s.now().Unix())
+		if err := store.DeleteSpentLinkCode(c.Context(), s.st.DB, u.ID, email, linkCodeMaxTries, s.now().Unix()); err != nil {
+			s.log.Warn("public link: spent code", "err", err)
+		}
 		return miss()
 	}
 	// Take a wrong code of the address's and of the link's day before
 	// comparing, as with the code's tries, so that guesses sent at the
 	// same time cannot compare past the caps; a right code gives them back.
 	ctx := c.Context()
-	addrWhere, linkWhere := `share_url_id=? AND email=?`, `id=?`
-	ok, addrFails, err := s.linkDaily(ctx, "share_url_emails", "code_fails", linkCodeDayFailsEmail, addrWhere, u.ID, email)
+	addrCtr, linkCtr := store.AddressCounterOf(u.ID, email), store.LinkCounterOf(u.ID)
+	ok, addrFails, err := s.linkDaily(ctx, addrCtr, store.CodeFails, linkCodeDayFailsEmail)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		s.st.DB.ExecContext(ctx, `DELETE FROM share_url_codes WHERE share_url_id=? AND email=?`, u.ID, email)
+		s.dropLinkCode(ctx, u.ID, email)
 		return miss()
 	}
-	ok, linkFails, err := s.linkDaily(ctx, "share_urls", "code_fails", linkCodeDayFailsURL, linkWhere, u.ID)
+	ok, linkFails, err := s.linkDaily(ctx, linkCtr, store.CodeFails, linkCodeDayFailsURL)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		s.linkDailyRelease(ctx, "share_url_emails", addrWhere, u.ID, email)
+		s.linkDailyRelease(ctx, addrCtr)
 		return nil, errLinkCodeLocked
 	}
 	release := func() {
-		s.linkDailyRelease(ctx, "share_url_emails", addrWhere, u.ID, email)
-		s.linkDailyRelease(ctx, "share_urls", linkWhere, u.ID)
+		s.linkDailyRelease(ctx, addrCtr)
+		s.linkDailyRelease(ctx, linkCtr)
 	}
 	fail := func() (J, error) {
 		s.failedAll(ipKey)
@@ -461,7 +412,7 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 		// Past the address's wrong codes today its waiting code goes, with
 		// the same answer as any wrong code.
 		if addrFails >= linkCodeDayFailsEmail {
-			s.st.DB.ExecContext(ctx, `DELETE FROM share_url_codes WHERE share_url_id=? AND email=?`, u.ID, email)
+			s.dropLinkCode(ctx, u.ID, email)
 		}
 		// The link's: the one that reaches the cap locks it and tells the owner.
 		if linkFails >= linkCodeDayFailsURL {
@@ -471,10 +422,8 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 		}
 		return nil, wrong
 	}
-	var hash string
-	err = s.st.DB.QueryRowContext(ctx, `SELECT code_hash FROM share_url_codes WHERE share_url_id=? AND email=?`,
-		u.ID, email).Scan(&hash)
-	if errors.Is(err, sql.ErrNoRows) { // spent by a concurrent right guess
+	hash, err := store.LinkCodeHash(ctx, s.st.DB, u.ID, email)
+	if errors.Is(err, store.ErrNotFound) { // spent by a concurrent right guess
 		release()
 		return miss()
 	}
@@ -490,15 +439,13 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 	expiresAt := s.now().Add(publicSessionTTL)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		// Spend the code; a second, concurrent use finds it gone.
-		if err := changed(tx.Exec(`DELETE FROM share_url_codes WHERE share_url_id=? AND email=? AND code_hash=?`, u.ID, email, hash)); err != nil {
-			return wrong
-		}
-		if _, err := tx.Exec(`DELETE FROM share_url_grants WHERE expires<?`, s.now().Unix()); err != nil {
+		if err := store.SpendLinkCode(context.TODO(), tx, u.ID, email, hash); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return wrong
+			}
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO share_url_grants(token_hash,share_url_id,email,expires) VALUES(?,?,?,?)`,
-			hashToken(grant), u.ID, email, expiresAt.Unix())
-		return err
+		return store.AddLinkGrant(context.TODO(), tx, hashToken(grant), u.ID, email, expiresAt.Unix(), s.now().Unix())
 	})
 	if err != nil {
 		return nil, err
@@ -525,14 +472,11 @@ func (s *Server) emailGate(c *ctx, u *shareURL) (string, error) {
 		}
 	}
 	if grant != "" {
-		var email string
-		err := c.db().QueryRowContext(c.Context(), `SELECT g.email FROM share_url_grants g JOIN share_url_emails e
-			ON e.share_url_id=g.share_url_id AND e.email=g.email WHERE g.token_hash=? AND g.share_url_id=? AND g.expires>=?`,
-			hashToken(grant), u.ID, s.now().Unix()).Scan(&email)
+		email, err := store.LinkGrantEmail(c.Context(), c.db(), hashToken(grant), u.ID, s.now().Unix())
 		if err == nil {
 			return email, nil
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			return "", err
 		}
 	}
@@ -556,10 +500,8 @@ func (s *Server) userPassesGate(q querier, userID string, u *shareURL) bool {
 	if _, err := s.manageShare(q, userID, u.ShareID); err == nil {
 		return true
 	}
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN share_url_emails e ON e.email=LOWER(a.email)
-		WHERE a.user_id=? AND e.share_url_id=? AND a.unvouched=0`, userID, u.ID).Scan(&n)
-	return err == nil && n > 0
+	ok, err := store.UserHoldsLinkEmail(context.TODO(), q, userID, u.ID)
+	return err == nil && ok
 }
 
 // addressVouched reports whether the server stands behind an address an
@@ -577,10 +519,8 @@ func (s *Server) addressVouched(q querier, orgID, email string) bool {
 	if d := s.configuredDomain(); d != "" && domain == d {
 		return true
 	}
-	var n int
-	err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM org_domains WHERE org_id=?1 AND domain=?2 AND verified<>0)
-		+ (SELECT COUNT(*) FROM sso_providers WHERE org_id=?1 AND domain=?2)`, orgID, domain).Scan(&n)
-	return err == nil && n > 0
+	ok, err := store.OrgVouchesDomain(context.TODO(), q, orgID, domain)
+	return err == nil && ok
 }
 
 // configuredDomain is the server's own mail domain as the operator set it
@@ -617,11 +557,8 @@ func (s *Server) visitorGate(c *ctx, u *shareURL) error {
 		return err
 	}
 	if uid := c.r.Header.Get("x-pm-uid"); uid != "" {
-		var accessHash string
-		var expires int64
-		err := s.st.DB.QueryRowContext(c.Context(), `SELECT access_hash, expires FROM public_sessions WHERE uid=? AND share_url_id=?`,
-			uid, u.ID).Scan(&accessHash, &expires)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		accessHash, expires, err := store.LinkSessionAccess(c.Context(), s.st.DB, uid, u.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		token, _ := strings.CutPrefix(c.r.Header.Get("Authorization"), "Bearer ")
@@ -636,57 +573,42 @@ func (s *Server) visitorGate(c *ctx, u *shareURL) error {
 var errLinkCodeLocked = errf(422, codeTooManyAttempts,
 	"This link takes no more codes today: too many wrong codes were typed. Ask the person who shared it to share it again")
 
-// linkDaily adds one to a 24-hour counter (column col, with code_window,
-// of the rows of table that where selects) unless it has reached limit. It
-// reports whether it did and the count after. A window older than 24 hours
-// starts over, with the row's other counter. No row (an address not on the
-// list) counts as added, with 0.
-func (s *Server) linkDaily(ctx context.Context, table, col string, limit int, where string, args ...any) (bool, int, error) {
+// linkDaily adds one to count col of counter ctr unless it has reached
+// limit in the current 24-hour window. It reports whether it did and the
+// count after. A window older than 24 hours starts over, with the counter's
+// other count. No row (an address not on the list) counts as added, with 0.
+func (s *Server) linkDaily(ctx context.Context, ctr store.LinkCounter, col store.CodeCount, limit int) (bool, int, error) {
 	now := s.now().Unix()
-	cut := now - int64(linkCodeWindow/time.Second)
-	other := "code_fails"
-	if col == "code_fails" {
-		other = "code_sends"
-	}
-	var n int
-	err := s.st.DB.QueryRowContext(ctx, `UPDATE `+table+` SET
-		`+col+`=CASE WHEN code_window<=? THEN 1 ELSE `+col+`+1 END,
-		`+other+`=CASE WHEN code_window<=? THEN 0 ELSE `+other+` END,
-		code_window=CASE WHEN code_window<=? THEN ? ELSE code_window END
-		WHERE `+where+` AND (code_window<=? OR `+col+`<?) RETURNING `+col,
-		append([]any{cut, cut, cut, now}, append(args, cut, limit)...)...).Scan(&n)
-	if errors.Is(err, sql.ErrNoRows) {
-		var exists int
-		if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE `+where, args...).Scan(&exists); err != nil {
-			return false, 0, err
-		}
-		return exists == 0, 0, nil
-	}
-	return err == nil, n, err
+	return store.AddLinkDaily(ctx, s.st.DB, ctr, col, limit, now, now-int64(linkCodeWindow/time.Second))
 }
 
 // linkDailyRelease gives back a wrong code that linkDaily took for a code
 // that turned out right.
-func (s *Server) linkDailyRelease(ctx context.Context, table, where string, args ...any) {
-	if _, err := s.st.DB.ExecContext(ctx, `UPDATE `+table+` SET code_fails=code_fails-1 WHERE `+where+` AND code_fails>0`, args...); err != nil {
+func (s *Server) linkDailyRelease(ctx context.Context, ctr store.LinkCounter) {
+	if err := store.ReleaseLinkFail(ctx, s.st.DB, ctr); err != nil {
 		s.log.Warn("public link: daily wrong codes", "err", err)
 	}
 }
 
-// linkReached reports whether the row of table that where selects (a link,
-// or a link's listed address) has counted limit in column col (code_fails or
-// code_sends) in its current window. No row has not.
-func (s *Server) linkReached(ctx context.Context, table, col string, limit int, where string, args ...any) (bool, error) {
-	var window int64
-	var fails int
-	err := s.st.DB.QueryRowContext(ctx, `SELECT code_window, `+col+` FROM `+table+` WHERE `+where, args...).Scan(&window, &fails)
-	if errors.Is(err, sql.ErrNoRows) {
+// dropLinkCode deletes the code waiting for email on link urlID.
+func (s *Server) dropLinkCode(ctx context.Context, urlID, email string) {
+	if err := store.DeleteLinkCode(ctx, s.st.DB, urlID, email); err != nil {
+		s.log.Warn("public link: drop code", "err", err)
+	}
+}
+
+// linkReached reports whether counter ctr (a link, or a link's listed
+// address) has counted limit in count col in its current window. No row has
+// not.
+func (s *Server) linkReached(ctx context.Context, ctr store.LinkCounter, col store.CodeCount, limit int) (bool, error) {
+	n, window, err := store.LinkDailyCount(ctx, s.st.DB, ctr, col)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return fails >= limit && window > s.now().Add(-linkCodeWindow).Unix(), nil
+	return n >= limit && window > s.now().Add(-linkCodeWindow).Unix(), nil
 }
 
 // notifyLinkCodeLocked mails the owner of the link's volume, at their
@@ -698,9 +620,8 @@ func (s *Server) notifyLinkCodeLocked(c *ctx, u *shareURL) {
 	}
 	go func() {
 		ctx := context.Background()
-		var owner string
-		if err := s.st.SystemQ("public link: the owner to tell about a locked link").QueryRowContext(ctx,
-			`SELECT user_id FROM volumes WHERE id=?`, u.VolumeID).Scan(&owner); err != nil {
+		owner, err := store.VolumeOwner(ctx, s.st.SystemQ("public link: the owner to tell about a locked link"), u.VolumeID)
+		if err != nil {
 			s.log.Error("locked link notice: owner", "url", u.ID, "err", err)
 			return
 		}

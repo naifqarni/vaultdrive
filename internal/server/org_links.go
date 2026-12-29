@@ -278,9 +278,7 @@ func linkHolderOff(a string) string {
 // under: the organization that closed the account while it stays closed
 // (users.closed_org; the tenant triggers moved it to its own tenant), the
 // tenant column otherwise.
-func linkPolicyTenant(a, tenant string) string {
-	return `CASE WHEN ` + a + `.name='deleted-'||` + a + `.id AND ` + a + `.closed_org<>'' THEN ` + a + `.closed_org ELSE ` + tenant + ` END`
-}
+func linkPolicyTenant(a, tenant string) string { return store.LinkPolicyTenant(a, tenant) }
 
 var errPublicLinksOff = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"Your organization does not allow public links")
