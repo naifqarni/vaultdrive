@@ -11,13 +11,6 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
-func ignoreNoRows(err error) error {
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	return err
-}
-
 // The mail outbox (docs/system-map.md, rule 5).
 //
 // Every email the server sends for a user goes through here: invitations
