@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Tightening the sharing policy (docs/isolation.md).
@@ -53,79 +56,9 @@ func errConfirmOutsideRemoval(o outsideCounts) error {
 		Details: o.json()}
 }
 
-// The conditions below take ?1 the organization, ?2 the new policy and ?3
-// the state of an active link. u is the account that has or is invited to
-// the access, v the volume of the share.
-const (
-	// Outsiders on the organization's own shares.
-	outgoingSQL = `(v.tenant_id=?1 AND ((u.guest_of=?1 AND ?2>=1) OR (u.tenant_id<>?1 AND (?2>=2 OR (?2=1 AND (u.guest_of<>'' OR NOT ` +
-		`EXISTS (SELECT 1 FROM org_links l WHERE l.state=?3 AND ((l.org_a=?1 AND l.org_b=u.tenant_id) OR (l.org_a=u.tenant_id AND l.org_b=?1)))))))))`
-	// The organization's members on other organizations' shares.
-	incomingSQL = `(v.tenant_id<>?1 AND u.tenant_id=?1 AND u.guest_of='' AND (?2>=2 OR (?2=1 AND NOT ` +
-		`EXISTS (SELECT 1 FROM org_links l WHERE l.state=?3 AND ((l.org_a=?1 AND l.org_b=v.tenant_id) OR (l.org_a=v.tenant_id AND l.org_b=?1))))))`
-	brokenSQL = `(` + outgoingSQL + ` OR ` + incomingSQL + `)`
-
-	brokenMembersSQL = `SELECT m.id, m.share_id, m.user_id, m.email FROM members m
-		JOIN users u ON u.id=m.user_id JOIN shares s ON s.id=m.share_id JOIN volumes v ON v.id=s.volume_id
-		WHERE ` + brokenSQL
-	brokenInvitationsSQL = `SELECT i.id FROM invitations i
-		JOIN users u ON u.id=i.invitee_user_id JOIN shares s ON s.id=i.share_id JOIN volumes v ON v.id=s.volume_id
-		WHERE ` + brokenSQL
-	brokenExternalSQL = `SELECT e.id FROM external_invitations e
-		JOIN shares s ON s.id=e.share_id JOIN volumes v ON v.id=s.volume_id
-		WHERE v.tenant_id=?1 AND ?2>=1`
-)
-
-type brokenMember struct{ id, shareID, userID, email string }
-
 // outsideAccess lists what policy p no longer allows for organization org.
-func outsideAccess(q querier, org string, p int) (members []brokenMember, invitations, external []string, err error) {
-	rows, err := q.Query(brokenMembersSQL, org, p, orgLinkActive)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	for rows.Next() {
-		var m brokenMember
-		if err := rows.Scan(&m.id, &m.shareID, &m.userID, &m.email); err != nil {
-			rows.Close()
-			return nil, nil, nil, err
-		}
-		members = append(members, m)
-	}
-	if err := closeRows(rows); err != nil {
-		return nil, nil, nil, err
-	}
-	ids := func(query string, args ...any) ([]string, error) {
-		rows, err := q.Query(query, args...)
-		if err != nil {
-			return nil, err
-		}
-		var out []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out = append(out, id)
-		}
-		return out, closeRows(rows)
-	}
-	if invitations, err = ids(brokenInvitationsSQL, org, p, orgLinkActive); err != nil {
-		return nil, nil, nil, err
-	}
-	if external, err = ids(brokenExternalSQL, org, p); err != nil {
-		return nil, nil, nil, err
-	}
-	return members, invitations, external, nil
-}
-
-func closeRows(rows *sql.Rows) error {
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	return rows.Close()
+func outsideAccess(q querier, org string, p int) ([]store.OutsideMember, []string, []string, error) {
+	return store.OutsideAccess(context.TODO(), q, org, p, orgLinkActive)
 }
 
 // tightenSharing removes what policy p no longer allows, once the
@@ -144,23 +77,23 @@ func tightenSharing(tx *sql.Tx, actor, org string, p int, confirmed *int) (outsi
 		return counts, errConfirmOutsideRemoval(counts)
 	}
 	for _, m := range members {
-		if _, err := tx.Exec(`DELETE FROM members WHERE id=?`, m.id); err != nil {
+		if err := store.DeleteMember(context.TODO(), tx, m.ID); err != nil {
 			return counts, err
 		}
-		if err := shareActivity(tx, m.shareID, activity{Action: actShareRemove, Actor: actor, Target: m.userID, Detail: m.email}); err != nil {
+		if err := shareActivity(tx, m.ShareID, activity{Action: actShareRemove, Actor: actor, Target: m.UserID, Detail: m.Email}); err != nil {
 			return counts, err
 		}
-		if err := addUserEvent(tx, m.userID, userEventShare); err != nil {
+		if err := addUserEvent(tx, m.UserID, userEventShare); err != nil {
 			return counts, err
 		}
 	}
 	for _, id := range invitations {
-		if _, err := tx.Exec(`DELETE FROM invitations WHERE id=?`, id); err != nil {
+		if err := store.DeleteInvitationByID(context.TODO(), tx, id); err != nil {
 			return counts, err
 		}
 	}
 	for _, id := range external {
-		if _, err := tx.Exec(`DELETE FROM external_invitations WHERE id=?`, id); err != nil {
+		if err := store.DeleteExternalInvitationByID(context.TODO(), tx, id); err != nil {
 			return counts, err
 		}
 	}
