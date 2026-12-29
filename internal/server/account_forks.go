@@ -1,8 +1,8 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"math/big"
 	"net/http"
@@ -36,13 +36,8 @@ func (s *Server) accountForkRoutes() {
 	s.handle("GET /auth/v4/sessions/forks/{selector}", false, s.pullFork)
 	s.handle("DELETE /auth/v4/sessions/forks/{selector}", true, func(c *ctx) (J, error) {
 		// Cancels a fork this user pushed, or a device-flow fork nobody approved.
-		res, err := c.db().Exec(`DELETE FROM session_forks WHERE selector=? AND (user_id=? OR user_id IS NULL)`,
-			c.r.PathValue("selector"), c.userID)
-		if err != nil {
-			return nil, err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return nil, errNotFound
+		if err := store.CancelFork(c.Context(), c.db(), c.r.PathValue("selector"), c.userID); err != nil {
+			return nil, notFound(err)
 		}
 		return J{}, nil
 	})
@@ -61,7 +56,11 @@ func newUserCode() string {
 }
 
 func (s *Server) pruneForks() {
-	s.st.DB.Exec(`DELETE FROM session_forks WHERE expires<?`, store.Now())
+	// Expired forks can't be pulled anyway; a failed clean-up only waits
+	// for the next one.
+	if err := store.PruneForks(context.TODO(), s.st.DB, store.Now()); err != nil {
+		s.log.Warn("pruning session forks", "err", err)
+	}
 }
 
 func (s *Server) pushFork(c *ctx) (J, error) {
@@ -88,30 +87,27 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	grant := store.ForkGrant{UserID: c.userID, ParentUID: c.uid, Payload: req.Payload, Independent: boolInt(req.Independent == 1),
+		ByAdmin: byAdmin, AdminUserID: adminUserID, ChildKind: signInKindOf(req.ChildClientID)}
 	if req.UserCode != "" {
 		// Device flow: fill the fork the child started.
 		if err := s.checkCodeGuesses(c); err != nil {
 			return nil, err
 		}
-		res, err := c.db().Exec(`UPDATE session_forks SET user_id=?, parent_uid=?, payload=?, independent=?, by_admin=?, admin_user_id=?, child_kind=?
-			WHERE user_code=? AND user_id IS NULL AND expires>=?`,
-			c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), byAdmin, adminUserID, signInKindOf(req.ChildClientID), normalizeUserCode(req.UserCode), store.Now())
-		if err != nil {
-			return nil, err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		// The selector comes back from the same statement that approves
+		// the code, so it is the approved fork's.
+		sel, err := store.ApproveDeviceFork(c.Context(), c.db(), grant, normalizeUserCode(req.UserCode), store.Now())
+		if errors.Is(err, store.ErrNotFound) {
 			s.failed(codeGuessKey(c), maxCodeGuesses)
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "This code is invalid or has expired")
 		}
-		var sel string
-		if err := c.db().QueryRow(`SELECT selector FROM session_forks WHERE user_code=?`, normalizeUserCode(req.UserCode)).Scan(&sel); err != nil {
+		if err != nil {
 			return nil, err
 		}
 		return J{"Selector": sel}, nil
 	}
 	sel := newToken()
-	if _, err := c.db().Exec(`INSERT INTO session_forks(selector,user_id,parent_uid,payload,independent,by_admin,admin_user_id,child_kind,expires) VALUES(?,?,?,?,?,?,?,?,?)`,
-		sel, c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), byAdmin, adminUserID, signInKindOf(req.ChildClientID), time.Now().Add(forkTTL).Unix()); err != nil {
+	if err := store.AddFork(c.Context(), c.db(), sel, grant, time.Now().Add(forkTTL).Unix()); err != nil {
 		return nil, err
 	}
 	return J{"Selector": sel}, nil
@@ -135,10 +131,13 @@ func (s *Server) startDeviceFork(c *ctx) (J, error) {
 	s.pruneForks()
 	for range 5 {
 		sel, code := newToken(), newUserCode()
-		_, err := c.db().Exec(`INSERT INTO session_forks(selector,user_code,expires) VALUES(?,?,?)`,
-			sel, code, time.Now().Add(forkTTL).Unix())
+		err := store.AddDeviceFork(c.Context(), c.db(), sel, code, time.Now().Add(forkTTL).Unix())
 		if err == nil {
 			return J{"Selector": sel, "UserCode": code}, nil
+		}
+		// Only a code already in use is worth another try.
+		if !store.IsUniqueViolation(err) {
+			return nil, err
 		}
 	}
 	return nil, errors.New("could not allocate a fork user code")
@@ -161,10 +160,8 @@ func (s *Server) forkCodeLocation(c *ctx) (J, error) {
 	if err := s.checkCodeGuesses(c); err != nil {
 		return nil, err
 	}
-	var sel string
-	err := c.db().QueryRow(`SELECT selector FROM session_forks WHERE user_code=? AND user_id IS NULL AND expires>=?`,
-		normalizeUserCode(c.r.PathValue("code")), store.Now()).Scan(&sel)
-	if errors.Is(err, sql.ErrNoRows) {
+	_, err := store.PendingDeviceFork(c.Context(), c.db(), normalizeUserCode(c.r.PathValue("code")), store.Now())
+	if errors.Is(err, store.ErrNotFound) {
 		s.failed(codeGuessKey(c), maxCodeGuesses)
 		return nil, errNotFound
 	}
@@ -178,18 +175,15 @@ func (s *Server) forkCodeLocation(c *ctx) (J, error) {
 // pullFork consumes a fork once and starts the child session.
 func (s *Server) pullFork(c *ctx) (J, error) {
 	sel := c.r.PathValue("selector")
-	var userID, parentUID, payload sql.NullString
-	var independent, byAdmin int
-	var adminUserID, childKind string
-	var expires int64
-	err := c.db().QueryRow(`SELECT user_id, parent_uid, payload, independent, by_admin, admin_user_id, child_kind, expires FROM session_forks WHERE selector=?`, sel).
-		Scan(&userID, &parentUID, &payload, &independent, &byAdmin, &adminUserID, &childKind, &expires)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && expires < store.Now()) {
+	f, err := store.GetFork(c.Context(), c.db(), sel)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && f.Expires < store.Now()) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	userID, parentUID, payload := f.UserID, f.ParentUID, f.Payload
+	independent, byAdmin, adminUserID, childKind := f.Independent, f.ByAdmin, f.AdminUserID, f.ChildKind
 	if !userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeForkPending, "The fork has not been approved yet")
 	}
@@ -201,22 +195,18 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 	} else if !ok {
 		return nil, errNotFound
 	}
-	res, err := c.db().Exec(`DELETE FROM session_forks WHERE selector=?`, sel)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, errNotFound // pulled concurrently
+	if err := store.TakeFork(c.Context(), c.db(), sel); err != nil {
+		return nil, notFound(err) // not found: pulled concurrently
 	}
 	if parentUID.Valid {
 		// A fork is only as good as the session that pushed it: once that
 		// one is signed out, revoked or ended by a password change, the
 		// fork must not start a new session.
-		var n int
-		if err := c.db().QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, parentUID.String, userID.String).Scan(&n); err != nil {
+		live, err := store.SessionOfUser(c.Context(), c.db(), parentUID.String, userID.String)
+		if err != nil {
 			return nil, err
 		}
-		if n == 0 {
+		if !live {
 			return nil, errNotFound
 		}
 	}
@@ -234,13 +224,12 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 	if parentUID.Valid {
 		// A fork keeps the sign-in time of its parent, so that forking
 		// cannot stretch a session past its absolute lifetime.
-		if _, err := c.db().Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`,
-			parentUID.String, uid); err != nil {
+		if err := store.InheritSessionCreated(c.Context(), c.db(), uid, parentUID.String); err != nil {
 			return nil, err
 		}
 	}
 	if byAdmin != 0 {
-		if _, err := c.db().Exec(`UPDATE session_info SET by_admin=1, admin_user_id=? WHERE uid=?`, adminUserID, uid); err != nil {
+		if err := store.MarkForkByAdmin(c.Context(), c.db(), uid, adminUserID); err != nil {
 			return nil, err
 		}
 	}
@@ -251,7 +240,7 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 		}
 	}
 	if independent == 0 && parentUID.Valid {
-		if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, parentUID.String, uid); err != nil {
+		if err := store.SetSessionParent(c.Context(), c.db(), uid, parentUID.String); err != nil {
 			return nil, err
 		}
 	}
@@ -278,10 +267,8 @@ func (s *Server) sessionByAdmin(c *ctx) (int, string, error) {
 	if c.uid == "" {
 		return 0, "", nil
 	}
-	var byAdmin int
-	var adminUserID string
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT by_admin, admin_user_id FROM session_info WHERE uid=?`, c.uid).Scan(&byAdmin, &adminUserID)
-	if errors.Is(err, sql.ErrNoRows) {
+	byAdmin, adminUserID, err := store.SessionAdmin(c.Context(), s.st.DB, c.uid)
+	if errors.Is(err, store.ErrNotFound) {
 		return 0, "", nil
 	}
 	if err != nil {
