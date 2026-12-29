@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -135,6 +136,9 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 			return nil, errBadInput
 		}
 		name, err := store.UserName(c.Context(), c.db(), c.userID)
+		if errors.Is(err, store.ErrNotFound) {
+			err = fmt.Errorf("no account %s for a signed-in session", c.userID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -551,6 +555,10 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			// (as replaceUserKeys): a reset must not be a way past the
 			// checks new keys get, such as the crypto profile.
 			stored, err := store.ActiveUserKey(cx, tx, c.userID, k.ID)
+			if errors.Is(err, store.ErrNotFound) {
+				// checkAllUserKeys found it in this transaction.
+				err = fmt.Errorf("user key %s went away during the reset", k.ID)
+			}
 			if err != nil {
 				return err
 			}
