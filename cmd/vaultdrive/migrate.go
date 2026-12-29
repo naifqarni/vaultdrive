@@ -59,10 +59,18 @@ func openStoreMakingKey(dir, db string) (*store.Store, error) {
 	}
 	ctx := context.Background()
 	if checked, err := st.SecretsKeyChecked(ctx); err != nil || checked {
-		return st, err
+		if err != nil {
+			st.Close()
+			return nil, err
+		}
+		return st, nil
 	}
 	if sealed, _, err := st.HasSealedSecrets(ctx); err != nil || sealed {
-		return st, err
+		if err != nil {
+			st.Close()
+			return nil, err
+		}
+		return st, nil
 	}
 	keys, created, err := store.LoadSecretsKeys(src, true)
 	if err != nil {
