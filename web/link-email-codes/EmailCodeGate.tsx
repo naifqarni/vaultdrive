@@ -13,8 +13,8 @@ import { useEffect, useState } from 'react';
 import { c } from 'ttag';
 
 import { Button } from '@proton/atoms/Button/Button';
-import { InputField as InputFieldTwo } from '@proton/components/components/v2/field/InputField';
-import TotpInput from '@proton/components/components/v2/input/TotpInput';
+import { InputField as InputFieldTwo } from '@proton/atoms/InputField/InputField';
+import { TotpInput } from '@proton/atoms/TotpInput/TotpInput';
 import { IcEnvelope } from '@proton/icons/icons/IcEnvelope';
 import { IcLock } from '@proton/icons/icons/IcLock';
 

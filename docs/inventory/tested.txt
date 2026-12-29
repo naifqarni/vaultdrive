@@ -710,7 +710,6 @@ PUT /core/v4/members/{id}/name
 PUT /core/v4/members/{id}/privatize
 PUT /core/v4/members/{id}/quota
 PUT /core/v4/members/{id}/role
-PUT /core/v4/members/{id}/vpn
 PUT /core/v4/organizations/device-approval
 PUT /core/v4/organizations/keys
 PUT /core/v4/organizations/keys/activate
@@ -813,3 +812,4 @@ PUT /permissions/v1/members/{id}/roles
 PUT /scim/v2/Users/{id}
 PUT /settings/password
 PUT /users/check
+PUT /vpn/v1/business/members/{id}/vpn

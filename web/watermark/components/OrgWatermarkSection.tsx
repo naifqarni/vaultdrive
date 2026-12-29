@@ -8,8 +8,8 @@ import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
-import Checkbox from '@proton/components/components/input/Checkbox';
-import Toggle from '@proton/components/components/toggle/Toggle';
+import { Checkbox } from '@proton/atoms/Checkbox/Checkbox';
+import { Toggle } from '@proton/atoms/Toggle/Toggle';
 
 import { WatermarkEditor, watermarkHonestyNote, useWatermarkStyles } from './WatermarkEditor';
 import { type WatermarkPolicy, normalizePolicy } from './sdk/core.ts';

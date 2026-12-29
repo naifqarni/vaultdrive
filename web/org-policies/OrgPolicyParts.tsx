@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { c } from 'ttag';
 
-import { Badge } from '@proton/components/components/badge/Badge';
+import { Badge } from '@proton/atoms/Badge/Badge';
 import SettingsLayout from '@proton/components/containers/account/SettingsLayout';
 import SettingsLayoutLeft from '@proton/components/containers/account/SettingsLayoutLeft';
 import SettingsLayoutRight from '@proton/components/containers/account/SettingsLayoutRight';

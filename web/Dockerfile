@@ -16,7 +16,7 @@
 # sign-in and sign-up pages links to your terms and privacy policy; without
 # them the pages show none (web/scripts/minimal.mjs).
 
-FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS drive-deps
+FROM node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS drive-deps
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl unzip && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # Proton's code at the pinned commit with its packages installed (web/build-deps.sh): the
@@ -80,7 +80,7 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" \
 # The help pages (web/help/README.md): checked and framed by build.mjs, which needs only Node.
 # --strict: a broken link, a page in one language only or anything a page may not contain fails
 # the image build.
-FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS help
+FROM node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS help
 WORKDIR /src
 COPY web/help web/help
 RUN node web/help/build.mjs --strict
@@ -88,7 +88,7 @@ RUN node web/help/build.mjs --strict
 # Every inline script of the apps is one their Content-Security-Policy allows by its hash
 # (app_headers in web/Caddyfile, web/scripts/csp-inline.mjs): otherwise the image fails to build
 # rather than serve a page whose script the browser refuses. The image keeps the stamp only.
-FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS csp
+FROM node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS csp
 WORKDIR /src
 COPY web/scripts/csp-inline.mjs web/scripts/
 COPY web/Caddyfile web/

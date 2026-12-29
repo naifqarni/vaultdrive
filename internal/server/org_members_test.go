@@ -302,8 +302,8 @@ func TestMultiUser(t *testing.T) {
 		t.Fatalf("member quota: %v", m)
 	}
 	alice.refused("PUT", "/core/v4/members/"+bobID+"/quota", J{"MaxSpace": 1 << 50}, 422, 2011)
-	for path, field := range map[string]string{"vpn": "MaxVPN", "ai": "MaxAI", "lumo": "MaxLumo"} {
-		if m := alice.ok("PUT", "/core/v4/members/"+bobID+"/"+path, J{field: 1})["Member"].(J); m[field].(float64) != 1 {
+	for path, field := range map[string]string{"/vpn/v1/business/members/" + bobID + "/vpn": "MaxVPN", "/core/v4/members/" + bobID + "/ai": "MaxAI", "/core/v4/members/" + bobID + "/lumo": "MaxLumo"} {
+		if m := alice.ok("PUT", path, J{field: 1})["Member"].(J); m[field].(float64) != 1 {
 			t.Fatalf("member %s: %v", path, m)
 		}
 	}

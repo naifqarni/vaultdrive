@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useRef } from 'react';
 
 import { c } from 'ttag';
 
-import Checkbox from '@proton/components/components/input/Checkbox';
+import { Checkbox } from '@proton/atoms/Checkbox/Checkbox';
 
 import { type WatermarkPolicy, renderTemplate, templateValues } from './sdk/core.ts';
 import { mountOverlay } from './sdk/dom.ts';

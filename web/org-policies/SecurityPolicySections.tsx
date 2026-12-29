@@ -17,9 +17,9 @@ import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
 import { useConfirmActionModal } from '@proton/components/components/confirmActionModal/ConfirmActionModal';
-import Radio from '@proton/components/components/input/Radio';
-import Toggle from '@proton/components/components/toggle/Toggle';
-import { InputField as InputFieldTwo } from '@proton/components/components/v2/field/InputField';
+import { Radio } from '@proton/atoms/Radio/Radio';
+import { Toggle } from '@proton/atoms/Toggle/Toggle';
+import { InputField as InputFieldTwo } from '@proton/atoms/InputField/InputField';
 import SettingsParagraph from '@proton/components/containers/account/SettingsParagraph';
 import useLoading from '@proton/hooks/useLoading';
 

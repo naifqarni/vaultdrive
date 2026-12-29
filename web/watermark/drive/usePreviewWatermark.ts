@@ -26,12 +26,15 @@ export function usePreviewWatermark({
     mimeType,
     contents,
     rootRef,
+    streaming = false,
 }: {
     nodeUid: string;
     fileName?: string;
     mimeType?: string;
     contents: Contents;
-    rootRef: RefObject<HTMLDivElement>;
+    rootRef: RefObject<HTMLDivElement | null>;
+    /** A video played from a stream: shown although `contents` stays empty. */
+    streaming?: boolean;
 }): { contents: Contents; stamping: boolean } {
     const [wm, setWm] = useState<Watermark>();
     const [stamped, setStamped] = useState<{ src: Contents; out: Contents }>();
@@ -69,7 +72,7 @@ export function usePreviewWatermark({
     const burnt = ready && stamped?.out !== contents;
 
     // The overlay: on screen for previews, on paper for prints, unless the file itself is stamped.
-    const overlay = useRef<Overlay>();
+    const overlay = useRef<Overlay | undefined>(undefined);
     const screen = !!wm?.applies('preview');
     const print = !!wm?.applies('print');
     useEffect(() => {
@@ -97,14 +100,53 @@ export function usePreviewWatermark({
         return mountOwnerSample(host, sample, fileName || '');
     }, [sample, fileName, rootRef.current]);
 
-    // One view per file, once its contents are shown.
-    const reported = useRef<string>();
+    // A watermarked video stays in the page: fullscreen and picture-in-picture would show the
+    // video element alone, without the overlay above it.
     useEffect(() => {
-        if (wm && contents && reported.current !== nodeUid) {
+        const root = rootRef.current;
+        if (!wm || !screen || !root) {
+            return;
+        }
+        // iOS Safari ignores controlsList and its own video fullscreen fires no fullscreenchange.
+        const leaveIOSFullscreen = (e: Event) => (e.target as any)?.webkitExitFullscreen?.();
+        const lock = () =>
+            root.querySelectorAll('video').forEach((v) => {
+                if (v.dataset.vdLocked) {
+                    return;
+                }
+                v.dataset.vdLocked = '1';
+                v.setAttribute('controlsList', 'nofullscreen nodownload');
+                v.setAttribute('playsinline', '');
+                v.disablePictureInPicture = true;
+                v.addEventListener('webkitbeginfullscreen', leaveIOSFullscreen);
+            });
+        lock();
+        const observer = new MutationObserver(lock);
+        observer.observe(root, { childList: true, subtree: true });
+        const onFullscreen = () => {
+            // The overlay is on the root or its content row (above); fullscreen on anything inside
+            // that row leaves it behind.
+            const host = root.querySelector<HTMLElement>(':scope > .flex.flex-nowrap.flex-1') ?? root;
+            const fe = document.fullscreenElement;
+            if (fe && fe !== root && fe !== host && root.contains(fe)) {
+                void document.exitFullscreen().catch(() => {});
+            }
+        };
+        document.addEventListener('fullscreenchange', onFullscreen);
+        return () => {
+            observer.disconnect();
+            document.removeEventListener('fullscreenchange', onFullscreen);
+        };
+    }, [wm, screen, rootRef.current]);
+
+    // One view per file, once its contents are shown (or its stream starts).
+    const reported = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        if (wm && (contents || streaming) && reported.current !== nodeUid) {
             reported.current = nodeUid;
             report(nodeUid, 'view', screen);
         }
-    }, [wm, contents, nodeUid, screen]);
+    }, [wm, contents, streaming, nodeUid, screen]);
 
     useEffect(() => {
         if (!wm) {

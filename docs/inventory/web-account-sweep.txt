@@ -1,3 +1,4 @@
+DELETE /account/4/personal-access-token/{param}
 GET /account/organization/events/auth
 GET /account/organization/events/export/organization
 GET /account/organization/events/export/pass
@@ -42,6 +43,9 @@ POST /account/v1/session-verifications/{param}/deny
 GET /account/v1/session-verifications/{param}/status
 GET /account/v4/breaches
 PUT /account/v4/breaches/state
+GET /account/v4/breaches/unread/count
+GET /ai/v1/usage/members
+GET /ai/v1/usage/summary
 POST /auth/refresh
 POST /auth/v4/2fa
 POST /auth/v4/cookies
@@ -214,6 +218,8 @@ GET /core/v4/members/devices/pending
 GET /core/v4/members/devices/{param}
 POST /core/v4/members/invitations
 PUT /core/v4/members/invitations/{param}
+GET /core/v4/members/lumo-api
+PUT /core/v4/members/lumo-api
 GET /core/v4/members/me
 DELETE /core/v4/members/me/unprivatize
 GET /core/v4/members/me/unprivatize
@@ -235,6 +241,7 @@ PUT /core/v4/members/{param}/disable
 PUT /core/v4/members/{param}/enable
 POST /core/v4/members/{param}/keys/unprivatize
 PUT /core/v4/members/{param}/lumo
+PUT /core/v4/members/{param}/lumo-api
 PUT /core/v4/members/{param}/name
 PUT /core/v4/members/{param}/privatize
 PUT /core/v4/members/{param}/quota
@@ -245,7 +252,6 @@ POST /core/v4/members/{param}/saml
 DELETE /core/v4/members/{param}/unprivatize
 POST /core/v4/members/{param}/unprivatize
 POST /core/v4/members/{param}/unprivatize/resend
-PUT /core/v4/members/{param}/vpn
 GET /core/v4/org-provisioning/{param}
 GET /core/v4/organizations
 POST /core/v4/organizations/2fa/remind
@@ -398,11 +404,13 @@ GET /domains
 POST /domains
 GET /domains/available
 GET /domains/premium
+GET /domains/subdomain/available
 DELETE /domains/{param}
 GET /domains/{param}
 GET /domains/{param}/addresses
 PUT /domains/{param}/catchall
 PUT /domains/{param}/flags
+GET /domains/{param}/lookup
 GET /domains/{param}/registrar
 GET /drive/me/settings
 PUT /drive/me/settings
@@ -425,6 +433,7 @@ GET /importer/v1/mail/importers/authinfo
 GET /importer/v1/mail/importers/reports/{param}
 POST /importer/v1/mail/importers/start/all
 GET /importer/v1/mail/importers/{param}
+GET /importer/v1/mail/trial/eligibility
 GET /importer/v1/organizations
 POST /importer/v1/organizations
 GET /importer/v1/organizations/connection/status/{param}
@@ -589,6 +598,8 @@ DELETE /payments/v5/methods/{param}
 GET /payments/v5/methods/{param}
 PUT /payments/v5/methods/{param}
 POST /payments/v5/products/check
+GET /payments/v5/products/lumo-credit
+PUT /payments/v5/products/lumo-credit/auto-top-up
 GET /payments/v5/status
 GET /payments/v5/subscription
 POST /payments/v5/subscription
@@ -610,7 +621,11 @@ POST /permissions/v1/members/roles
 GET /permissions/v1/members/{param}/roles
 PUT /permissions/v1/members/{param}/roles
 GET /permissions/v1/roles
+POST /permissions/v1/roles
 GET /permissions/v1/roles/details
+DELETE /permissions/v1/roles/{param}
+PUT /permissions/v1/roles/{param}
+GET /permissions/v1/roles/{param}/role-holders
 GET /tests/ping
 GET /vpn/v1/business/always-on-policy
 PUT /vpn/v1/business/always-on-policy
@@ -624,7 +639,7 @@ POST /vpn/v1/business/gateways/ip/multi-ip
 POST /vpn/v1/business/gateways/multi-ip
 GET /vpn/v1/business/location-filter
 POST /vpn/v1/business/location-filter
-POST /vpn/v1/business/members/usage
+PUT /vpn/v1/business/members/{param}/vpn
 GET /vpn/v1/business/settings
 PUT /vpn/v1/business/settings
 DELETE /vpn/v1/certificate
@@ -638,4 +653,5 @@ GET /vpn/v1/logicals
 GET /vpn/v1/logicals/lookup/{param}
 PUT /vpn/v1/settings/reset
 GET /vpn/v2
+POST /vpn/v2/business/members/usage
 GET /vpn/v2/clientconfig

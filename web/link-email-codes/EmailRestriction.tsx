@@ -13,8 +13,8 @@ import { c } from 'ttag';
 import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
-import Toggle from '@proton/components/components/toggle/Toggle';
-import TextAreaTwo from '@proton/components/components/v2/input/TextArea';
+import { Toggle } from '@proton/atoms/Toggle/Toggle';
+import { TextArea as TextAreaTwo } from '@proton/atoms/TextArea/TextArea';
 import { IcEnvelope } from '@proton/icons/icons/IcEnvelope';
 
 const tokenOf = (url: string) => {

@@ -18,12 +18,12 @@ import { pathToFileURL } from 'node:url';
 export const file = 'applications/account/src/app/private-app/MainContainer.tsx';
 export const keptMailPages = ['encryption-keys', 'identity-addresses'];
 
-const from = `        availableApps.length &&
-        !availableApps.includes(app) &&`;
-const to = `        availableApps.length &&
-        !availableApps.includes(app) &&
+const from = `        !availableApps.includes(app) &&
+        appFromPathname`;
+const to = `        !availableApps.includes(app) &&
         /* vaultdrive: account-wide pages Proton files under Mail stay reachable (web/scripts/account-settings.mjs) */
-        !(app === APPS.PROTONMAIL && /\\/(${keptMailPages.join('|')})(\\/|$)/.test(location.pathname)) &&`;
+        !(app === APPS.PROTONMAIL && /\\/(${keptMailPages.join('|')})(\\/|$)/.test(location.pathname)) &&
+        appFromPathname`;
 
 /** Returns the patched source, or null when the upstream code moved. Patching twice changes nothing. */
 export const patchSource = (text) => {

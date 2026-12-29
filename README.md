@@ -34,7 +34,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | SDK and CLI | 211 | 204 (96%) | 203 (96%) | 1 |
 | Android | 202 | 201 (99%) | 191 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
-| Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
+| Calendar web | 181 | 181 (100%) | 167 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 355 | 355 (100%) | 343 (96%) | 12 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
@@ -51,9 +51,9 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 79 | 79 (100%) | 79 (100%) | 0 |
+| Organizations and multi-user | 78 | 78 (100%) | 78 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 60 | 60 (100%) | 47 (78%) | 13 |
+| Other services (payments, feature flags, telemetry, ...) | 61 | 61 (100%) | 48 (78%) | 13 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 37 (100%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |

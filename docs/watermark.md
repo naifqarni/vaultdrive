@@ -260,7 +260,10 @@ client.report(item, 'download', out.watermarked);
   reported (`web/watermark/drive/usePreviewWatermark.ts`).
 - Drive's downloads, from the list and from the preview: images and PDFs stamped, every download
   reported (`web/watermark/drive/watermark.ts`, in the download manager).
-- Public link pages: the same, as an anonymous viewer.
+- Public link pages: the same, as an anonymous viewer, for folder links and for links to a single
+  file (its page shows the file in `PartialPreview`, patched the same way).
+- Watermarked videos can't go fullscreen or picture-in-picture, where the video would show without
+  the overlay; a streamed video's view is reported when the stream starts.
 - Owners: an exempt owner sees the owner sample in previews, labelled as a sample.
 - Sharing: once an item is shared, the Share dialog has a Watermark button (beside the gear) that
   opens the item's settings at the Watermark section: organization default, custom, or none, with

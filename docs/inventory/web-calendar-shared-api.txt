@@ -69,7 +69,6 @@ GET /core/v4/members/{param}/addresses
 PUT /core/v4/members/{param}/addresses/order
 POST /core/v4/members/{param}/keys/unprivatize
 POST /core/v4/members/{param}/unprivatize
-PUT /core/v4/members/{param}/vpn
 GET /core/v4/organizations
 GET /core/v4/organizations/keys
 POST /core/v4/organizations/keys

@@ -11,15 +11,15 @@
 //      the volume's events, then waited out a 5-second debounce and a 60-second minimum between
 //      two index updates: a renamed file could take 90 seconds to be found by its new name.
 //      Now an action in Drive (the same local events Drive's own file list reacts to: upload,
-//      rename, move, trash, restore, delete, new folder, copy) has the search fetch the volume's
-//      events at once, in every open Drive tab, and an index update follows within about a
-//      second. The 30-second poll stays for changes made elsewhere.
+//      rename, move, trash, restore, delete, new folder, copy) has Drive poll the volume's events
+//      at once, in every open Drive tab, and an index update follows within about a second. The
+//      30-second poll stays for changes made elsewhere.
 //   3. The minimum gap between two index updates is 5 seconds instead of 60. Proton keeps it
 //      long because its engine's commits slow down on large indexes; ours writes only the
 //      buckets a change touched (e2e/packages/proton-foundation-search/README.md).
 //
 // Nothing here changes what the server sees: the event fetches are the same calls Drive already
-// makes every 30 seconds, and the nudge between tabs is a same-origin BroadcastChannel that
+// makes every 30 seconds, made earlier, and the nudge between tabs is a same-origin BroadcastChannel that
 // carries no names or IDs. Each patch is skipped with a warning when the upstream code moved.
 //
 // Usage: node search-fresh.mjs <path-to-WebClients>
@@ -71,47 +71,58 @@ patch(
 );
 
 // --- 2. Fetch the volume's events at once after an action in Drive -------------------------------
-// The search's own SDK instance polled through the deprecated subscribeToTreeEvents, whose timer
-// cannot be hurried. The bridge now runs that loop itself over iterateEvents (the SDK's current
-// API, the same /drive/v2/volumes/{id}/events/{eventID} call), from the event ID the search has
-// stored, and polls early when nudged.
+// Upstream, the search indexer listens to the My files events that Drive's BusDriver polls for the
+// app every 30 seconds (SearchEventsBridge). After a local action Drive now asks that same poll to
+// run at once (BusDriver.pollSdkEventsMyUpdatesNow, the call behind Drive's own "refresh" in the
+// sidebar), so the change reaches the index within about a second. Other Drive tabs are told over
+// a same-origin BroadcastChannel and poll too. The poll coalesces calls already running.
 patch(
     `${search}/mainThread/MainThreadBridge.ts`,
     `import { ValidationError } from '@proton/drive/sdk';`,
-    `import { DriveEventType, ValidationError } from '@proton/drive/sdk';
+    `import { ValidationError } from '@proton/drive/sdk';
 import { BusDriverEventName, getBusDriver } from '@proton/drive/modules/busDriver';`,
-    'bus driver and event type imports'
+    'bus driver imports'
 );
+// Only actions taken here go through BusDriver.emit; the events its poll turns into the same bus
+// events do not. Nudging on emit alone keeps a poll from setting off another one.
 patch(
-    `${search}/mainThread/MainThreadBridge.ts`,
-    `export interface SearchDriveClient {
-    subscribeToTreeEvents(`,
-    `export interface SearchDriveClient {
-    iterateEvents?(treeEventScopeId: string, lastEventId?: string, signal?: AbortSignal): AsyncIterable<DriveEvent>;
-    subscribeToTreeEvents(`,
-    'iterateEvents in the search client type'
-);
-patch(
-    `${search}/mainThread/MainThreadBridge.ts`,
-    `        this.driveSdkForSearch = new DriveSdkForSearchBridge(driveClientForSearchEvents);`,
-    `        this.driveSdkForSearch = new DriveSdkForSearchBridge(driveClientForSearchEvents, latestEventIdProvider);
-        // Every Drive tab listens for its own actions and tells the others (search-fresh.mjs).
-        vdStartNudgeSources();`,
-    'event ID store for the search bridge'
-);
-patch(
-    `${search}/mainThread/MainThreadBridge.ts`,
-    `export class DriveSdkForSearchBridge {
-    private activeSubscriptions = new Map<TreeEventScopeId, { dispose(): void }>();
+    'packages/drive/modules/busDriver/internal/BusDriver.ts',
+    `        await wait(500);
 
-    constructor(private readonly driveClient: SearchDriveClient) {}
+        await this.emitInternal(event, driveClient);
+    }
 `,
-    `// vaultdrive (web/scripts/search-fresh.mjs): same-origin channel on which every Drive tab says
+    `        await wait(500);
+
+        await this.emitInternal(event, driveClient);
+        // vaultdrive (web/scripts/search-fresh.mjs): tell who asked that a local action happened.
+        for (const listener of this.vdLocalEmitListeners) {
+            try {
+                listener(event.type);
+            } catch {}
+        }
+    }
+
+    private vdLocalEmitListeners = new Set<(type: BusDriverEventName) => void>();
+
+    /** vaultdrive: called after each event emitted for an action taken in this tab. */
+    onLocalEmit(listener: (type: BusDriverEventName) => void): () => void {
+        this.vdLocalEmitListeners.add(listener);
+        return () => this.vdLocalEmitListeners.delete(listener);
+    }
+`,
+    'local emit hook'
+);
+patch(
+    `${search}/mainThread/MainThreadBridge.ts`,
+    `const SEARCH_EVENTS_CONSUMER_ID = 'search';
+`,
+    `const SEARCH_EVENTS_CONSUMER_ID = 'search';
+
+// vaultdrive (web/scripts/search-fresh.mjs): same-origin channel on which every Drive tab says
 // "something changed, fetch the events now". It carries nothing else.
 const VD_SEARCH_NUDGE_CHANNEL = 'vaultdrive-drive-search-nudge';
-const VD_POLL_INTERVAL_MS = 30_000;
 const VD_NUDGE_DELAY_MS = 300;
-const VD_BACKOFF = [1, 1, 2, 3, 5, 8, 13];
 
 // Local actions that change names or where files are, the ones Drive's own lists react to.
 const VD_NUDGE_EVENTS = [
@@ -124,179 +135,62 @@ const VD_NUDGE_EVENTS = [
     BusDriverEventName.UPDATED_NODES,
 ];
 
-let vdNudgeChannel: BroadcastChannel | undefined;
-const vdNudgeListeners = new Set<() => void>();
-const vdNudgeAll = () => vdNudgeListeners.forEach((listener) => listener());
+let vdNudgeTimer: ReturnType<typeof setTimeout> | undefined;
+let vdSendTimer: ReturnType<typeof setTimeout> | undefined;
+const vdPollSoon = () => {
+    if (vdNudgeTimer) {
+        return;
+    }
+    // Drive waits 500 ms before telling its own lists, so the change is committed by now; a short
+    // delay more gathers a burst (a folder upload) into one fetch.
+    vdNudgeTimer = setTimeout(() => {
+        vdNudgeTimer = undefined;
+        getBusDriver()
+            .pollSdkEventsMyUpdatesNow()
+            .catch((error: unknown) => Logger.warn(\`SearchEventsBridge: early poll failed (\${error})\`));
+    }, VD_NUDGE_DELAY_MS);
+};
 let vdNudgeSourcesStarted = false;
 const vdStartNudgeSources = () => {
     if (vdNudgeSourcesStarted) {
         return;
     }
     vdNudgeSourcesStarted = true;
+    let channel: BroadcastChannel | undefined;
     try {
-        vdNudgeChannel = new BroadcastChannel(VD_SEARCH_NUDGE_CHANNEL);
-        vdNudgeChannel.onmessage = () => vdNudgeAll();
+        channel = new BroadcastChannel(VD_SEARCH_NUDGE_CHANNEL);
+        channel.onmessage = () => vdPollSoon();
     } catch {
         // No BroadcastChannel: only this tab's own actions hurry its polls.
     }
     try {
-        const busDriver = getBusDriver();
-        for (const name of VD_NUDGE_EVENTS) {
-            busDriver.subscribe(name, async () => {
-                vdNudgeAll();
-                vdNudgeChannel?.postMessage(1);
-            });
-        }
+        const nudgeEvents = new Set<BusDriverEventName>(VD_NUDGE_EVENTS);
+        getBusDriver().onLocalEmit((type) => {
+            if (nudgeEvents.has(type)) {
+                vdPollSoon();
+                // One message per burst of local actions; the other tabs gather theirs the same way.
+                if (!vdSendTimer) {
+                    channel?.postMessage(1);
+                    vdSendTimer = setTimeout(() => {
+                        vdSendTimer = undefined;
+                    }, VD_NUDGE_DELAY_MS);
+                }
+            }
+        });
     } catch (error) {
-        Logger.warn(\`DriveSdkForSearchBridge: no local Drive events, polling only (\${error})\`);
+        Logger.warn(\`SearchEventsBridge: no local Drive events, polling only (\${error})\`);
     }
 };
-
-class VdTreeEventPoller {
-    private stopped = false;
-    private running = false;
-    private again = false;
-    private failures = 0;
-    private timer: ReturnType<typeof setTimeout> | undefined;
-    private nudgeTimer: ReturnType<typeof setTimeout> | undefined;
-    private readonly abort = new AbortController();
-    private readonly onNudge = () => {
-        if (this.stopped || this.nudgeTimer) {
-            return;
-        }
-        // Drive waits 500 ms before telling its own lists, so the change is committed by now;
-        // a short delay more gathers a burst (a folder upload) into one fetch.
-        this.nudgeTimer = setTimeout(() => {
-            this.nudgeTimer = undefined;
-            void this.run();
-        }, VD_NUDGE_DELAY_MS);
-    };
-
-    constructor(
-        private readonly driveClient: Required<Pick<SearchDriveClient, 'iterateEvents'>>,
-        private readonly treeEventScopeId: string,
-        private lastEventId: string | undefined,
-        private readonly onEvent: (event: DriveEvent) => void
-    ) {
-        vdNudgeListeners.add(this.onNudge);
-        void this.run();
-    }
-
-    private schedule() {
-        clearTimeout(this.timer);
-        const factor = VD_BACKOFF[Math.min(this.failures, VD_BACKOFF.length - 1)];
-        this.timer = setTimeout(() => void this.run(), VD_POLL_INTERVAL_MS * factor);
-    }
-
-    private async run(): Promise<void> {
-        if (this.stopped) {
-            return;
-        }
-        if (this.running) {
-            this.again = true;
-            return;
-        }
-        this.running = true;
-        clearTimeout(this.timer);
-        try {
-            for await (const event of this.driveClient.iterateEvents(
-                this.treeEventScopeId,
-                this.lastEventId,
-                this.abort.signal
-            )) {
-                if (this.stopped) {
-                    break;
-                }
-                // Without a stored position the SDK answers with the latest event ID only, the
-                // way the old subscription started; there is nothing to index for it.
-                if (event.type !== DriveEventType.FastForward) {
-                    this.onEvent(event);
-                }
-                if (event.eventId && event.eventId !== 'none') {
-                    this.lastEventId = event.eventId;
-                }
-            }
-            this.failures = 0;
-        } catch (error) {
-            if (!this.stopped) {
-                this.failures++;
-                Logger.warn(\`DriveSdkForSearchBridge: fetching events failed (\${error}), retry \${this.failures}\`);
-            }
-        } finally {
-            this.running = false;
-            if (!this.stopped) {
-                if (this.again) {
-                    this.again = false;
-                    void this.run();
-                } else {
-                    this.schedule();
-                }
-            }
-        }
-    }
-
-    dispose() {
-        this.stopped = true;
-        vdNudgeListeners.delete(this.onNudge);
-        clearTimeout(this.timer);
-        clearTimeout(this.nudgeTimer);
-        this.abort.abort();
-    }
-}
-
-export class DriveSdkForSearchBridge {
-    private activeSubscriptions = new Map<TreeEventScopeId, { dispose(): void }>();
-
-    constructor(
-        private readonly driveClient: SearchDriveClient,
-        private readonly eventIds?: unknown
-    ) {}
-
-    private async vdStoredEventId(treeEventScopeId: string): Promise<string | undefined> {
-        const store = this.eventIds as { getLatestEventId?: (id: string) => Promise<string | null> } | undefined;
-        if (!store?.getLatestEventId) {
-            return undefined;
-        }
-        try {
-            return (await store.getLatestEventId(treeEventScopeId)) ?? undefined;
-        } catch {
-            return undefined;
-        }
-    }
 `,
-    'event poller'
+    'early poll after local actions'
 );
 patch(
     `${search}/mainThread/MainThreadBridge.ts`,
-    `        const subscription = await this.driveClient.subscribeToTreeEvents(
-            treeEventScopeId,
-            async (event: DriveEvent) => {
-                onEvent(event);
-            }
-        );
-
-        this.activeSubscriptions.set(treeEventScopeId, subscription);`,
-    `        const iterateEvents = this.driveClient.iterateEvents?.bind(this.driveClient);
-        if (iterateEvents) {
-            vdStartNudgeSources();
-            this.activeSubscriptions.get(treeEventScopeId)?.dispose();
-            const lastEventId = await this.vdStoredEventId(treeEventScopeId);
-            this.activeSubscriptions.set(
-                treeEventScopeId,
-                new VdTreeEventPoller({ iterateEvents }, treeEventScopeId, lastEventId, onEvent)
-            );
-            return;
-        }
-
-        const subscription = await this.driveClient.subscribeToTreeEvents(
-            treeEventScopeId,
-            async (event: DriveEvent) => {
-                onEvent(event);
-            }
-        );
-
-        this.activeSubscriptions.set(treeEventScopeId, subscription);`,
-    'poll through iterateEvents'
+    `        Logger.info(\`SearchEventsBridge: subscribing to tree events for scope \${treeEventScopeId}\`);`,
+    `        Logger.info(\`SearchEventsBridge: subscribing to tree events for scope \${treeEventScopeId}\`);
+        // Every Drive tab listens for its own actions and tells the others (search-fresh.mjs).
+        vdStartNudgeSources();`,
+    'start the early polls with the search'
 );
 
 // --- 1. "Still preparing search", and look again once indexing settles ---------------------------

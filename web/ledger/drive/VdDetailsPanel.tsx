@@ -23,7 +23,7 @@ import { IcGlobe } from '@proton/icons/icons/IcGlobe';
 import { IcLink } from '@proton/icons/icons/IcLink';
 import humanSize from '@proton/shared/lib/helpers/humanSize';
 
-import { getMimeTypeDescription } from '../legacy/components/sections/helpers';
+import { getMimeTypeDescription } from '@proton/drive/modules/intl';
 import { useDetailsModal } from '../modals/DetailsModal';
 import { getAuthorshipStatus } from '../modals/DetailsModal/authorship';
 import { useSelectionStore } from '../modules/selection';

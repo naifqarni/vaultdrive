@@ -19520,6 +19520,7 @@
 "Source code": [
 "الشيفرة المصدرية"
 ],
+"Sign out of ${ appName }": ["تسجيل الخروج من ${ appName }"],
 "Sign out of all other sessions": [
 "تسجيل الخروج من كل الجلسات الأخرى"
 ],

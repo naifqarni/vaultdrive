@@ -59,7 +59,7 @@ patch('packages/contacts/hooks/useUpdateGroup.tsx', 'send Team with the group', 
 // The editor's checkbox.
 const modal = 'packages/contacts/group/ContactGroupEditModal.tsx';
 patch(modal, 'team checkbox', [
-    ["import { Input } from '@proton/atoms/Input/Input';\n", "import { Input } from '@proton/atoms/Input/Input';\nimport Checkbox from '@proton/components/components/input/Checkbox';\n"],
+    ["import { Input } from '@proton/atoms/Input/Input';\n", "import { Input } from '@proton/atoms/Input/Input';\nimport { Checkbox } from '@proton/atoms/Checkbox/Checkbox';\n"],
     [
         'useState<{ name: string; color: string; contactEmails: ContactEmail[] }>({',
         'useState<{ name: string; color: string; contactEmails: ContactEmail[]; team: boolean }>({\n        team: !!(contactGroupID && contactGroup && (contactGroup as { Team?: number }).Team),',

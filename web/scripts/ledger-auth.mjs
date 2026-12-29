@@ -146,7 +146,7 @@ patch(
 const sessions = 'packages/components/containers/sessions/SessionsSection.tsx';
 patch(
     sessions,
-    /c\('Info'\)\s*\.t`Unless you sign out of your account or change your password, your session will remain active\. Sessions expire after 60 days of inactivity\.`/,
+    /c\('Info'\)\.t`Your session stays active until you sign out or change your password\.`\}\s*<br \/>\s*\{c\('Info'\)\.t`Sessions expire after 60 days of inactivity\.`/,
     "c('vd:Ledger').t`A device stays signed in until you sign out there or change your password on another device. It is also signed out after 90 days without use, and after 180 days at most, or sooner if your organization sets shorter limits. Sign out any device you don't recognize, then change your password.`",
     'session lifetime'
 );
@@ -160,24 +160,30 @@ patch(
 patch(sessions, "c('Success').t`Sessions revoked`", "c('vd:Ledger').t`Signed out of all other sessions`", 'sign out others notice');
 patch(
     sessions,
-    "cells={[c('Title').t`App`, c('Title').t`Date`, c('Title').t`Action`]}",
-    "cells={[c('vd:Ledger').t`Device`, c('vd:Ledger').t`Signed in`, '']}",
+    "<TableHeaderCell className=\"w-2/5\">{c('Title').t`App`}</TableHeaderCell>",
+    "<TableHeaderCell className=\"w-2/5\">{c('vd:Ledger').t`Device`}</TableHeaderCell>",
     'sessions table header'
 );
 patch(
     sessions,
-    "labels={[c('Title').t`App`, c('Title').t`Date`, '']}",
-    "labels={[c('vd:Ledger').t`Device`, c('vd:Ledger').t`Signed in`, '']}",
+    "<TableHeaderCell className=\"w-1/5\">{c('Title').t`Started at`}</TableHeaderCell>",
+    "<TableHeaderCell className=\"w-1/5\">{c('vd:Ledger').t`Signed in`}</TableHeaderCell>",
     'sessions table labels'
 );
-const sessionAction = 'packages/components/containers/sessions/SessionAction.tsx';
 patch(
-    sessionAction,
-    "return <Badge type=\"origin\" className=\"mr-0\">{c('Badge for user sessions table').t`Current session`}</Badge>;",
-    "return <span className=\"ledger-this-device\">{c('vd:Ledger').t`This device`}</span>;",
+    sessions,
+    /<Badge type="info" className="m-0 text-nowrap">\s*\{c\('Badge for user sessions table'\)\.t`Current session`\}\s*<\/Badge>/,
+    "<span className=\"ledger-this-device\">{c('vd:Ledger').t`This device`}</span>",
     'this device tag'
 );
+const sessionAction = 'packages/components/containers/sessions/SessionAction.tsx';
 patch(sessionAction, "{c('Action for user session').t`Revoke`}", "{c('vd:Ledger').t`Sign out`}", 'sign out one');
+patch(
+    sessionAction,
+    "const label = c('Action for user session').t`Revoke session of ${appName}`;",
+    "const label = c('vd:Ledger').t`Sign out of ${appName}`;",
+    'sign out one: its name'
+);
 
 // The settings page title for the sessions section.
 patch(
@@ -218,7 +224,7 @@ patch(
 );
 patch(
     recoveryRoutes,
-    /description: c\('Description'\)\s*\.t`\$\{BRAND_NAME\}'s end-to-end encryption means only you can unlock your data\. Set up recovery options now to ensure you never lose access\.`,/,
+    /description: isNonPrivateMemberRecoveryAvailable\s*\?\s*c\('Description'\)\s*\.t`\$\{BRAND_NAME\}'s end-to-end encryption means only your administrator can unlock your data if you lose your password\.`\s*:\s*c\('Description'\)\s*\.t`\$\{BRAND_NAME\}'s end-to-end encryption means only you can unlock your data\. Set up recovery options now to ensure you never lose access\.`,/,
     `description: vdPrivate
             ? c('vd:Ledger')
                   .t\`Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.\`
@@ -229,7 +235,7 @@ patch(
 // "Password reset options" held only the email address, which can't reset a password here.
 patch(
     recoveryRoutes,
-    /title: c\('Title'\)\.t`Password reset options`,\s*description: c\('Description'\)\s*\.t`This allows you to regain access to your \$\{BRAND_NAME\} account but does not recover your encrypted data\.`,/,
+    /title: c\('Title'\)\.t`Password reset options`,\s*description: isNonPrivateMemberRecoveryAvailable\s*\?\s*c\('Description'\)\.t`This allows you to regain access to your \$\{BRAND_NAME\} account\.`\s*:\s*c\('Description'\)\s*\.t`This allows you to regain access to your \$\{BRAND_NAME\} account but does not recover your encrypted data\.`,/,
     "title: c('vd:Ledger').t`Recovery email`,\n            description: c('vd:Ledger').t`An address for messages about your account. Where your server allows it, it can also reset a forgotten password, but your files from before then stay locked. Your recovery phrase resets your password and keeps your files.`,",
     'contact email group'
 );
@@ -245,14 +251,14 @@ patch(
 const resetWarning = 'packages/settings/src/containers/account/recovery/recoverySubpages/shared/PasswordResetOptionRequiredWarning.tsx';
 patch(
     resetWarning,
-    '    if (hasAccountRecoveryMethod || loadingIsSentinelUser || isSentinelUser) {',
-    '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || loadingIsSentinelUser || isSentinelUser) {',
+    '    if (hasAccountRecoveryMethod || loadingHasSentinelRecoveryRules || hasSentinelRecoveryRules) {',
+    '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || loadingHasSentinelRecoveryRules || hasSentinelRecoveryRules) {',
     'reset option banner'
 );
 patch(
     resetWarning,
-    '    if (hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
-    '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
+    '    if (hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && hasSentinelRecoveryRules)) {',
+    '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && hasSentinelRecoveryRules)) {',
     'reset option notice'
 );
 
@@ -357,13 +363,13 @@ patch(
 patch(
     `${account}/public-app/theme/getThemeFromLocation.ts`,
     `): Partial<ThemeSetting> | null => {
-    const { pathname }`,
+    const pathname = stripTrailingSlash`,
     `): Partial<ThemeSetting> | null => {
     // vaultdrive: no public page pins a theme (web/scripts/ledger-auth.mjs §7).
     if (true as boolean) {
         return null;
     }
-    const { pathname }`,
+    const pathname = stripTrailingSlash`,
     'sign-up follows light/dark'
 );
 // Someone who has not chosen yet (no ?theme=, no saved switch choice, no theme cookie from the
@@ -418,7 +424,7 @@ patch(
 // with that label. The wrapper is display: contents, so the look and layout
 // do not change; the inputs and their change handlers are the same as before.
 {
-    const file = 'packages/components/components/input/RadioGroup.tsx';
+    const file = 'packages/atoms/src/RadioGroup/RadioGroup.tsx';
     patch(
         file,
         `    disableChange?: boolean;
@@ -540,11 +546,11 @@ console.log(`ledger-auth: ${applied} changes, ${skipped} skipped`);
         step,
         `                    <div className="flex mb-2">
                         <div className="flex-1 pl-2 mt-0.5">
-                            <InputFieldTwo
+                            <InputField
                                 as={PhoneInput}`,
         `                    {vdReset.phone && <div className="flex mb-2">
                         <div className="flex-1 pl-2 mt-0.5">
-                            <InputFieldTwo
+                            <InputField
                                 as={PhoneInput}`,
         'sign-up recovery phone only where text reset is on'
     );

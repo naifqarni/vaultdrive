@@ -246,7 +246,7 @@ patch('packages/settings/src/containers/account/recovery/recoverySubpages/Recove
         '    const accountRecovery = useUpdateAccountRecovery();\n',
         '    const accountRecovery = useUpdateAccountRecovery();\n    // vaultdrive: whether this server can reset this account by text message (web/scripts/minimal.mjs).\n    const [vdUserSettings] = useUserSettings();\n    const vdResetAvailable = !!(vdUserSettings as any)?.Phone?.VDResetAvailable;\n',
     ],
-    ["import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\n", "import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\nimport { useUserSettings } from '@proton/account/userSettings/hooks';\n"],
+    ["import { useHasSentinelRecoveryRules } from '@proton/account/recovery/sentinelHooks';\n", "import { useHasSentinelRecoveryRules } from '@proton/account/recovery/sentinelHooks';\nimport { useUserSettings } from '@proton/account/userSettings/hooks';\n"],
     [
         /\{c\('Info'\)\s*\.t`We can use your recovery phone to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`\}/,
         "{c('vd:Ledger').t`If you turn on recovery by phone, a code sent by text message to this number can reset your password. The number is used for nothing else.`}",
@@ -373,7 +373,7 @@ patch('packages/settings/src/containers/account/recovery/recoverySubpages/Recove
         '    const accountRecovery = useUpdateAccountRecovery();\n',
         '    const accountRecovery = useUpdateAccountRecovery();\n    // vaultdrive: whether this server can reset this account by email (web/scripts/minimal.mjs).\n    const [vdUserSettings] = useUserSettings();\n    const vdResetAvailable = !!(vdUserSettings as any)?.Email?.VDResetAvailable;\n',
     ],
-    ["import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\n", "import { useIsSentinelUser } from '@proton/account/recovery/sentinelHooks';\nimport { useUserSettings } from '@proton/account/userSettings/hooks';\n"],
+    ["import { useHasSentinelRecoveryRules } from '@proton/account/recovery/sentinelHooks';\n", "import { useHasSentinelRecoveryRules } from '@proton/account/recovery/sentinelHooks';\nimport { useUserSettings } from '@proton/account/userSettings/hooks';\n"],
     [
         /\{c\('Info'\)\s*\.t`We can use your recovery email to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`\}/,
         "{vdResetAvailable\n                            ? c('vd:Ledger')\n                                  .t`We use your recovery email to contact you about your account. If you turn on recovery by email, it can also get a code to reset your password.`\n                            : c('vd:Ledger')\n                                  .t`We use your recovery email to contact you about your account, for example if we notice suspicious activity. On this account it can't reset your password: keep your recovery phrase for that.`}",
