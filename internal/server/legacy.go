@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -32,9 +33,8 @@ func (s *Server) legacyRoutes() {
 // written for the volume routes serves the share route too.
 func (s *Server) viaShare(h handler) handler {
 	return func(c *ctx) (J, error) {
-		var volumeID string
-		err := c.db().QueryRow(`SELECT volume_id FROM shares WHERE id=?`, c.r.PathValue("shareID")).Scan(&volumeID)
-		if errors.Is(err, sql.ErrNoRows) {
+		volumeID, err := store.ShareVolume(c.Context(), c.db(), c.r.PathValue("shareID"))
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, errNotFound
 		}
 		if err != nil {
@@ -80,20 +80,17 @@ func (s *Server) legacyLinkJSON(q querier, a *access, l *link, ownerEmail string
 		shareID := sharing["ShareID"].(string)
 		out["Shared"], out["ShareIDs"] = 1, []string{shareID}
 		details := J{"ShareID": shareID, "ShareUrl": nil}
-		var id, token string
-		var created int64
-		var expires, accesses sql.NullInt64
-		err := q.QueryRow(`SELECT id, token, created, expires, num_accesses FROM share_urls WHERE share_id=? LIMIT 1`, shareID).
-			Scan(&id, &token, &created, &expires, &accesses)
+		su, err := store.AnyShareURL(context.TODO(), q, shareID)
 		if err == nil {
-			u := J{"ShareUrlID": id, "ShareURLID": id, "ShareID": shareID, "Token": token, "CreateTime": created,
-				"ExpireTime": nullInt(expires), "ExpirationTime": nullInt(expires), "NumAccesses": accesses.Int64}
+			expires := su.Expires
+			u := J{"ShareUrlID": su.ID, "ShareURLID": su.ID, "ShareID": shareID, "Token": su.Token, "CreateTime": su.Created,
+				"ExpireTime": nullInt(expires), "ExpirationTime": nullInt(expires), "NumAccesses": su.Accesses.Int64}
 			details["ShareUrl"] = u
 			out["ShareUrls"], out["NbUrls"], out["ActiveUrls"] = []J{u}, 1, 1
 			if expires.Valid && expires.Int64 < store.Now() {
 				out["UrlsExpired"], out["ActiveUrls"] = 1, 0
 			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
 		out["SharingDetails"] = details
@@ -185,8 +182,9 @@ func (s *Server) legacyFetchMetadata(c *ctx) (J, error) {
 	return J{"Links": out, "Parents": []J{}}, nil
 }
 
-var legacySort = map[string]string{
-	"CreateTime": "created", "ModifyTime": "modified", "Type": "type", "MIMEType": "mime", "Size": "seq",
+var legacySort = map[string]store.ChildSort{
+	"CreateTime": store.ChildByCreated, "ModifyTime": store.ChildByModified, "Type": store.ChildByType, "MIMEType": store.ChildByMIME,
+	"Size": store.ChildBySeq,
 }
 
 // legacyChildren is the page-numbered folder listing (rule 6.3): Page is
@@ -212,37 +210,13 @@ func (s *Server) legacyChildren(c *ctx) (J, error) {
 	if size <= 0 || size > childrenPageSize {
 		size = childrenPageSize
 	}
-	where := `volume_id=? AND parent_id=? AND state=1`
-	if q.Get("ShowAll") == "1" {
-		where = `volume_id=? AND parent_id=? AND state IN (0,1,2)`
-	}
-	if q.Get("FoldersOnly") == "1" {
-		where += ` AND type=1`
-	}
-	order := "seq"
+	sort := store.ChildBySeq
 	if col, ok := legacySort[q.Get("Sort")]; ok {
-		order = col
+		sort = col
 	}
-	dir := "ASC"
-	if q.Get("Desc") == "1" {
-		dir = "DESC"
-	}
-	rows, err := c.db().Query(`SELECT `+linkCols+` FROM links WHERE `+where+` ORDER BY `+order+` `+dir+`, seq `+dir+` LIMIT ? OFFSET ?`,
-		a.volumeID, parent.ID, size, page*size)
+	links, err := store.ChildLinks(c.Context(), c.db(), a.volumeID, parent.ID, store.ChildPage{All: q.Get("ShowAll") == "1",
+		FoldersOnly: q.Get("FoldersOnly") == "1", Sort: sort, Desc: q.Get("Desc") == "1", Limit: size, Offset: page * size})
 	if err != nil {
-		return nil, err
-	}
-	var links []*link
-	for rows.Next() {
-		l, err := scanLink(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		links = append(links, l)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	email, err := s.ownerEmail(c.db(), a.volumeID)
@@ -287,11 +261,11 @@ func (s *Server) legacyDeleteChildren(c *ctx) (J, error) {
 		// session created, not the owner's trash or other people's
 		// unfinished uploads.
 		if c.publicURL != "" {
-			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM public_created WHERE link_id=? AND uid=?`, l.ID, c.uid).Scan(&n); err != nil {
+			mine, err := store.VisitorCreated(context.TODO(), tx, l.ID, c.uid)
+			if err != nil {
 				return err
 			}
-			if n == 0 {
+			if !mine {
 				return errf(422, codeNotAllowed, "Only items you created can be removed this way")
 			}
 		}
@@ -314,9 +288,8 @@ func (s *Server) legacyThumbnail(c *ctx) (J, error) {
 	if typ == 0 {
 		typ = 1
 	}
-	var id string
-	err = c.db().QueryRow(`SELECT id FROM blocks WHERE revision_id=? AND kind=1 AND idx=? AND uploaded=1`, rev.ID, typ).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+	id, err := store.UploadedThumbnail(c.Context(), c.db(), rev.ID, typ)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
@@ -339,8 +312,11 @@ func (s *Server) contextShare(c *ctx) (J, error) {
 		return nil, err
 	}
 	if a.owner {
-		var shareID string
-		if err := c.db().QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&shareID); err != nil {
+		shareID, err := store.VolumeMainShare(c.Context(), c.db(), a.volumeID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("volume %s: no row", a.volumeID) // the caller's own volume
+		}
+		if err != nil {
 			return nil, err
 		}
 		return J{"ContextShareID": shareID}, nil
@@ -348,17 +324,22 @@ func (s *Server) contextShare(c *ctx) (J, error) {
 	var best string
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 		if a.roots[cur] != 0 {
-			var shareID string
-			if err := c.db().QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id
-				WHERE s.volume_id=? AND s.link_id=? AND m.user_id=? LIMIT 1`, a.volumeID, cur, a.userID).Scan(&shareID); err == nil {
+			shareID, err := store.MemberShareOn(c.Context(), c.db(), a.volumeID, cur, a.userID)
+			switch {
+			case err == nil:
 				best = shareID
+			case !errors.Is(err, store.ErrNotFound):
+				return nil, err
 			}
 		}
-		var parent sql.NullString
-		if err := c.db().QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent); err != nil {
+		parent, _, err := store.LinkParent(c.Context(), c.db(), a.volumeID, cur)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("link %s: its folder is missing", cur)
+		}
+		if err != nil {
 			return nil, err
 		}
-		cur = parent.String
+		cur = parent
 	}
 	if best == "" {
 		return nil, errNotFound

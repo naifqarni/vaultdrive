@@ -119,12 +119,6 @@ type dbQuerier = querier
 
 type link = store.Link
 
-const linkCols = store.LinkCols
-
-type scanner interface{ Scan(...any) error }
-
-func scanLink(r scanner) (*link, error) { return store.ScanLink(r) }
-
 func getLink(cx context.Context, q querier, volumeID, linkID string) (*link, error) {
 	if err := lockVolume(cx, q, volumeID); err != nil {
 		return nil, err
