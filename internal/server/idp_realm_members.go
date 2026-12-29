@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // People management for organizations that sign in through our own
@@ -45,14 +46,14 @@ func (s *Server) orgRealmProvider(ctx context.Context, q querier, orgID string) 
 	if s.cfg.Keycloak == nil {
 		return "", p, false, nil
 	}
-	var attached bool
-	err = q.QueryRow(`SELECT realm, attached FROM org_realms WHERE org_id=?`, orgID).Scan(&realm, &attached)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && attached) {
+	info, err := store.GetOrgRealm(context.TODO(), q, orgID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && info.Attached) {
 		return "", p, false, nil
 	}
 	if err != nil {
 		return "", p, false, err
 	}
+	realm = info.Realm
 	p, err = ssoProviderOf(context.TODO(), q, orgID, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", p, false, nil
@@ -124,11 +125,11 @@ func (s *Server) inviteRealmMember(c *ctx, org orgMembership, name, address stri
 	if err != nil || !ok || !onSignInDomain(p, address) {
 		return nil, err != nil, err
 	}
-	var taken int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT (SELECT COUNT(*) FROM users WHERE name=?1)+(SELECT COUNT(*) FROM addresses WHERE email=?1)`, address).Scan(&taken); err != nil {
+	taken, err := store.LoginOrAddressTaken(c.Context(), s.st.DB, address)
+	if err != nil {
 		return nil, true, err
 	}
-	if taken > 0 {
+	if taken {
 		return nil, true, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 	}
 	// The room is checked before the person hears from us.
@@ -145,8 +146,7 @@ func (s *Server) inviteRealmMember(c *ctx, org orgMembership, name, address stri
 			return err
 		}
 		memberID = memberIDNew
-		_, err = tx.Exec(`UPDATE org_members SET max_vpn=?, max_ai=?, max_lumo=? WHERE id=?`, max(maxVPN, 0), max(maxAI, 0), max(maxLumo, 0), memberID)
-		return err
+		return store.SetMemberLimits(context.TODO(), tx, memberID, max(maxVPN, 0), max(maxAI, 0), max(maxLumo, 0))
 	})
 	if err != nil {
 		return nil, true, err
@@ -159,29 +159,15 @@ func (s *Server) inviteRealmMember(c *ctx, org orgMembership, name, address stri
 // signed them in with, or else by their address on the sign-in domain.
 func (s *Server) realmUserOf(ctx context.Context, orgID, realm string, p ssoProvider, userID string) (string, error) {
 	kc := s.cfg.Keycloak
-	var subject string
-	err := s.st.DB.QueryRowContext(ctx, `SELECT subject FROM sso_subjects WHERE org_id=? AND user_id=? ORDER BY seen DESC LIMIT 1`, orgID, userID).Scan(&subject)
+	subject, err := store.LatestSSOSubject(ctx, s.st.DB, orgID, userID)
 	if err == nil {
 		return subject, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
+	emails, err := store.UserEmailsInOrder(ctx, s.st.DB, userID)
 	if err != nil {
-		return "", err
-	}
-	var emails []string
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			rows.Close()
-			return "", err
-		}
-		emails = append(emails, e)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return "", err
 	}
 	for _, e := range emails {
@@ -231,7 +217,7 @@ func (s *Server) realmFollowMember(c *ctx, orgID string, r memberRow, action str
 	if err == nil && action == "enable" {
 		// Disabling stopped them in the realm, which the realm sync then
 		// copied here; that ends now, not at the next sync.
-		_, err = s.st.DB.ExecContext(ctx, `UPDATE users SET suspended=0, scim_suspended=0 WHERE id=? AND scim_suspended=1`, r.userID.String)
+		err = store.LiftIdPSuspension(ctx, s.st.DB, r.userID.String)
 	}
 	if err != nil {
 		s.log.Error("our single sign-on: following a member change", "org", orgID, "realm", realm, "action", action, "err", err)
@@ -249,16 +235,15 @@ func (s *Server) enrolRealmAddress(c *ctx, orgID, userID, email string) error {
 	if err != nil || !ok || !p.required || !onSignInDomain(p, email) {
 		return err
 	}
-	var name string
-	var sso bool
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COALESCE(display_name,''), sso FROM users WHERE id=?`, userID).Scan(&name, &sso); err != nil || sso {
+	name, sso, err := store.DisplayNameAndSSO(c.Context(), s.st.DB, userID)
+	if err != nil || sso {
 		return err
 	}
-	var taken int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT (SELECT COUNT(*) FROM users WHERE name=?1)+(SELECT COUNT(*) FROM addresses WHERE email=?1)`, email).Scan(&taken); err != nil {
+	taken, err := store.LoginOrAddressTaken(c.Context(), s.st.DB, email)
+	if err != nil {
 		return err
 	}
-	if taken > 0 {
+	if taken {
 		return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 	}
 	return s.enrolRealmUser(c.Context(), orgID, realm, email, name)

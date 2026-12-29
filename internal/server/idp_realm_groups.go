@@ -66,11 +66,11 @@ type realmMember struct {
 
 // syncRealmRoles gives the members in the realm's role groups their roles.
 func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enabled map[string]bool, res *realmSyncResult) error {
-	var groups [3]string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT admin_group, user_admin_group, security_admin_group FROM org_realms WHERE org_id=?`, orgID).
-		Scan(&groups[0], &groups[1], &groups[2]); err != nil {
-		return err
+	info, err := store.GetOrgRealm(ctx, s.st.DB, orgID)
+	if err != nil {
+		return fmt.Errorf("realm of %s: %w", orgID, notFoundAsNoRows(err)) // the sync read it a moment ago
 	}
+	groups := [3]string{info.AdminGroup, info.UserAdminGroup, info.SecurityAdminGroup}
 	if groups == [3]string{} {
 		return nil
 	}
@@ -98,24 +98,13 @@ func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enable
 			want[e][roleOf[i]] = true
 		}
 	}
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT m.id, u.id, a.email, m.role, m.org_key_state, m.admin_by_idp FROM org_members m
-		JOIN users u ON u.id=m.user_id JOIN addresses a ON a.user_id=u.id AND a.ord=1
-		WHERE m.org_id=? AND m.owner=0 AND m.state=1 AND u.sso=1 ORDER BY m.id`, orgID)
+	list, err := store.RealmRoleMembers(ctx, s.st.DB, orgID)
 	if err != nil {
 		return err
 	}
-	var members []realmMember
-	for rows.Next() {
-		var m realmMember
-		if err := rows.Scan(&m.id, &m.userID, &m.email, &m.role, &m.keyState, &m.byIdP); err != nil {
-			rows.Close()
-			return err
-		}
-		members = append(members, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
+	members := make([]realmMember, 0, len(list))
+	for _, m := range list {
+		members = append(members, realmMember{id: m.MemberID, userID: m.UserID, email: m.Email, role: m.Role, keyState: m.KeyState, byIdP: m.ByIdP})
 	}
 	// A role group that answers with nobody while the realm's
 	// administrators hold its role is more likely a broken answer than
@@ -132,12 +121,11 @@ func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enable
 		if someone {
 			continue
 		}
-		var holders int
-		if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM org_members m JOIN org_role_assignments r ON r.member_id=m.id
-			WHERE m.org_id=? AND m.admin_by_idp=1 AND r.role_id=?`, orgID, roleOf[i]).Scan(&holders); err != nil {
+		holders, err := store.IdPHoldsRole(ctx, s.st.DB, orgID, roleOf[i])
+		if err != nil {
 			return err
 		}
-		if holders > 0 {
+		if holders {
 			if confirmed, err := s.seenEmptyTwice(ctx, orgID, "role:"+url.QueryEscape(name)); err != nil || !confirmed {
 				if err == nil {
 					err = errors.New("the realm group " + name + " answered with nobody; roles are changed only if the next sync says so too")
@@ -161,14 +149,14 @@ func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enable
 			// read: go by the row as it is now.
 			var now realmMember
 			now.id, now.userID, now.email = m.id, m.userID, m.email
-			var state int
-			err := tx.QueryRow(`SELECT role, org_key_state, admin_by_idp, state FROM org_members WHERE id=?`, m.id).Scan(&now.role, &now.keyState, &now.byIdP, &state)
-			if errors.Is(err, sql.ErrNoRows) || (err == nil && state != memberStateEnabled) {
+			cur, err := store.GetMemberRoleState(context.TODO(), tx, m.id)
+			if errors.Is(err, store.ErrNotFound) || (err == nil && cur.State != memberStateEnabled) {
 				return nil
 			}
 			if err != nil {
 				return err
 			}
+			now.role, now.keyState, now.byIdP = cur.Role, cur.KeyState, cur.ByIdP
 			if !now.byIdP && (now.role == memberRoleAdmin || len(w) == 0) {
 				return nil
 			}
@@ -211,8 +199,7 @@ func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enable
 func applyRealmRoles(tx *sql.Tx, orgID string, m realmMember, w map[string]bool) (string, error) {
 	if len(w) == 0 {
 		if m.role != memberRoleAdmin {
-			_, err := tx.Exec(`UPDATE org_members SET admin_by_idp=0 WHERE id=?`, m.id)
-			return "", err
+			return "", store.SetAdminByIdP(context.TODO(), tx, m.id, false)
 		}
 		if err := handOverHeldVolumes(context.TODO(), tx, orgID, m.userID); err != nil {
 			return "", err
@@ -220,11 +207,10 @@ func applyRealmRoles(tx *sql.Tx, orgID string, m realmMember, w map[string]bool)
 		if err := demoteMember(tx, m.id); err != nil {
 			return "", err
 		}
-		if _, err := tx.Exec(`DELETE FROM org_role_assignments WHERE member_id=?`, m.id); err != nil {
+		if err := store.ClearMemberRoles(context.TODO(), tx, m.id); err != nil {
 			return "", err
 		}
-		_, err := tx.Exec(`UPDATE org_members SET admin_by_idp=0 WHERE id=?`, m.id)
-		return "sso.member_demoted", err
+		return "sso.member_demoted", store.SetAdminByIdP(context.TODO(), tx, m.id, false)
 	}
 	needKey := false
 	for id := range w {
@@ -252,22 +238,21 @@ func applyRealmRoles(tx *sql.Tx, orgID string, m realmMember, w map[string]bool)
 		if needKey {
 			state = orgKeyMissing
 		}
-		if _, err := tx.Exec(`UPDATE org_members SET role=?, org_key_state=? WHERE id=?`, memberRoleAdmin, state, m.id); err != nil {
+		if err := store.MakeAdmin(context.TODO(), tx, m.id, state); err != nil {
 			return "", err
 		}
 	case !needKey && m.keyState != orgKeyNone:
 		// Security Admin alone does not need the organization key, so
 		// they no longer keep a copy of it.
-		if _, err := tx.Exec(`UPDATE org_members SET org_key_state=0, org_key_token=NULL, org_key_signature=NULL,
-			org_key_signature_address_id=NULL, org_key_encryption_address_id=NULL WHERE id=?`, m.id); err != nil {
+		if err := store.DropMemberKeyCopy(context.TODO(), tx, m.id); err != nil {
 			return "", err
 		}
 	case needKey && m.keyState == orgKeyNone:
-		if _, err := tx.Exec(`UPDATE org_members SET org_key_state=? WHERE id=?`, orgKeyMissing, m.id); err != nil {
+		if err := store.SetMemberKeyState(context.TODO(), tx, m.id, orgKeyMissing); err != nil {
 			return "", err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM org_role_assignments WHERE member_id=?`, m.id); err != nil {
+	if err := store.ClearMemberRoles(context.TODO(), tx, m.id); err != nil {
 		return "", err
 	}
 	now := store.Now()
@@ -276,19 +261,18 @@ func applyRealmRoles(tx *sql.Tx, orgID string, m realmMember, w map[string]bool)
 		if c, ok := stored[id]; ok {
 			created = c
 		}
-		if _, err := tx.Exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES(?,?,?)`, m.id, id, created); err != nil {
+		if err := store.AssignRole(context.TODO(), tx, m.id, id, created); err != nil {
 			return "", err
 		}
 	}
-	_, err = tx.Exec(`UPDATE org_members SET admin_by_idp=1 WHERE id=?`, m.id)
-	return action, err
+	return action, store.SetAdminByIdP(context.TODO(), tx, m.id, true)
 }
 
 // seenEmptyTwice records that key answered empty, and reports whether the
 // sync before said so too.
 func (s *Server) seenEmptyTwice(ctx context.Context, orgID, key string) (bool, error) {
-	var seen string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT empty_seen FROM org_realms WHERE org_id=?`, orgID).Scan(&seen); err != nil {
+	seen, err := store.RealmEmptySeen(ctx, s.st.DB, orgID)
+	if err != nil {
 		return false, err
 	}
 	for _, k := range strings.Fields(seen) {
@@ -296,15 +280,14 @@ func (s *Server) seenEmptyTwice(ctx context.Context, orgID, key string) (bool, e
 			return true, nil
 		}
 	}
-	_, err := s.st.DB.ExecContext(ctx, `UPDATE org_realms SET empty_seen=? WHERE org_id=?`, strings.TrimSpace(seen+" "+key), orgID)
-	return false, err
+	return false, store.SetRealmEmptySeen(ctx, s.st.DB, orgID, strings.TrimSpace(seen+" "+key))
 }
 
 // forgetEmpty clears the empty answers recorded under prefix, once a sync
 // acted on them or saw people again.
 func (s *Server) forgetEmpty(ctx context.Context, orgID, prefix string) error {
-	var seen string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT empty_seen FROM org_realms WHERE org_id=?`, orgID).Scan(&seen); err != nil {
+	seen, err := store.RealmEmptySeen(ctx, s.st.DB, orgID)
+	if err != nil {
 		return err
 	}
 	var kept []string
@@ -316,8 +299,7 @@ func (s *Server) forgetEmpty(ctx context.Context, orgID, prefix string) error {
 	if len(kept) == len(strings.Fields(seen)) {
 		return nil
 	}
-	_, err := s.st.DB.ExecContext(ctx, `UPDATE org_realms SET empty_seen=? WHERE org_id=?`, strings.Join(kept, " "), orgID)
-	return err
+	return store.SetRealmEmptySeen(ctx, s.st.DB, orgID, strings.Join(kept, " "))
 }
 
 func sortedKeys(m map[string]bool) []string {
@@ -341,28 +323,28 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 	// The sync runs for the organization, not for one request: its team
 	// groups belong to its owner and members (labels, contact groups).
 	ctx = store.System(ctx, "realm sync: one organization's team groups")
-	var group string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT team_group FROM org_realms WHERE org_id=?`, orgID).Scan(&group); err != nil {
-		return err
+	info, err := store.GetOrgRealm(ctx, s.st.DB, orgID)
+	if err != nil {
+		return fmt.Errorf("realm of %s: %w", orgID, notFoundAsNoRows(err))
 	}
+	group := info.TeamGroup
 	prefix := orgID + ":"
 	if group == "" {
 		// The release and its audit event in one transaction, so the
 		// event goes through the chain.
 		return s.st.TxContext(ctx, func(tx *sql.Tx) error {
-			r, err := tx.Exec(`UPDATE labels SET realm_group='' WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(prefix), prefix)
+			n, err := store.ReleaseRealmTeams(context.TODO(), tx, prefix)
 			if err != nil {
 				return err
 			}
-			if n, _ := r.RowsAffected(); n > 0 {
+			if n > 0 {
 				return appendAuditTx(tx, auditRecord{tenant: orgID, user: "sso", action: "sso.teams_released", target: fmt.Sprintf("teams=%d", n)})
 			}
 			return nil
 		})
 	}
-	var owner string
-	err := s.st.DB.QueryRowContext(ctx, `SELECT user_id FROM org_members WHERE org_id=? AND owner=1 AND state=1 AND user_id IS NOT NULL`, orgID).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) {
+	owner, err := store.ActiveOwner(ctx, s.st.DB, orgID)
+	if errors.Is(err, store.ErrNotFound) {
 		return errors.New("the organization has no owner to keep its teams; teams were not changed")
 	}
 	if err != nil {
@@ -382,22 +364,12 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 	}
 	inOrg := map[string]bool{}
 	// Only single sign-on members: the realm vouches for them alone.
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT a.email FROM org_members m JOIN users u ON u.id=m.user_id AND u.suspended=0 AND u.sso=1
-		JOIN addresses a ON a.user_id=u.id AND a.ord=1 WHERE m.org_id=? AND m.state=1`, orgID)
+	addrs, err := store.ActiveSSOMemberAddresses(ctx, s.st.DB, orgID)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			rows.Close()
-			return err
-		}
+	for _, e := range addrs {
 		inOrg[strings.ToLower(e)] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	var teams []realmTeam
 	for _, g := range children {
@@ -421,8 +393,8 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 		sort.Strings(emails)
 		teams = append(teams, realmTeam{key: prefix + g.ID, name: name, emails: emails})
 	}
-	var existing int
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM labels WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(prefix), prefix).Scan(&existing); err != nil {
+	existing, err := store.RealmTeamCount(ctx, s.st.DB, prefix)
+	if err != nil {
 		return err
 	}
 	if len(teams) == 0 && existing > 0 {
@@ -443,12 +415,11 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 		for _, t := range teams {
 			// A name the owner already uses for a group of their own would
 			// be mistaken for it.
-			var clash int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM labels WHERE user_id=? AND type=? AND name=? AND realm_group<>?`,
-				owner, contactGroupLabelType, t.name, t.key).Scan(&clash); err != nil {
+			clash, err := store.LabelNameClash(context.TODO(), tx, owner, contactGroupLabelType, t.name, t.key)
+			if err != nil {
 				return err
 			}
-			if clash > 0 {
+			if clash {
 				continue
 			}
 			keep[t.key] = true
@@ -464,32 +435,22 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 				}
 			}
 		}
-		rows, err := tx.Query(`SELECT id, name, realm_group FROM labels WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(prefix), prefix)
+		all, err := store.RealmTeamLabels(context.TODO(), tx, prefix)
 		if err != nil {
 			return err
 		}
 		type gone struct{ id, name string }
 		var drop []gone
-		for rows.Next() {
-			var g gone
-			var key string
-			if err := rows.Scan(&g.id, &g.name, &key); err != nil {
-				rows.Close()
-				return err
+		for _, l := range all {
+			if !keep[l.Key] {
+				drop = append(drop, gone{l.ID, l.Name})
 			}
-			if !keep[key] {
-				drop = append(drop, g)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
 		}
 		for _, g := range drop {
 			if err := notifyGroup(ctx, tx, g.id); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`DELETE FROM labels WHERE id=?`, g.id); err != nil {
+			if err := store.DeleteRealmTeam(context.TODO(), tx, g.id); err != nil {
 				return err
 			}
 			changes = append(changes, g.name)
@@ -536,18 +497,14 @@ func upsertRealmTeam(ctx context.Context, tx *sql.Tx, owner string, t realmTeam)
 }
 
 func upsertRealmTeamRow(ctx context.Context, tx *sql.Tx, owner string, t realmTeam, added, removed *[]string) (bool, error) {
-	var id, user, name string
-	err := tx.QueryRow(`SELECT id, user_id, name FROM labels WHERE realm_group=? AND type=?`, t.key, contactGroupLabelType).Scan(&id, &user, &name)
+	cur, err := store.RealmTeamByKey(context.TODO(), tx, t.key, contactGroupLabelType)
+	id, user, name := cur.ID, cur.UserID, cur.Name
 	created := false
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		id = store.NewID()
-		var ord int
-		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM labels WHERE user_id=?`, owner).Scan(&ord); err != nil {
-			return false, err
-		}
-		if _, err := tx.Exec(`INSERT INTO labels(id,user_id,parent_id,name,type,color,ord,notify,expanded,sticky,team,realm_group) VALUES(?,?,NULL,?,?,?,?,1,0,0,1,?)`,
-			id, owner, t.name, contactGroupLabelType, realmTeamColor, ord, t.key); err != nil {
+		if err := store.AddRealmTeam(context.TODO(), tx, store.RealmTeamLabel{ID: id, UserID: owner, Name: t.name, Key: t.key},
+			contactGroupLabelType, realmTeamColor); err != nil {
 			return false, err
 		}
 		created = true
@@ -588,17 +545,21 @@ func upsertRealmTeamRow(ctx context.Context, tx *sql.Tx, owner string, t realmTe
 			return false, err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE labels SET user_id=?, name=?, team=1 WHERE id=?`, owner, t.name, id); err != nil {
+	if err := store.SetRealmTeam(context.TODO(), tx, id, owner, t.name); err != nil {
 		return false, err
 	}
-	if _, err := tx.Exec(`DELETE FROM contact_group_members WHERE label_id=?`, id); err != nil {
+	if err := store.SetGroupMembers(context.TODO(), tx, id, t.emails); err != nil {
 		return false, err
-	}
-	for _, e := range t.emails {
-		if _, err := tx.Exec(`INSERT INTO contact_group_members(label_id,email) VALUES(?,?)`, id, e); err != nil {
-			return false, err
-		}
 	}
 	// The people who left are told too, so their apps drop the team.
 	return true, notifyGroupOf(ctx, tx, id, owner, old...)
+}
+
+// notFoundAsNoRows turns a store.ErrNotFound for a row the caller read a
+// moment ago into a plain sql.ErrNoRows: an internal error, not a 2501.
+func notFoundAsNoRows(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return sql.ErrNoRows
+	}
+	return err
 }
