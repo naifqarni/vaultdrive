@@ -90,6 +90,14 @@ func ActiveNonOwnerMember(ctx context.Context, q Querier, orgID, userID string) 
 	return ok, err
 }
 
+// NonOwnerMember reports whether userID is a member of orgID other than its
+// owner, in any state (enabled, disabled or invited).
+func NonOwnerMember(ctx context.Context, q Querier, orgID, userID string) (bool, error) {
+	var ok bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM org_members WHERE org_id=? AND user_id=? AND owner=0)`, orgID, userID).Scan(&ok)
+	return ok, err
+}
+
 // AccountByNameOrAddress finds the account named email, or else one with
 // that address, and whether it signs in through a provider. None is
 // ErrNotFound.

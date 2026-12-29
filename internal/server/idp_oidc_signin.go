@@ -205,6 +205,33 @@ func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
 	return store.ActiveNonOwnerMember(context.TODO(), q, p.orgID, userID)
 }
 
+// ssoHidesPassword reports whether ssoInfo answers a password account as it
+// answers a name nobody has: the organization requires single sign-on and the
+// account is one of its members other than the owner, in any state, with the
+// typed address or one of its own on the provider's domain. Only the answer
+// depends on it; who may sign in is ssoConverts's (ssoUser).
+func ssoHidesPassword(q querier, p ssoProvider, userID, email string) (bool, error) {
+	if !p.required || p.byRealm {
+		return false, nil
+	}
+	if member, err := store.NonOwnerMember(context.TODO(), q, p.orgID, userID); err != nil || !member {
+		return false, err
+	}
+	if onProviderDomain(p, email) {
+		return true, nil
+	}
+	emails, err := store.UserEmails(context.TODO(), q, userID)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range emails {
+		if onProviderDomain(p, e) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // oidcContext is ctx for the requests to p's provider: limited to public
 // addresses when the organization's administrator set it, unless the
 // operator allows private ones (Config.OIDCAllowPrivate).
@@ -218,7 +245,8 @@ func (s *Server) oidcContext(ctx context.Context, p ssoProvider) context.Context
 // passwordRefusedBySSO reports whether an account's password no longer
 // signs it in because its organization requires single sign-on. The web
 // client is sent to the provider before it gets here; this is for a client
-// that asks for a password sign-in anyway.
+// that asks for a password sign-in anyway. authInfo answers such a name as an
+// unknown one, so the refusal says nothing about who is a member.
 func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 	sp, err := store.RequiredSSOProviderOfMember(context.TODO(), q, userID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -341,12 +369,28 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
+	if err == nil {
+		// An account that does not sign in on this host (another
+		// organization's, on an organization's own address) is answered as a
+		// name nobody has, as at the password challenge (loginHostRefusal).
+		if ok, herr := s.mayUseHost(c.r, userID); herr != nil {
+			return nil, herr
+		} else if !ok {
+			err = store.ErrNotFound
+		}
+	}
 	if err == nil && !sso {
-		converts, err := ssoConverts(c.db(), p, userID, email)
+		// A member who must use single sign-on is sent to the provider like
+		// a name nobody has, so the answer does not tell the organization's
+		// members apart: by the address typed or by the account's own when a
+		// bare name was typed, and in any state (a disabled or invited member
+		// too; the callback, ssoUser, still refuses those). Only the owner and
+		// addresses off the provider's domain still get a password challenge.
+		hidden, err := ssoHidesPassword(c.db(), p, userID, email)
 		if err != nil {
 			return nil, err
 		}
-		if !converts {
+		if !hidden {
 			return none()
 		}
 	}

@@ -235,12 +235,16 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	}
 	if err == nil && !reauth {
 		// An organization that requires single sign-on: its members'
-		// passwords stop signing them in (idp_oidc_signin.go).
+		// passwords stop signing them in (idp_oidc_signin.go). The answer is
+		// the one an unknown name gets, so it does not tell anyone who the
+		// organization's members are; the password then fails at /auth like
+		// any wrong one. The web client sends these members to the provider
+		// before they get here (ssoInfo); this is for a client that asks for
+		// a password sign-in anyway, or a name without its address.
 		if refused, rerr := s.passwordRefusedBySSO(c.db(), userID); rerr != nil {
 			return nil, rerr
 		} else if refused {
-			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
-				"Your organization requires single sign-on. Enter your email address and sign in through your organization")
+			err = sql.ErrNoRows
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {
