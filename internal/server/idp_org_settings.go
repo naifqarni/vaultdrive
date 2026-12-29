@@ -27,12 +27,14 @@ func (s *Server) orgSSORoutes() {
 // and what is needed to finish setting it up. A nil SSO means that the
 // operator has not given the organization a domain to sign in.
 func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
-	var orgKey, fpSig sql.NullString
-	err := s.st.DB.QueryRowContext(ctx, `SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, orgID).Scan(&orgKey, &fpSig)
+	ready, err := store.OrgKeyReady(ctx, s.st.DB, orgID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, sql.ErrNoRows // answered as an unknown organization
+	}
 	if err != nil {
 		return nil, err
 	}
-	out := J{"SSO": nil, "Ready": orgKey.Valid && fpSig.Valid, "CallbackPath": "/api/auth/sso/callback", "CallbackURL": ""}
+	out := J{"SSO": nil, "Ready": ready, "CallbackPath": "/api/auth/sso/callback", "CallbackURL": ""}
 	if base := s.orgSiteURLOrServer(ctx, orgID); base != "" {
 		out["CallbackURL"] = ssoRedirectURI(appURLFrom(base, "account"))
 	}
@@ -43,8 +45,8 @@ func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var members int64
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE tenant_id=? AND sso=1`, orgID).Scan(&members); err != nil {
+	members, err := store.SSOMemberCount(ctx, s.st.DB, orgID)
+	if err != nil {
 		return nil, err
 	}
 	match := ssoMatchDomain
@@ -139,13 +141,13 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	} else if secret, err = s.st.SealString(store.SealSSOClientSecret, org.id, secret); err != nil {
 		return nil, err
 	}
-	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=?, required=?, org_set=? WHERE org_id=?`,
-		issuer, clientID, secret, boolInt(enabled), boolInt(required), boolInt(next.orgSet), org.id)
+	err = store.SetSSOSettings(c.r.Context(), s.st.DB, org.id, store.SSOSettings{Issuer: issuer, ClientID: clientID, Secret: secret,
+		Enabled: enabled, Required: required, OrgSet: next.orgSet})
+	if errors.Is(err, store.ErrNotFound) { // the operator removed it meanwhile
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization")
+	}
 	if err != nil {
 		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 { // the operator removed it meanwhile
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization")
 	}
 	if enabled && required {
 		if err := s.endPasswordSessions(c.r.Context(), org.id, current.domain); err != nil {
@@ -165,12 +167,7 @@ func (s *Server) endPasswordSessions(ctx context.Context, orgID, domain string) 
 	if domain == "" {
 		return nil
 	}
-	_, err := s.st.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id IN (
-		SELECT m.user_id FROM org_members m JOIN users u ON u.id=m.user_id
-		WHERE m.org_id=? AND m.state=1 AND m.owner=0 AND u.sso=0
-		AND EXISTS (SELECT 1 FROM addresses a WHERE a.user_id=m.user_id AND LOWER(a.email) COLLATE "C" ILIKE ?))`,
-		orgID, "%@"+strings.ToLower(domain))
-	return err
+	return store.EndPasswordSessions(ctx, s.st.DB, orgID, domain)
 }
 
 func orEmpty(list []string) []string {

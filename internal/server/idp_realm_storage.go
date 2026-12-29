@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
@@ -24,12 +25,16 @@ import (
 // syncRealmStorage puts the organization's single sign-on members on the
 // storage tiers the realm's storage group gives them.
 func (s *Server) syncRealmStorage(ctx context.Context, orgID, realm string, enabled map[string]bool, res *realmSyncResult) error {
-	var group string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT storage_group FROM org_realms WHERE org_id=?`, orgID).Scan(&group); err != nil {
+	realmRow, err := store.GetOrgRealm(ctx, s.st.DB, orgID)
+	if errors.Is(err, store.ErrNotFound) {
+		err = fmt.Errorf("realm of %s: no row", orgID)
+	}
+	if err != nil {
 		return err
 	}
-	var had int
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM org_members WHERE org_id=? AND realm_storage_tier<>''`, orgID).Scan(&had); err != nil {
+	group := realmRow.StorageGroup
+	had, err := store.RealmTieredMembers(ctx, s.st.DB, orgID)
+	if err != nil {
 		return err
 	}
 	if group == "" {
@@ -125,35 +130,20 @@ func (s *Server) setRealmTiers(ctx context.Context, orgID string, want map[strin
 		if err := store.Lock(tx, "org:"+orgID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(`SELECT m.id, a.email, m.realm_storage_tier FROM org_members m JOIN users u ON u.id=m.user_id AND u.sso=1
-			JOIN addresses a ON a.user_id=u.id AND a.ord=1 WHERE m.org_id=? ORDER BY m.id`, orgID)
+		list, err := store.RealmTierMembers(context.TODO(), tx, orgID)
 		if err != nil {
-			return err
-		}
-		type row struct{ id, email, tier string }
-		var list []row
-		for rows.Next() {
-			var r row
-			if err := rows.Scan(&r.id, &r.email, &r.tier); err != nil {
-				rows.Close()
-				return err
-			}
-			r.email = strings.ToLower(r.email) // Go's folding: SQL's only knows ASCII
-			list = append(list, r)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		var growth int64
 		for _, r := range list {
-			if want[r.email] == r.tier {
+			email := strings.ToLower(r.Email) // Go's folding: SQL's only knows ASCII
+			if want[email] == r.Tier {
 				continue
 			}
-			if _, err := tx.Exec(`UPDATE org_members SET realm_storage_tier=? WHERE id=?`, want[r.email], r.id); err != nil {
+			if err := store.SetRealmStorageTier(context.TODO(), tx, r.MemberID, want[email]); err != nil {
 				return err
 			}
-			ch, err := s.applyMemberTier(tx, orgID, r.id, auditRecord{user: "sso"})
+			ch, err := s.applyMemberTier(tx, orgID, r.MemberID, auditRecord{user: "sso"})
 			if err != nil {
 				return err
 			}
