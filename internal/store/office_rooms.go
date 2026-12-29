@@ -204,7 +204,7 @@ func AppendOfficeLog(ctx context.Context, tx *sql.Tx, volumeID, linkID string, s
 // against the room's log limits.
 func SetOfficeCheckpoint(ctx context.Context, tx *sql.Tx, volumeID, linkID, rev string, cp, seq int64) error {
 	var entries, bytes int64
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(LENGTH(d)),0) FROM office_log
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(OCTET_LENGTH(d)),0) FROM office_log
 		WHERE volume_id=? AND link_id=? AND seq>? AND seq<=?`, volumeID, linkID, cp, seq).Scan(&entries, &bytes); err != nil {
 		return err
 	}
