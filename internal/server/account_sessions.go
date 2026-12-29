@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
@@ -118,6 +119,11 @@ func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
 const endSessionTimeout = 30 * time.Second
 
 func (s *Server) endSession(c *ctx, uid string, cascade bool) error {
+	{
+		_, f1, l1, _ := runtime.Caller(1)
+		_, f2, l2, _ := runtime.Caller(2)
+		s.log.Warn("DEBUG endSession", "uid", uid, "cascade", cascade, "at", fmt.Sprintf("%s:%d < %s:%d", f1, l1, f2, l2))
+	}
 	// Ending a session is never cut off by the client leaving: a sign-out,
 	// a revocation or a reused refresh token must take effect.
 	ctx := context.Background()
