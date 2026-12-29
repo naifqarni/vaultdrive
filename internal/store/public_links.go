@@ -48,7 +48,7 @@ func shareURLs(ctx context.Context, q Querier, query string, args ...any) ([]*Sh
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*ShareURL
+	out := []*ShareURL{}
 	for rows.Next() {
 		u, err := scanShareURL(rows)
 		if err != nil {
