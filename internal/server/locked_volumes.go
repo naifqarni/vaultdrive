@@ -102,16 +102,14 @@ func lockedVolume(tx *sql.Tx, userID, volumeID string) (photos bool, err error) 
 	if err := lockVolume(context.TODO(), tx, volumeID); err != nil {
 		return false, err
 	}
-	var owner, orgID string
-	var locked int
-	err = tx.QueryRow(`SELECT user_id, org_id, locked FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&owner, &orgID, &locked)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != userID) {
+	owner, orgID, locked, err := store.LiveVolumeLock(context.TODO(), tx, volumeID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && owner != userID) {
 		return false, errNotFound
 	}
 	if err != nil {
 		return false, err
 	}
-	if locked != 1 || orgID != "" {
+	if !locked || orgID != "" {
 		return false, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The volume is not locked")
 	}
 	return isPhotoVolume(context.TODO(), tx, volumeID)
@@ -126,10 +124,8 @@ type signingKey struct {
 // restoreSigningKey resolves AddressKeyID and SignatureAddress: an active key
 // of one of the caller's own addresses, whose email is SignatureAddress.
 func restoreSigningKey(tx *sql.Tx, userID, keyID, email string) (*signingKey, error) {
-	var addressID, stored, pub string
-	err := tx.QueryRow(`SELECT a.id, a.email, k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
-		WHERE k.id=? AND a.user_id=? AND k.id NOT IN (SELECT key_id FROM inactive_address_keys)`, keyID, userID).Scan(&addressID, &stored, &pub)
-	if errors.Is(err, sql.ErrNoRows) {
+	addressID, stored, pub, err := store.ActiveAddressKey(context.TODO(), tx, userID, keyID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address key")
 	}
 	if err != nil {
@@ -271,22 +267,8 @@ func (r *restoreRequest) signedBy(ids map[uint64]bool) error {
 // coversEveryShare checks that the request names every main, device and
 // photo share of the volume, each once and with its own type.
 func (r *restoreRequest) coversEveryShare(tx *sql.Tx, from string) error {
-	rows, err := tx.Query(`SELECT id, type FROM shares WHERE volume_id=? AND type IN (1,3,4)`, from)
+	pending, err := store.RootShareTypes(context.TODO(), tx, from)
 	if err != nil {
-		return err
-	}
-	pending := map[string]int{}
-	for rows.Next() {
-		var id string
-		var typ int
-		if err := rows.Scan(&id, &typ); err != nil {
-			rows.Close()
-			return err
-		}
-		pending[id] = typ
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	type named struct {
@@ -318,24 +300,29 @@ func (r *restoreRequest) coversEveryShare(tx *sql.Tx, from string) error {
 // rekeyShare gives a device or photo share a passphrase the new address
 // key opens.
 func rekeyShare(tx *sql.Tx, from string, d restoreKeyShare, key *signingKey) error {
-	var pass string
-	if err := tx.QueryRow(`SELECT passphrase FROM shares WHERE id=? AND volume_id=?`, d.LockedShareID, from).Scan(&pass); err != nil {
+	_, pass, err := store.ShareInVolume(context.TODO(), tx, d.LockedShareID, from)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("share %s: no row in volume %s", d.LockedShareID, from) // checked by coversEveryShare
+	}
+	if err != nil {
 		return err
 	}
 	rekeyed, err := rekeyedPassphrase(pass, d.ShareKeyPacket, key)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`UPDATE shares SET passphrase=?, passphrase_sig=?, address_id=?, address_key_id=?, creator=? WHERE id=?`,
-		rekeyed, d.PassphraseSignature, key.addressID, key.keyID, key.email, d.LockedShareID)
-	return err
+	return store.RekeyShare(context.TODO(), tx, d.LockedShareID, rekeyed, d.PassphraseSignature,
+		store.ShareSigner{AddressID: key.addressID, KeyID: key.keyID, Email: key.email})
 }
 
 // moveMainShare moves a main share's root folder into the new volume's
 // root, and deletes the share. It returns the folder's link ID.
 func (s *Server) moveMainShare(ctx context.Context, tx *sql.Tx, from, into, intoRoot string, m restoreMainShare, key *signingKey) (string, error) {
-	var rootID string
-	if err := tx.QueryRow(`SELECT link_id FROM shares WHERE id=? AND volume_id=?`, m.LockedShareID, from).Scan(&rootID); err != nil {
+	rootID, _, err := store.ShareInVolume(context.TODO(), tx, m.LockedShareID, from)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", fmt.Errorf("share %s: no row in volume %s", m.LockedShareID, from) // checked by coversEveryShare
+	}
+	if err != nil {
 		return "", err
 	}
 	root, err := getLink(ctx, tx, from, rootID)
@@ -355,10 +342,12 @@ func (s *Server) moveMainShare(ctx context.Context, tx *sql.Tx, from, into, into
 	if err := s.checkFolderLimits(ctx, tx, into, intoRoot, root.ID, height); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(`UPDATE links SET parent_id=?, name=?, name_hash=?, node_passphrase=?, node_passphrase_sig=?,
-		signature_email=?, name_signature_email=?, node_hash_key=COALESCE(?, node_hash_key), modified=? WHERE id=? AND volume_id=?`,
-		intoRoot, m.Name, m.Hash, m.NodePassphrase, m.NodePassphraseSignature, key.email, key.email, optStr(m.NodeHashKey),
-		store.Now(), root.ID, from); err != nil {
+	moved := store.MovedRoot{ParentID: intoRoot, Name: m.Name, Hash: m.Hash, NodePassphrase: m.NodePassphrase,
+		NodePassphraseSig: m.NodePassphraseSignature, SignatureEmail: key.email}
+	if m.NodeHashKey != nil && *m.NodeHashKey != "" { // as optStr: empty keeps the folder's own
+		moved.NodeHashKey = sql.NullString{String: *m.NodeHashKey, Valid: true}
+	}
+	if err := store.MoveRootLink(context.TODO(), tx, from, root.ID, moved, store.Now()); err != nil {
 		return "", err
 	}
 	sets := map[string][]any{"share": {m.LockedShareID}}
@@ -368,10 +357,7 @@ func (s *Server) moveMainShare(ctx context.Context, tx *sql.Tx, from, into, into
 	if err := deleteOwnedRows(tx, sets, nil); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(`DELETE FROM watermark_policies WHERE scope='share' AND scope_id=?`, m.LockedShareID); err != nil {
-		return "", err
-	}
-	if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, m.LockedShareID); err != nil {
+	if err := store.DeleteShareRow(context.TODO(), tx, m.LockedShareID); err != nil {
 		return "", err
 	}
 	return root.ID, nil
@@ -380,15 +366,12 @@ func (s *Server) moveMainShare(ctx context.Context, tx *sql.Tx, from, into, into
 // volumeEmpty checks that nothing holding data is left in the locked
 // volume: what isn't moved fails the restore rather than be dropped.
 func volumeEmpty(tx *sql.Tx, from string) error {
-	for _, q := range []string{`SELECT COUNT(*) FROM links WHERE volume_id=?`, `SELECT COUNT(*) FROM blocks WHERE volume_id=?`,
-		`SELECT COUNT(*) FROM revisions WHERE volume_id=?`, `SELECT COUNT(*) FROM shares WHERE volume_id=?`} {
-		var left int
-		if err := tx.QueryRow(q, from).Scan(&left); err != nil {
-			return err
-		}
-		if left > 0 {
-			return fmt.Errorf("restore of volume %s left rows behind: %s", from, q)
-		}
+	left, err := store.VolumeLeftovers(context.TODO(), tx, from)
+	if err != nil {
+		return err
+	}
+	if left != "" {
+		return fmt.Errorf("restore of volume %s left rows behind in %s", from, left)
 	}
 	return nil
 }
@@ -523,7 +506,7 @@ func moveVolumeRows(tx *sql.Tx, from, to string) error {
 	sort.Strings(cols)
 	for _, tc := range cols {
 		table, col, _ := strings.Cut(tc, ".")
-		if _, err := tx.Exec(fmt.Sprintf(`UPDATE %s SET %s=? WHERE %s=?`, table, col, col), to, from); err != nil {
+		if err := store.MoveColumnValue(context.TODO(), tx, table, col, from, to); err != nil {
 			return fmt.Errorf("%s: %w", tc, err)
 		}
 	}
@@ -560,12 +543,12 @@ func (s *Server) deleteLockedVolumes(c *ctx) (J, error) {
 		if err := notifyInvitees(tx, store.ShareSelect{VolumeID: volumeID}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM watermark_policies WHERE scope='share' AND scope_id IN (SELECT id FROM shares WHERE volume_id=?)`, volumeID); err != nil {
+		if err := store.DeleteVolumeShareWatermarks(context.TODO(), tx, volumeID); err != nil {
 			return err
 		}
 		// Blocks are detached rather than deleted, so removeOrphanBlocks
 		// removes their data too.
-		if _, err := tx.Exec(detachBlocks+`volume_id=?`, volumeID); err != nil {
+		if err := store.DetachVolumeBlocks(context.TODO(), tx, volumeID); err != nil {
 			return err
 		}
 		sets := map[string][]any{}
