@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -55,34 +56,25 @@ const (
 // resetSecondFactorsTx removes every second factor of userID, ends all its
 // sessions, and marks its membership for twoFactorLimit.
 func resetSecondFactorsTx(tx *sql.Tx, userID string, now int64) error {
-	for _, q := range []string{
-		`DELETE FROM totp WHERE user_id=?`,
-		`DELETE FROM totp_recovery_codes WHERE user_id=?`,
-		`DELETE FROM fido2_keys WHERE user_id=?`,
-	} {
-		if _, err := tx.Exec(q, userID); err != nil {
-			return err
-		}
+	if err := store.DeleteSecondFactors(context.TODO(), tx, userID); err != nil {
+		return err
 	}
 	if err := endUserSessionsTx(tx, userID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`UPDATE org_members SET two_factor_reset=? WHERE user_id=?`, now, userID)
-	return err
+	return store.MarkTwoFactorReset(context.TODO(), tx, userID, now)
 }
 
 // clearTwoFactorReset forgets a reset once the account has a new factor.
 func clearTwoFactorReset(tx *sql.Tx, userID string) error {
-	_, err := tx.Exec(`UPDATE org_members SET two_factor_reset=0 WHERE user_id=? AND two_factor_reset<>0`, userID)
-	return err
+	return store.ClearTwoFactorReset(context.TODO(), tx, userID)
 }
 
 // hasSecondFactor reports whether userID has an authenticator app or a
 // security key, read in tx.
-func hasSecondFactor(tx querier, userID string) (bool, error) {
-	var n int
-	err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1 AND secret IS NOT NULL) + (SELECT COUNT(*) FROM fido2_keys WHERE user_id=?1)`, userID).Scan(&n)
-	return n > 0, err
+func hasSecondFactor(tx store.Querier, userID string) (bool, error) {
+	totp, keys, err := store.SecondFactorCounts(context.TODO(), tx, userID)
+	return totp+keys > 0, err
 }
 
 // twoFactorRequiredOf reports whether the organization of userID requires
@@ -178,11 +170,8 @@ func (a *adminAPI) confirmOperator(r *http.Request, p operatorConfirm) error {
 	if a.s.blocked("admin-ip:"+a.clientIP(r), adminFailsPerIP) {
 		return adminErr(http.StatusTooManyRequests, "Too many failed attempts. Try again later")
 	}
-	var stored, secret string
-	var last int64
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT password_hash, totp_secret, totp_last_step FROM operators WHERE id=? AND status=?`,
-		op.id, operatorActive).Scan(&stored, &secret, &last)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	stored, secret, last, err := store.OperatorCredentials(r.Context(), a.s.st.DB, op.id, operatorActive)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
 	if stored == "" {
@@ -203,12 +192,11 @@ func (a *adminAPI) confirmOperator(r *http.Request, p operatorConfirm) error {
 		step := matchTOTP(plain, code, last)
 		ok = step != 0
 		if ok {
-			res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE operators SET totp_last_step=? WHERE id=? AND totp_last_step<?`, step, op.id, step)
+			used, err := store.UseOperatorConfirmCode(r.Context(), a.s.st.DB, op.id, step)
 			if err != nil {
 				return err
 			}
-			n, _ := res.RowsAffected()
-			ok = n == 1
+			ok = used
 		}
 	}
 	if !ok {
@@ -221,7 +209,7 @@ func (a *adminAPI) confirmOperator(r *http.Request, p operatorConfirm) error {
 			key := "admin-confirm:" + sha256Hex(ck.Value)
 			a.s.failed(key, maxConfirmFails)
 			if a.s.blocked(key, maxConfirmFails) {
-				if _, err := a.s.st.DB.ExecContext(r.Context(), `DELETE FROM operator_sessions WHERE id=?`, sha256Hex(ck.Value)); err != nil {
+				if err := store.DeleteOperatorSession(r.Context(), a.s.st.DB, sha256Hex(ck.Value)); err != nil {
 					return err
 				}
 				a.logOperator(r, nil, "", "operator.sign_out", "reason=confirm_failed")
@@ -265,8 +253,12 @@ func (a *adminAPI) resetUserTwoFactor(r *http.Request) (any, error) {
 	}
 	now := a.s.now()
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		var sso bool
-		if err := tx.QueryRow(`SELECT sso FROM users WHERE id=?`, id).Scan(&sso); err != nil {
+		sso, err := store.UserSignsInBySSO(context.TODO(), tx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			// a.target found the account just before.
+			return fmt.Errorf("account %s: %w", id, sql.ErrNoRows)
+		}
+		if err != nil {
 			return err
 		}
 		if sso {
