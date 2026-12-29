@@ -204,7 +204,7 @@ for (const [app, name, description] of [
 {
     const file = 'packages/settings/src/containers/members/UsersAndAddressesSection/UserAndAddressesSectionIntro.tsx';
     addImport(file, fssImport('FssSeats', 'FssSeatsIntro'));
-    renderInstead(file, 'const UserAndAddressesSectionIntro = ({ onOpenNewDomainModal }: Props) => {', '<FssSeatsIntro />', 'seats card');
+    renderInstead(file, 'const UserAndAddressesSectionIntro = () => {', '<FssSeatsIntro />', 'seats card');
 }
 patch(
     'packages/settings/src/containers/members/multipleUserCreation/CreateUserAccountsModal/OrganizationCapacityErrorModal.tsx',
@@ -234,7 +234,7 @@ patch(
     patch(file, "label={c('Label').t`Category`}", "label={c('vd:Parts').t`Reason`}", 'report: reason label');
     patch(
         file,
-        /(\n(\s*)<div className="mb-2">\s*<InputFieldTwo\s+data-testid="report-abuse-email"[\s\S]*?<\/div>\s*<div className="mb-2">\s*<InputFieldTwo\s+as=\{TextAreaTwo\}[\s\S]*?\n\2<\/div>)/,
+        /(\n(\s*)<div className="mb-2">\s*<InputField(?:Two)?\s+data-testid="report-abuse-email"[\s\S]*?<\/div>\s*<div className="mb-2">\s*<InputField(?:Two)?\s+as=\{TextArea(?:Two)?\}[\s\S]*?\n\2<\/div>)/,
         (m, block, indent) => `\n${indent}{/* fss-parts: not kept by the server */ false && (\n${indent}<>${block}\n${indent}</>)}`,
         'report: no email or comment',
         { done: 'fss-parts: not kept by the server' }
@@ -275,7 +275,7 @@ patch(
     renderInstead(
         file,
         'const PrivacySection = () => {',
-        '(\n        <SettingsSectionWide>\n            <FssDataCollectionStatement />\n        </SettingsSectionWide>\n    )',
+        '(\n        <DashboardGrid>\n            <FssDataCollectionStatement />\n        </DashboardGrid>\n    )',
         'data collection statement'
     );
 }

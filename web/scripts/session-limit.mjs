@@ -28,9 +28,10 @@ const app = join(root, 'applications/account/src/app');
 const fork = join(app, 'public-app/fork');
 const page = join(fork, 'SessionLimit.tsx');
 const routes = join(app, 'public-app/PublicAppStandaloneRoutes.tsx');
+const machine = join(fork, 'sessionLimitStateMachine.ts');
 const signOutDir = join(app, 'lite-app/actions/sign-out');
 const signOut = join(signOutDir, 'SignOutContent.tsx');
-if (!existsSync(page) || !existsSync(routes)) {
+if (!existsSync(page) || !existsSync(routes) || !existsSync(machine)) {
     console.warn('session-limit: not patched, the session limit page moved');
     process.exit(0);
 }
@@ -80,16 +81,32 @@ for (const [from, to] of pictures) {
     patch(page, from, to);
 }
 
-// The page's props: the API on its signed-in session, for the list.
+// The page's state: signed out of one sign-in from the list, and the API on the page's signed-in
+// session, which the list calls (the same one Proton's "Sign out of all other devices" uses).
 patch(
     page,
-    `    /** Saves the fork before the page leaves for the upgrade. */\n    onUpgrade: () => void;\n}`,
-    `    /** Saves the fork before the page leaves for the upgrade. */\n    onUpgrade: () => void;\n    /** The API on this page's signed-in session (VdSessionChoice). */\n    callApi?: VdCallApi;\n}`
+    `const SessionLimit = ({ state, api, onBack, onRetry, onUpgrade }: Props) => {\n    const { app, errorMessage, localID, canPay } = state;`,
+    `const SessionLimit = ({ state, api, onBack, onRetry, onUpgrade }: Props) => {\n    const { app, errorMessage, localID } = state;\n    // The organization's limit, not a plan's: nothing to buy (web/scripts/session-limit.mjs).\n    const canPay = false;\n    // Signed out of one sign-in from the list, rather than of all of them.\n    const [vdOne, setVdOne] = useState(false);\n    const callApi: VdCallApi = (args) => getUIDApi(state.session.data.UID, api)({ ...args, silence: true });`
 );
 patch(
     page,
-    `const SessionLimit = ({ state, onBack, onRetry, onSignOutOthers, onUpgrade }: Props) => {\n    const { app, errorMessage, localID, canPay } = state;`,
-    `const SessionLimit = ({ state, onBack, onRetry, onSignOutOthers, onUpgrade, callApi }: Props) => {\n    const { app, errorMessage, localID } = state;\n    // The organization's limit, not a plan's: nothing to buy (web/scripts/session-limit.mjs).\n    const canPay = false;\n    // Signed out of one sign-in from the list, rather than of all of them.\n    const [vdOne, setVdOne] = useState(false);`
+    `import { useMachine } from '@xstate/react';`,
+    `import { useState } from 'react';\n\nimport { useMachine } from '@xstate/react';\n\nimport { getUIDApi } from '@proton/shared/lib/api/helpers/customConfig';`
+);
+// One sign-in signed out from the list moves the page on, like "Sign out of all other devices".
+patch(
+    machine,
+    `export type SessionLimitEvent = { type: 'signOut.requested'; token: string } | { type: 'retry.requested' };`,
+    `export type SessionLimitEvent =
+    | { type: 'signOut.requested'; token: string }
+    | { type: 'retry.requested' }
+    // vaultdrive (web/scripts/session-limit.mjs): one sign-in was signed out from the page's list.
+    | { type: 'vd.signedOutOne' };`
+);
+patch(
+    machine,
+    `                idle: { on: { 'signOut.requested': 'signingOut' } },`,
+    `                idle: { on: { 'signOut.requested': 'signingOut', 'vd.signedOutOne': '#sessionLimit.signedOut' } },`
 );
 
 // After signing out one, the next page says one was signed out.
@@ -114,14 +131,14 @@ patch(
     `                    <Text margin="small" className="mt-4">
                         <span dangerouslySetInnerHTML={{ __html: html }} />
                     </Text>`,
-    `                    {token && callApi ? (
+    `                    {token ? (
                         <VdSessionChoice
                             token={token}
                             callApi={callApi}
                             disabled={loading}
                             onSignedOut={() => {
                                 setVdOne(true);
-                                setSignedOutState(state);
+                                send({ type: 'vd.signedOutOne' });
                             }}
                             fallback={
                                 <Text margin="small" className="mt-4">
@@ -137,15 +154,11 @@ patch(
 );
 patch(
     page,
-    `                                run(async () => {
-                                    await onSignOutOthers(token);
-                                    setSignedOutState(state);
-                                })`,
-    `                                run(async () => {
-                                    await onSignOutOthers(token);
-                                    setVdOne(false);
-                                    setSignedOutState(state);
-                                })`
+    `                            onClick={() => send({ type: 'signOut.requested', token })}`,
+    `                            onClick={() => {
+                                setVdOne(false);
+                                send({ type: 'signOut.requested', token });
+                            }}`
 );
 
 // The page in the person's language (web/session-limit/VdPublicLocale.tsx).
@@ -160,29 +173,13 @@ patch(
 );
 patch(
     routes,
-    `                            publicApp.send({ type: 'upgrade.started', session: locationState.payload.session })
-                        }
+    `                        onUpgrade={() => publicApp.send({ type: 'upgrade.started' })}
                     />
                 </Route>`,
-    `                            publicApp.send({ type: 'upgrade.started', session: locationState.payload.session })
-                        }
+    `                        onUpgrade={() => publicApp.send({ type: 'upgrade.started' })}
                     />
                     </VdPublicLocale>
                 </Route>`
-);
-patch(
-    routes,
-    `                        onSignOutOthers={(token) =>`,
-    `                        callApi={(args) =>
-                            getUIDApi(
-                                locationState.payload.session.data.UID,
-                                services.api
-                            )({
-                                ...args,
-                                silence: true,
-                            })
-                        }
-                        onSignOutOthers={(token) =>`
 );
 
 // The lite app's "Sign out on all devices" page: our pictures, and nothing to buy.

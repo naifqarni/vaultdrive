@@ -22,7 +22,7 @@ import ModalTwoHeader from '@proton/components/components/modalTwo/ModalHeader';
 import useModalState from '@proton/components/components/modalTwo/useModalState';
 import Option from '@proton/components/components/option/Option';
 import SelectTwo from '@proton/components/components/selectTwo/SelectTwo';
-import Toggle from '@proton/components/components/toggle/Toggle';
+import { Toggle } from '@proton/atoms/Toggle/Toggle';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
 import { getNodeName, isMissingNode } from '@proton/drive/modules/nodes';
 import { generateNodeUid, getDrive, getDriveForPhotos } from '@proton/drive/sdk';

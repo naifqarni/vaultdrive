@@ -111,8 +111,8 @@ patch(
 );
 patch(
     area,
-    "            className={clsx(variant === 'card' && SETTINGS_CARD_MAIN_AREA_CLASS, mainAreaClass)}\n        >\n",
-    "            className={clsx(variant === 'card' && SETTINGS_CARD_MAIN_AREA_CLASS, mainAreaClass, ledgerAdmin && 'ledger-admin')}\n        >\n            <LedgerAdminBand />\n",
+    "        <PrivateMainArea ref={mainAreaRef} className={clsx(variant === 'card' && settingsCardClass, mainAreaClass)}>\n",
+    "        <PrivateMainArea\n            ref={mainAreaRef}\n            className={clsx(variant === 'card' && settingsCardClass, mainAreaClass, ledgerAdmin && 'ledger-admin')}\n        >\n            <LedgerAdminBand />\n",
     'band'
 );
 

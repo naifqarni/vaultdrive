@@ -64,7 +64,6 @@ func (s *Server) memberRoutes() {
 		put("name", s.setMemberName),
 		put("quota", s.setMemberQuota),
 		put("role", s.setMemberRole),
-		put("vpn", s.setMemberLimit(store.LimitVPN, "MaxVPN")),
 		put("ai", s.setMemberLimit(store.LimitAI, "MaxAI")),
 		put("lumo", s.setMemberLimit(store.LimitLumo, "MaxLumo")),
 		put("disable", s.setMemberState(memberStateDisabled)),
@@ -73,6 +72,9 @@ func (s *Server) memberRoutes() {
 		put("2fa-grace", s.resetMemberTwoFactorGrace),
 		put("2fa-reset", s.resetMemberTwoFactor),
 	})
+	// A member's VPN connections (MaxVPN). The web client sets them here since WebClients 998cc30
+	// (updateVPN in @proton/shared/lib/api/members.ts).
+	s.handle("PUT /vpn/v1/business/members/{id}/vpn", true, s.setMemberLimit(store.LimitVPN, "MaxVPN"))
 	s.handle("POST /members/{id}/keys/setup", true, s.setupMemberKeys)
 	s.handle("POST /members/{id}/keys", true, s.createMemberAddressKey)
 	s.handle("DELETE /members/{id}/sessions", true, s.revokeMemberSessions)

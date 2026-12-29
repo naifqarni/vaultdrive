@@ -62,16 +62,16 @@ const headerOK = apply(header, [
 export const SignInFormHeader = ({ onBack, title: vdTitle }: SignInScreenProps & { title?: string }) => {`,
     ],
     [
-        "    const title = useTestflightTitle() ?? c('Title').t`Sign in`;",
-        "    const testflightTitle = useTestflightTitle();\n    const title = vdTitle ?? testflightTitle ?? c('Title').t`Sign in`;",
+        "    const title = testflightTitle ?? c('Title').t`Sign in`;",
+        "    const title = vdTitle ?? testflightTitle ?? c('Title').t`Sign in`;",
     ],
 ]);
 
 const screenOK = apply(screen, [
     ["import { useState } from 'react';", "import { useEffect, useState } from 'react';"],
     [
-        "import useFormErrors from '@proton/components/components/v2/useFormErrors';",
-        "import { Button } from '@proton/atoms/Button/Button';\nimport useFormErrors from '@proton/components/components/v2/useFormErrors';",
+        "import { useFormErrors } from '@proton/atoms/Form/useFormErrors';",
+        "import { Button } from '@proton/atoms/Button/Button';\nimport { useFormErrors } from '@proton/atoms/Form/useFormErrors';",
     ],
     [
         "/**\n * The auto sign-in's first step",
@@ -170,7 +170,9 @@ const OrgSSOButton = ({ main }: { main: boolean }) => (
                                 {c('vd:OrgSignIn').t\`Sign in with a password\`}
                             </Button>
                         </div>
-                        {!compactForm && <TroubleSigningInDropdown paths={paths} {...getHelpLinks(paths, username)} />}
+                        {!compactForm && !layout.hideTroubleSigningIn && (
+                            <TroubleSigningInDropdown paths={paths} {...getHelpLinks(paths, username)} />
+                        )}
                     </div>
                 )}
                 {!vdSSOOnly && (

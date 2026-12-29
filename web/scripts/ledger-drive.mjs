@@ -444,7 +444,6 @@ export const PublicPageError = () => {
     // vaultdrive: a plain click opens (web/scripts/ledger-drive.mjs, section 7).
     const vdOpenable = conditions.isDoubleClickable(itemId);
     const vdOpenedAtRef = useRef(0);
-    const vdDownSelectedRef = useRef(false);
     const vdClickOpens = (event: React.MouseEvent) =>
         vdOpenable &&
         event.button === 0 &&
@@ -499,41 +498,41 @@ if (typeof document !== 'undefined' && !(window as any).vdRowHover) {
     );
     patch(
         interaction,
-        `            const hasModifier = event.shiftKey || event.ctrlKey || event.metaKey;
-            if (!isSelected || hasModifier) {`,
-        `            const hasModifier = event.shiftKey || event.ctrlKey || event.metaKey;
-            if (vdClickOpens(event)) {
+        `            if ((!isSelected || hasModifier) && !isRepeatClick(event)) {`,
+        `            if (vdClickOpens(event)) {
                 // Opened on mouse-up (handleClick); dragging selects in handleDragStart.
-            } else if (!isSelected || hasModifier) {
-                // Mouse-up must not toggle it back (Ctrl/Cmd-click selected nothing).
-                vdDownSelectedRef.current = hasModifier;`,
+            } else if ((!isSelected || hasModifier) && !isRepeatClick(event)) {`,
         'click opens: mouse down'
     );
     patch(
         interaction,
-        `            performSelection(event);
-
-            events?.onItemClick?.(itemId, event);
-        },
-        [performSelection, events, itemId]`,
+        `            // Shift and plain clicks are idempotent, a toggle is not.
+            const wasToggledOnMouseDown = toggledOnMouseDownRef.current;`,
         `            if (vdClickOpens(event)) {
-                vdOpenedAtRef.current = Date.now();
-                events?.onItemClick?.(itemId, event);
-                events?.onItemDoubleClick?.(itemId, event);
+                // The second click of a double click: the first one opened it already.
+                if (!isRepeatClick(event)) {
+                    vdOpenedAtRef.current = Date.now();
+                    events?.onItemClick?.(itemId, event);
+                    events?.onItemDoubleClick?.(itemId, event);
+                }
                 return;
             }
 
-            if (vdDownSelectedRef.current) {
-                vdDownSelectedRef.current = false;
-                events?.onItemClick?.(itemId, event);
-                return;
-            }
-            performSelection(event);
-
-            events?.onItemClick?.(itemId, event);
-        },
-        [performSelection, events, itemId, vdOpenable]`,
+            // Shift and plain clicks are idempotent, a toggle is not.
+            const wasToggledOnMouseDown = toggledOnMouseDownRef.current;`,
         'click opens: click'
+    );
+    patch(
+        interaction,
+        `            events?.onItemClick?.(itemId, event);
+        },
+        [performSelection, events, itemId]
+    );`,
+        `            events?.onItemClick?.(itemId, event);
+        },
+        [performSelection, events, itemId, vdOpenable]
+    );`,
+        'click opens: click dependencies'
     );
     patch(
         interaction,

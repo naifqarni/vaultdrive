@@ -88,14 +88,14 @@ if (existsSync(drive)) {
     );
     patch(
         preview,
-        '    const rootRef = useRef<HTMLDivElement>(null);\n',
-        `    const rootRef = useRef<HTMLDivElement>(null);
+        '    const { sharingModal, showSharingModal } = useSharingModal();\n',
+        `    const { sharingModal, showSharingModal } = useSharingModal();
     const vdWatermark = usePreviewWatermark({
         nodeUid: preview.node.nodeUid || nodeUid,
         fileName: preview.node.name,
-        mimeType: preview.node.mediaType,
+        mimeType: preview.content.mimeType || preview.node.mediaType,
         contents: preview.content.data,
-        rootRef,
+        rootRef: preview.rootRef,
     });
 `,
         'preview hook'

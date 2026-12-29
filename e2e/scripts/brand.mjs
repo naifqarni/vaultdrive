@@ -652,7 +652,7 @@ for (const app of apps) {
     for (const file of [
         ...themes,
         'applications/account/src/app/public-app/layout/Layout.scss',
-        'packages/pack/webpack/favicon.config.js',
+        'packages/pack/webpack/favicon.config.ts',
         // Illustrations (empty folders, trash, sharing, onboarding, ...) and the stylesheets that
         // still hard-code Proton's violet. Only violet hues move, so other colours stay.
         ...execFileSync('git', ['-C', src, 'ls-files', '-z', '--', ...roots], { maxBuffer: 1 << 28 })

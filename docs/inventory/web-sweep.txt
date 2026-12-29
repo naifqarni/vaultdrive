@@ -85,7 +85,6 @@ GET /core/v4/members/{param}/addresses
 PUT /core/v4/members/{param}/addresses/order
 POST /core/v4/members/{param}/keys/unprivatize
 POST /core/v4/members/{param}/unprivatize
-PUT /core/v4/members/{param}/vpn
 POST /core/v4/nps/dismiss
 POST /core/v4/nps/submit
 GET /core/v4/organizations
@@ -131,8 +130,11 @@ GET /core/v5/events/{param}
 POST /data/v1/stats
 POST /data/v1/stats/multiple
 GET /data:{param};base64,{param}
+GET /domains
+POST /domains
 GET /domains/available
 GET /domains/premium
+GET /domains/subdomain/available
 GET /drive/devices
 GET /drive/me/active
 GET /drive/me/settings
@@ -166,7 +168,6 @@ GET /drive/volumes
 POST /drive/volumes
 GET /drive/volumes/{param}
 PUT /drive/volumes/{param}/delete_locked
-GET /drive/volumes/{param}/events/latest
 POST /drive/volumes/{param}/links/fetch_metadata
 PUT /drive/volumes/{param}/links/transfer-multiple
 POST /drive/volumes/{param}/photos/share
@@ -275,3 +276,4 @@ GET /permissions/v1/roles
 GET /permissions/v1/roles/details
 GET /sw/stream/{param}
 GET /tests/ping
+PUT /vpn/v1/business/members/{param}/vpn

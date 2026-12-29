@@ -182,14 +182,14 @@ patch(
     interaction,
     `            event.stopPropagation();
 
-            performSelection(event);`,
+            // Shift and plain clicks are idempotent, a toggle is not.`,
     `            event.stopPropagation();
             // vaultdrive: on a phone the touch handlers below decide.
             if (vdFromTouch()) {
                 return;
             }
 
-            performSelection(event);`,
+            // Shift and plain clicks are idempotent, a toggle is not.`,
     'phone click'
 );
 patch(

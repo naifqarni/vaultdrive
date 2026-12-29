@@ -357,7 +357,8 @@ if (!themeList) {
                 .replace(/label: '[^']*',|get label\(\) \{[^}]*\},/, `get label() {\n            return ${label};\n        },`)
                 .replace(/themeColorMeta: '[^']*',/, `themeColorMeta: '${p.panel}',`)
                 .replace(
-                    /thumbColors: \{[^}]*\}/,
+                    // Proton's NGC thumbnail colours (thumbColors.ngc) go too: the classic thumbnail is drawn without them.
+                    /thumbColors: \{(?:[^{}]|\{[^{}]*\})*\}/,
                     `thumbColors: {\n            prominent: '${p.panel}',\n            standard: '${p.bg}',\n            primary: '${p.ink}',\n            weak: '${p['line-strong']}',\n        }`
                 );
             if (out !== entry) {
@@ -528,7 +529,7 @@ patch(
 );
 
 // The browser's toolbar colour (installed app, mobile browsers): the paper, not Proton's navy.
-patch('packages/pack/webpack/favicon.config.js', "theme_color: '#1b1340',", `theme_color: '${palettes.light.panel}',`, 'theme colour');
+patch('packages/pack/webpack/favicon.config.ts', "theme_color: '#1b1340',", `theme_color: '${palettes.light.panel}',`, 'theme colour');
 
 // The loading page: the FSS mark instead of Proton's animated logo.
 const loaderPage = 'packages/components/containers/app/LoaderPage.tsx';

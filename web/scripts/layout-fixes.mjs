@@ -131,18 +131,20 @@ const vdRememberLocale = (locale?: string) => {
 // Proton's default theme is the light one whatever the device prefers, and so is ours: someone who
 // never chose a theme (and every visitor of a public link, who has no settings) gets light; dark
 // and "sync with system" are a choice in Appearance (or the signed-out pages' switch).
-// The public link page set Proton's light Snow theme over that on every visit; it now keeps the
-// visitor's saved choice or our light default (the effect stays, it only deletes the stored password).
+// The public link page used Proton's light Snow theme, and the device's dark mode for a visitor
+// without a saved theme. It now keeps the visitor's saved choice or our light default, like every
+// other page (urlsBoot.ts and UrlsApp read this one function).
 patch(
-    'applications/drive/src/app/sections/publicPage/PublicPage.tsx',
-    `        deleteStoredUrlPassword();
-        setTheme(ThemeTypes.Snow);
-    }, [setTheme]);`,
-    `        deleteStoredUrlPassword();
-        // vaultdrive (web/scripts/layout-fixes.mjs): no fixed theme; the visitor's choice, else light.
-        void setTheme;
-        void ThemeTypes;
-    }, [setTheme]);`,
+    'applications/drive/src/app/utils/publicThemeSetting.ts',
+    `    return {
+        ...themeSetting,
+        Mode: storedThemeString ? themeSetting.Mode : ThemeModeSetting.Auto,
+        LightTheme: ThemeTypes.Snow,
+    };`,
+    `    // vaultdrive (web/scripts/layout-fixes.mjs): no fixed theme; the visitor's choice, else light.
+    void ThemeModeSetting;
+    void ThemeTypes;
+    return themeSetting;`,
     'public link page keeps the chosen theme'
 );
 

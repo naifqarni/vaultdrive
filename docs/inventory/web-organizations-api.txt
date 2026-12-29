@@ -45,7 +45,7 @@ PUT /core/v4/members/{id}/role
 DELETE /core/v4/members/{id}/unprivatize
 POST /core/v4/members/{id}/unprivatize
 POST /core/v4/members/{id}/unprivatize/resend
-PUT /core/v4/members/{id}/vpn
+PUT /vpn/v1/business/members/{id}/vpn
 GET /core/v4/organizations
 POST /core/v4/organizations/2fa/remind
 GET /core/v4/organizations/keys

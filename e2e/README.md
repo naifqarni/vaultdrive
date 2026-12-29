@@ -34,7 +34,7 @@ browser sees a single origin: no CORS, and cookies work over plain http.
 
 ## Requirements
 
-- Node.js 26.13.1 for the client build (the version WebClients requires, pinned in
+- Node.js 26.15.1 for the client build (the version WebClients requires, pinned in
   `webclients.lock`; pnpm runs through `npx` at the pinned version). The Playwright part runs on
   Node 22 or newer.
 - Network access to `registry.npmjs.org` and `github.com`. As in the image, the `@protontech`

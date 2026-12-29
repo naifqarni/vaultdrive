@@ -69,6 +69,8 @@ ACCOUNT_OUT = [
     (r"^/core/v4/settings/(news/external|phone|product-disabled)|^/core/v4/verify/(phone|validate)|^/core/v4/users/disable/", "Newsletters, text messages, Wallet and links from Proton's own emails"),
     (r"^/oauth/", "Third-party OAuth clients and partners"),
     (r"^/payments/v5/transactions", "Billing: transactions"),
+    (r"/personal-access-token", "Pass personal access tokens"),
+    (r"^/core/v4/members/(\{[^}]*\}/)?lumo-api$", "Lumo API keys for members (needs Proton's LumoAPIKeyManagement flag)"),
 ]
 
 # Routes that match a rule above but that the real client calls while starting up

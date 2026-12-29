@@ -124,7 +124,6 @@ GET /core/v4/members/{param}/addresses
 PUT /core/v4/members/{param}/addresses/order
 POST /core/v4/members/{param}/keys/unprivatize
 POST /core/v4/members/{param}/unprivatize
-PUT /core/v4/members/{param}/vpn
 POST /core/v4/nps/dismiss
 POST /core/v4/nps/submit
 GET /core/v4/organizations
@@ -169,8 +168,11 @@ GET /core/v5/entitlements
 GET /core/v5/events/{param}
 POST /data/v1/stats
 POST /data/v1/stats/multiple
+GET /domains
+POST /domains
 GET /domains/available
 GET /domains/premium
+GET /domains/subdomain/available
 GET /feature/v2/frontend
 POST /feature/v2/frontend/client/metrics
 GET /importer/v1/calendar/importers/{param}
@@ -281,3 +283,4 @@ GET /permissions/v1/me
 GET /permissions/v1/roles
 GET /permissions/v1/roles/details
 GET /tests/ping
+PUT /vpn/v1/business/members/{param}/vpn

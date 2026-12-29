@@ -24,7 +24,7 @@ import ModalTwoContent from '@proton/components/components/modalTwo/ModalContent
 import ModalTwoFooter from '@proton/components/components/modalTwo/ModalFooter';
 import ModalTwoHeader from '@proton/components/components/modalTwo/ModalHeader';
 import useModalState from '@proton/components/components/modalTwo/useModalState';
-import { InputField } from '@proton/components/components/v2/field/InputField';
+import { InputField } from '@proton/atoms/InputField/InputField';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
 import { IcFolders } from '@proton/icons/icons/IcFolders';
 import { IcPen } from '@proton/icons/icons/IcPen';
