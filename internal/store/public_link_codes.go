@@ -249,6 +249,13 @@ const (
 	CodeFails CodeCount = "code_fails" // wrong codes typed
 )
 
+func (ctr LinkCounter) check() error {
+	if ctr.table == "" {
+		return errors.New("store: empty link counter")
+	}
+	return nil
+}
+
 func (c CodeCount) other() (string, error) {
 	switch c {
 	case CodeSends:
@@ -265,6 +272,9 @@ func (c CodeCount) other() (string, error) {
 // whether it added and the count after; a counter with no row (an address
 // not listed) counts as added, with 0.
 func AddLinkDaily(ctx context.Context, q Querier, ctr LinkCounter, col CodeCount, limit int, now, cut int64) (bool, int, error) {
+	if err := ctr.check(); err != nil {
+		return false, 0, err
+	}
 	other, err := col.other()
 	if err != nil {
 		return false, 0, err
@@ -289,6 +299,9 @@ func AddLinkDaily(ctx context.Context, q Querier, ctr LinkCounter, col CodeCount
 
 // ReleaseLinkFail gives back one wrong code of counter ctr.
 func ReleaseLinkFail(ctx context.Context, q Querier, ctr LinkCounter) error {
+	if err := ctr.check(); err != nil {
+		return err
+	}
 	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE `+ctr.table+` SET code_fails=code_fails-1 WHERE `+ctr.where+` AND code_fails>0`, ctr.args...)
 	return err
 }
@@ -296,6 +309,9 @@ func ReleaseLinkFail(ctx context.Context, q Querier, ctr LinkCounter) error {
 // LinkDailyCount is count col of counter ctr and when its window started,
 // or ErrNotFound when the counter has no row.
 func LinkDailyCount(ctx context.Context, q Querier, ctr LinkCounter, col CodeCount) (int, int64, error) {
+	if err := ctr.check(); err != nil {
+		return 0, 0, err
+	}
 	if _, err := col.other(); err != nil {
 		return 0, 0, err
 	}

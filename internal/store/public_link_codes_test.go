@@ -268,6 +268,12 @@ func TestPublicLinkCodes(t *testing.T) {
 	if _, _, err := LinkDailyCount(ctx, q, link, CodeCount("id")); err == nil {
 		t.Fatal("unknown count read")
 	}
+	if _, _, err := AddLinkDaily(ctx, q, LinkCounter{}, CodeFails, 1, 1, 1); err == nil {
+		t.Fatal("empty counter accepted")
+	}
+	if err := ReleaseLinkFail(ctx, q, LinkCounter{}); err == nil {
+		t.Fatal("empty counter released")
+	}
 	if n, _, err := LinkDailyCount(ctx, q, LinkCounterOf("url2"), CodeFails); err != nil || n != 0 {
 		t.Fatalf("other link's count untouched: %d %v", n, err)
 	}
