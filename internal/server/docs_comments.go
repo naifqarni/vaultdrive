@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -86,91 +87,58 @@ func validComment(r *commentReq) error {
 }
 
 func insertComment(q querier, threadID string, parentID *string, r *commentReq, a author) (string, error) {
-	id := store.NewID()
 	now := store.Now()
-	var email, userID, session any
-	if a.email != "" {
-		email = a.email
+	parent := ""
+	if parentID != nil {
+		parent = *parentID
 	}
-	if a.userID != "" {
-		userID = a.userID
-	}
-	if a.session != "" {
-		session = a.session
-	}
-	_, err := q.Exec(`INSERT INTO doc_comments(id,thread_id,parent_id,type,content,author_email,author_user_id,author_url_id,created,modified)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, id, threadID, optStr(parentID), r.Type, r.Content, email, userID, session, now, now)
-	if err != nil {
-		return "", err
-	}
-	_, err = q.Exec(`UPDATE doc_threads SET modified=? WHERE id=?`, now, threadID)
-	return id, err
+	cm := &store.DocComment{ID: store.NewID(), ParentID: nullOf(parent), Email: nullOf(a.email), UserID: nullOf(a.userID),
+		Session: nullOf(a.session), Type: r.Type, Content: r.Content, Created: now, Modified: now}
+	return cm.ID, store.AddDocComment(context.TODO(), q, threadID, cm)
 }
 
-type commentRow struct {
-	ID                string
-	ParentID, Email   sql.NullString
-	UserID, Session   sql.NullString
-	Type              int
-	Content           string
-	Created, Modified int64
-}
+// nullOf is v, or NULL when empty.
+func nullOf(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
 
-const commentCols = `id, parent_id, author_email, author_user_id, author_url_id, type, content, created, modified`
+type commentRow = store.DocComment
 
-func scanComment(r scanner) (*commentRow, error) {
-	c := &commentRow{}
-	err := r.Scan(&c.ID, &c.ParentID, &c.Email, &c.UserID, &c.Session, &c.Type, &c.Content, &c.Created, &c.Modified)
-	return c, err
-}
-
-func (c *commentRow) json() J {
+func commentJSON(c *commentRow) J {
 	return J{"CommentID": c.ID, "CreateTime": c.Created, "ModifyTime": c.Modified, "Content": c.Content,
 		"Author": nullStr(c.Email), "AuthorEmail": nullStr(c.Email), "ParentCommentID": nullStr(c.ParentID),
 		"Comments": []J{}, "Type": c.Type}
 }
 
-func getComment(q querier, threadID, id string) (*commentRow, error) {
-	c, err := scanComment(q.QueryRow(`SELECT `+commentCols+` FROM doc_comments WHERE thread_id=? AND id=?`, threadID, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
+// docFound turns the store's not found into the API's.
+func docFound[T any](v T, err error) (T, error) {
+	if errors.Is(err, store.ErrNotFound) {
+		var zero T
+		return zero, errNotFound
 	}
-	return c, err
+	return v, err
 }
 
-type threadRow struct {
-	ID, Mark          string
-	Type, State       int
-	Created, Modified int64
+func getComment(q querier, threadID, id string) (*commentRow, error) {
+	return docFound(store.GetDocComment(context.TODO(), q, threadID, id))
 }
+
+type threadRow = store.DocThread
 
 // thread loads a thread of the document in the path.
 func thread(q querier, d *docAccess, id string) (*threadRow, error) {
-	t := &threadRow{ID: id}
-	err := q.QueryRow(`SELECT mark, type, state, created, modified FROM doc_threads WHERE id=? AND volume_id=? AND link_id=?`,
-		id, d.doc.VolumeID, d.doc.LinkID).Scan(&t.Mark, &t.Type, &t.State, &t.Created, &t.Modified)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
-	}
-	return t, err
+	return docFound(store.GetDocThread(context.TODO(), q, d.doc.VolumeID, d.doc.LinkID, id))
 }
 
 func threadJSON(q querier, t *threadRow) (J, error) {
-	rows, err := q.Query(`SELECT `+commentCols+` FROM doc_comments WHERE thread_id=? ORDER BY created, rowid`, t.ID)
+	list, err := store.DocComments(context.TODO(), q, t.ID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	comments := []J{}
-	for rows.Next() {
-		c, err := scanComment(rows)
-		if err != nil {
-			return nil, err
-		}
-		comments = append(comments, c.json())
+	for _, c := range list {
+		comments = append(comments, commentJSON(c))
 	}
 	return J{"CommentThreadID": t.ID, "CreateTime": t.Created, "ModifyTime": t.Modified, "Mark": t.Mark,
-		"Comments": comments, "State": t.State, "Type": t.Type}, rows.Err()
+		"Comments": comments, "State": t.State, "Type": t.Type}, nil
 }
 
 func (s *Server) listThreads(c *ctx) (J, error) {
@@ -178,20 +146,14 @@ func (s *Server) listThreads(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT id FROM doc_threads WHERE volume_id=? AND link_id=? ORDER BY created, rowid`, d.doc.VolumeID, d.doc.LinkID)
+	ids, err := store.DocThreadIDs(c.Context(), c.db(), d.doc.VolumeID, d.doc.LinkID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
+	if ids == nil {
+		ids = []string{}
 	}
-	return J{"CommentThreads": ids}, rows.Err()
+	return J{"CommentThreads": ids}, nil
 }
 
 func (s *Server) createThread(c *ctx) (J, error) {
@@ -221,8 +183,7 @@ func (s *Server) createThread(c *ctx) (J, error) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		now := store.Now()
 		t := &threadRow{ID: store.NewID(), Mark: req.Mark, Type: req.Type, State: threadActive, Created: now, Modified: now}
-		if _, err := tx.Exec(`INSERT INTO doc_threads(id,volume_id,link_id,mark,type,state,created,modified) VALUES(?,?,?,?,?,?,?,?)`,
-			t.ID, d.doc.VolumeID, d.doc.LinkID, t.Mark, t.Type, t.State, now, now); err != nil {
+		if err := store.AddDocThread(context.TODO(), tx, d.doc.VolumeID, d.doc.LinkID, t); err != nil {
 			return err
 		}
 		if _, err := insertComment(tx, t.ID, nil, &req.Comment, a); err != nil {
@@ -288,7 +249,7 @@ func (s *Server) addComment(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		out = cm.json()
+		out = commentJSON(cm)
 		return nil
 	})
 	if err != nil {
@@ -329,13 +290,12 @@ func (s *Server) editComment(c *ctx) (J, error) {
 			return errNotAuthor
 		}
 		now := store.Now()
-		if _, err := tx.Exec(`UPDATE doc_comments SET content=?, modified=? WHERE id=?`, req.Content, now, cm.ID); err != nil {
+		if err := store.EditDocComment(context.TODO(), tx, t.ID, cm.ID, req.Content, now); err != nil {
 			return err
 		}
 		cm.Content, cm.Modified = req.Content, now
-		out = cm.json()
-		_, err = tx.Exec(`UPDATE doc_threads SET modified=? WHERE id=?`, now, t.ID)
-		return err
+		out = commentJSON(cm)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -365,11 +325,7 @@ func (s *Server) deleteComment(c *ctx) (J, error) {
 			return errNotAuthor
 		}
 		// Replies to it stay, as replies to nothing.
-		if _, err := tx.Exec(`UPDATE doc_comments SET parent_id=NULL WHERE parent_id=?`, cm.ID); err != nil {
-			return err
-		}
-		_, err = tx.Exec(`DELETE FROM doc_comments WHERE id=?`, cm.ID)
-		return err
+		return store.DeleteDocComment(context.TODO(), tx, t.ID, cm.ID)
 	})
 }
 
@@ -388,15 +344,14 @@ func (s *Server) deleteThread(c *ctx) (J, error) {
 			return err
 		}
 		// The author of the first comment started the thread.
-		first, err := scanComment(tx.QueryRow(`SELECT `+commentCols+` FROM doc_comments WHERE thread_id=? ORDER BY created, rowid LIMIT 1`, t.ID))
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		first, err := store.FirstDocComment(context.TODO(), tx, t.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		if d.perms&permAdmin != permAdmin && (first == nil || !a.owns(first.UserID, first.Session)) {
 			return errNotAuthor
 		}
-		_, err = tx.Exec(`DELETE FROM doc_threads WHERE id=?`, t.ID)
-		return err
+		return store.DeleteDocThread(context.TODO(), tx, t.ID)
 	})
 }
 
@@ -412,8 +367,7 @@ func (s *Server) setThreadState(c *ctx, state int) (J, error) {
 	if t.Type != commentTypeComment {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Suggestions are accepted or rejected, not resolved")
 	}
-	_, err = c.db().Exec(`UPDATE doc_threads SET state=?, modified=? WHERE id=?`, state, store.Now(), t.ID)
-	return J{}, err
+	return J{}, store.SetDocThreadState(c.Context(), c.db(), t.ID, state, store.Now())
 }
 
 func (s *Server) changeSuggestion(c *ctx) (J, error) {
@@ -433,6 +387,5 @@ func (s *Server) changeSuggestion(c *ctx) (J, error) {
 	if t.Type != commentTypeSuggestion {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This thread is not a suggestion")
 	}
-	_, err = c.db().Exec(`UPDATE doc_threads SET state=?, modified=? WHERE id=?`, state, store.Now(), t.ID)
-	return J{}, err
+	return J{}, store.SetDocThreadState(c.Context(), c.db(), t.ID, state, store.Now())
 }
