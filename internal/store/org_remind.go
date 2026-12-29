@@ -21,7 +21,10 @@ func ClaimOrgReminder(ctx context.Context, q Querier, orgID, key string, now, ev
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 // OrgMemberUsers lists the accounts of an organization's members in a

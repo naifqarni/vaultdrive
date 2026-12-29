@@ -358,7 +358,7 @@ func (s *Server) updateRecoveryPhone(c *ctx) (J, error) {
 	delete(m, "VDResetAvailable")
 	if old, _, _ := settingPhone(cur); old != phone {
 		m["Status"], m["Reset"] = 0, 0
-		if _, err := c.db().Exec(`DELETE FROM password_reset_codes WHERE user_id=? AND channel=?`, c.userID, resetChannelSMS); err != nil {
+		if err := store.DeleteResetCodeOn(c.Context(), c.db(), c.userID, resetChannelSMS); err != nil {
 			return nil, err
 		}
 		s.forgetPhoneCode(c.userID)

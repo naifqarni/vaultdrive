@@ -92,7 +92,10 @@ func ClaimSubscription(ctx context.Context, q Querier, calendarID string, next, 
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 // SetSubscriptionFailed records a sync that could not read the feed.
