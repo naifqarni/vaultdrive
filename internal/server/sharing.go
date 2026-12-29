@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -68,14 +69,11 @@ type member struct {
 const memberPermsSQL = store.MemberPermsSQL
 
 func getMember(q querier, shareID, userID string) (member, error) {
-	var m member
-	err := q.QueryRow(`SELECT m.id, m.address_id, m.email, m.inviter_email, `+memberPermsSQL+`, m.key_packet, m.key_packet_sig, m.session_key_sig, m.created
-		FROM members m JOIN shares s ON s.id=m.share_id WHERE m.share_id=? AND m.user_id=?`, shareID, userID).
-		Scan(&m.ID, &m.AddressID, &m.Email, &m.InviterEmail, &m.Permissions, &m.KeyPacket, &m.KeyPacketSig, &m.SessionKeySig, &m.Created)
-	if errors.Is(err, sql.ErrNoRows) {
-		return m, errNotFound
+	r, err := store.GetShareMembership(context.TODO(), q, shareID, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return member{}, errNotFound
 	}
-	return m, err
+	return member(r), err
 }
 
 // membershipJSON is the membership block attached to a shared link.
@@ -84,10 +82,11 @@ func (s *Server) membershipJSON(q querier, userID, shareID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var key, pass, passSig, creator string
-	if err := q.QueryRow(`SELECT key, passphrase, passphrase_sig, creator FROM shares WHERE id=?`, shareID).Scan(&key, &pass, &passSig, &creator); err != nil {
+	k, err := store.GetShareKeys(context.TODO(), q, shareID)
+	if err != nil {
 		return nil, err
 	}
+	key, pass, passSig, creator := k.Key, k.Passphrase, k.PassphraseSig, k.Creator
 	return J{
 		"ShareID": shareID, "MembershipID": m.ID, "AddressID": m.AddressID, "Permissions": m.Permissions,
 		"InviteTime": m.Created, "InviterEmail": m.InviterEmail, "MemberSharePassphraseKeyPacket": m.KeyPacket,
@@ -122,10 +121,8 @@ func (sh *shareRow) mayGrant(p int) error {
 // mayManageMember refuses changing a member who holds more than the caller
 // in their own right, or the caller's own membership.
 func (sh *shareRow) mayManageMember(q querier, userID, memberID string) error {
-	var target string
-	var perms int
-	err := q.QueryRow(`SELECT user_id, permissions FROM members WHERE id=? AND share_id=?`, memberID, sh.ID).Scan(&target, &perms)
-	if errors.Is(err, sql.ErrNoRows) {
+	target, perms, err := store.MemberOfShare(context.TODO(), q, memberID, sh.ID)
+	if errors.Is(err, store.ErrNotFound) {
 		return errNotFound
 	}
 	if err != nil {
@@ -143,14 +140,15 @@ func (sh *shareRow) mayManageMember(q querier, userID, memberID string) error {
 // whose members are the people who can open the drive.
 func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, error) {
 	sh := &shareRow{ID: shareID}
-	err := q.QueryRow(`SELECT s.volume_id, s.link_id, l.type, v.user_id FROM shares s JOIN volumes v ON v.id=s.volume_id
-		JOIN links l ON l.id=s.link_id WHERE s.id=? AND (s.type=? OR (s.type=1 AND v.org_id<>''))`, shareID, shareStandard).Scan(&sh.VolumeID, &sh.LinkID, &sh.LinkType, &sh.OwnerID)
-	if errors.Is(err, sql.ErrNoRows) {
+	cx := context.TODO()
+	r, err := store.GetManagedShare(cx, q, shareID, shareStandard)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	sh.VolumeID, sh.LinkID, sh.LinkType, sh.OwnerID = r.VolumeID, r.LinkID, r.LinkType, r.OwnerID
 	if sh.OwnerID == userID {
 		sh.Ceiling = permAdmin
 		return sh, nil
@@ -164,7 +162,7 @@ func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, erro
 	}
 	// m.Permissions counts the editors-can-share setting; the ceiling is
 	// the role as stored.
-	if err := q.QueryRow(`SELECT permissions FROM members WHERE share_id=? AND user_id=?`, shareID, userID).Scan(&sh.Ceiling); err != nil {
+	if sh.Ceiling, err = store.StoredMemberPerms(cx, q, shareID, userID); err != nil {
 		return nil, err
 	}
 	return sh, nil
@@ -184,23 +182,7 @@ func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
 	if err := deleteShareWatermarks(tx, volumeID, linkID); err != nil {
 		return err
 	}
-	for _, q := range []string{
-		// A link's allowed emails, codes and grants before the link:
-		// row-level security reaches them through it.
-		`DELETE FROM share_url_emails WHERE share_url_id IN (SELECT u.id FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE s.volume_id=? AND s.link_id=? AND s.type<>1)`,
-		`DELETE FROM share_url_codes WHERE share_url_id IN (SELECT u.id FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE s.volume_id=? AND s.link_id=? AND s.type<>1)`,
-		`DELETE FROM share_url_grants WHERE share_url_id IN (SELECT u.id FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE s.volume_id=? AND s.link_id=? AND s.type<>1)`,
-		`DELETE FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
-		`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
-		`DELETE FROM invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
-		`DELETE FROM external_invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
-		`DELETE FROM shares WHERE volume_id=? AND link_id=? AND type<>1`,
-	} {
-		if _, err := tx.Exec(q, volumeID, linkID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return store.DeleteLinkShares(context.TODO(), tx, volumeID, linkID)
 }
 
 func (s *Server) createShare(c *ctx) (J, error) {
@@ -224,9 +206,7 @@ func (s *Server) createShare(c *ctx) (J, error) {
 	if err := c.notGuest(); err != nil {
 		return nil, err
 	}
-	var email, keyID string
-	err = c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.AddressID, c.userID).Scan(&email, &keyID)
+	email, keyID, err := store.PrimaryAddressKey(c.Context(), c.db(), req.AddressID, c.userID)
 	if err != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}
@@ -240,15 +220,15 @@ func (s *Server) createShare(c *ctx) (J, error) {
 		if !l.ParentID.Valid || l.State != stateActive {
 			return errf(422, codeInvalidRequirements, "This item cannot be shared")
 		}
-		var existing string
-		if err := tx.QueryRow(`SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type=?`, a.volumeID, l.ID, shareStandard).Scan(&existing); err == nil {
-			return &apiError{Status: 422, Code: codeAlreadyExists, Message: "This item is already shared", Details: J{"ShareID": existing}}
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		cx := context.TODO()
+		if existing, err := store.LinkShareOf(cx, tx, a.volumeID, l.ID, shareStandard); err != nil {
 			return err
+		} else if existing != "" {
+			return &apiError{Status: 422, Code: codeAlreadyExists, Message: "This item is already shared", Details: J{"ShareID": existing}}
 		}
-		if _, err := tx.Exec(`INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created,
-			passphrase_key_packet,name_key_packet) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, a.volumeID, shareStandard, l.ID, email, req.AddressID, keyID,
-			req.ShareKey, req.SharePassphrase, req.SharePassphraseSignature, store.Now(), req.PassphraseKeyPacket, req.NameKeyPacket); err != nil {
+		if err := store.AddLinkShare(cx, tx, store.NewLinkShare{ID: id, VolumeID: a.volumeID, Type: shareStandard, LinkID: l.ID, Creator: email,
+			AddressID: req.AddressID, AddressKeyID: keyID, Key: req.ShareKey, Passphrase: req.SharePassphrase, PassphraseSig: req.SharePassphraseSignature,
+			Created: store.Now(), PassphraseKeyPacket: req.PassphraseKeyPacket, NameKeyPacket: req.NameKeyPacket}); err != nil {
 			return err
 		}
 		return addEvent(c.Context(), tx, a.volumeID, evUpdateMeta, l)
@@ -267,25 +247,19 @@ func (s *Server) sharedByMe(c *ctx) (J, error) {
 	if err := a.ownerOnly(); err != nil {
 		return nil, err
 	}
-	var mainShare string
-	if err := c.db().QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare); err != nil {
-		return nil, err
-	}
-	rows, err := c.db().Query(`SELECT s.id, s.link_id FROM shares s JOIN links l ON l.id=s.link_id
-		WHERE s.volume_id=? AND s.type=? AND l.state=1 ORDER BY s.created`, a.volumeID, shareStandard)
+	mainShare, err := store.VolumeMainShare(c.Context(), c.db(), a.volumeID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	links := []J{}
-	for rows.Next() {
-		var id, linkID string
-		if err := rows.Scan(&id, &linkID); err != nil {
-			return nil, err
-		}
-		links = append(links, J{"ShareID": id, "LinkID": linkID, "ContextShareID": mainShare})
+	shares, err := store.ActiveLinkShares(c.Context(), c.db(), a.volumeID, shareStandard)
+	if err != nil {
+		return nil, err
 	}
-	return J{"Links": links, "AnchorID": nil, "More": false}, rows.Err()
+	links := []J{}
+	for _, sh := range shares {
+		links = append(links, J{"ShareID": sh.ID, "LinkID": sh.LinkID, "ContextShareID": mainShare})
+	}
+	return J{"Links": links, "AnchorID": nil, "More": false}, nil
 }
 
 func (s *Server) deleteShare(c *ctx) (J, error) {
@@ -297,9 +271,8 @@ func (s *Server) deleteShare(c *ctx) (J, error) {
 		if err := sh.mayGrant(permAdmin); err != nil {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only the owner or an administrator can stop sharing")
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM members WHERE share_id=?1) + (SELECT COUNT(*) FROM invitations WHERE share_id=?1)
-			+ (SELECT COUNT(*) FROM share_urls WHERE share_id=?1) + (SELECT COUNT(*) FROM external_invitations WHERE share_id=?1)`, sh.ID).Scan(&n); err != nil {
+		n, err := store.ShareAccessCount(context.TODO(), tx, sh.ID)
+		if err != nil {
 			return err
 		}
 		if n > 0 && c.r.URL.Query().Get("Force") != "1" {
@@ -332,7 +305,7 @@ func (s *Server) setEditorsCanShare(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE shares SET editors_can_share=? WHERE id=?`, req.Value, sh.ID); err != nil {
+		if err := store.SetEditorsCanShare(context.TODO(), tx, sh.ID, req.Value); err != nil {
 			return err
 		}
 		// Editors become administrators of the share, or stop being ones:

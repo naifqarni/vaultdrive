@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"time"
 
@@ -65,7 +66,8 @@ func (s *Server) resetMemberTwoFactor(c *ctx) (J, error) {
 	res, err := s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
 		// Again in the transaction, read afresh: the member may have been
 		// made an administrator or the owner meanwhile.
-		if err := tx.QueryRow(`SELECT role, owner FROM org_members WHERE id=? AND org_id=?`, r.id, org.id).Scan(&r.role, &r.owner); err != nil {
+		var err error
+		if r.role, r.owner, err = store.MemberRoleOwner(context.TODO(), tx, r.id, org.id); err != nil {
 			return err
 		}
 		if err := c.manages(tx, org, r.id, r.role); err != nil {
@@ -87,8 +89,11 @@ func (s *Server) resetMemberTwoFactor(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var orgName string
-	c.db().QueryRow(`SELECT name FROM organizations WHERE id=?`, org.id).Scan(&orgName)
+	// The reset is done; a failed read only leaves the name out.
+	orgName, err := store.OrgName(c.Context(), c.db(), org.id)
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, context.Canceled) {
+		s.log.Error("two-factor reset: read the organization's name", "err", err, "org", org.id)
+	}
 	if orgName == "" {
 		orgName = "your organization"
 	}
@@ -114,8 +119,8 @@ func checkMemberTwoFactorReset(q querier, org orgMembership, r memberRow) error 
 	case r.owner:
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only the server's operator can reset the organization owner's two-factor authentication")
 	}
-	var sso bool
-	if err := q.QueryRow(`SELECT sso FROM users WHERE id=?`, r.userID.String).Scan(&sso); err != nil {
+	sso, err := store.UserSignsInBySSO(context.TODO(), q, r.userID.String)
+	if err != nil {
 		return err
 	}
 	if sso {
@@ -130,8 +135,8 @@ const freshUnlock = 2 * time.Minute
 // freshPasswordScope reports whether the session was unlocked within
 // freshUnlock.
 func (s *Server) freshPasswordScope(c *ctx) bool {
-	var until int64
-	if err := c.db().QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until); err != nil {
+	until, err := store.SessionScopeUntil(c.Context(), c.db(), c.uid)
+	if err != nil {
 		return false // no row, or the database failed: not unlocked
 	}
 	granted := until - int64(passwordScopeTTL/time.Second)

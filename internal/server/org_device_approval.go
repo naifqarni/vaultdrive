@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 	"strconv"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Administrators approving new devices (docs/admin.md, "Who can let a new
@@ -31,9 +33,8 @@ var errAdminDeviceApprovalOff = errf(http.StatusUnprocessableEntity, codeNotAllo
 // adminDeviceApproval reports whether administrators of orgID may let
 // members' new devices in.
 func adminDeviceApproval(q querier, orgID string) (bool, error) {
-	var on bool
-	err := q.QueryRow(`SELECT admin_device_approval FROM organizations WHERE id=?`, orgID).Scan(&on)
-	if errors.Is(err, sql.ErrNoRows) {
+	on, found, err := store.AdminDeviceApproval(context.TODO(), q, orgID)
+	if err == nil && !found {
 		return true, nil
 	}
 	return on, err
@@ -71,11 +72,11 @@ func (s *Server) putDeviceApproval(c *ctx) (J, error) {
 	}
 	// The realm can make Owners: someone it made cannot change this either
 	// way, unless they are the organization's owner.
-	var byIdP bool
-	var keyState int
-	if err := c.db().QueryRow(`SELECT admin_by_idp, org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&byIdP, &keyState); err != nil {
+	info, err := store.GetMemberRoleInfo(c.Context(), c.db(), m.memberID)
+	if err != nil {
 		return nil, err
 	}
+	byIdP, keyState := info.AdminByIdP, info.KeyState
 	if byIdP && !m.owner {
 		return nil, errf(http.StatusForbidden, codeNotAllowed, "Only an Owner chosen in Drive can change who approves devices")
 	}
@@ -83,13 +84,12 @@ func (s *Server) putDeviceApproval(c *ctx) (J, error) {
 		return nil, errf(http.StatusForbidden, codeNotAllowed, "Only an administrator who holds the organization key can let administrators approve devices again")
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE organizations SET admin_device_approval=? WHERE id=?`, boolInt(on), m.id); err != nil {
+		if err := store.SetAdminDeviceApproval(context.TODO(), tx, m.id, on); err != nil {
 			return err
 		}
 		if !on {
 			// Requests waiting for an administrator go back to the member.
-			if _, err := tx.Exec(`UPDATE auth_devices SET state=? WHERE state=? AND user_id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`,
-				authDevicePending, authDevicePendingAdmin, m.id); err != nil {
+			if err := store.ReturnDeviceRequests(context.TODO(), tx, m.id, authDevicePendingAdmin, authDevicePending); err != nil {
 				return err
 			}
 		}
