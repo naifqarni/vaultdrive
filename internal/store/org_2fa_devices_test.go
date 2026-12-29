@@ -16,7 +16,7 @@ func TestOrgTwoFactorResetAndDeviceApproval(t *testing.T) {
 			('u1','u1','','','',0,0,'o1',1), ('u2','u2','','','',0,0,'o1',0)`,
 		`INSERT INTO org_members(id, org_id, user_id, role, private, state, owner, created) VALUES('m1','o1','u1',2,1,1,1,0)`,
 		`INSERT INTO session_info(uid, scope_until) VALUES('s1', 42)`,
-		`INSERT INTO auth_devices(id, user_id, state, name, token_hash, created, last_activity) VALUES('d1','u1',5,'n','h1',0,0), ('d2','u2',5,'n','h2',0,0), ('d3','u1',3,'n','h3',0,0)`,
+		`INSERT INTO auth_devices(id, user_id, state, name, token_hash, created, last_activity) VALUES('d1','u1',3,'n','h1',0,0), ('d2','u2',3,'n','h2',0,0), ('d3','u1',1,'n','h3',0,0)`,
 	} {
 		if _, err := q.ExecContext(ctx, s); err != nil {
 			t.Fatalf("%s: %v", s, err)
@@ -54,10 +54,10 @@ func TestOrgTwoFactorResetAndDeviceApproval(t *testing.T) {
 	if on, _, err := AdminDeviceApproval(ctx, q, "o1"); err != nil || on {
 		t.Fatalf("approval off: %v %v", on, err)
 	}
-	if err := ReturnDeviceRequests(cctx, q, "o1", 5, 1); err != nil {
+	if err := ReturnDeviceRequests(cctx, q, "o1", 3, 2); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]int{"d1": 1, "d2": 5, "d3": 3} {
+	for id, want := range map[string]int{"d1": 2, "d2": 3, "d3": 1} {
 		var state int
 		if err := q.QueryRowContext(ctx, `SELECT state FROM auth_devices WHERE id=?`, id).Scan(&state); err != nil || state != want {
 			t.Fatalf("%s: state %d (want %d) %v", id, state, want, err)

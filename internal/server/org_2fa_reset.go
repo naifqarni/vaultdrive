@@ -91,7 +91,7 @@ func (s *Server) resetMemberTwoFactor(c *ctx) (J, error) {
 	}
 	// The reset is done; a failed read only leaves the name out.
 	orgName, err := store.OrgName(c.Context(), c.db(), org.id)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, context.Canceled) {
 		s.log.Error("two-factor reset: read the organization's name", "err", err, "org", org.id)
 	}
 	if orgName == "" {
