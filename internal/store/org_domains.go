@@ -127,3 +127,32 @@ func SetOrgDomainCheck(ctx context.Context, q Querier, orgID, domain string, ver
 func PendingDomainOrgs(ctx context.Context, q Querier, createdAfter, checkedBefore int64) ([]string, error) {
 	return strings1(ctx, q, `SELECT org_id FROM org_domains WHERE verified=0 AND created>? AND checked<?`, createdAfter, checkedBefore)
 }
+
+// MarkOrgHomeUsed records that an organization's verified address was
+// used for the first time, by userID: from then on its accounts sign in
+// there only. A guest of the organization, or an account that no longer
+// exists, doesn't count. It reports whether this call recorded it.
+func MarkOrgHomeUsed(ctx context.Context, q Querier, orgID, userID string, now int64) (bool, error) {
+	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE org_domains SET home_used=? WHERE org_id=? AND verified=1 AND home_used=0
+		AND EXISTS (SELECT 1 FROM users WHERE id=? AND guest_of='')`, now, orgID, userID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// SetOrgMainUntil lets an organization's accounts sign in on the server's
+// main address until the given time (0 ends it). ErrNotFound when the
+// organization has no address.
+func SetOrgMainUntil(ctx context.Context, q Querier, orgID string, until int64) error {
+	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE org_domains SET main_until=? WHERE org_id=?`, until, orgID)
+	return affected(res, err)
+}
+
+// ResetOrgHomeUsed forgets that an organization's address was used.
+// ErrNotFound when the organization has no address.
+func ResetOrgHomeUsed(ctx context.Context, q Querier, orgID string) error {
+	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE org_domains SET home_used=0 WHERE org_id=?`, orgID)
+	return affected(res, err)
+}

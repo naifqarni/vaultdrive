@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // An organization's own web address (org_domains.go) is the only place its
@@ -63,19 +66,22 @@ func (s *Server) noteOrgHomeUsed(c *ctx, org string) {
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
-	var guestOf string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT guest_of FROM users WHERE id=?`, c.userID).Scan(&guestOf); err != nil || guestOf != "" {
-		return
-	}
-	res, err := s.st.DB.ExecContext(ctx, `UPDATE org_domains SET home_used=? WHERE org_id=? AND verified=1 AND home_used=0`, s.now().Unix(), org)
+	marked, err := store.MarkOrgHomeUsed(ctx, s.st.DB, org, c.userID, s.now().Unix())
 	if err != nil {
 		s.log.Error("custom domains: recording the first use of an address", "org", org, "err", err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		s.log.Info("custom domains: the organization's own address works; its accounts now sign in there only", "org", org)
-		s.appendAudit(ctx, auditRecord{tenant: org, user: c.userID, session: c.uid, action: "org.domain_in_use", target: "organization=" + org + ",host=" + hostName(r.Host), ip: s.clientIP(r)})
+	if !marked {
+		// Not recorded: a guest, which doesn't count (and mustn't make every
+		// server reload its hosts on each request), or another server got
+		// there first, so this server's list is out of date.
+		if g, err := store.GuestHost(ctx, s.st.DB, c.userID); err == nil && g == "" {
+			s.reloadOrgHosts(ctx)
+		}
+		return
 	}
+	s.log.Info("custom domains: the organization's own address works; its accounts now sign in there only", "org", org)
+	s.appendAudit(ctx, auditRecord{tenant: org, user: c.userID, session: c.uid, action: "org.domain_in_use", target: "organization=" + org + ",host=" + hostName(r.Host), ip: s.clientIP(r)})
 	s.reloadOrgHosts(ctx)
 	s.announceCacheDrop(cacheHosts, "")
 }
@@ -115,12 +121,10 @@ func (a *adminAPI) closeMainAddress(r *http.Request) (any, error) {
 }
 
 func (a *adminAPI) setMainUntil(r *http.Request, id string, until int64) error {
-	res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_domains SET main_until=? WHERE org_id=?`, until, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if err := store.SetOrgMainUntil(r.Context(), a.s.st.DB, id, until); errors.Is(err, store.ErrNotFound) {
 		return adminErr(http.StatusNotFound, "This organization has no web address")
+	} else if err != nil {
+		return err
 	}
 	a.s.reloadOrgHosts(r.Context())
 	a.s.announceCacheDrop(cacheHosts, "")
@@ -132,12 +136,10 @@ func (a *adminAPI) setMainUntil(r *http.Request, id string, until int64) error {
 // an address that was marked as working before it really did.
 func (a *adminAPI) resetHomeUsed(r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_domains SET home_used=0 WHERE org_id=?`, id)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if err := store.ResetOrgHomeUsed(r.Context(), a.s.st.DB, id); errors.Is(err, store.ErrNotFound) {
 		return nil, adminErr(http.StatusNotFound, "This organization has no web address")
+	} else if err != nil {
+		return nil, err
 	}
 	a.s.reloadOrgHosts(r.Context())
 	a.s.announceCacheDrop(cacheHosts, "")
