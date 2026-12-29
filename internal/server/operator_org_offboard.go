@@ -485,8 +485,8 @@ keep it as safe as the data itself.
 
 // schemaVersion is the newest migration applied, or 0 when it cannot be read.
 func (s *Server) schemaVersion(ctx context.Context) int64 {
-	var v int64
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM schema_migrations`).Scan(&v); err != nil {
+	v, err := store.SchemaVersion(ctx, s.st.DB)
+	if err != nil {
 		return 0
 	}
 	return v
@@ -566,23 +566,25 @@ func (a *adminAPI) scheduleOrgDelete(r *http.Request) (any, error) {
 		by = op.name
 	}
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		var deleteAt int64
-		var suspended bool
-		if err := tx.QueryRow(`SELECT delete_at, suspended FROM organizations WHERE id=?`, id).Scan(&deleteAt, &suspended); err != nil {
+		deleteAt, suspended, err := store.OrgDeletionState(context.TODO(), tx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			// a.orgName found it just before.
+			return fmt.Errorf("organization %s: %w", id, sql.ErrNoRows)
+		}
+		if err != nil {
 			return err
 		}
 		if deleteAt != 0 {
 			return adminErr(http.StatusConflict, "This organization is already scheduled for deletion")
 		}
-		var holds int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM legal_holds WHERE org_id=? AND released=0`, id).Scan(&holds); err != nil {
+		holds, err := store.ActiveHoldCount(context.TODO(), tx, id)
+		if err != nil {
 			return err
 		}
 		if holds > 0 {
 			return adminErr(http.StatusConflict, "This organization has a legal hold. It cannot be deleted until its administrators release it")
 		}
-		if _, err := tx.Exec(`UPDATE organizations SET delete_at=?, delete_requested=?, delete_by=?, delete_was_suspended=?, delete_error='' WHERE id=?`,
-			at, now.Unix(), by, boolInt(suspended), id); err != nil {
+		if err := store.ScheduleOrgDeletion(context.TODO(), tx, id, at, now.Unix(), by, suspended); err != nil {
 			return err
 		}
 		return suspendOrgTx(tx, id, true)
@@ -603,15 +605,18 @@ func (a *adminAPI) cancelOrgDelete(r *http.Request) (any, error) {
 		return nil, err
 	}
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		var deleteAt int64
-		var was bool
-		if err := tx.QueryRow(`SELECT delete_at, delete_was_suspended FROM organizations WHERE id=?`, id).Scan(&deleteAt, &was); err != nil {
+		deleteAt, was, err := store.OrgDeletionSchedule(context.TODO(), tx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			// a.orgName found it just before.
+			return fmt.Errorf("organization %s: %w", id, sql.ErrNoRows)
+		}
+		if err != nil {
 			return err
 		}
 		if deleteAt == 0 {
 			return adminErr(http.StatusNotFound, "This organization is not scheduled for deletion")
 		}
-		if _, err := tx.Exec(`UPDATE organizations SET delete_at=0, delete_requested=0, delete_by='', delete_was_suspended=0, delete_error='' WHERE id=?`, id); err != nil {
+		if err := store.CancelOrgDeletion(context.TODO(), tx, id); err != nil {
 			return err
 		}
 		if was {
@@ -629,8 +634,7 @@ func (a *adminAPI) cancelOrgDelete(r *http.Request) (any, error) {
 // notifyOrgDeletion tells an organization's owners when it will be deleted,
 // so they can ask for their data or for more time.
 func (s *Server) notifyOrgDeletion(ctx context.Context, orgID, orgName string, at int64) {
-	owners, err := queryStrings(ctx, s.st.DB, `SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id
-		WHERE m.org_id=? AND m.role=2 AND a.ord=(SELECT MIN(ord) FROM addresses b WHERE b.user_id=m.user_id)`, orgID)
+	owners, err := store.OrgOwnerEmails(ctx, s.st.DB, orgID, memberRoleAdmin)
 	if err != nil {
 		s.log.Error("organization deletion: owner addresses", "org", orgID, "err", err)
 		return
@@ -649,9 +653,8 @@ func (s *Server) notifyOrgDeletion(ctx context.Context, orgID, orgName string, a
 // realm the infra team attached is not ours: it stays, and only Drive's
 // client is removed from it, by the ID it had when we added it.
 func (s *Server) deleteOrganization(ctx context.Context, id string) error {
-	var realm, clientID string
-	var attached bool
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT realm, attached, kc_client_id FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached, &clientID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	realm, attached, clientID, err := store.OrgRealmClient(ctx, s.st.DB, id)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
 	if err := s.st.TxContext(ctx, func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
@@ -677,7 +680,7 @@ func (s *Server) deleteOrganization(ctx context.Context, id string) error {
 // legal hold) keeps its schedule and the reason, for the operator to see.
 func (s *Server) DeleteDueOrganizations(ctx context.Context) (int, error) {
 	ctx = store.System(ctx, "scheduled organization deletion")
-	ids, err := queryStrings(ctx, s.st.DB, `SELECT id FROM organizations WHERE delete_at>0 AND delete_at<=? ORDER BY delete_at`, s.now().Unix())
+	ids, err := store.OrgsDueForDeletion(ctx, s.st.DB, s.now().Unix())
 	if err != nil {
 		return 0, err
 	}
@@ -690,7 +693,7 @@ func (s *Server) DeleteDueOrganizations(ctx context.Context) (int, error) {
 				msg = ae.Error()
 			}
 			s.log.Error("scheduled organization deletion", "org", id, "err", err)
-			if _, uerr := s.st.DB.ExecContext(ctx, `UPDATE organizations SET delete_error=? WHERE id=?`, truncate(msg, 300), id); uerr != nil {
+			if uerr := store.SetOrgDeletionError(ctx, s.st.DB, id, truncate(msg, 300)); uerr != nil {
 				return done, uerr
 			}
 			continue
