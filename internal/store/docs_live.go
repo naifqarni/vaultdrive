@@ -36,7 +36,7 @@ func DocCommits(ctx context.Context, q Querier, volumeID, linkID string) ([]DocC
 		return nil, err
 	}
 	defer rows.Close()
-	var out []DocCommitRef
+	out := []DocCommitRef{}
 	for rows.Next() {
 		var r DocCommitRef
 		if err := rows.Scan(&r.ID, &r.Created); err != nil {
@@ -87,7 +87,7 @@ func docUpdates(ctx context.Context, q Querier, young int64, query string, args 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []DocUpdate
+	out := []DocUpdate{}
 	for rows.Next() {
 		var u DocUpdate
 		if err := rows.Scan(&u.Seq, &u.Data, &u.Created); err != nil {
@@ -157,7 +157,7 @@ func LockDocPath(ctx context.Context, q Querier, volumeID, linkID string) (_ []P
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	var out []PathLink
+	out := []PathLink{}
 	for rows.Next() {
 		var p PathLink
 		var parent sql.NullString
@@ -255,7 +255,7 @@ func DocRecents(ctx context.Context, q Querier, userID string, active int) ([]Do
 		return nil, err
 	}
 	defer rows.Close()
-	var out []DocRecent
+	out := []DocRecent{}
 	for rows.Next() {
 		var r DocRecent
 		if err := rows.Scan(&r.VolumeID, &r.LinkID, &r.Opened); err != nil {
