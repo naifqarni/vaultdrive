@@ -137,6 +137,8 @@ func TestPostQuantumTokenUpgradeOnce(t *testing.T) {
 	// The upgrade's own step passes, once.
 	good := reencryptedToken(t, c, userKR, pqUser, v4KeyID)
 	before := addr["Keys"].([]any)[0].(J)["Token"].(string)
+	// A key named twice would lose the token kept for it.
+	c.refused("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{good, reencryptedToken(t, c, userKR, pqUser, v4KeyID)}}, 422, 2001)
 	c.ok("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{good}})
 	c.refused("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{good}}, 403, 9101)
 	// The token it replaced is kept, in case the new key packet does not open.
