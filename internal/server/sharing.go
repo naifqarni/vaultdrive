@@ -382,25 +382,25 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 		} else if g != "" {
 			in.Permissions = permRead // guests only view
 		}
-		var n int
 		if inviteeID == sh.OwnerID || inviteeID == c.userID {
 			return errf(422, codeInvalidRequirements, "This person already has access")
 		}
-		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM members WHERE share_id=?1 AND user_id=?2) +
-			(SELECT COUNT(*) FROM invitations WHERE share_id=?1 AND invitee_user_id=?2)`, sh.ID, inviteeID).Scan(&n); err != nil {
+		cx := context.TODO()
+		n, err := store.ShareAccessOf(cx, tx, sh.ID, inviteeID)
+		if err != nil {
 			return err
 		}
 		if n > 0 {
 			return errf(422, codeAlreadyExists, "This person was already invited")
 		}
-		_, err = tx.Exec(`INSERT INTO invitations(id,share_id,inviter_email,invitee_email,invitee_user_id,invitee_address_id,permissions,key_packet,key_packet_sig,created)
-			VALUES(?,?,?,?,?,?,?,?,?,?)`, id, sh.ID, in.InviterEmail, in.InviteeEmail, inviteeID, inviteeAddr, in.Permissions, in.KeyPacket, in.KeyPacketSignature, now)
-		if err != nil {
+		if err := store.AddShareInvitation(cx, tx, store.NewShareInvitation{ID: id, ShareID: sh.ID, InviterEmail: in.InviterEmail, InviteeEmail: in.InviteeEmail,
+			InviteeUserID: inviteeID, InviteeAddressID: inviteeAddr, Permissions: in.Permissions, KeyPacket: in.KeyPacket, KeyPacketSig: in.KeyPacketSignature,
+			Created: now}); err != nil {
 			return err
 		}
 		// Converting an invitation sent before the person had an account.
 		if in.ExternalInvitationID != nil && *in.ExternalInvitationID != "" {
-			if _, err := tx.Exec(`DELETE FROM external_invitations WHERE id=? AND share_id=?`, *in.ExternalInvitationID, sh.ID); err != nil {
+			if err := store.DeleteShareExternalInvitation(cx, tx, *in.ExternalInvitationID, sh.ID); err != nil {
 				return err
 			}
 		}
@@ -422,22 +422,23 @@ func (s *Server) listShareInvitations(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT id, inviter_email, invitee_email, permissions, key_packet, key_packet_sig, created FROM invitations WHERE share_id=? ORDER BY created`, sh.ID)
+	invs, err := store.ShareInvitations(c.Context(), c.db(), sh.ID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var id, inviter, invitee, kp, kpSig string
-		var perms int
-		var created int64
-		if err := rows.Scan(&id, &inviter, &invitee, &perms, &kp, &kpSig, &created); err != nil {
-			return nil, err
-		}
-		out = append(out, invitationJSON(id, inviter, invitee, perms, kp, kpSig, created))
+	for _, i := range invs {
+		out = append(out, invitationJSON(i.ID, i.InviterEmail, i.InviteeEmail, i.Permissions, i.KeyPacket, i.KeyPacketSig, i.Created))
 	}
-	return J{"Invitations": out}, rows.Err()
+	return J{"Invitations": out}, nil
+}
+
+// notFound answers store.ErrNotFound as errNotFound.
+func notFound(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return errNotFound
+	}
+	return err
 }
 
 // changed turns "no row was affected" into a not-found error.
@@ -466,8 +467,8 @@ func (s *Server) updateInvitation(c *ctx) (J, error) {
 	if err := sh.mayGrant(req.Permissions); err != nil {
 		return nil, err
 	}
-	var current int
-	if err := c.db().QueryRow(`SELECT permissions FROM invitations WHERE id=? AND share_id=?`, c.r.PathValue("invitationID"), sh.ID).Scan(&current); errors.Is(err, sql.ErrNoRows) {
+	current, err := store.ShareInvitationPerms(c.Context(), c.db(), c.r.PathValue("invitationID"), sh.ID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	} else if err != nil {
 		return nil, err
@@ -479,7 +480,7 @@ func (s *Server) updateInvitation(c *ctx) (J, error) {
 	if err := refuseGuestWrite(c.db(), store.GuestInvitation, c.r.PathValue("invitationID"), sh.ID, req.Permissions); err != nil {
 		return nil, err
 	}
-	return J{}, changed(c.db().Exec(`UPDATE invitations SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("invitationID"), sh.ID))
+	return J{}, notFound(store.SetShareInvitationPerms(c.Context(), c.db(), c.r.PathValue("invitationID"), sh.ID, req.Permissions))
 }
 
 func (s *Server) deleteInvitation(c *ctx) (J, error) {
@@ -489,15 +490,14 @@ func (s *Server) deleteInvitation(c *ctx) (J, error) {
 	}
 	id := c.r.PathValue("invitationID")
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var invitee string
-		err := tx.QueryRow(`SELECT invitee_user_id FROM invitations WHERE id=? AND share_id=?`, id, sh.ID).Scan(&invitee)
-		if errors.Is(err, sql.ErrNoRows) {
+		invitee, err := store.ShareInvitee(context.TODO(), tx, id, sh.ID)
+		if errors.Is(err, store.ErrNotFound) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM invitations WHERE id=? AND share_id=?`, id, sh.ID); err != nil {
+		if err := store.DeleteShareInvitation(context.TODO(), tx, id, sh.ID); err != nil {
 			return err
 		}
 		// The invitee's list and pending-invitation count drop it.
@@ -530,24 +530,16 @@ func (s *Server) listMembers(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT m.id, m.inviter_email, m.email, `+memberPermsSQL+`, m.key_packet, m.key_packet_sig, m.session_key_sig, m.created
-		FROM members m JOIN shares s ON s.id=m.share_id WHERE m.share_id=? ORDER BY m.created`, sh.ID)
+	members, err := store.ShareMemberList(c.Context(), c.db(), sh.ID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var id, inviter, email, kp, kpSig, skSig string
-		var perms int
-		var created int64
-		if err := rows.Scan(&id, &inviter, &email, &perms, &kp, &kpSig, &skSig, &created); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"MemberID": id, "InviterEmail": inviter, "Email": email, "Permissions": perms, "KeyPacket": kp,
-			"KeyPacketSignature": kpSig, "SessionKeySignature": skSig, "CreateTime": created, "ShareTargetType": targetType(sh.LinkType)})
+	for _, m := range members {
+		out = append(out, J{"MemberID": m.ID, "InviterEmail": m.InviterEmail, "Email": m.Email, "Permissions": m.Permissions, "KeyPacket": m.KeyPacket,
+			"KeyPacketSignature": m.KeyPacketSig, "SessionKeySignature": m.SessionKeySig, "CreateTime": m.Created, "ShareTargetType": targetType(sh.LinkType)})
 	}
-	return J{"Members": out}, rows.Err()
+	return J{"Members": out}, nil
 }
 
 func (s *Server) updateMember(c *ctx) (J, error) {
@@ -572,7 +564,7 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 		if err := refuseGuestWrite(tx, store.GuestMember, c.r.PathValue("memberID"), sh.ID, req.Permissions); err != nil {
 			return err
 		}
-		if err := changed(tx.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("memberID"), sh.ID)); err != nil {
+		if err := notFound(store.SetMemberPermissions(context.TODO(), tx, sh.ID, c.r.PathValue("memberID"), req.Permissions)); err != nil {
 			return err
 		}
 		return notifyShareMembers(tx, `m.id=? AND s.id=?`, c.r.PathValue("memberID"), sh.ID)
@@ -583,9 +575,8 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 // how a user leaves a share.
 func (s *Server) removeMember(c *ctx) (J, error) {
 	shareID, memberID := c.r.PathValue("shareID"), c.r.PathValue("memberID")
-	var memberUser string
-	err := c.db().QueryRow(`SELECT user_id FROM members WHERE id=? AND share_id=?`, memberID, shareID).Scan(&memberUser)
-	if errors.Is(err, sql.ErrNoRows) {
+	memberUser, _, err := store.MemberOfShare(c.Context(), c.db(), memberID, shareID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
@@ -601,11 +592,11 @@ func (s *Server) removeMember(c *ctx) (J, error) {
 		}
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var email string
-		if err := tx.QueryRow(`SELECT email FROM members WHERE id=? AND share_id=?`, memberID, shareID).Scan(&email); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		email, err := store.ShareMemberEmail(context.TODO(), tx, memberID, shareID)
+		if err != nil {
 			return err
 		}
-		if err := changed(tx.Exec(`DELETE FROM members WHERE id=? AND share_id=?`, memberID, shareID)); err != nil {
+		if err := notFound(store.RemoveShareMember(context.TODO(), tx, memberID, shareID)); err != nil {
 			return err
 		}
 		if err := shareActivity(tx, shareID, activity{Action: actShareRemove, Actor: c.userID, Target: memberUser, Detail: email}); err != nil {
@@ -646,26 +637,16 @@ func (s *Server) myInvitations(c *ctx) (J, error) {
 		}
 		size = min(n, childrenPageSize)
 	}
-	rows, err := c.db().Query(`SELECT i.id, i.share_id, s.volume_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id
-		JOIN links l ON l.id=s.link_id WHERE i.invitee_user_id=? ORDER BY i.created, i.id`, c.userID)
+	pending, err := store.InvitationsFor(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	all := []J{}
-	for rows.Next() {
-		var id, shareID, volumeID string
-		var linkType int
-		if err := rows.Scan(&id, &shareID, &volumeID, &linkType); err != nil {
-			return nil, err
-		}
-		if types != nil && !types[targetType(linkType)] {
+	for _, inv := range pending {
+		if types != nil && !types[targetType(inv.LinkType)] {
 			continue
 		}
-		all = append(all, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+		all = append(all, J{"VolumeID": inv.VolumeID, "ShareID": inv.ShareID, "InvitationID": inv.ID, "ShareTargetType": targetType(inv.LinkType)})
 	}
 	if anchor := q.Get("AnchorID"); anchor != "" {
 		for i, inv := range all {
@@ -699,21 +680,16 @@ func (s *Server) getInvitation(c *ctx) (J, error) {
 
 // invitationDetail is an invitation as its invitee loads it.
 func invitationDetail(q querier, invitationID, userID string) (J, error) {
-	var id, shareID, inviter, invitee, kp, kpSig, volumeID, pass, key, creator, linkID, name string
-	var perms, linkType int
-	var created int64
-	var mime, nameKP sql.NullString
-	err := q.QueryRow(`SELECT i.id, i.share_id, i.inviter_email, i.invitee_email, i.permissions, i.key_packet, i.key_packet_sig, i.created,
-		s.volume_id, s.passphrase, s.key, s.creator, s.name_key_packet, l.id, l.type, l.name, l.mime
-		FROM invitations i JOIN shares s ON s.id=i.share_id JOIN links l ON l.id=s.link_id WHERE i.id=? AND i.invitee_user_id=?`,
-		invitationID, userID).Scan(&id, &shareID, &inviter, &invitee, &perms, &kp, &kpSig, &created,
-		&volumeID, &pass, &key, &creator, &nameKP, &linkID, &linkType, &name, &mime)
-	if errors.Is(err, sql.ErrNoRows) {
+	d, err := store.GetInvitationDetail(context.TODO(), q, invitationID, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	id, shareID, inviter, invitee, kp, kpSig := d.ID, d.ShareID, d.InviterEmail, d.InviteeEmail, d.KeyPacket, d.KeyPacketSig
+	volumeID, pass, key, creator, linkID, name := d.VolumeID, d.Passphrase, d.ShareKey, d.Creator, d.LinkID, d.Name
+	perms, linkType, created, mime, nameKP := d.Permissions, d.LinkType, d.Created, d.MIME, d.NameKeyPacket
 	// The invitee cannot reach the parent yet: the passphrase opens with their
 	// key through the invitation's key packet, and the name with the share key
 	// through the share's name key packet.
@@ -739,30 +715,29 @@ func (s *Server) acceptInvitation(c *ctx) (J, error) {
 		if detail, err = invitationDetail(tx, id, c.userID); err != nil {
 			return err
 		}
-		var shareID, inviter, invitee, addrID, kp, kpSig string
-		var perms int
-		err = tx.QueryRow(`SELECT share_id, inviter_email, invitee_email, invitee_address_id, permissions, key_packet, key_packet_sig
-			FROM invitations WHERE id=? AND invitee_user_id=?`, c.r.PathValue("invitationID"), c.userID).
-			Scan(&shareID, &inviter, &invitee, &addrID, &perms, &kp, &kpSig)
-		if errors.Is(err, sql.ErrNoRows) {
+		cx := context.TODO()
+		inv, err := store.GetInvitationToAccept(cx, tx, id, c.userID)
+		if errors.Is(err, store.ErrNotFound) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
 		}
+		perms := inv.Permissions
 		if g, err := guestHost(tx, c.userID); err != nil {
 			return err
 		} else if g != "" {
 			perms = permRead // guests only view, whatever the invitation says
 		}
-		if _, err := tx.Exec(`INSERT INTO members(id,share_id,user_id,address_id,email,inviter_email,permissions,key_packet,key_packet_sig,session_key_sig,created)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, store.NewID(), shareID, c.userID, addrID, invitee, inviter, perms, kp, kpSig, req.SessionKeySignature, store.Now()); err != nil {
+		if err := store.AddShareMember(cx, tx, store.NewShareMember{ID: store.NewID(), ShareID: inv.ShareID, UserID: c.userID, AddressID: inv.InviteeAddressID,
+			Email: inv.InviteeEmail, InviterEmail: inv.InviterEmail, Permissions: perms, KeyPacket: inv.KeyPacket, KeyPacketSig: inv.KeyPacketSig,
+			SessionKeySig: req.SessionKeySignature, Created: store.Now()}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM invitations WHERE id=?`, c.r.PathValue("invitationID")); err != nil {
+		if err := store.DeleteInvitationByID(cx, tx, id); err != nil {
 			return err
 		}
-		if err := shareActivity(tx, shareID, activity{Action: actShareJoin, Actor: c.userID, Detail: invitee}); err != nil {
+		if err := shareActivity(tx, inv.ShareID, activity{Action: actShareJoin, Actor: c.userID, Detail: inv.InviteeEmail}); err != nil {
 			return err
 		}
 		return addUserEvent(tx, c.userID, userEventShare)
@@ -782,7 +757,7 @@ func (s *Server) rejectInvitation(c *ctx) (J, error) {
 		if detail, err = invitationDetail(tx, id, c.userID); err != nil {
 			return err
 		}
-		if err := changed(tx.Exec(`DELETE FROM invitations WHERE id=? AND invitee_user_id=?`, id, c.userID)); err != nil {
+		if err := notFound(store.DeleteInvitationOf(context.TODO(), tx, id, c.userID)); err != nil {
 			return err
 		}
 		// The invitee's other devices drop it from their lists too.
@@ -796,39 +771,20 @@ func (s *Server) rejectInvitation(c *ctx) (J, error) {
 }
 
 func (s *Server) sharedWithMe(c *ctx) (J, error) {
-	rows, err := c.db().Query(`SELECT s.volume_id, s.id, s.link_id, l.type FROM members m JOIN shares s ON s.id=m.share_id
-		JOIN links l ON l.id=s.link_id JOIN volumes v ON v.id=s.volume_id
-		WHERE m.user_id=? AND l.state=1 AND v.state=1 ORDER BY m.created`, c.userID)
+	items, err := store.SharedWith(c.Context(), c.db(), c.userID)
 	if err != nil {
-		return nil, err
-	}
-	type item struct {
-		volumeID, shareID, linkID string
-		linkType                  int
-	}
-	var items []item
-	for rows.Next() {
-		var x item
-		if err := rows.Scan(&x.volumeID, &x.shareID, &x.linkID, &x.linkType); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		items = append(items, x)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, x := range items {
 		// A shared item in a folder the owner trashed opens for nobody
 		// (access.perms), so it is not listed either.
-		if trashed, err := underTrashedFolder(c.db(), x.volumeID, x.linkID); err != nil {
+		if trashed, err := underTrashedFolder(c.db(), x.VolumeID, x.LinkID); err != nil {
 			return nil, err
 		} else if trashed {
 			continue
 		}
-		out = append(out, J{"VolumeID": x.volumeID, "ShareID": x.shareID, "LinkID": x.linkID, "ShareTargetType": targetType(x.linkType)})
+		out = append(out, J{"VolumeID": x.VolumeID, "ShareID": x.ShareID, "LinkID": x.LinkID, "ShareTargetType": targetType(x.LinkType)})
 	}
 	return J{"Links": out, "AnchorID": nil, "More": false}, nil
 }
@@ -838,27 +794,22 @@ func (s *Server) sharedWithMe(c *ctx) (J, error) {
 func (s *Server) userLinkAccess(c *ctx) (J, error) {
 	q := c.r.URL.Query()
 	volumeID, linkID := q.Get("VolumeID"), q.Get("LinkID")
+	cx := c.Context()
 	if volumeID == "" {
-		c.db().QueryRow(`SELECT volume_id FROM shares WHERE id=?`, q.Get("ShareID")).Scan(&volumeID)
+		// An unknown share leaves the volume empty, which reaches nothing.
+		v, err := store.ShareVolume(cx, c.db(), q.Get("ShareID"))
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		volumeID = v
 	}
 	invitations := []J{}
-	rows, err := c.db().Query(`SELECT i.id, i.share_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id JOIN links l ON l.id=s.link_id
-		WHERE i.invitee_user_id=? AND s.volume_id=? AND s.link_id=?`, c.userID, volumeID, linkID)
+	pending, err := store.InvitationsOnLink(cx, c.db(), c.userID, volumeID, linkID)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var id, shareID string
-		var linkType int
-		if err := rows.Scan(&id, &shareID, &linkType); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		invitations = append(invitations, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, inv := range pending {
+		invitations = append(invitations, J{"VolumeID": volumeID, "ShareID": inv.ShareID, "InvitationID": inv.ID, "ShareTargetType": targetType(inv.LinkType)})
 	}
 
 	var context any
@@ -866,8 +817,8 @@ func (s *Server) userLinkAccess(c *ctx) (J, error) {
 	if err == nil {
 		if a.owner {
 			if _, err := getLink(c.Context(), c.db(), volumeID, linkID); err == nil {
-				var shareID, rootID string
-				if err := c.db().QueryRow(`SELECT s.id, s.link_id FROM shares s JOIN volumes v ON v.share_id=s.id WHERE v.id=?`, volumeID).Scan(&shareID, &rootID); err != nil {
+				shareID, rootID, err := store.VolumeRootShare(cx, c.db(), volumeID)
+				if err != nil {
 					return nil, err
 				}
 				context = J{"VolumeID": volumeID, "ShareID": shareID, "LinkID": rootID}
@@ -876,18 +827,21 @@ func (s *Server) userLinkAccess(c *ctx) (J, error) {
 			// Walk up to the nearest share the caller is a member of.
 			for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 				if a.roots[cur] != 0 {
-					var shareID string
-					if err := c.db().QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id WHERE s.link_id=? AND m.user_id=?`, cur, c.userID).Scan(&shareID); err != nil {
+					shareID, err := store.MemberShareOnLink(cx, c.db(), cur, c.userID)
+					if err != nil {
 						return nil, err
 					}
 					context = J{"VolumeID": volumeID, "ShareID": shareID, "LinkID": cur}
 					break
 				}
-				var parent sql.NullString
-				if c.db().QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent) != nil {
+				parent, _, err := store.LinkParent(cx, c.db(), volumeID, cur)
+				if errors.Is(err, store.ErrNotFound) {
 					break
 				}
-				cur = parent.String
+				if err != nil {
+					return nil, err
+				}
+				cur = parent
 			}
 		}
 	} else if !errors.Is(err, errNotFound) {
