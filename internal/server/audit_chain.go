@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 
+	"github.com/naifqarni/vaultdrive/internal/auditchain"
 	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -61,21 +62,15 @@ func appendAuditTx(tx querier, r auditRecord) error {
 	if err := store.Lock(tx, "audit:"+r.tenant); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO audit_chain_heads(tenant_id) VALUES(?) ON CONFLICT DO NOTHING`, r.tenant); err != nil {
+	// context.TODO(): the statements keep the transaction's scope.
+	seq, prev, err := store.OpenAuditChain(context.TODO(), tx, r.tenant)
+	if err != nil {
 		return err
 	}
-	var seq int64
-	if err := tx.QueryRow(`SELECT seq, hash FROM audit_chain_heads WHERE tenant_id=?`, r.tenant).Scan(&seq, &r.prevHash); err != nil {
-		return err
-	}
-	r.seq = seq + 1
+	r.seq, r.prevHash = seq+1, prev
 	r.hash = auditHash(r)
-	if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id,seq,prev_hash,hash)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, r.tenant, r.at, r.user, r.session, r.action, r.target, r.ip, r.requestID, r.seq, r.prevHash, r.hash); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`UPDATE audit_chain_heads SET seq=?, hash=? WHERE tenant_id=?`, r.seq, r.hash, r.tenant)
-	return err
+	return store.AddAuditEvent(context.TODO(), tx, auditchain.Event{Seq: r.seq, Tenant: r.tenant, Time: r.at, ActorUser: r.user,
+		ActorSession: r.session, Action: r.action, Target: r.target, IP: r.ip, RequestID: r.requestID, PrevHash: r.prevHash, Hash: r.hash})
 }
 
 // appendAudit writes an event in a transaction of its own. It never fails

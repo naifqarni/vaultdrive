@@ -133,10 +133,6 @@ func (s *Server) dropSessionPolicy(tenant string) {
 	s.sessionPolicies.mu.Unlock()
 }
 
-type rowQuerier interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
 func loadSessionPolicy(ctx context.Context, q store.Querier, tenant string) (orgSessionPolicy, error) {
 	r, err := store.GetSessionPolicy(ctx, q, tenant)
 	if err != nil {

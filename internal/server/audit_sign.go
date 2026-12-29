@@ -570,21 +570,17 @@ type auditState struct {
 	unsignedAnchorSeq int64 // an anchor from before signing, not signed yet
 }
 
-func auditChainState(ctx context.Context, q rowQuerier, tenant string) (auditState, error) {
+func auditChainState(ctx context.Context, q store.Querier, tenant string) (auditState, error) {
 	var st auditState
-	var sg auditchain.Checkpoint
-	var a auditchain.Anchor
-	err := q.QueryRowContext(ctx, `SELECT seq,hash,signed_seq,signed_hash,signed_time,key_id,signature,
-		pruned_seq,pruned_hash,anchor_cutoff,anchor_time,anchor_key_id,anchor_signature FROM audit_chain_heads WHERE tenant_id=?`, tenant).
-		Scan(&st.headSeq, &st.headHash, &sg.Seq, &sg.Hash, &sg.Time, &sg.KeyID, &sg.Signature,
-			&a.Seq, &a.Hash, &a.Cutoff, &a.Time, &a.KeyID, &a.Signature)
-	if errors.Is(err, sql.ErrNoRows) {
+	h, err := store.GetAuditHead(ctx, q, tenant)
+	if errors.Is(err, store.ErrNotFound) {
 		return st, nil
 	}
 	if err != nil {
 		return st, err
 	}
-	st.exists = true
+	sg, a := h.Signed, h.Anchor
+	st.exists, st.headSeq, st.headHash = true, h.Seq, h.Hash
 	if sg.Seq > 0 || sg.Signature != "" {
 		sg.Tenant = tenant
 		st.signed = &sg
