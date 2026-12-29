@@ -50,6 +50,9 @@ func TestAddressKeyActions(t *testing.T) {
 		}
 		primaries[id] = p
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	if primaries["k1"] != 0 || primaries["k2"] != 1 || primaries["k6"] != 1 || primaries["k9"] != 1 {
 		t.Fatalf("one primary per version and address: %v", primaries)
