@@ -69,6 +69,13 @@ func successionScope(c *ctx) context.Context {
 	return store.System(c.Context(), "share succession: shares of an organization's closed accounts and drives")
 }
 
+// successionTxScope is successionScope without the request's
+// cancellation: a succession that has started completes, or rolls back
+// whole, even when the client leaves.
+func successionTxScope(c *ctx) context.Context {
+	return store.System(c.bg(), "share succession: shares of an organization's closed accounts and drives")
+}
+
 func (s *Server) shareSuccessionRoutes() {
 	s.handle("GET /drive/v2/organization/orphaned-shares", true, s.listOrphanedShares)
 	s.handle("POST /drive/v2/shares/{shareID}/members/{memberID}/succession", true, s.succeedShare)
@@ -104,23 +111,20 @@ func (o *orphanShare) orphaned() bool { return o.holderState != holderActive && 
 // organization they are in, removed (closed, gone, or not in orgID when
 // orgID is given), or active.
 func userState(q querier, userID, orgID string) (string, error) {
-	var name, closed string
-	var suspended int64
-	err := q.QueryRow(`SELECT name, suspended, closed_org FROM users WHERE id=?`, userID).Scan(&name, &suspended, &closed)
-	if errors.Is(err, sql.ErrNoRows) {
+	cx := context.TODO()
+	a, err := store.GetAccountStanding(cx, q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return holderRemoved, nil
 	}
 	if err != nil {
 		return "", err
 	}
-	if name == "deleted-"+userID {
+	if a.Name == "deleted-"+userID {
 		return holderRemoved, nil
 	}
-	var state int
-	var org string
-	err = q.QueryRow(`SELECT org_id, state FROM org_members WHERE user_id=?`, userID).Scan(&org, &state)
+	org, state, err := store.UserMembership(cx, q, userID)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		if orgID != "" {
 			return holderRemoved, nil
 		}
@@ -130,7 +134,7 @@ func userState(q querier, userID, orgID string) (string, error) {
 	case orgID != "" && org != orgID:
 		return holderRemoved, nil
 	}
-	if suspended != 0 {
+	if a.Suspended {
 		return holderSuspended, nil
 	}
 	if state != memberStateEnabled {
@@ -146,20 +150,17 @@ func userState(q querier, userID, orgID string) (string, error) {
 // drive, a share outside any organization) is not found.
 func loadOrphanShare(q querier, shareID string) (*orphanShare, error) {
 	o := &orphanShare{id: shareID}
-	var shareType int
-	var volOrg, volName, closed string
-	var volState int
+	cx := context.TODO()
 	// closed_org counts only while the account is still closed.
-	err := q.QueryRow(`SELECT s.volume_id, s.link_id, s.type, s.creator, v.user_id, v.org_id, v.name, v.state,
-			CASE WHEN u.name='deleted-'||u.id THEN u.closed_org ELSE '' END, (v.share_id=s.id)
-		FROM shares s JOIN volumes v ON v.id=s.volume_id LEFT JOIN users u ON u.id=v.user_id WHERE s.id=?`, shareID).
-		Scan(&o.volumeID, &o.linkID, &shareType, &o.creator, &o.holderID, &volOrg, &volName, &volState, &closed, &o.drive)
-	if errors.Is(err, sql.ErrNoRows) {
+	sh, err := store.GetSuccessionShare(cx, q, shareID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	o.volumeID, o.linkID, o.creator, o.holderID, o.drive = sh.VolumeID, sh.LinkID, sh.Creator, sh.HolderID, sh.Root
+	shareType, volOrg, volName, volState, closed := sh.Type, sh.VolumeOrg, sh.VolumeName, sh.VolumeState, sh.ClosedOrg
 	o.drive = o.drive && shareType == 1 && volOrg != ""
 	switch {
 	case volOrg != "":
@@ -187,29 +188,18 @@ func loadOrphanShare(q querier, shareID string) (*orphanShare, error) {
 	// The holder's own address when the account still has one: the share's
 	// creator may be someone else (a drive handed over, a folder shared from
 	// inside a drive).
-	var holderEmail string
-	if err := q.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord, id LIMIT 1`, o.holderID).Scan(&holderEmail); err == nil {
-		o.creator = holderEmail
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	if holderEmail, err := store.HolderEmail(cx, q, o.holderID); err != nil {
 		return nil, err
+	} else if holderEmail != "" {
+		o.creator = holderEmail
 	}
-	rows, err := q.Query(`SELECT m.id, m.user_id, m.email, `+memberPermsSQL+`, m.created
-		FROM members m JOIN shares s ON s.id=m.share_id WHERE m.share_id=? ORDER BY m.created, m.id`, shareID)
+	members, err := store.ShareMembers(cx, q, shareID)
 	if err != nil {
 		return nil, err
 	}
 	var all []orphanCandidate
-	for rows.Next() {
-		var m orphanCandidate
-		if err := rows.Scan(&m.memberID, &m.userID, &m.email, &m.perms, &m.created); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		all = append(all, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, m := range members {
+		all = append(all, orphanCandidate{memberID: m.ID, userID: m.UserID, email: m.Email, perms: m.Perms, created: m.Created})
 	}
 	for _, m := range all {
 		if m.userID == o.holderID {
@@ -272,26 +262,8 @@ func (s *Server) listOrphanedShares(c *ctx) (J, error) {
 		return nil, errAdmin
 	}
 	// Shares whose holder is not active: suspended, disabled, closed, gone.
-	rows, err := db.Query(`SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id
-		LEFT JOIN users u ON u.id=v.user_id LEFT JOIN org_members om ON om.user_id=v.user_id
-		WHERE (v.org_id=? AND v.state=1 AND (s.type=? OR v.share_id=s.id)
-			AND (u.id IS NULL OR u.suspended<>0 OR u.closed_org<>'' OR om.state<>? OR om.org_id IS NULL OR om.org_id<>?))
-		OR (v.org_id='' AND s.type=? AND u.closed_org=? AND u.name='deleted-'||u.id)
-		ORDER BY s.created, s.id`, org.id, shareStandard, memberStateEnabled, org.id, shareStandard, org.id)
+	ids, err := store.OrphanShareCandidates(c.Context(), db, org.id, shareStandard, memberStateEnabled)
 	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := []J{}
@@ -361,7 +333,7 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 	run := func(tx *sql.Tx) error {
 		// One succession at a time per share, also on Postgres: whoever
 		// comes second sees the share managed.
-		if _, err := tx.Exec(`UPDATE shares SET created=created WHERE id=?`, shareID); err != nil {
+		if err := store.LockShareRow(context.TODO(), tx, shareID); err != nil {
 			return err
 		}
 		o, err := loadOrphanShare(tx, shareID)
@@ -384,7 +356,7 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 					admin = false
 				}
 			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		var self *orphanCandidate
@@ -423,7 +395,9 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 				return errSuccessionPassword
 			}
 		}
-		if err := changed(tx.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, permAdmin, heir.memberID, o.id)); err != nil {
+		if err := store.SetMemberPermissions(context.TODO(), tx, o.id, heir.memberID, permAdmin); errors.Is(err, store.ErrNotFound) {
+			return errNotFound
+		} else if err != nil {
 			return err
 		}
 		if err := appendAuditTx(tx, auditRecord{tenant: o.orgID, user: c.userID, session: c.uid, action: "drive.share_succession",
@@ -439,13 +413,13 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		}
 		return nil
 	}
-	err := s.st.TxContext(successionScope(c), run)
+	err := s.st.TxContext(successionTxScope(c), run)
 	if errors.Is(err, errSuccessionPassword) {
 		if err := c.requirePasswordScope(proof); err != nil {
 			return nil, err
 		}
 		asked = true
-		err = s.st.TxContext(successionScope(c), run)
+		err = s.st.TxContext(successionTxScope(c), run)
 	}
 	if err != nil {
 		return nil, err
