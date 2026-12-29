@@ -67,9 +67,10 @@ type NewVolume struct {
 }
 
 // AddMainVolume makes an account's main volume. It reports false, writing
-// nothing, when the account has one already. Run it in a transaction: it
-// takes the account's volume lock, so that two at once make one volume.
-func AddMainVolume(ctx context.Context, q Querier, v NewVolume) (bool, error) {
+// nothing, when the account has one already. It takes the account's
+// volume lock until the transaction ends, so that two at once make one
+// volume.
+func AddMainVolume(ctx context.Context, q *sql.Tx, v NewVolume) (bool, error) {
 	ctx = ctxWrite(ctx)
 	if err := LockContext(ctx, q, "main-volume:"+v.UserID); err != nil {
 		return false, err
