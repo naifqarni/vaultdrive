@@ -441,17 +441,6 @@ func notFound(err error) error {
 	return err
 }
 
-// changed turns "no row was affected" into a not-found error.
-func changed(res sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	return nil
-}
-
 func (s *Server) updateInvitation(c *ctx) (J, error) {
 	var req struct{ Permissions int }
 	if err := c.body(&req); err != nil {
