@@ -336,7 +336,8 @@ func TestBehavior3_2_401OnlyForExpiredAccessToken(t *testing.T) {
 			if stCode != http.StatusUnprocessableEntity {
 				t.Errorf("%s %s: status %d, want 422 (body %v)", tc.method, tc.path, stCode, res)
 			}
-		}
+		} // Bob's revoke left Alice's session alone.
+		authWithT(t, alice).ok("GET", "/core/v4/users", nil)
 	})
 
 	t.Run("missing_password_scope_never_401", func(t *testing.T) {
