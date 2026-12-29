@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
@@ -88,13 +89,12 @@ func (c *ctx) scimBaseURL() string {
 }
 
 func (s *Server) scimStatus(c *ctx, orgID string) (J, error) {
-	var enabled bool
-	err := c.db().QueryRowContext(c.Context(), `SELECT enabled FROM scim_tokens WHERE org_id=?`, orgID).Scan(&enabled)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	enabled, err := store.SCIMTokenEnabled(c.Context(), c.db(), orgID)
+	if err != nil {
 		return nil, err
 	}
-	var users int64
-	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM scim_users WHERE org_id=?`, orgID).Scan(&users); err != nil {
+	users, err := store.SCIMEntryCount(c.Context(), c.db(), orgID)
+	if err != nil {
 		return nil, err
 	}
 	// On the organization's own address when it has one, like its other links.
@@ -122,11 +122,11 @@ func (s *Server) setScimToken(c *ctx, orgID, token string, proof srpProof) error
 	if len(token) < scimMinTokenLength || len(token) > 512 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The SCIM token is too short")
 	}
-	var provider int
-	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=?`, orgID).Scan(&provider); err != nil {
+	provider, err := store.HasSSOProvider(c.Context(), c.db(), orgID)
+	if err != nil {
 		return err
 	}
-	if provider == 0 {
+	if !provider {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up single sign-on first: provisioning creates users who sign in through your identity provider")
 	}
 	// The token can deactivate every member, so making one asks for the
@@ -134,10 +134,7 @@ func (s *Server) setScimToken(c *ctx, orgID, token string, proof srpProof) error
 	if err := c.requirePasswordScope(proof); err != nil {
 		return err
 	}
-	_, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO scim_tokens(org_id,token_hash,enabled,created) VALUES(?,?,1,?)
-		ON CONFLICT(org_id) DO UPDATE SET token_hash=excluded.token_hash, enabled=1, created=excluded.created`,
-		orgID, hashToken(token), store.Now())
-	return err
+	return store.PutSCIMToken(c.Context(), s.st.DB, orgID, hashToken(token), store.Now())
 }
 
 func (s *Server) setupOrgSCIM(c *ctx) (J, error) {
@@ -175,7 +172,7 @@ func (s *Server) updateOrgSCIM(c *ctx) (J, error) {
 	}
 	switch req.State {
 	case 0:
-		if _, err := c.db().ExecContext(c.Context(), `UPDATE scim_tokens SET enabled=0 WHERE org_id=?`, org.id); err != nil {
+		if err := store.DisableSCIM(c.Context(), c.db(), org.id); err != nil {
 			return nil, err
 		}
 	case 1:
@@ -191,9 +188,7 @@ func (s *Server) updateOrgSCIM(c *ctx) (J, error) {
 // scimEnabled reports whether an organization's users are provisioned by
 // its identity provider.
 func scimEnabled(q querier, orgID string) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM scim_tokens WHERE org_id=? AND enabled=1`, orgID).Scan(&n)
-	return n > 0, err
+	return store.SCIMOn(context.TODO(), q, orgID)
 }
 
 // scimAllowsNewMember is asked before single sign-on makes an account for a
@@ -205,17 +200,14 @@ func scimAllowsNewMember(q querier, orgID, email string) (name string, err error
 	if err != nil || !on {
 		return "", err
 	}
-	var active bool
-	var given, family, display string
-	err = q.QueryRow(`SELECT active, given_name, family_name, display_name FROM scim_users WHERE org_id=? AND user_name=?`, orgID, email).
-		Scan(&active, &given, &family, &display)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !active) {
+	e, err := store.SCIMEntryByUserName(context.TODO(), q, orgID, email)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !e.Active) {
 		return "", errf(http.StatusForbidden, codeNotAllowed, "Your organization has not given this address access yet. Ask your administrator.")
 	}
 	if err != nil {
 		return "", err
 	}
-	return scimName(given, family, display), nil
+	return scimName(e.GivenName, e.FamilyName, e.Display), nil
 }
 
 func scimName(given, family, display string) string {
@@ -304,13 +296,12 @@ func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
 	}
 	hash := hashToken(token)
 	sc := &scimCtx{ctx: c, base: c.scimBaseURL()}
-	var stored, match, domains string
-	err := c.db().QueryRowContext(c.Context(), `SELECT t.org_id, t.token_hash, COALESCE(p.domain,''), COALESCE(p.match_by,''), COALESCE(p.realm_domains,'') FROM scim_tokens t
-		LEFT JOIN sso_providers p ON p.org_id=t.org_id WHERE t.token_hash=? AND t.enabled=1`, hash).Scan(&sc.orgID, &stored, &sc.domain, &match, &domains)
-	if match == ssoMatchRealm {
-		sc.byRealm, sc.domain, sc.realmDomains = true, "", strings.Fields(domains)
+	tok, err := store.SCIMTokenByHash(c.Context(), c.db(), hash)
+	sc.orgID, sc.domain = tok.OrgID, tok.Domain
+	if tok.MatchBy == ssoMatchRealm {
+		sc.byRealm, sc.domain, sc.realmDomains = true, "", strings.Fields(tok.RealmDomains)
 	}
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) != 1) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && subtle.ConstantTimeCompare([]byte(tok.TokenHash), []byte(hash)) != 1) {
 		return nil, unauthorized
 	}
 	if err != nil {
@@ -358,17 +349,21 @@ type scimEnterprise struct {
 	Manager        string `json:"manager,omitempty"`
 }
 
-const scimUserColumns = `id, user_name, external_id, given_name, family_name, display_name, title, storage_tier, enterprise, active, created, modified`
-
-func scanScimUser(row interface{ Scan(...any) error }) (scimUser, error) {
-	var u scimUser
-	var ent string
-	err := row.Scan(&u.id, &u.userName, &u.externalID, &u.givenName, &u.familyName, &u.display, &u.title, &u.storageTier, &ent,
-		&u.active, &u.created, &u.modified)
-	if err == nil && ent != "" {
-		err = json.Unmarshal([]byte(ent), &u.ent)
+// fromSCIMEntry reads a directory entry, with its enterprise extension.
+func fromSCIMEntry(e store.SCIMEntry) (scimUser, error) {
+	u := scimUser{id: e.ID, userName: e.UserName, externalID: e.ExternalID, givenName: e.GivenName, familyName: e.FamilyName,
+		display: e.Display, title: e.Title, storageTier: e.StorageTier, active: e.Active, created: e.Created, modified: e.Modified}
+	var err error
+	if e.Enterprise != "" {
+		err = json.Unmarshal([]byte(e.Enterprise), &u.ent)
 	}
 	return u, err
+}
+
+// entry is the directory entry of u, with ent its enterprise extension.
+func (u scimUser) entry(ent string) store.SCIMEntry {
+	return store.SCIMEntry{ID: u.id, UserName: u.userName, ExternalID: u.externalID, GivenName: u.givenName, FamilyName: u.familyName,
+		Display: u.display, Title: u.title, StorageTier: u.storageTier, Enterprise: ent, Active: u.active, Created: u.created, Modified: u.modified}
 }
 
 func (c *scimCtx) userJSON(u scimUser) J {
@@ -419,36 +414,17 @@ func (c *scimCtx) userJSON(u scimUser) J {
 // who were here before it and matches them instead of failing to create
 // them.
 func (c *scimCtx) sync(tx *sql.Tx) error {
-	rows, err := tx.Query(`SELECT a.email, u.display_name, u.suspended FROM org_members m
-		JOIN users u ON u.id=m.user_id
-		JOIN addresses a ON a.user_id=u.id
-		WHERE m.org_id=? AND NOT EXISTS (SELECT 1 FROM scim_users s WHERE s.user_name=LOWER(a.email))`, c.orgID)
+	candidates, err := store.SCIMCandidates(context.TODO(), tx, c.orgID)
 	if err != nil {
 		return err
 	}
-	type missing struct {
-		email, name string
-		suspended   int64
-	}
-	var list []missing
-	for rows.Next() {
-		var m missing
-		if err := rows.Scan(&m.email, &m.name, &m.suspended); err != nil {
-			rows.Close()
-			return err
-		}
-		if onProviderDomain(ssoProvider{domain: c.domain, byRealm: c.byRealm, realmDomains: c.realmDomains}, m.email) {
-			list = append(list, m)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	now := store.Now()
-	for _, m := range list {
-		if _, err := tx.Exec(`INSERT INTO scim_users(id,org_id,user_name,display_name,active,created,modified) VALUES(?,?,?,?,?,?,?)
-			ON CONFLICT(user_name) DO NOTHING`, store.NewID(), c.orgID, strings.ToLower(m.email), m.name, boolInt(m.suspended == 0), now, now); err != nil {
+	for _, m := range candidates {
+		if !onProviderDomain(ssoProvider{domain: c.domain, byRealm: c.byRealm, realmDomains: c.realmDomains}, m.Email) {
+			continue
+		}
+		if err := store.AddSCIMEntryIfMissing(context.TODO(), tx, c.orgID, store.SCIMEntry{ID: store.NewID(), UserName: strings.ToLower(m.Email),
+			Display: m.Name, Active: !m.Suspended, Created: now, Modified: now}); err != nil {
 			return err
 		}
 	}
@@ -458,11 +434,7 @@ func (c *scimCtx) sync(tx *sql.Tx) error {
 // account finds the member account behind an entry: the member of this
 // organization who has the entry's address.
 func (c *scimCtx) account(tx *sql.Tx, userName string) (userID string, owner bool, err error) {
-	err = tx.QueryRow(`SELECT m.user_id, m.owner FROM org_members m JOIN addresses a ON a.user_id=m.user_id
-		WHERE m.org_id=? AND LOWER(a.email)=?`, c.orgID, userName).Scan(&userID, &owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
+	userID, owner, _, err = store.MemberByAddress(context.TODO(), tx, c.orgID, userName)
 	return
 }
 
@@ -473,9 +445,8 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser, tier bool) error {
 	if err != nil || userID == "" {
 		return err
 	}
-	var suspended int64
-	var bySCIM bool
-	if err := tx.QueryRow(`SELECT suspended, scim_suspended FROM users WHERE id=?`, userID).Scan(&suspended, &bySCIM); err != nil {
+	suspended, bySCIM, err := store.UserSuspension(context.TODO(), tx, userID)
+	if err != nil {
 		return err
 	}
 	switch {
@@ -483,18 +454,18 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser, tier bool) error {
 		// The owner is the one account that must outlive a broken or
 		// mistaken provider.
 		return scimErr(http.StatusBadRequest, "mutability", "The organization's owner cannot be deactivated through SCIM")
-	case !u.active && suspended == 0:
+	case !u.active && !suspended:
 		if err := deactivateByIdPTx(tx, userID); err != nil {
 			return err
 		}
 	case u.active && bySCIM:
-		if _, err := tx.Exec(`UPDATE users SET suspended=0, scim_suspended=0 WHERE id=?`, userID); err != nil {
+		if err := store.ReactivateUser(context.TODO(), tx, userID); err != nil {
 			return err
 		}
 	}
 	if name := scimName(u.givenName, u.familyName, u.display); name != "" && len(name) <= maxMemberNameLength {
 		// Only a single sign-on account takes its name from the provider.
-		if _, err := tx.Exec(`UPDATE users SET display_name=? WHERE id=? AND sso=1`, name, userID); err != nil {
+		if err := store.SetSSODisplayName(context.TODO(), tx, userID, name); err != nil {
 			return err
 		}
 	}
@@ -504,8 +475,8 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser, tier bool) error {
 	if !tier || !u.active {
 		return nil
 	}
-	var memberID string
-	if err := tx.QueryRow(`SELECT id FROM org_members WHERE org_id=? AND user_id=?`, c.orgID, userID).Scan(&memberID); err != nil {
+	memberID, err := store.MemberIDOf(context.TODO(), tx, c.orgID, userID)
+	if err != nil {
 		return err
 	}
 	ch, err := c.s.applyMemberTier(tx, c.orgID, memberID, auditRecord{user: "scim", ip: c.s.clientIP(c.r)})
@@ -535,16 +506,18 @@ func deactivateByIdPTx(tx *sql.Tx, userID string) error {
 	if err := suspendUserTx(tx, userID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`UPDATE users SET scim_suspended=1 WHERE id=?`, userID)
-	return err
+	return store.MarkSuspendedByIdP(context.TODO(), tx, userID)
 }
 
 func (c *scimCtx) load(tx *sql.Tx, id string) (scimUser, error) {
-	u, err := scanScimUser(tx.QueryRow(`SELECT `+scimUserColumns+` FROM scim_users WHERE org_id=? AND id=?`, c.orgID, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, errScimNotFound
+	e, err := store.GetSCIMEntry(context.TODO(), tx, c.orgID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return scimUser{}, errScimNotFound
 	}
-	return u, err
+	if err != nil {
+		return scimUser{}, err
+	}
+	return fromSCIMEntry(e)
 }
 
 func (c *scimCtx) readBody(v any) error {
@@ -802,9 +775,7 @@ func (c *scimCtx) save(tx *sql.Tx, u *scimUser, tier bool) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE scim_users SET external_id=?, given_name=?, family_name=?, display_name=?, title=?, storage_tier=?, enterprise=?,
-		active=?, modified=? WHERE org_id=? AND id=?`,
-		u.externalID, u.givenName, u.familyName, u.display, u.title, u.storageTier, ent, boolInt(u.active), u.modified, c.orgID, u.id); err != nil {
+	if err := store.UpdateSCIMEntry(context.TODO(), tx, c.orgID, u.entry(ent)); err != nil {
 		return err
 	}
 	return c.apply(tx, *u, tier)
@@ -909,28 +880,24 @@ func (s *Server) scimCreateUser(c *scimCtx) (int, any, error) {
 			return err
 		}
 		taken := scimErr(http.StatusConflict, "uniqueness", "A user with this userName exists already")
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM scim_users WHERE user_name=?`, email).Scan(&n); err != nil {
+		if used, err := store.SCIMUserNameTaken(context.TODO(), tx, email); err != nil {
 			return err
-		}
-		if n > 0 {
+		} else if used {
 			return taken
 		}
 		// An account with this address that is not this organization's
 		// member (sync would have listed it) is somebody else's.
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE LOWER(name)=?1 OR id IN (SELECT user_id FROM addresses WHERE LOWER(email)=?1)`, email).Scan(&n); err != nil {
+		if used, err := store.AccountUsesAddress(context.TODO(), tx, email); err != nil {
 			return err
-		}
-		if n > 0 {
+		} else if used {
 			return taken
 		}
 		if err := c.checkTier(tx, u); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO scim_users(id,org_id,user_name,external_id,given_name,family_name,display_name,title,storage_tier,enterprise,active,created,modified)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.id, c.orgID, u.userName, u.externalID, u.givenName, u.familyName, u.display,
-			u.title, u.storageTier, ent, boolInt(u.active), now, now)
-		return err
+		e := u.entry(ent)
+		e.Created, e.Modified = now, now
+		return store.AddSCIMEntry(context.TODO(), tx, c.orgID, e)
 	})
 	if err != nil {
 		return 0, nil, err
@@ -1026,8 +993,7 @@ func (s *Server) scimDeleteUser(c *scimCtx) (int, any, error) {
 		if err := c.apply(tx, u, false); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM scim_users WHERE org_id=? AND id=?`, c.orgID, u.id)
-		return err
+		return store.DeleteSCIMEntry(context.TODO(), tx, c.orgID, u.id)
 	})
 	if err != nil {
 		return 0, nil, err
@@ -1081,11 +1047,6 @@ func (s *Server) scimListUsers(c *scimCtx) (int, any, error) {
 		return 0, nil, err
 	}
 	start, count := scimPage(c.r)
-	where, args := `org_id=?`, []any{c.orgID}
-	if column != "" {
-		where += ` AND ` + column + `=?`
-		args = append(args, value)
-	}
 	list := []J{}
 	var total int
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
@@ -1096,23 +1057,19 @@ func (s *Server) scimListUsers(c *scimCtx) (int, any, error) {
 			return err
 		}
 		list = list[:0] // the transaction may run again
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM scim_users WHERE `+where, args...).Scan(&total); err != nil {
-			return err
-		}
-		rows, err := tx.Query(`SELECT `+scimUserColumns+` FROM scim_users WHERE `+where+` ORDER BY created, id LIMIT ? OFFSET ?`,
-			append(args, count, start-1)...)
+		entries, n, err := store.SCIMEntries(context.TODO(), tx, c.orgID, store.SCIMEntryFilter{Column: column, Value: value}, count, start-1)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			u, err := scanScimUser(rows)
+		total = n
+		for _, e := range entries {
+			u, err := fromSCIMEntry(e)
 			if err != nil {
 				return err
 			}
 			list = append(list, c.userJSON(u))
 		}
-		return rows.Err()
+		return nil
 	})
 	if err != nil {
 		return 0, nil, err
