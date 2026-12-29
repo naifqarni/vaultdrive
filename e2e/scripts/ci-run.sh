@@ -352,7 +352,7 @@ for item in "$@"; do
             head -150 "$f"
         done
         echo "----- server log: errors and refused requests (the last 60)"
-        grep -E 'level=(ERROR|WARN)|status=[45][0-9][0-9]|panic' "$dir/server.log" | grep -v 'no public URL set' | tail -60
+        grep -E 'level=(ERROR|WARN)|status=[45][0-9][0-9]|panic' "$dir/server.log" | grep -v 'no public URL set' | grep -E "DEBUG|forks|external|10406" | tail -300
     fi
     # Keep what the rig wrote (results/: flows.md and the specs' reports and screenshots), then
     # put results/ back as committed so the next spec starts clean.
