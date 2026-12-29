@@ -70,11 +70,17 @@ func TestSSOOrg(t *testing.T) {
 	if u, err := SSOSubjectUser(ctx, q, "o1", "sub"); err != nil || u != "u3" {
 		t.Fatalf("subject: %s %v", u, err)
 	}
+	if _, err := q.ExecContext(ctx, `INSERT INTO session_forks(selector, expires, user_id) VALUES('f3', 99, 'u3'), ('f2', 99, 'u2')`); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := EndUserSessions(gone, q, "u3"); err != nil || n != 1 {
 		t.Fatalf("end user sessions: %d %v", n, err)
 	}
 	if n, err := EndUserSessions(ctx, q, "u3"); err != nil || n != 0 {
 		t.Fatalf("again: %d %v", n, err)
+	}
+	if forks, err := strings1(ctx, q, `SELECT selector FROM session_forks ORDER BY selector`); err != nil || len(forks) != 1 || forks[0] != "f2" {
+		t.Fatalf("forks left: %v %v", forks, err)
 	}
 
 	list, err := RealmTierMembers(ctx, q, "o1")

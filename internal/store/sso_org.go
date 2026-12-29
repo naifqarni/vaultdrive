@@ -80,14 +80,30 @@ func SSOSubjectUser(ctx context.Context, q Querier, orgID, subject string) (stri
 	return id, err
 }
 
-// EndUserSessions ends every session of an account, like
-// DeleteUserSessions, and reports how many sessions there were.
+// EndUserSessions ends every session of an account, with the rows kept
+// beside each one and the forks it approved that no app has pulled, like
+// DeleteUserSessions, and reports how many sessions were ended.
 func EndUserSessions(ctx context.Context, q Querier, userID string) (int64, error) {
-	var n int64
-	if err := q.QueryRowContext(ctxWrite(ctx), `SELECT COUNT(*) FROM sessions WHERE user_id=?`, userID).Scan(&n); err != nil {
+	w := ctxWrite(ctx)
+	for _, s := range []string{
+		`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+		`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+		`DELETE FROM session_info WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+	} {
+		if _, err := q.ExecContext(w, s, userID); err != nil {
+			return 0, err
+		}
+	}
+	res, err := q.ExecContext(w, `DELETE FROM sessions WHERE user_id=?`, userID)
+	if err != nil {
 		return 0, err
 	}
-	return n, DeleteUserSessions(ctx, q, userID)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	_, err = q.ExecContext(w, `DELETE FROM session_forks WHERE user_id=?`, userID)
+	return n, err
 }
 
 // RealmTierMember is a single sign-on member of an organization with the
