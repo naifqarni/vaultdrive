@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -65,5 +67,50 @@ func TestSecretsRotate(t *testing.T) {
 	}
 	if _, err := store.ParseSecretsKeys(out.String(), "new-key"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestFirstSecretsKey: a command on a database no server has used makes
+// DATA/secrets.key, as serve's first start would, so "user add" before the
+// first "serve" can seal the account's VRF key. A second data directory
+// without that key is refused on the same database, and leaves no file.
+func TestFirstSecretsKey(t *testing.T) {
+	t.Setenv("VAULTDRIVE_SECRETS_KEY", "")
+	t.Setenv("VAULTDRIVE_SECRETS_KEY_FILE", "")
+	db := testDB(t)
+	dir := t.TempDir()
+	st, err := openStore(dir, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.SecretsKeys() == nil {
+		t.Fatal("no key on a database no server has used")
+	}
+	if _, err := st.Secret("vrf-key"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if _, err := os.Stat(filepath.Join(dir, store.SecretsKeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = openStore(dir, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Secret("vrf-key"); err != nil {
+		t.Fatalf("the key file made on first use does not open its value: %v", err)
+	}
+	st.Close()
+
+	other := t.TempDir()
+	if st, err := openStore(other, db); err != nil {
+		t.Fatal(err)
+	} else {
+		if st.SecretsKeys() != nil {
+			t.Fatal("a second key was made for a database that already has one")
+		}
+		st.Close()
+	}
+	if _, err := os.Stat(filepath.Join(other, store.SecretsKeyFile)); !os.IsNotExist(err) {
+		t.Fatalf("a key file was left in the other directory: %v", err)
 	}
 }

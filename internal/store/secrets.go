@@ -574,6 +574,15 @@ func (s *Store) CheckSecrets(ctx context.Context) error {
 // so exactly one key wins and the other server refuses before it writes.
 const secretsKeyCheck = "secrets-key-check"
 
+// SecretsKeyChecked reports whether a server (or a command) has already
+// tied a secrets key to this database (the secretsKeyCheck row). A database
+// without it has never been served with a key.
+func (s *Store) SecretsKeyChecked(ctx context.Context) (bool, error) {
+	var n int
+	err := s.With(System(ctx, "secrets at rest")).QueryRowContext(ctx, `SELECT COUNT(*) FROM meta WHERE k=?`, secretsKeyCheck).Scan(&n)
+	return n > 0, err
+}
+
 func (s *Store) checkSecretsKey(ctx context.Context, keys *SecretsKeys) error {
 	q := s.With(System(ctx, "secrets at rest"))
 	probe := make([]byte, 16)
