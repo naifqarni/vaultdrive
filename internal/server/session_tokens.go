@@ -97,7 +97,7 @@ func (s *Server) markUsed(ctx context.Context, table, uid string, t sessionToken
 	if t.currentUsed {
 		return
 	}
-	if _, err := s.st.DB.ExecContext(ctx, `UPDATE `+table+` SET current_used=1 WHERE uid=? AND current_used=0`, uid); err != nil {
+	if err := store.MarkSessionTokensUsed(ctx, s.st.DB, table, uid); err != nil {
 		s.log.Warn("mark session used", "err", err)
 	}
 }
@@ -131,28 +131,25 @@ func (s *Server) rotateSession(ctx context.Context, table, uid, presented string
 	presentedHash := hashToken(presented)
 	access, refresh = s.nextTokens(uid, presented)
 	err = s.st.TxContext(store.WithLocks(ctx, "session:"+uid), func(tx *sql.Tx) error {
-		var curRefresh, prevRefresh string
-		var created, rotatedAt int64
-		var used bool
-		err := tx.QueryRowContext(ctx, `SELECT refresh_hash, prev_refresh_hash, created, rotated_at, current_used FROM `+table+` WHERE uid=?`, uid).
-			Scan(&curRefresh, &prevRefresh, &created, &rotatedAt, &used)
-		if errors.Is(err, sql.ErrNoRows) {
+		state, err := store.SessionRefreshState(ctx, tx, table, uid)
+		if errors.Is(err, store.ErrNotFound) {
 			res = refreshUnknown
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		curRefresh, created, rotatedAt, used := state.RefreshHash, state.Created, state.RotatedAt, state.Used
 		isCurrent := hashEq(curRefresh, presentedHash)
-		isPrev := hashEq(prevRefresh, presentedHash)
+		isPrev := hashEq(state.PrevRefreshHash, presentedHash)
 		if !isCurrent && !isPrev {
 			res = refreshInvalid
 			return nil
 		}
 		// A suspended account or a disabled member keeps no session.
 		if table == "sessions" {
-			var userID string
-			if err := tx.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&userID); err != nil {
+			userID, err := store.SessionOwner(ctx, tx, uid)
+			if err != nil {
 				return err
 			}
 			switch err := signInRefusal(tx, userID); {
@@ -184,23 +181,22 @@ func (s *Server) rotateSession(ctx context.Context, table, uid, presented string
 			return nil
 		}
 		if isCurrent {
-			r, err := tx.ExecContext(ctx, `UPDATE `+table+` SET prev_access_hash=access_hash, prev_refresh_hash=refresh_hash,
-				access_hash=?, refresh_hash=?, access_expires=?, rotated_at=?, current_used=0
-				WHERE uid=? AND refresh_hash=?`,
-				hashToken(access), hashToken(refresh), now.Add(accessTokenTTL).Unix(), nowUnix, uid, curRefresh)
+			rotated, err := store.RotateSessionTokens(ctx, tx, table, uid, curRefresh, hashToken(access), hashToken(refresh),
+				now.Add(accessTokenTTL).Unix(), nowUnix)
 			if err != nil {
 				return err
 			}
-			if n, _ := r.RowsAffected(); n == 1 {
+			if rotated {
 				res = refreshRotated
 				return nil
 			}
 			// Rotated concurrently (possible under READ COMMITTED):
 			// the token is now the previous one.
-			if err := tx.QueryRowContext(ctx, `SELECT refresh_hash, rotated_at, current_used FROM `+table+` WHERE uid=?`, uid).
-				Scan(&curRefresh, &rotatedAt, &used); err != nil {
+			again, err := store.SessionRefreshState(ctx, tx, table, uid)
+			if err != nil {
 				return err
 			}
+			curRefresh, rotatedAt, used = again.RefreshHash, again.RotatedAt, again.Used
 		}
 		// The previous token: a replay of the last refresh. Its new pair
 		// is the current one exactly when no later refresh happened.
@@ -239,7 +235,7 @@ func (s *Server) refreshFailed(c *ctx, table, uid string, res refreshResult) err
 		return errMemberDisabled
 	case refreshExpired, refreshIdle, refreshReused:
 		if table == "guest_sessions" {
-			if _, err := c.db().ExecContext(ctx, `DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
+			if err := store.DeleteGuestSession(ctx, c.db(), uid); err != nil {
 				return err
 			}
 			break
