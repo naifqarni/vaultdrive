@@ -441,7 +441,7 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 	if !strings.Contains(name, "@") {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The username cannot be changed")
 	}
-	if taken, err := s.nameTaken(req.Username); err != nil {
+	if taken, err := s.nameTaken(c.Context(), req.Username); err != nil {
 		return nil, err
 	} else if taken {
 		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")

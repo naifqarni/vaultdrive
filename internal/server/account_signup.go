@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -94,13 +95,12 @@ func (s *Server) availableDomains(c *ctx) (J, error) {
 	return J{"Domains": []string{c.domain()}}, nil
 }
 
-func (s *Server) nameTaken(name string) (bool, error) {
-	var n int
-	err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?1`, name).Scan(&n)
-	if err == nil && n == 0 {
-		err = s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE email=?1`, name).Scan(&n)
+func (s *Server) nameTaken(ctx context.Context, name string) (bool, error) {
+	taken, err := store.LoginNameTaken(ctx, s.st.DB, name)
+	if err == nil && !taken {
+		taken, err = store.AddressTaken(ctx, s.st.DB, name)
 	}
-	return n > 0, err
+	return taken, err
 }
 
 func (s *Server) usernameAvailable(c *ctx) (J, error) {
@@ -118,15 +118,15 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 	if !usernameRE.MatchString(name) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
 	}
-	taken, err := s.nameTaken(name)
+	taken, err := s.nameTaken(c.Context(), name)
 	if err == nil && !taken {
-		taken, err = s.nameTaken(name + "@" + c.domain())
+		taken, err = s.nameTaken(c.Context(), name+"@"+c.domain())
 	}
 	if err == nil && !taken {
 		taken, err = s.spellingTaken(name + "@" + c.domain())
 	}
 	if err == nil && !taken {
-		taken, err = s.nameSpellingTaken(name)
+		taken, err = s.nameSpellingTaken(c.Context(), name)
 	}
 	if err != nil {
 		return nil, err
@@ -139,23 +139,14 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 
 // nameSpellingTaken says whether another account's name (one that gets its
 // address name@domain at its first sign-in) is another spelling of name.
-func (s *Server) nameSpellingTaken(name string) (bool, error) {
+func (s *Server) nameSpellingTaken(ctx context.Context, name string) (bool, error) {
 	want := kt.CanonicalEmail(name + "@x")
-	rows, err := s.st.DB.Query(`SELECT name FROM users WHERE name COLLATE "C" NOT ILIKE '%@%'`)
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return false, err
-		}
-		if kt.CanonicalEmail(n+"@x") == want {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
+	taken := false
+	err := store.EachPlainUserName(ctx, s.st.DB, func(n string) bool {
+		taken = kt.CanonicalEmail(n+"@x") == want
+		return !taken
+	})
+	return taken, err
 }
 
 // spellingTaken is checkAddressFree as a yes or no, outside a transaction.
@@ -207,7 +198,7 @@ func (s *Server) emailAvailable(c *ctx) (J, error) {
 	if !strings.Contains(name, "@") {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
 	}
-	taken, err := s.nameTaken(name)
+	taken, err := s.nameTaken(c.Context(), name)
 	if err == nil && !taken {
 		taken, err = s.spellingTaken(name)
 	}
@@ -357,9 +348,9 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 	if err != nil {
 		return nil, err
 	}
-	taken, err := s.nameTaken(name)
+	taken, err := s.nameTaken(c.Context(), name)
 	if err == nil && !taken && email == "" {
-		taken, err = s.nameTaken(name + "@" + c.domain())
+		taken, err = s.nameTaken(c.Context(), name+"@"+c.domain())
 	}
 	if err == nil && !taken {
 		// The address the account gets now (email) or at its first sign-in
@@ -369,7 +360,7 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 		} else {
 			taken, err = s.spellingTaken(name + "@" + c.domain())
 			if err == nil && !taken {
-				taken, err = s.nameSpellingTaken(name)
+				taken, err = s.nameSpellingTaken(c.Context(), name)
 			}
 		}
 	}
@@ -385,15 +376,15 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 	}
 	userID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
-			userID, name, strings.SplitN(name, "@", 2)[0], salt, verifier, quota, store.Now()); err != nil {
+		if err := store.AddSignupUser(context.TODO(), tx, store.SignupUser{ID: userID, Name: name, DisplayName: strings.SplitN(name, "@", 2)[0],
+			Salt: salt, Verifier: verifier, MaxSpace: quota, Created: store.Now()}); err != nil {
 			return err
 		}
 		if email != "" {
 			if err := s.checkAddressFree(tx, email); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
+			if err := store.AddFirstAddress(context.TODO(), tx, store.NewID(), userID, email); err != nil {
 				return err
 			}
 		}
@@ -402,8 +393,10 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 		if addr == "" {
 			addr = name + "@" + c.domain()
 		}
-		_, err := tx.Exec(`DELETE FROM signup_invites WHERE pattern=?`, normEmail(addr))
-		return err
+		if err := store.DeleteSignupInvite(context.TODO(), tx, normEmail(addr)); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		if c := store.UniqueViolation(err); c == "addresses_email_key" {
@@ -432,9 +425,8 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 	if !strings.EqualFold(req.Domain, domain) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
 	}
-	var name string
-	var n int
-	if err := c.db().QueryRow(`SELECT name, (SELECT COUNT(*) FROM addresses WHERE user_id=?1) FROM users WHERE id=?1`, c.userID).Scan(&name, &n); err != nil {
+	name, n, err := store.UserNameAndAddressCount(c.Context(), c.db(), c.userID)
+	if err != nil {
 		return nil, err
 	}
 	if n > 0 {
@@ -445,8 +437,7 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 		if err := s.checkAddressFree(tx, name+"@"+domain); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+domain)
-		return err
+		return store.AddFirstAddress(context.TODO(), tx, addrID, c.userID, name+"@"+domain)
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
@@ -455,7 +446,7 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 		return nil, err
 	}
 	if req.DisplayName != "" {
-		if _, err := c.db().Exec(`UPDATE users SET display_name=? WHERE id=?`, req.DisplayName, c.userID); err != nil {
+		if err := store.SetDisplayName(c.Context(), c.db(), c.userID, req.DisplayName); err != nil {
 			return nil, err
 		}
 	}
@@ -503,9 +494,9 @@ func parseLockedKey(armored string) (*crypto.Key, error) {
 }
 
 func (s *Server) insertAddressKey(tx *sql.Tx, userID string, in addressKeyInput) (string, error) {
-	var owner string
-	if err := tx.QueryRow(`SELECT user_id FROM addresses WHERE id=?`, in.AddressID).Scan(&owner); err != nil || owner != userID {
-		if err == nil || errors.Is(err, sql.ErrNoRows) {
+	owner, err := store.AddressUser(context.TODO(), tx, in.AddressID)
+	if err != nil || owner != userID {
+		if err == nil || errors.Is(err, store.ErrNotFound) {
 			return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
 		}
 		return "", err
@@ -535,12 +526,12 @@ func (s *Server) insertAddressKey(tx *sql.Tx, userID string, in addressKeyInput)
 	// encrypt and sign with the v4 one and, where they support it, the v6
 	// one. A new primary key replaces the primary of its own version only.
 	if in.Primary == 1 {
-		if _, err := tx.Exec(`UPDATE address_keys SET is_primary=0 WHERE address_id=? AND key_version=?`, in.AddressID, version); err != nil {
+		if err := store.ClearPrimaryAddressKey(context.TODO(), tx, in.AddressID, version); err != nil {
 			return "", err
 		}
 	} else {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM address_keys WHERE address_id=? AND key_version=?`, in.AddressID, version).Scan(&n); err != nil {
+		n, err := store.AddressKeyVersionCount(context.TODO(), tx, in.AddressID, version)
+		if err != nil {
 			return "", err
 		}
 		if n == 0 {
@@ -548,8 +539,8 @@ func (s *Server) insertAddressKey(tx *sql.Tx, userID string, in addressKeyInput)
 		}
 	}
 	id := store.NewID()
-	_, err = tx.Exec(`INSERT INTO address_keys(id,address_id,private_key,public_key,token,signature,is_primary,key_version) VALUES(?,?,?,?,?,?,?,?)`,
-		id, in.AddressID, in.PrivateKey, pub, in.Token, in.Signature, in.Primary, version)
+	err = store.AddAddressKey(context.TODO(), tx, store.NewAddressKey{ID: id, AddressID: in.AddressID, PrivateKey: in.PrivateKey,
+		PublicKey: pub, Token: in.Token, Signature: in.Signature, Primary: in.Primary, Version: version})
 	return id, err
 }
 
@@ -582,17 +573,17 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 		}
 	}
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+		n, err := store.UserKeyCount(context.TODO(), tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if n > 0 {
 			return errf(http.StatusUnprocessableEntity, codeKeysAlreadySet, "Keys are already set up")
 		}
-		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary) VALUES(?,?,?,1)`, store.NewID(), c.userID, req.PrimaryKey); err != nil {
+		if err := store.AddUserKey(context.TODO(), tx, store.NewID(), c.userID, req.PrimaryKey, true, 4); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE users SET key_salt=? WHERE id=?`, req.KeySalt, c.userID); err != nil {
+		if err := store.SetKeySalt(context.TODO(), tx, c.userID, req.KeySalt); err != nil {
 			return err
 		}
 		for _, ak := range req.AddressKeys {
@@ -653,10 +644,9 @@ func (s *Server) recordSetupSKLs(tx *sql.Tx, keys []addressKeyInput) error {
 // refuseUncopiedSetup refuses the first keys of a member whose keys the
 // organization manages unless the organization's copy waits for an
 // administrator (org_unprivatizations, ready).
-func refuseUncopiedSetup(q querier, userID string) error {
-	var managed, ready int
-	if err := q.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN p.state=? THEN 1 ELSE 0 END),0) FROM org_members m
-		LEFT JOIN org_unprivatizations p ON p.member_id=m.id WHERE m.user_id=? AND m.private=0`, unprivReady, userID).Scan(&managed, &ready); err != nil {
+func refuseUncopiedSetup(q store.Querier, userID string) error {
+	managed, ready, err := store.ManagedKeySetup(context.TODO(), q, userID, unprivReady)
+	if err != nil {
 		return err
 	}
 	if managed > 0 && ready == 0 {
