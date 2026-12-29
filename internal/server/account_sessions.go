@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -378,6 +379,10 @@ func (s *Server) localSessions(c *ctx) (J, error) {
 		}
 		name, display, localID, err := store.BrowserAccount(c.Context(), c.db(), uid, userID)
 		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				// A session whose account is gone is a fault, not "not found".
+				err = fmt.Errorf("no account %s for session %s", userID, uid)
+			}
 			return nil, err
 		}
 		primary, _ := s.primaryEmail(userID)
