@@ -89,38 +89,27 @@ func (a *adminAPI) authorize(r *http.Request) (*operator, string) {
 		if !strings.HasPrefix(t, operatorTokenPrefix) {
 			return nil, signIn
 		}
-		op := &operator{}
-		var tokenID string
-		var secondFactor int
-		err := a.s.st.DB.QueryRowContext(ctx, `SELECT t.id, o.id, o.name, t.second_factor FROM operator_tokens t JOIN operators o ON o.id=t.operator_id
-			WHERE t.hash=? AND t.expires>? AND o.status=? AND (?=1 OR (t.second_factor=1 AND o.totp_secret<>''))`,
-			sha256Hex(t), now, operatorActive, boolInt(a.passwordOnly())).Scan(&tokenID, &op.id, &op.name, &secondFactor)
+		o, err := store.OperatorByToken(ctx, a.s.st.DB, sha256Hex(t), now, operatorActive, a.passwordOnly())
 		if err != nil {
-			return nil, signIn
+			return nil, signIn // a failed read too: no operator
 		}
-		op.secondFactor = secondFactor == 1
-		if _, err := a.s.st.DB.ExecContext(ctx, `UPDATE operator_tokens SET last_used=? WHERE id=? AND last_used<?`, now, tokenID, now-60); err != nil {
+		if err := store.NoteOperatorTokenUse(ctx, a.s.st.DB, o.TokenID, now); err != nil {
 			a.s.log.Warn("admin: token last use", "err", err)
 		}
-		return op, ""
+		return &operator{id: o.ID, name: o.Name, secondFactor: o.SecondFactor}, ""
 	}
 	ck, err := r.Cookie(adminCookie)
 	if err != nil || ck.Value == "" {
 		return nil, signIn
 	}
-	op := &operator{session: true}
-	var secondFactor int
 	// Without AdminPasswordOnly, a session counts only if it was signed in
 	// with a code by an operator who has an authenticator: one signed in
 	// with the password alone while the setting was on stops working.
-	err = a.s.st.DB.QueryRowContext(ctx, `SELECT o.id, o.name, s.second_factor FROM operator_sessions s JOIN operators o ON o.id=s.operator_id
-		WHERE s.id=? AND s.expires>? AND o.status=? AND (?=1 OR (s.second_factor=1 AND o.totp_secret<>''))`,
-		sha256Hex(ck.Value), now, operatorActive, boolInt(a.passwordOnly())).Scan(&op.id, &op.name, &secondFactor)
+	o, err := store.OperatorBySession(ctx, a.s.st.DB, sha256Hex(ck.Value), now, operatorActive, a.passwordOnly())
 	if err != nil {
-		return nil, signIn
+		return nil, signIn // a failed read too: no operator
 	}
-	op.secondFactor = secondFactor == 1
-	return op, ""
+	return &operator{id: o.ID, name: o.Name, session: true, secondFactor: o.SecondFactor}, ""
 }
 
 // passwordOnly reports whether operators may sign in without an
@@ -244,12 +233,9 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, J{"Error": "Too many failed attempts. Try again later"})
 		return
 	}
-	var id, stored, secret string
-	var status int
-	var lastStep int64
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT id, status, password_hash, totp_secret, totp_last_step FROM operators WHERE name=?`, name).
-		Scan(&id, &status, &stored, &secret, &lastStep)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	l, err := store.OperatorLoginByName(r.Context(), a.s.st.DB, name)
+	id, status, stored, secret, lastStep := l.ID, l.Status, l.PasswordHash, l.TOTPSecret, l.TOTPLastStep
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		a.s.log.Error("admin: login", "err", err)
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 		return
@@ -272,21 +258,20 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 		step = matchTOTP(plain, code, lastStep)
 	}
 	if withoutCode {
-		if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE operators SET last_sign_in=? WHERE id=?`, store.Now(), id); err != nil {
+		if err := store.NoteOperatorSignIn(r.Context(), a.s.st.DB, id, store.Now()); err != nil {
 			a.s.log.Error("admin: login", "err", err)
 			writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 			return
 		}
 	} else if step != 0 {
 		// Each code works once.
-		res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE operators SET totp_last_step=?, last_sign_in=? WHERE id=? AND totp_last_step<?`,
-			step, store.Now(), id, step)
+		used, err := store.UseOperatorCode(r.Context(), a.s.st.DB, id, step, store.Now())
 		if err != nil {
 			a.s.log.Error("admin: login", "err", err)
 			writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 			return
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		if !used {
 			step = 0
 		}
 	}
@@ -317,12 +302,8 @@ func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
 	value := base64.RawURLEncoding.EncodeToString(raw)
 	now := time.Now()
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM operator_sessions WHERE expires<?`, now.Unix()); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO operator_sessions(id,operator_id,created,expires,client_ip,second_factor) VALUES(?,?,?,?,?,?)`,
-			sha256Hex(value), id, now.Unix(), now.Add(adminSessionTTL).Unix(), a.clientIP(r), boolInt(!withoutCode))
-		return err
+		// context.TODO(): the statements keep the transaction's scope.
+		return store.AddOperatorSession(context.TODO(), tx, sha256Hex(value), id, now.Unix(), now.Add(adminSessionTTL).Unix(), a.clientIP(r), !withoutCode)
 	})
 	if err != nil {
 		a.s.log.Error("admin: login", "err", err)
@@ -348,7 +329,7 @@ func (a *adminAPI) logout(w http.ResponseWriter, r *http.Request) {
 		if op, _ := a.authorize(r); op != nil && op.session {
 			a.logOperator(r, op, "", "operator.sign_out", "")
 		}
-		if _, err := a.s.st.DB.ExecContext(r.Context(), `DELETE FROM operator_sessions WHERE id=?`, sha256Hex(ck.Value)); err != nil {
+		if err := store.DeleteOperatorSession(r.Context(), a.s.st.DB, sha256Hex(ck.Value)); err != nil {
 			a.s.log.Error("admin: logout", "err", err)
 		}
 	}
@@ -363,9 +344,7 @@ func (a *adminAPI) pendingByCode(ctx context.Context, code string) (id, name str
 	if code == "" {
 		return "", "", sql.ErrNoRows
 	}
-	err = a.s.st.DB.QueryRowContext(ctx, `SELECT id, name FROM operators WHERE enroll_hash=? AND status=? AND enroll_expires>?`,
-		sha256Hex(code), operatorPending, store.Now()).Scan(&id, &name)
-	return id, name, err
+	return store.PendingOperatorByCode(ctx, a.s.st.DB, sha256Hex(code), operatorPending, store.Now())
 }
 
 // enroll is the first step of setting an account up: the setup code and a
@@ -403,10 +382,15 @@ func (a *adminAPI) enroll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 		return
 	}
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE operators SET password_hash=?, totp_pending=? WHERE id=? AND status=?`,
-		hash, sealed, id, operatorPending); err != nil {
+	ok, err := store.SetOperatorEnrollment(r.Context(), a.s.st.DB, id, hash, sealed, operatorPending)
+	if err != nil {
 		a.s.log.Error("admin: enroll", "err", err)
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
+		return
+	}
+	if !ok {
+		// Set up or reset meanwhile: this key would never be used.
+		writeJSON(w, http.StatusConflict, J{"Error": "The account changed meanwhile. Start again"})
 		return
 	}
 	writeJSON(w, http.StatusOK, J{"Name": name, "Secret": secret, "URI": totpURI(name, secret), "PasswordOnly": a.passwordOnly()})
@@ -431,8 +415,8 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, J{"Error": "This setup code is wrong, used or expired. Ask for a new one"})
 		return
 	}
-	var pending, hash string
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT totp_pending, password_hash FROM operators WHERE id=?`, id).Scan(&pending, &hash); err != nil {
+	pending, hash, err := store.OperatorEnrollment(r.Context(), a.s.st.DB, id)
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 		return
 	}
@@ -458,19 +442,11 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		set := `totp_secret=totp_pending`
-		if skip {
-			set = `totp_secret=''`
+		ok, err := store.ActivateOperator(context.TODO(), tx, id, pending, step, skip, operatorPending, operatorActive)
+		if err == nil && !ok {
+			err = errOperatorChanged
 		}
-		res, err := tx.Exec(`UPDATE operators SET status=?, `+set+`, totp_pending='', totp_last_step=?, enroll_hash='', enroll_expires=0
-			WHERE id=? AND status=? AND totp_pending=?`, operatorActive, step, id, operatorPending, pending)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return errOperatorChanged
-		}
-		return nil
+		return err
 	})
 	if errors.Is(err, errOperatorChanged) {
 		writeJSON(w, http.StatusConflict, J{"Error": "The account changed meanwhile. Start again"})
@@ -573,8 +549,8 @@ func (a *adminAPI) createOperator(r *http.Request) (any, error) {
 // caller.
 func (a *adminAPI) targetOperator(r *http.Request) (id, name string, err error) {
 	id = r.PathValue("id")
-	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT name FROM operators WHERE id=?`, id).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
+	name, err = store.OperatorName(r.Context(), a.s.st.DB, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", adminErr(http.StatusNotFound, "No such operator")
 	}
 	if err == nil && id == operatorOf(r.Context()).id {
@@ -646,22 +622,15 @@ func (a *adminAPI) disableOperator(disabled bool) adminHandler {
 
 // listTokens lists the caller's own API tokens.
 func (a *adminAPI) listTokens(r *http.Request) (any, error) {
-	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT id, label, created, expires, last_used FROM operator_tokens
-		WHERE operator_id=? ORDER BY created DESC`, operatorOf(r.Context()).id)
+	tokens, err := store.OperatorTokens(r.Context(), a.s.st.DB, operatorOf(r.Context()).id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	list := []J{}
-	for rows.Next() {
-		var id, label string
-		var created, expires, used int64
-		if err := rows.Scan(&id, &label, &created, &expires, &used); err != nil {
-			return nil, err
-		}
-		list = append(list, J{"ID": id, "Label": label, "Created": created, "Expires": expires, "LastUsed": used})
+	for _, t := range tokens {
+		list = append(list, J{"ID": t.ID, "Label": t.Label, "Created": t.Created, "Expires": t.Expires, "LastUsed": t.LastUsed})
 	}
-	return J{"Tokens": list}, rows.Err()
+	return J{"Tokens": list}, nil
 }
 
 // createToken makes an API token for scripts, acting as the caller. It is
@@ -695,8 +664,7 @@ func (a *adminAPI) createToken(r *http.Request) (any, error) {
 	now := time.Now()
 	exp := now.Add(time.Duration(req.Days) * 24 * time.Hour).Unix()
 	op := operatorOf(r.Context())
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `INSERT INTO operator_tokens(id,hash,operator_id,label,created,expires,second_factor) VALUES(?,?,?,?,?,?,?)`,
-		id, sha256Hex(token), op.id, label, now.Unix(), exp, boolInt(op.secondFactor)); err != nil {
+	if err := store.AddOperatorToken(r.Context(), a.s.st.DB, id, sha256Hex(token), op.id, label, now.Unix(), exp, op.secondFactor); err != nil {
 		return nil, err
 	}
 	a.logOperator(r, nil, "", "operator.token_create", "token="+id+",label="+label)
@@ -707,12 +675,10 @@ func (a *adminAPI) createToken(r *http.Request) (any, error) {
 // itself, so a script that leaked can be stopped with it.
 func (a *adminAPI) deleteToken(r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	res, err := a.s.st.DB.ExecContext(r.Context(), `DELETE FROM operator_tokens WHERE id=? AND operator_id=?`, id, operatorOf(r.Context()).id)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
+	if err := store.DeleteOperatorToken(r.Context(), a.s.st.DB, id, operatorOf(r.Context()).id); errors.Is(err, store.ErrNotFound) {
 		return nil, adminErr(http.StatusNotFound, "No such token")
+	} else if err != nil {
+		return nil, err
 	}
 	a.logOperator(r, nil, "", "operator.token_revoke", "token="+id)
 	return J{}, nil
