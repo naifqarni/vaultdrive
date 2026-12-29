@@ -39,7 +39,7 @@ var adminFiles embed.FS
 // sharedOrg selects, on organizations aliased o, the organizations the panel
 // lists: every account that has used the apps has one of its own (orgOf), so
 // only those with a name or more than one user are shown as organizations.
-const sharedOrg = `(o.name<>'' OR (SELECT COUNT(*) FROM org_members x WHERE x.org_id=o.id) > 1)`
+const sharedOrg = store.SharedOrg
 
 const (
 	adminCookie     = "vd_admin"
@@ -247,16 +247,7 @@ func (a *adminAPI) record(r *http.Request, tenant, action, target string) {
 
 func (a *adminAPI) overview(r *http.Request) (any, error) {
 	ctx := r.Context()
-	var users, suspended, orgs, sessions, used, allocated, invites int64
-	err := a.s.st.SystemQ("operator console").QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM users),
-		(SELECT COUNT(*) FROM users WHERE suspended<>0),
-		(SELECT COUNT(*) FROM organizations o WHERE `+sharedOrg+`),
-		(SELECT COUNT(*) FROM sessions),
-		COALESCE((SELECT SUM(bytes) FROM volume_usage),0),
-		COALESCE((SELECT SUM(max_space) FROM users),0),
-		(SELECT COUNT(*) FROM signup_invites)`).
-		Scan(&users, &suspended, &orgs, &sessions, &used, &allocated, &invites)
+	ov, err := store.GetOperatorOverview(ctx, a.s.st.SystemQ("operator console"))
 	if err != nil {
 		return nil, err
 	}
@@ -269,8 +260,8 @@ func (a *adminAPI) overview(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return J{"Mail": mailCounts, "MailConfigured": a.s.cfg.Mailer != nil,
-		"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
-		"UsedSpace": used, "AllocatedSpace": allocated, "SignupMode": mode, "Invites": invites,
+		"Users": ov.Users, "Suspended": ov.Suspended, "Organizations": ov.Organizations, "Sessions": ov.Sessions,
+		"UsedSpace": ov.UsedSpace, "AllocatedSpace": ov.AllocatedSpace, "SignupMode": mode, "Invites": ov.Invites,
 		"SingleSignOnService": a.s.cfg.Keycloak != nil, "CustomerDomain": a.s.customerParent(),
 		"KeyTransparency": a.s.ktCTStatus()}, nil
 }
@@ -290,45 +281,21 @@ func likePattern(q string) string {
 
 func (a *adminAPI) users(r *http.Request) (any, error) {
 	offset, q := page(r)
-	where, args := "", []any{}
+	// A name or address containing q, or an exact user or organization ID.
+	raw := ""
 	if q != "" {
-		// A name or address containing q, or an exact user or organization ID.
-		where = `WHERE LOWER(u.name) COLLATE "C" ILIKE ? ESCAPE '\' OR u.id=? OR u.tenant_id=? OR u.id IN (SELECT user_id FROM addresses WHERE LOWER(email) COLLATE "C" ILIKE ? ESCAPE '\')`
-		args = append(args, likePattern(q), r.URL.Query().Get("q"), r.URL.Query().Get("q"), likePattern(q))
+		raw = r.URL.Query().Get("q")
 	}
-	var total int64
-	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users u `+where, args...).Scan(&total); err != nil {
-		return nil, err
-	}
-	rows, err := a.s.st.SystemQ("operator console").QueryContext(r.Context(), `SELECT u.id, u.name, u.max_space, u.created, u.suspended,
-		COALESCE((SELECT email FROM addresses a WHERE a.user_id=u.id ORDER BY a.ord LIMIT 1),''),
-		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.user_id=u.id AND v.org_id=''),0),
-		COALESCE((SELECT o.id FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id AND `+sharedOrg+`),''),
-		COALESCE((SELECT o.name FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id),''),
-		COALESCE((SELECT m.role FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id AND `+sharedOrg+`),0),
-		(SELECT COUNT(*) FROM sessions s WHERE s.user_id=u.id),
-		COALESCE((SELECT MAX(s.created) FROM sessions s WHERE s.user_id=u.id),0),
-		(SELECT COUNT(*) FROM totp t WHERE t.user_id=u.id AND t.secret IS NOT NULL), (SELECT COUNT(*) FROM fido2_keys k WHERE k.user_id=u.id), u.sso
-		FROM users u `+where+` ORDER BY u.created DESC, u.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
+	users, total, err := store.OperatorUsers(r.Context(), a.s.st.SystemQ("operator console"), raw, likePattern(q), adminPageSize, offset)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	list := []J{}
-	for rows.Next() {
-		var id, name, email, orgID, orgName string
-		var maxSpace, created, suspended, used, role, sessions, lastLogin, totp, keys int64
-		var sso bool
-		if err := rows.Scan(&id, &name, &maxSpace, &created, &suspended, &email, &used, &orgID, &orgName, &role, &sessions, &lastLogin, &totp, &keys, &sso); err != nil {
-			return nil, err
-		}
-		list = append(list, J{"ID": id, "Name": name, "Email": email, "MaxSpace": maxSpace, "UsedSpace": used,
-			"CreateTime": created, "Suspended": suspended, "OrganizationID": orgID, "Organization": orgName,
-			"OrgAdmin": role == 2, "Sessions": sessions, "LastSignIn": lastLogin,
-			"Authenticator": totp > 0, "SecurityKeys": keys, "SSO": sso})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, u := range users {
+		list = append(list, J{"ID": u.ID, "Name": u.Name, "Email": u.Email, "MaxSpace": u.MaxSpace, "UsedSpace": u.Used,
+			"CreateTime": u.Created, "Suspended": u.Suspended, "OrganizationID": u.OrgID, "Organization": u.OrgName,
+			"OrgAdmin": u.Role == 2, "Sessions": u.Sessions, "LastSignIn": u.LastSignIn,
+			"Authenticator": u.TOTP > 0, "SecurityKeys": u.SecurityKeys, "SSO": u.SSO})
 	}
 	return J{"Users": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
 }
@@ -336,8 +303,8 @@ func (a *adminAPI) users(r *http.Request) (any, error) {
 // target loads the account a user route names.
 func (a *adminAPI) target(r *http.Request) (id, name, tenant string, err error) {
 	id = r.PathValue("id")
-	err = a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT name, tenant_id FROM users WHERE id=?`, id).Scan(&name, &tenant)
-	if errors.Is(err, sql.ErrNoRows) {
+	name, tenant, err = store.UserNameAndTenant(r.Context(), a.s.st.SystemQ("operator console"), id)
+	if errors.Is(err, store.ErrNotFound) {
 		err = adminErr(http.StatusNotFound, "No such user")
 	}
 	return
@@ -362,7 +329,7 @@ func (a *adminAPI) unsuspend(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.s.st.SystemQ("operator console").ExecContext(r.Context(), `UPDATE users SET suspended=0, scim_suspended=0 WHERE id=?`, id); err != nil {
+	if err := store.UnsuspendUser(r.Context(), a.s.st.SystemQ("operator console"), id); err != nil {
 		return nil, err
 	}
 	a.record(r, tenant, "operator.user_unsuspend", "user="+id)
@@ -382,13 +349,13 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 		// In an organization the quota comes out of the organization's
 		// pool, as when its own admin sets it (checkOrgCapacity). An
 		// account on its own has no pool to share.
-		var orgID, memberID string
-		err := tx.QueryRow(`SELECT o.id, m.id FROM org_members m JOIN organizations o ON o.id=m.org_id
-			WHERE m.user_id=? AND `+sharedOrg, id).Scan(&orgID, &memberID)
+		// context.TODO(): the statements keep the transaction's scope.
+		orgID, memberID, shared, err := store.SharedOrgMembership(context.TODO(), tx, id)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return err
+		case !shared:
+			// An account on its own: no pool to check.
 		default:
 			// Storage from a tier is changed where the tier comes from
 			// (org_storage_tiers.go); otherwise the next tier change undoes it.
@@ -406,7 +373,7 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`UPDATE users SET max_space=? WHERE id=?`, req.MaxSpace, id); err != nil {
+		if err := store.SetUserMaxSpace(context.TODO(), tx, id, req.MaxSpace); err != nil {
 			return err
 		}
 		// The apps reload the user, and with it the quota, on this event.
@@ -444,54 +411,33 @@ func (a *adminAPI) deleteUser(r *http.Request) (any, error) {
 // name, or the start of an action such as "operator." or "share".
 func (a *adminAPI) auditLog(r *http.Request) (any, error) {
 	offset, q := page(r)
-	where, args := "", []any{}
+	raw := ""
 	if q != "" {
-		raw := strings.TrimSpace(r.URL.Query().Get("q"))
-		where = `WHERE e.tenant_id=? OR e.actor_user=? OR LOWER(e.action) COLLATE "C" ILIKE ? ESCAPE '\' OR LOWER(COALESCE(u.name,'')) COLLATE "C" ILIKE ? ESCAPE '\'`
-		args = append(args, raw, raw, strings.TrimPrefix(likePattern(q), "%"), likePattern(q))
+		raw = strings.TrimSpace(r.URL.Query().Get("q"))
 	}
-	const from = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user LEFT JOIN organizations o ON o.id=e.tenant_id `
-	var total int64
-	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
-		return nil, err
-	}
-	rows, err := a.s.st.SystemQ("operator console").QueryContext(r.Context(), `SELECT e.id, e.time, e.tenant_id, COALESCE(o.name,''), e.actor_user, COALESCE(u.name,''),
-		e.action, e.target, e.client_ip, e.request_id`+from+where+` ORDER BY e.id DESC LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
+	events, total, err := store.OperatorAuditEvents(r.Context(), a.s.st.SystemQ("operator console"), raw,
+		strings.TrimPrefix(likePattern(q), "%"), likePattern(q), adminPageSize, offset)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	list := []J{}
-	for rows.Next() {
-		var id, at int64
-		var tenant, org, actor, actorName, action, target, ip, reqID string
-		if err := rows.Scan(&id, &at, &tenant, &org, &actor, &actorName, &action, &target, &ip, &reqID); err != nil {
-			return nil, err
-		}
-		list = append(list, J{"ID": id, "Time": at, "TenantID": tenant, "Organization": org, "ActorID": actor, "Actor": actorName,
-			"Action": action, "Target": target, "ClientIP": ip, "RequestID": reqID})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, e := range events {
+		list = append(list, J{"ID": e.ID, "Time": e.Time, "TenantID": e.Tenant, "Organization": e.Org, "ActorID": e.Actor, "Actor": e.ActorName,
+			"Action": e.Action, "Target": e.Target, "ClientIP": e.ClientIP, "RequestID": e.RequestID})
 	}
 	return J{"Events": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
 }
 
 // orgSuspended reports whether the operator has suspended an organization.
 func orgSuspended(q querier, orgID string) (bool, error) {
-	var on bool
-	err := q.QueryRow(`SELECT suspended FROM organizations WHERE id=?`, orgID).Scan(&on)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return on, err
+	return store.OrgSuspended(context.TODO(), q, orgID)
 }
 
 var errOrgSuspended = errf(http.StatusForbidden, codeAccountSuspended, "This organization has been suspended by the server administrator")
 
 // suspendUserTx suspends an account and ends its sessions.
 func suspendUserTx(tx *sql.Tx, id string) error {
-	if _, err := tx.Exec(`UPDATE users SET suspended=? WHERE id=? AND suspended=0`, store.Now(), id); err != nil {
+	if err := store.SuspendUser(context.TODO(), tx, id, store.Now()); err != nil {
 		return err
 	}
 	return endUserSessionsTx(tx, id)
@@ -506,18 +452,7 @@ func endUserSessionsTx(tx querier, id string) error {
 	if err := endSessionsOpenedAsMembers(tx, id); err != nil {
 		return err
 	}
-	for _, q := range []string{
-		`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-		`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-		`DELETE FROM session_info WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-		`DELETE FROM sessions WHERE user_id=?`,
-		`DELETE FROM session_forks WHERE user_id=?`,
-	} {
-		if _, err := tx.Exec(q, id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return store.DeleteUserSessions(context.TODO(), tx, id)
 }
 
 // signInRefusal says why an account may not hold a session, or nil when
@@ -527,9 +462,7 @@ func endUserSessionsTx(tx querier, id string) error {
 // admin's sign-in as a member) and of keeping one (each request, each
 // refresh) asks it.
 func signInRefusal(q querier, userID string) error {
-	var suspended, state int64
-	err := q.QueryRow(`SELECT u.suspended, COALESCE(m.state, ?) FROM users u LEFT JOIN org_members m ON m.user_id=u.id WHERE u.id=?`,
-		memberStateEnabled, userID).Scan(&suspended, &state)
+	suspended, state, err := store.SignInStanding(context.TODO(), q, userID, memberStateEnabled)
 	if err != nil {
 		return err
 	}
@@ -550,8 +483,8 @@ func refusalFor(suspended, memberState int64) error {
 // orgName loads the organization a route names.
 func (a *adminAPI) orgName(r *http.Request) (id, name string, err error) {
 	id = r.PathValue("id")
-	err = a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT name FROM organizations WHERE id=?`, id).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
+	name, err = store.OrgNameByID(r.Context(), a.s.st.SystemQ("operator console"), id)
+	if errors.Is(err, store.ErrNotFound) {
 		err = adminErr(http.StatusNotFound, "No such organization")
 	}
 	return
@@ -585,28 +518,15 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 // suspendOrgTx sets an organization's suspended flag and suspends every
 // account in it, or lifts the suspension (orgSuspend).
 func suspendOrgTx(tx *sql.Tx, id string, on bool) error {
-	if _, err := tx.Exec(`UPDATE organizations SET suspended=? WHERE id=?`, boolInt(on), id); err != nil {
+	// context.TODO(): the statements keep the transaction's scope.
+	if err := store.SetOrgSuspended(context.TODO(), tx, id, on); err != nil {
 		return err
 	}
 	if !on {
-		_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
-		return err
+		return store.UnsuspendOrgAccounts(context.TODO(), tx, id)
 	}
-	rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)
+	users, err := store.OrgAccountIDs(context.TODO(), tx, id)
 	if err != nil {
-		return err
-	}
-	var users []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		users = append(users, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, u := range users {
