@@ -546,6 +546,12 @@ test('f. on the organization\'s own address the sign-in page offers single sign-
                 await expect(button(page)).toBeVisible({ timeout: 60_000 });
                 await expect(page.locator('#username')).toBeVisible();
                 expect(new URL(page.url()).host, 'still on the sign-in page').toBe(`account.${orgBase}:${port}`);
+                // Optional: the form first with Continue as the main button, single sign-on the
+                // lighter second one, and no "Create account" on an organization's address.
+                await expect(button(page)).toHaveClass(/button-outline-weak/);
+                const formY = (await page.locator('#username').boundingBox())!.y;
+                expect((await button(page).boundingBox())!.y, 'single sign-on under the form').toBeGreaterThan(formY);
+                await expect(page.getByText(/Create account/)).toHaveCount(0);
                 // The page's own theme and language pickers, at the top.
                 if (theme === 'dark') {
                     await page.locator('button[aria-expanded]').filter({ hasNotText: /English|عربي/ }).first().click();
@@ -637,17 +643,57 @@ test('f. on the organization\'s own address the sign-in page offers single sign-
             await f.context.close();
         }
 
-        // Single sign-on required: the button is the page's main action (a filled button).
+        // Single sign-on required: one button, and a small link to the password form, which is
+        // titled for it, says only the owner may use it, and leads back. The owner still signs in.
         sqlRun(sqlDB, `UPDATE sso_providers SET required=1 WHERE org_id=?`, [orgID]);
         const r = await newBrowser();
         try {
             await r.page.goto(orgUrl('/login'));
             await expect(button(r.page)).toHaveClass(/button-solid-norm/, { timeout: 60_000 });
-            await expect(r.page.locator('#username')).toBeVisible();
+            await expect(r.page.locator('#username')).toHaveCount(0);
+            await expect(r.page.getByText(/Create account/)).toHaveCount(0);
             await shot(r.page, 'org-signin-required');
+            await r.page.getByTestId('org-password-link').click();
+            await expect(r.page.locator('#username')).toBeVisible();
+            await expect(r.page.getByRole('heading', { name: 'Sign in with a password' })).toBeVisible();
+            await expect(r.page.getByTestId('org-password-note')).toHaveText("Only the organization's owner can use a password here.");
+            await expect(button(r.page)).toHaveCount(0);
+            await shot(r.page, 'org-signin-required-password');
+            await r.page.getByTestId('org-sso-back').click();
+            await expect(button(r.page)).toBeVisible();
+            await expect(r.page.locator('#username')).toHaveCount(0);
+            await r.page.getByTestId('org-password-link').click();
+            await r.page.locator('#username').fill(itAdmin.email);
+            await r.page.keyboard.press('Enter');
+            await r.page.locator('#password').fill(itAdmin.password);
+            await r.page.keyboard.press('Enter');
+            await r.page.waitForURL((u) => /^\/u\/\d+\//.test(u.pathname), { timeout: 90_000 });
+        } finally {
+            await r.context.close();
+        }
+        // The same in Arabic and dark, and /login?password=1 opens the password form at once.
+        const rd = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+        try {
+            const page = await rd.newPage();
+            await page.goto(orgUrl('/login'));
+            await expect(button(page)).toBeVisible({ timeout: 60_000 });
+            await page.locator('button[aria-expanded]').filter({ hasNotText: /English|عربي/ }).first().click();
+            await page.getByRole('button', { name: 'Dark' }).click();
+            await page.keyboard.press('Escape');
+            await page.locator('button[aria-expanded]').filter({ hasText: 'English' }).first().click();
+            await page.locator('button[lang^="ar"]').first().click();
+            await expect(page.locator('html')).toHaveAttribute('lang', /^ar/, { timeout: 30_000 });
+            await expect(page.getByTestId('org-password-link')).toHaveText('الدخول بكلمة المرور');
+            await shot(page, 'org-signin-required-ar-dark');
+            await page.getByTestId('org-password-link').click();
+            await expect(page.getByTestId('org-sso-back')).toHaveText('العودة إلى تسجيل الدخول الموحّد');
+            await shot(page, 'org-signin-required-password-ar-dark');
+            await page.goto(orgUrl('/login?password=1'));
+            await expect(page.locator('#username')).toBeVisible({ timeout: 60_000 });
+            await expect(page.getByTestId('org-password-note')).toBeVisible();
         } finally {
             sqlRun(sqlDB, `UPDATE sso_providers SET required=0 WHERE org_id=?`, [orgID]);
-            await r.context.close();
+            await rd.close();
         }
     } finally {
         // The next test signs in on the main address: the operator removes the address again
