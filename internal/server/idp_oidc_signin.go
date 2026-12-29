@@ -218,7 +218,8 @@ func (s *Server) oidcContext(ctx context.Context, p ssoProvider) context.Context
 // passwordRefusedBySSO reports whether an account's password no longer
 // signs it in because its organization requires single sign-on. The web
 // client is sent to the provider before it gets here; this is for a client
-// that asks for a password sign-in anyway.
+// that asks for a password sign-in anyway. authInfo answers such a name as an
+// unknown one, so the refusal says nothing about who is a member.
 func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 	sp, err := store.RequiredSSOProviderOfMember(context.TODO(), q, userID)
 	if errors.Is(err, store.ErrNotFound) {

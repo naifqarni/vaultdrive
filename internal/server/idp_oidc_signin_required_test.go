@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"net/url"
+	"sort"
 	"strings"
 	"testing"
 
@@ -94,9 +95,37 @@ func TestRequireSingleSignOn(t *testing.T) {
 	if password("carol@acme.test") {
 		t.Fatal("carol can still ask for a password sign-in")
 	}
-	// A client that insists on a password is refused, with the reason.
-	anon.refused("POST", "/core/v4/auth/info", J{"Username": "carol", "Intent": "Proton"}, 422, 2011)
-	anon.refused("POST", "/core/v4/auth/info", J{"Username": "carol@acme.test", "Intent": "Proton"}, 422, 2011)
+	// A client that insists on a password gets what an unknown name gets: the
+	// same answer, with parameters that stay the same from one request to the
+	// next, and her right password then fails like any wrong one. So the
+	// refusal says nothing about who the organization's members are.
+	for _, names := range [][2]string{{"carol", "nobody"}, {"carol@acme.test", "nobody@acme.test"}} {
+		var keys [2]string
+		for i, name := range names {
+			first := anon.ok("POST", "/core/v4/auth/info", J{"Username": name, "Intent": "Proton"})
+			again := anon.ok("POST", "/core/v4/auth/info", J{"Username": name, "Intent": "Proton"})
+			if first["Salt"] != again["Salt"] || first["Modulus"] != again["Modulus"] || first["Version"] != again["Version"] {
+				t.Fatalf("%s: parameters change between requests: %v, %v", name, first, again)
+			}
+			got := make([]string, 0, len(first))
+			for k := range first {
+				got = append(got, k)
+			}
+			sort.Strings(got)
+			keys[i] = strings.Join(got, ",")
+			status, res := anon.call("POST", "/core/v4/auth", merge(srpAnswer(t, first, name, "correct horse"), J{"Username": name}))
+			if status != 422 || code(res) != 8002 || res["Error"] != "Incorrect login credentials. Please try again" {
+				t.Fatalf("%s: password sign-in answered %d %v", name, status, res)
+			}
+		}
+		if keys[0] != keys[1] {
+			t.Fatalf("a member's answer differs from an unknown name's: %s, %s", keys[0], keys[1])
+		}
+	}
+	// The owner still signs in with a password.
+	if status, res := c.as("", "").login("alice", "correct horse"); status != 200 {
+		t.Fatalf("the owner's password sign-in: %v", res)
+	}
 	// Her open password session ended when the policy came on.
 	carol.refused("GET", "/core/v4/users", nil, 401, 401)
 	// Nor does a recovery phrase she set while she still had a password.
