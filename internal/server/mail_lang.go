@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // The language of the server's emails (docs/configuration.md, "Email").
@@ -48,8 +51,8 @@ func (s *Server) chosenLang(q querier, userID string) string {
 	if userID == "" {
 		return ""
 	}
-	var raw string
-	if err := q.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw); err != nil {
+	raw, err := store.UserSettingsData(context.TODO(), q, userID)
+	if err != nil {
 		return ""
 	}
 	var st struct{ Locale string }
@@ -63,8 +66,7 @@ func (s *Server) chosenLang(q querier, userID string) string {
 // sent ("" for none): the recipient's choice, else the sender's, else the
 // server's.
 func (s *Server) mailLang(q querier, addr, senderID string) string {
-	var uid string
-	if q.QueryRow(`SELECT user_id FROM addresses WHERE email=? COLLATE NOCASE ORDER BY ord LIMIT 1`, strings.TrimSpace(addr)).Scan(&uid) == nil {
+	if uid, err := store.FirstUserIDByEmail(context.TODO(), q, strings.TrimSpace(addr)); err == nil {
 		if l := s.chosenLang(q, uid); l != "" {
 			return l
 		}

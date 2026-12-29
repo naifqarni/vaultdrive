@@ -2,9 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -52,42 +50,28 @@ func SyncMirror(ctx context.Context, st *store.Store, m *blobstore.Mirror, opt b
 	if err != nil {
 		return stats, err
 	}
-	type row struct{ id, key, hash string }
 	after := ""
 	for {
-		var page []row
-		rows, err := st.DB.QueryContext(ctx, `SELECT b.id, b.storage_key, b.hash FROM blocks b JOIN revisions r ON r.id=b.revision_id
-			WHERE b.uploaded=1 AND r.state<>0 AND b.id>? ORDER BY b.id LIMIT ?`, after, mirrorSyncPage)
+		page, err := store.LiveBlocksAfter(ctx, st.DB, after, mirrorSyncPage)
 		if err != nil {
-			return stats, err
-		}
-		for rows.Next() {
-			var r row
-			if err := rows.Scan(&r.id, &r.key, &r.hash); err != nil {
-				rows.Close()
-				return stats, err
-			}
-			page = append(page, r)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return stats, err
 		}
 		if len(page) == 0 {
 			return stats, nil
 		}
-		after = page[len(page)-1].id
+		after = page[len(page)-1].ID
 		for _, r := range page {
 			if err := ctx.Err(); err != nil {
 				return stats, err
 			}
 			var want []byte
-			if r.hash != "" {
-				if want, err = base64.StdEncoding.DecodeString(r.hash); err != nil || len(want) != 32 {
+			if r.Hash != "" {
+				if want, err = base64.StdEncoding.DecodeString(r.Hash); err != nil || len(want) != 32 {
 					want = nil
 				}
 			}
 			stats.Checked++
-			key := blockKey(r.id, r.key)
+			key := blockKey(r.ID, r.StorageKey)
 			present := [2]bool{inv[0][key], inv[1][key]}
 			if present[0] && present[1] && !opt.Verify {
 				stats.OK++
@@ -95,7 +79,7 @@ func SyncMirror(ctx context.Context, st *store.Store, m *blobstore.Mirror, opt b
 			}
 			// The block may have been deleted since its page was read;
 			// copying it back would only make a stray.
-			if live, err := liveBlock(ctx, st, r.id); err != nil {
+			if live, err := store.LiveBlock(ctx, st.DB, r.ID); err != nil {
 				return stats, err
 			} else if !live {
 				stats.Gone++
@@ -106,7 +90,7 @@ func SyncMirror(ctx context.Context, st *store.Store, m *blobstore.Mirror, opt b
 				return stats, err
 			}
 			if res == blobstore.RepairLost {
-				if live, err := liveBlock(ctx, st, r.id); err != nil {
+				if live, err := store.LiveBlock(ctx, st.DB, r.ID); err != nil {
 					return stats, err
 				} else if !live {
 					res = blobstore.RepairGone
@@ -119,10 +103,10 @@ func SyncMirror(ctx context.Context, st *store.Store, m *blobstore.Mirror, opt b
 				stats.Copied++
 			case blobstore.RepairLost:
 				stats.Lost++
-				log.Error("mirrored block store: block lost from both stores", "block", r.id)
+				log.Error("mirrored block store: block lost from both stores", "block", r.ID)
 			case blobstore.RepairConflict:
 				stats.Conflict++
-				log.Error("mirrored block store: the two copies of a block differ", "block", r.id)
+				log.Error("mirrored block store: the two copies of a block differ", "block", r.ID)
 			case blobstore.RepairGone:
 				stats.Gone++
 			}
@@ -209,15 +193,4 @@ func (s *Server) registerMirrorMetrics(reg *obs.Registry) {
 	reg.NewGaugeFunc("vaultdrive_blocks_mirror_conflicting_blocks",
 		"Blocks the last mirror sync found with different data in the two stores.",
 		func() float64 { return float64(s.mirrorSync.conflict.Load()) })
-}
-
-// liveBlock reports whether block id still belongs to a committed revision.
-func liveBlock(ctx context.Context, st *store.Store, id string) (bool, error) {
-	var one int
-	err := st.DB.QueryRowContext(ctx, `SELECT 1 FROM blocks b JOIN revisions r ON r.id=b.revision_id
-		WHERE b.id=? AND b.uploaded=1 AND r.state<>0`, id).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
 }

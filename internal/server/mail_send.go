@@ -189,10 +189,8 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 	if m.Sender == nil || m.Sender.Address == "" {
 		return mail.Envelope{}, nil, sendInvalid("No sender")
 	}
-	var addrID, fromEmail string
-	var unvouched bool
-	err := c.db().QueryRow(`SELECT id, email, unvouched<>0 FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail, &unvouched)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && m.AddressID != "" && m.AddressID != addrID) {
+	addrID, fromEmail, unvouched, err := store.OwnAddressByEmail(c.Context(), c.db(), c.userID, strings.TrimSpace(m.Sender.Address))
+	if errors.Is(err, store.ErrNotFound) || (err == nil && m.AddressID != "" && m.AddressID != addrID) {
 		return mail.Envelope{}, nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You can only send from your own address")
 	}
 	if err != nil {
@@ -386,10 +384,8 @@ func checkRecipient(s string) (string, error) {
 // proof (org_guests.go) is that account only inside its own organization: mail
 // from anyone else still goes out to the real mailbox.
 func (s *Server) hostedAddress(tenant, email string) (bool, error) {
-	var userID string
-	var unvouched bool
-	err := s.st.DB.QueryRow(`SELECT user_id, unvouched FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&userID, &unvouched)
-	if errors.Is(err, sql.ErrNoRows) {
+	userID, _, unvouched, err := store.AddressByEmail(context.TODO(), s.st.DB, email)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil || !unvouched {
