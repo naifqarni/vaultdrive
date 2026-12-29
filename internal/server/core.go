@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -94,26 +95,18 @@ func (s *Server) authenticate(c *ctx) error {
 	}
 	// One read: the session, its previous token pair, its limit, and what
 	// the organization's two-factor requirement needs (org_2fa_enforce.go).
-	var userID, tenantID, limit string
-	var suspended, memberState, held, byAdmin int64
-	var t sessionTokens
-	var p twoFactorPolicyRow
-	var st sessionState
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		s.created, s.last_seen, COALESCE(l.kind,''), u.suspended, COALESCE((SELECT md.state FROM org_members md WHERE md.user_id=s.user_id AND md.state=? LIMIT 1), ?),
-		COALESCE((SELECT si.limit_pending FROM session_info si WHERE si.uid=s.uid), 0),
-		COALESCE((SELECT si.by_admin FROM session_info si WHERE si.uid=s.uid), 0),
-		`+twoFactorPolicyColumns+`
-		FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid
-		LEFT JOIN org_members m ON m.user_id=s.user_id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
-		WHERE s.uid=?`, memberStateDisabled, memberStateEnabled, uid).
-		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &st.created, &st.lastSeen, &limit, &suspended, &memberState, &held, &byAdmin}, p.dest()...)...)
-	if errors.Is(err, sql.ErrNoRows) {
+	rs, err := store.GetRequestSession(c.Context(), s.st.DB, uid, memberStateDisabled, memberStateEnabled)
+	if errors.Is(err, store.ErrNotFound) {
 		return unauthorized
 	}
 	if err != nil {
 		return err
 	}
+	userID, tenantID, limit := rs.UserID, rs.TenantID, rs.Limit
+	suspended, memberState, held, byAdmin := rs.Suspended, rs.MemberState, rs.Held, rs.ByAdmin
+	t := fromStoreTokens(rs.Tokens)
+	p := fromStorePolicy(rs.Policy)
+	st := sessionState{created: rs.Created, lastSeen: rs.LastSeen}
 	ok, current := t.checkAccess(token, store.Now())
 	if !ok {
 		return unauthorized
@@ -213,9 +206,14 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		if s.authenticate(c) != nil {
 			return nil, errBadInput
 		}
-		if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
+		name, err := store.UserName(c.Context(), c.db(), c.userID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				err = fmt.Errorf("user %s: %w", c.userID, sql.ErrNoRows) // signed in: the account is there
+			}
 			return nil, err
 		}
+		req.Username = name
 	}
 	reauth := c.userID != ""
 	userID, salt, verifier, err := s.lookupLoginFor(c, req.Username)
@@ -416,7 +414,7 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 		return nil, "", err
 	}
 	if persistent {
-		if _, err := c.db().Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+		if err := store.SetSessionPersistent(c.Context(), c.db(), uid, true); err != nil {
 			return nil, "", err
 		}
 	}
@@ -477,18 +475,17 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 		req.RefreshToken, fromCookie = refreshCookieToken(c.r, req.UID), true
 	}
 	table := "sessions"
-	var n int
-	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM guest_sessions WHERE uid=?`, req.UID).Scan(&n); err != nil {
+	guest, err := store.IsGuestSession(c.Context(), c.db(), req.UID)
+	if err != nil {
 		return nil, err
 	}
-	if n > 0 {
+	if guest {
 		table = "guest_sessions"
 	} else {
 		// A session is renewed only where it may be used (authenticate):
 		// left as it is, so that it still works on its own address.
-		var tenant string
-		err := c.db().QueryRowContext(c.Context(), `SELECT u.tenant_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, req.UID).Scan(&tenant)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		tenant, err := store.SessionTenant(c.Context(), c.db(), req.UID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
 		if err == nil && !s.tenantMayUseHost(c.r, tenant) {
@@ -530,40 +527,32 @@ func (s *Server) authLogout(c *ctx) (J, error) {
 // usedSpace is the number of stored bytes on all volumes of a user. An
 // organization's shared drive has its own allowance and is not counted,
 // whoever holds it.
-func (s *Server) usedSpace(q interface {
-	QueryRow(string, ...any) *sql.Row
-}, userID string) (int64, error) {
-	var n int64
-	// volume_usage is kept by triggers on blocks (migration 0006).
-	err := q.QueryRow(`SELECT COALESCE(SUM(u.bytes),0) FROM volume_usage u JOIN volumes v ON v.id=u.volume_id
-		WHERE v.user_id=? AND v.org_id=''`, userID).Scan(&n)
-	return n, err
+//
+// context.TODO(): inside a transaction the read keeps its scope.
+func (s *Server) usedSpace(q store.Querier, userID string) (int64, error) {
+	return store.UsedSpace(context.TODO(), q, userID)
 }
 
 // volumeSpace is the storage used and allowed where a volume's bytes are
 // counted: the volume itself for an organization's shared drive, and
 // otherwise everything its owner stores.
-func (s *Server) volumeSpace(q interface {
-	QueryRow(string, ...any) *sql.Row
-}, volumeID string) (used, maxSpace int64, err error) {
-	var userID, orgID string
-	if err := q.QueryRow(`SELECT user_id, org_id, max_space FROM volumes WHERE id=?`, volumeID).Scan(&userID, &orgID, &maxSpace); err != nil {
-		return 0, 0, err
+func (s *Server) volumeSpace(q store.Querier, volumeID string) (used, maxSpace int64, err error) {
+	used, maxSpace, err = store.VolumeSpace(context.TODO(), q, volumeID)
+	if errors.Is(err, store.ErrNotFound) {
+		// The volume or its owner went: callers treat it as a failed
+		// read, never as "not found" for the request.
+		err = fmt.Errorf("volume space: %s: %w", volumeID, sql.ErrNoRows)
 	}
-	if orgID != "" {
-		err := q.QueryRow(`SELECT COALESCE(SUM(bytes),0) FROM volume_usage WHERE volume_id=?`, volumeID).Scan(&used)
-		return used, maxSpace, err
-	}
-	if err := q.QueryRow(`SELECT max_space FROM users WHERE id=?`, userID).Scan(&maxSpace); err != nil {
-		return 0, 0, err
-	}
-	used, err = s.usedSpace(q, userID)
 	return used, maxSpace, err
 }
 
+// primaryEmail is the first address of a user; sql.ErrNoRows when it has
+// none.
 func (s *Server) primaryEmail(userID string) (string, error) {
-	var email string
-	err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord LIMIT 1`, userID).Scan(&email)
+	email, err := store.FirstAddressEmail(context.TODO(), s.st.DB, userID)
+	if err == nil && email == "" {
+		err = sql.ErrNoRows
+	}
 	return publicEmail(email), err
 }
 
@@ -582,13 +571,14 @@ func (s *Server) getUser(c *ctx) (J, error) {
 
 // userJSON is the User object of core/v4/users and of core events.
 func (s *Server) userJSON(q querier, userID string) (J, error) {
-	var name, display string
-	var maxSpace, created int64
-	var sso, ssoTemporary bool
-	if err := q.QueryRow(`SELECT name, display_name, max_space, created, sso, sso_temporary FROM users WHERE id=?`, userID).
-		Scan(&name, &display, &maxSpace, &created, &sso, &ssoTemporary); err != nil {
+	prof, err := store.GetUserProfile(context.TODO(), q, userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			err = fmt.Errorf("user %s: %w", userID, sql.ErrNoRows)
+		}
 		return nil, err
 	}
+	name, display, maxSpace, created, sso, ssoTemporary := prof.Name, prof.DisplayName, prof.MaxSpace, prof.Created, prof.SSO, prof.SSOTemporary
 	email, err := s.primaryEmail(userID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err // a freshly signed-up user has no address yet
@@ -597,24 +587,15 @@ func (s *Server) userJSON(q querier, userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(`SELECT id, private_key, is_primary, active FROM user_keys WHERE user_id=? ORDER BY active DESC, is_primary DESC`, userID)
+	ukeys, err := store.AccountUserKeys(context.TODO(), q, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	keys := []J{}
-	for rows.Next() {
-		var id, pk string
-		var primary, active int
-		if err := rows.Scan(&id, &pk, &primary, &active); err != nil {
-			return nil, err
-		}
+	for _, k := range ukeys {
 		// Inactive: replaced by a password reset, still locked with the
 		// old password (account_reset_email.go).
-		keys = append(keys, J{"ID": id, "Version": 3, "Primary": primary, "Active": active, "PrivateKey": pk, "RecoverySecret": nil, "RecoverySecretSignature": nil})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+		keys = append(keys, J{"ID": k.ID, "Version": 3, "Primary": k.Primary, "Active": k.Active, "PrivateKey": k.PrivateKey, "RecoverySecret": nil, "RecoverySecretSignature": nil})
 	}
 	if err := s.addRecoverySecrets(userID, keys); err != nil {
 		return nil, err
@@ -672,49 +653,26 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 // addressList is the caller's addresses with their keys, as GET
 // /core/v4/addresses and the core event loop show them.
 func (s *Server) addressList(c *ctx) ([]J, error) {
-	rows, err := c.db().Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
-		COALESCE(st.display_name,''), COALESCE(st.signature,''), ik.key_id IS NULL, COALESCE(k.flags, 3)
-		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id LEFT JOIN address_settings st ON st.address_id=a.id
-		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
-		WHERE a.user_id=? ORDER BY a.ord, `+addressKeyOrder, c.userID)
+	addrs, err := store.AccountAddresses(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	byID := map[string]J{}
-	for rows.Next() {
-		var id, email, display, addrSig string
-		var ord int
-		var kid, priv, pub, token, sig sql.NullString
-		var primary sql.NullInt64
-		var active bool
-		var flags int
-		if err := rows.Scan(&id, &email, &ord, &kid, &priv, &pub, &token, &sig, &primary, &display, &addrSig, &active, &flags); err != nil {
-			return nil, err
+	for _, ad := range addrs {
+		a := J{
+			"ID": ad.ID, "Email": publicEmail(ad.Email), "Send": 1, "Receive": 1, "Status": 1, "Type": 1, "Order": ad.Order, "Priority": ad.Order,
+			"DisplayName": ad.DisplayName, "Signature": ad.Signature, "HasKeys": 0, "ProtonMX": false, "ConfirmationState": 1,
+			"DomainID": nil, "CatchAll": false, "SignedKeyList": nil, "Keys": []J{},
 		}
-		a := byID[id]
-		if a == nil {
-			a = J{
-				"ID": id, "Email": publicEmail(email), "Send": 1, "Receive": 1, "Status": 1, "Type": 1, "Order": ord, "Priority": ord,
-				"DisplayName": display, "Signature": addrSig, "HasKeys": 0, "ProtonMX": false, "ConfirmationState": 1,
-				"DomainID": nil, "CatchAll": false, "SignedKeyList": nil, "Keys": []J{},
-			}
-			byID[id] = a
-			out = append(out, a)
-		}
-		if kid.Valid {
+		for _, k := range ad.Keys {
 			a["HasKeys"] = 1
 			a["Keys"] = append(a["Keys"].([]J), J{
-				"ID": kid.String, "Version": 3, "Primary": primary.Int64, "Active": boolInt(active), "Flags": keyFlags(active) & flags,
-				"PrivateKey": priv.String, "PublicKey": pub.String, "Token": token.String, "Signature": sig.String,
+				"ID": k.ID, "Version": 3, "Primary": k.Primary, "Active": boolInt(k.Active), "Flags": keyFlags(k.Active) & k.Flags,
+				"PrivateKey": k.PrivateKey, "PublicKey": k.PublicKey, "Token": k.Token, "Signature": k.Signature,
 			})
 		}
+		out = append(out, a)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
 	for _, a := range out {
 		if a["SignedKeyList"], err = latestSKL(s.st.DB, a["ID"].(string)); err != nil {
 			return nil, err
@@ -747,30 +705,24 @@ func (s *Server) addressList(c *ctx) ([]J, error) {
 const addressTypeExternal = 5
 
 func (s *Server) getSalts(c *ctx) (J, error) {
-	var keySalt string
-	if err := c.db().QueryRow(`SELECT key_salt FROM users WHERE id=?`, c.userID).Scan(&keySalt); err != nil {
-		return nil, err
-	}
-	rows, err := c.db().Query(`SELECT id, old_key_salt FROM user_keys WHERE user_id=? ORDER BY active DESC, is_primary DESC`, c.userID)
+	keySalt, ks, err := store.KeySalts(c.Context(), c.db(), c.userID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			err = fmt.Errorf("key salts of %s: %w", c.userID, sql.ErrNoRows) // signed in: the account is there
+		}
 		return nil, err
 	}
-	defer rows.Close()
 	salts := []J{}
-	for rows.Next() {
-		var id, old string
-		if err := rows.Scan(&id, &old); err != nil {
-			return nil, err
-		}
+	for _, k := range ks {
 		// A key a password reset replaced is still locked with the old
 		// password, under the old salt.
 		salt := keySalt
-		if old != "" {
-			salt = old
+		if k.OldSalt != "" {
+			salt = k.OldSalt
 		}
-		salts = append(salts, J{"ID": id, "KeySalt": salt})
+		salts = append(salts, J{"ID": k.ID, "KeySalt": salt})
 	}
-	return J{"KeySalts": salts}, rows.Err()
+	return J{"KeySalts": salts}, nil
 }
 
 // getPublicKeys returns the public address keys of an account the caller may
@@ -786,30 +738,17 @@ func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	if !found {
 		return nil, errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
 	}
-	rows, err := c.db().Query(`SELECT k.public_key, ik.key_id IS NULL, k.flags FROM address_keys k
-		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
-		WHERE k.address_id=? ORDER BY `+addressKeyOrder, addrID)
+	pubs, err := store.AddressPublicKeysOf(c.Context(), c.db(), addrID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	keys := []J{}
-	for rows.Next() {
-		var pub string
-		var active bool
-		var flags int
-		if err := rows.Scan(&pub, &active, &flags); err != nil {
-			return nil, err
-		}
-		keys = append(keys, J{"Flags": keyFlags(active) & flags, "PublicKey": pub, "Source": 0})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, k := range pubs {
+		keys = append(keys, J{"Flags": keyFlags(k.Active) & k.Flags, "PublicKey": k.PublicKey, "Source": 0})
 	}
 	if len(keys) == 0 {
 		return nil, errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
 	}
-	rows.Close()
 	skl, err := latestSKL(s.st.DB, addrID)
 	if err != nil {
 		return nil, err

@@ -240,12 +240,10 @@ type twoFactorPolicyRow struct {
 	orgSettings string
 }
 
-// twoFactorPolicyColumns are the columns of a twoFactorPolicyRow, from users
-// u, org_members m and organizations o joined as in twoFactorPolicyOf.
-const twoFactorPolicyColumns = `u.sso, COALESCE(m.role,0), COALESCE(m.created,0), COALESCE(m.two_factor_grace_from,0), COALESCE(m.two_factor_reset,0), COALESCE(o.settings,'')`
-
-func (p *twoFactorPolicyRow) dest() []any {
-	return []any{&p.sso, &p.role, &p.memberCreated, &p.graceFrom, &p.reset, &p.orgSettings}
+// fromStorePolicy is a policy row as the store reads it.
+func fromStorePolicy(p store.TwoFactorPolicy) twoFactorPolicyRow {
+	return twoFactorPolicyRow{sso: p.SSO, role: p.Role, memberCreated: p.MemberCreated, graceFrom: p.GraceFrom,
+		reset: p.Reset, orgSettings: p.OrgSettings}
 }
 
 // twoFactorLimit is the limit the organization's requirement puts on a
@@ -297,14 +295,14 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 // database error is returned, so that no caller reads a failed read as "no
 // requirement" and lets a locked-out member through.
 func (s *Server) twoFactorPolicyOf(ctx context.Context, userID string) (twoFactorPolicyRow, error) {
-	var p twoFactorPolicyRow
-	err := s.st.DB.QueryRowContext(ctx, `SELECT `+twoFactorPolicyColumns+`
-		FROM users u LEFT JOIN org_members m ON m.user_id=u.id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
-		WHERE u.id=?`, userID).Scan(p.dest()...)
-	if errors.Is(err, sql.ErrNoRows) {
+	p, err := store.GetTwoFactorPolicy(ctx, s.st.DB, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return twoFactorPolicyRow{}, nil
 	}
-	return p, err
+	if err != nil {
+		return twoFactorPolicyRow{}, err
+	}
+	return fromStorePolicy(p), nil
 }
 
 // effectiveLimit is the limit of a session as authenticate sees it: the
