@@ -90,6 +90,8 @@ func AddAccess(ctx context.Context, q *sql.Tx, a *DelegatedAccess, limit int) (o
 	if err := LockContext(ctx, q, "recovery-contacts:"+a.Source); err != nil {
 		return false, "", err
 	}
+	// Transactions are READ COMMITTED: counted after the lock, this sees
+	// what another request that held it committed.
 	var n, same int
 	if err := q.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE target_user_id=?) FROM delegated_accesses WHERE source_user_id=?`,
 		a.Target, a.Source).Scan(&n, &same); err != nil {
@@ -126,12 +128,21 @@ func DeleteAccess(ctx context.Context, q Querier, id, userID string) (bool, erro
 	return oneRow(res, err)
 }
 
-// SetAccessState moves an access the account is on either side of from
-// one state to another, dropping any token. recoverable is the new
-// recoverable_time (nil to clear it). It reports whether it moved.
-func SetAccessState(ctx context.Context, q Querier, id, userID string, from, to int, recoverable any, now int64) (bool, error) {
+// ResetAccess moves an access the account is on either side of from state
+// from to enabled, ending any request for help. It reports whether it
+// moved.
+func ResetAccess(ctx context.Context, q Querier, id, userID string, from, enabled int, now int64) (bool, error) {
+	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=NULL, updated=?
+		WHERE id=? AND state=? AND (source_user_id=? OR target_user_id=?)`, enabled, now, id, from, userID, userID)
+	return oneRow(res, err)
+}
+
+// AskAccess is the owner's request for help: it moves one of the owner's
+// accesses from state from to recoverable, without a token yet. It reports
+// whether it moved.
+func AskAccess(ctx context.Context, q Querier, id, owner string, from, recoverable int, now int64) (bool, error) {
 	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=?, updated=?
-		WHERE id=? AND state=? AND (source_user_id=? OR target_user_id=?)`, to, recoverable, now, id, from, userID, userID)
+		WHERE id=? AND state=? AND source_user_id=?`, recoverable, now, now, id, from, owner)
 	return oneRow(res, err)
 }
 

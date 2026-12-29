@@ -123,10 +123,10 @@ func TestRecoveryContacts(t *testing.T) {
 		t.Fatal("not this access's contact")
 	}
 	// Ask for help, answer, and the owner's renewal ends it.
-	if ok, err := SetAccessState(ctx, q, "d1", "u9", 1, 2, int64(5), 5); err != nil || ok {
-		t.Fatalf("a stranger moved it: %v %v", ok, err)
+	if ok, err := AskAccess(ctx, q, "d1", "u2", 1, 2, 5); err != nil || ok {
+		t.Fatalf("the contact asked: %v %v", ok, err)
 	}
-	if ok, err := SetAccessState(ctx, q, "d1", "u1", 1, 2, int64(5), 5); err != nil || !ok {
+	if ok, err := AskAccess(ctx, q, "d1", "u1", 1, 2, 5); err != nil || !ok {
 		t.Fatalf("ask: %v %v", ok, err)
 	}
 	if ok, _ := SetRecoveryToken(ctx, q, "d1", "u1", "rt", 2, 6); ok {
@@ -146,6 +146,15 @@ func TestRecoveryContacts(t *testing.T) {
 	}
 	if a, _ := GetAccess(ctx, q, "d1", "u1", AccessOwner); a.State != 1 || a.RecoveryToken.Valid || a.RecoverableTime.Valid || a.UserKeys != "[1]" {
 		t.Fatalf("after renewal: %+v", a)
+	}
+	if ok, err := AskAccess(ctx, q, "d1", "u1", 1, 2, 9); err != nil || !ok {
+		t.Fatalf("ask again: %v %v", ok, err)
+	}
+	if ok, _ := ResetAccess(ctx, q, "d1", "u9", 2, 1, 9); ok {
+		t.Fatal("a stranger reset it")
+	}
+	if ok, err := ResetAccess(ctx, q, "d1", "u2", 2, 1, 9); err != nil || !ok {
+		t.Fatalf("the contact declines: %v %v", ok, err)
 	}
 	if err := ForceAccessState(ctx, q, "d1", 0, 9); err != nil {
 		t.Fatal(err)

@@ -546,7 +546,7 @@ func (s *Server) resetAccess(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		ok, err := store.SetAccessState(context.TODO(), tx, a.id, c.userID, accessStateRecoverable, accessStateEnabled, nil, store.Now())
+		ok, err := store.ResetAccess(context.TODO(), tx, a.id, c.userID, accessStateRecoverable, accessStateEnabled, store.Now())
 		if err != nil {
 			return err
 		}
@@ -604,7 +604,7 @@ func (s *Server) askRecovery(c *ctx) (J, error) {
 	}
 	now := store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		ok, err := store.SetAccessState(context.TODO(), tx, a.id, c.userID, accessStateEnabled, accessStateRecoverable, now, now)
+		ok, err := store.AskAccess(context.TODO(), tx, a.id, c.userID, accessStateEnabled, accessStateRecoverable, now)
 		if err != nil {
 			return err
 		}
