@@ -15,19 +15,20 @@ import (
 type SyncLog struct {
 	table  string
 	stream string // column naming the stream
-	Prefix string // of the stream's key in event_floors
+	prefix string // of the stream's key in event_floors
 	keep   string // condition on e: the rows that must stay apart from age
 }
 
-// The sync event logs.
+// The sync event logs. Their fields can't be set outside this package, so
+// the SQL they hold is always one of these.
 var (
-	DriveSyncLog = SyncLog{table: "events", stream: "volume_id", Prefix: "v:",
+	DriveSyncLog = SyncLog{table: "events", stream: "volume_id", prefix: "v:",
 		keep: `e.id = (SELECT MAX(x.id) FROM events x WHERE x.volume_id=e.volume_id)
 			OR (e.id = (SELECT MAX(y.id) FROM events y WHERE y.volume_id=e.volume_id AND y.link_id=e.link_id)
 				AND EXISTS (SELECT 1 FROM links l WHERE l.volume_id=e.volume_id AND l.id=e.link_id))`}
-	CoreSyncLog = SyncLog{table: "user_events", stream: "user_id", Prefix: "u:",
+	CoreSyncLog = SyncLog{table: "user_events", stream: "user_id", prefix: "u:",
 		keep: `e.id = (SELECT MAX(x.id) FROM user_events x WHERE x.user_id=e.user_id)`}
-	CalendarSyncLog = SyncLog{table: "calendar_model_events", stream: "calendar_id", Prefix: "c:",
+	CalendarSyncLog = SyncLog{table: "calendar_model_events", stream: "calendar_id", prefix: "c:",
 		keep: `e.id = (SELECT MAX(x.id) FROM calendar_model_events x WHERE x.calendar_id=e.calendar_id)`}
 )
 
@@ -76,7 +77,7 @@ func (l SyncLog) Prunable(ctx context.Context, q Querier, after, end, cutoff int
 func (l SyncLog) RaiseFloor(ctx context.Context, q Querier, stream string, floor int64) error {
 	_, err := q.ExecContext(ctxWrite(ctx), `INSERT INTO event_floors(stream, floor_id) VALUES(?,?)
 		ON CONFLICT(stream) DO UPDATE SET floor_id = CASE WHEN excluded.floor_id > event_floors.floor_id
-			THEN excluded.floor_id ELSE event_floors.floor_id END`, l.Prefix+stream, floor)
+			THEN excluded.floor_id ELSE event_floors.floor_id END`, l.prefix+stream, floor)
 	return err
 }
 
@@ -96,7 +97,7 @@ func (l SyncLog) Delete(ctx context.Context, q Querier, ids []any) (int64, error
 // Floor is the highest event ID deleted from a stream, 0 when none was.
 func (l SyncLog) Floor(ctx context.Context, q Querier, stream string) (int64, error) {
 	var floor int64
-	err := q.QueryRowContext(ctx, `SELECT floor_id FROM event_floors WHERE stream=?`, l.Prefix+stream).Scan(&floor)
+	err := q.QueryRowContext(ctx, `SELECT floor_id FROM event_floors WHERE stream=?`, l.prefix+stream).Scan(&floor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -205,6 +206,9 @@ func PruneExpired(ctx context.Context, q Querier, now int64) (int64, error) {
 		`DELETE FROM org_join_tokens WHERE expires < ? AND sent_at <> 0`,
 		`DELETE FROM search_leases WHERE deadline < ?`, // misc.go: a lease past its deadline is ignored
 	} {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
 		res, err := q.ExecContext(ctxWrite(ctx), s, now)
 		if err != nil {
 			return total, err

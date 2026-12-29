@@ -77,7 +77,10 @@ func TestRetention(t *testing.T) {
 	if n, err := DeleteDeadGuestSessions(gone, q, 0, 0, 0, 10); err != nil || n != 0 {
 		t.Fatalf("guests = %d, %v", n, err)
 	}
-	if _, err := PruneExpired(gone, q, 10); err != nil {
+	if _, err := PruneExpired(gone, q, 10); err == nil {
+		t.Fatal("expired-row pruning went on after its context ended")
+	}
+	if _, err := PruneExpired(ctx, q, 10); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := PruneActivity(gone, q, 10, 100); err == nil {
