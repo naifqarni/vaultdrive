@@ -36,7 +36,7 @@ func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
 	if base := s.orgSiteURLOrServer(ctx, orgID); base != "" {
 		out["CallbackURL"] = ssoRedirectURI(appURLFrom(base, "account"))
 	}
-	p, err := scanSSOProvider(s.st.DB.QueryRowContext(ctx, `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, orgID))
+	p, err := ssoProviderOf(ctx, s.st.DB, orgID, false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -92,7 +92,7 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	case clientID == "" || len(clientID) > 255 || len(req.ClientSecret) > 1024:
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The client ID is required")
 	}
-	current, err := scanSSOProvider(c.db().QueryRowContext(c.r.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, org.id))
+	current, err := ssoProviderOf(c.r.Context(), c.db(), org.id, false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization. Ask the server's operator to set its email domain first")
 	}
