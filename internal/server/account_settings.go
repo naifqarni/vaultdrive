@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -118,9 +119,8 @@ func (s *Server) loadSettings(userID string) (J, error) {
 // adds no two-factor or reset-availability fields.
 func storedSettings(q querier, userID string) (out, saved J, err error) {
 	out, saved = defaultSettings(), J{}
-	var raw string
-	err = q.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	raw, err := store.UserSettingsData(context.TODO(), q, userID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, nil, err
 	}
 	if err == nil {
@@ -141,14 +141,13 @@ func storedSettings(q querier, userID string) (out, saved J, err error) {
 func (s *Server) saveSetting(userID, key string, value any) (J, error) {
 	var res J
 	err := s.st.TxContext(store.WithLocks(context.Background(), "user:"+userID), func(tx *sql.Tx) error {
-		var raw string
 		saved := J{}
-		err := tx.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
+		raw, err := store.UserSettingsData(context.TODO(), tx, userID)
 		if err == nil {
 			if err := json.Unmarshal([]byte(raw), &saved); err != nil {
 				return err
 			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		saved[key] = value
@@ -156,9 +155,7 @@ func (s *Server) saveSetting(userID, key string, value any) (J, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO user_settings(user_id,data) VALUES(?,?)
-			ON CONFLICT(user_id) DO UPDATE SET data=excluded.data`, userID, string(b))
-		return err
+		return store.SaveUserSettingsData(context.TODO(), tx, userID, string(b))
 	})
 	if err != nil {
 		return nil, err
@@ -410,7 +407,7 @@ func (s *Server) updateResetOptIn(o resetOptIn) handler {
 		m["Reset"] = *req.Reset
 		delete(m, "VDResetAvailable")
 		// Turning it off, or on again, voids any code sent before.
-		if _, err := c.db().Exec(`DELETE FROM password_reset_codes WHERE user_id=? AND channel=?`, c.userID, o.channel); err != nil {
+		if err := store.DeleteResetCodeOn(c.Context(), c.db(), c.userID, o.channel); err != nil {
 			return nil, err
 		}
 		if _, err := s.saveSetting(c.userID, o.key, *req.Reset == 1); err != nil {
@@ -434,8 +431,11 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 	if !usernameRE.MatchString(req.Username) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
 	}
-	var name string
-	if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
+	name, err := store.UserName(c.Context(), c.db(), c.userID)
+	if errors.Is(err, store.ErrNotFound) {
+		err = fmt.Errorf("no account %s for a signed-in session", c.userID)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if !strings.Contains(name, "@") {
@@ -446,7 +446,7 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 	} else if taken {
 		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 	}
-	if _, err := c.db().Exec(`UPDATE users SET name=? WHERE id=?`, req.Username, c.userID); err != nil {
+	if err := store.SetUserName(c.Context(), c.db(), c.userID, req.Username); err != nil {
 		if store.IsUniqueViolation(err) {
 			return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 		}
@@ -491,9 +491,8 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	req := body.addressKeyInput
-	var existing int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id
-		WHERE k.address_id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&existing); err != nil {
+	existing, err := store.AddressKeyCount(c.Context(), c.db(), c.userID, req.AddressID)
+	if err != nil {
 		return nil, err
 	}
 	if existing > 0 {
@@ -502,7 +501,7 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 		}
 	}
 	var id string
-	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
 		if id, err = s.insertAddressKey(tx, c.userID, req); err != nil {
 			return err
@@ -530,24 +529,14 @@ func (s *Server) orderAddresses(c *ctx) (J, error) {
 		return nil, err
 	}
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+		ok, err := store.OrderAddresses(context.TODO(), tx, c.userID, req.AddressIDs)
+		if err != nil {
 			return err
 		}
-		if n != len(req.AddressIDs) {
+		if !ok {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Every address must be listed once")
 		}
-		for i, id := range req.AddressIDs {
-			res, err := tx.Exec(`UPDATE addresses SET ord=? WHERE id=? AND user_id=? AND ord<>-1`, -1-i, id, c.userID)
-			if err != nil {
-				return err
-			}
-			if m, _ := res.RowsAffected(); m == 0 {
-				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Every address must be listed once")
-			}
-		}
-		_, err := tx.Exec(`UPDATE addresses SET ord=-ord WHERE user_id=?`, c.userID)
-		return err
+		return nil
 	})
 	return J{}, err
 }
