@@ -1,10 +1,12 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Session-based account recovery: a user who is still signed in somewhere
@@ -47,17 +49,14 @@ type sessionRecovery struct {
 // sessionRecoveryOf returns the recovery of a user with its current state,
 // or nil when there is none or its reset window has passed.
 func (s *Server) sessionRecoveryOf(userID string) (*sessionRecovery, error) {
-	var r sessionRecovery
-	var reason sql.NullInt64
-	err := s.st.DB.QueryRow(`SELECT state, reason, start_time, end_time, uid FROM session_recovery WHERE user_id=?`, userID).
-		Scan(&r.state, &reason, &r.start, &r.end, &r.uid)
-	if errors.Is(err, sql.ErrNoRows) {
+	row, err := store.GetSessionRecovery(context.TODO(), s.st.DB, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	r.reason = int(reason.Int64)
+	r := sessionRecovery{state: row.State, reason: int(row.Reason.Int64), start: row.Start, end: row.End, uid: row.UID}
 	now := time.Now().Unix()
 	if now > r.end+int64(sessionRecoveryWindow.Seconds()) {
 		return nil, nil
@@ -86,9 +85,7 @@ func (s *Server) accountRecoveryJSON(userID, uid string) (any, error) {
 
 // cancelSessionRecovery ends a pending recovery of a user, if there is one.
 func (s *Server) cancelSessionRecovery(userID string, reason int) error {
-	_, err := s.st.DB.Exec(`UPDATE session_recovery SET state=?, reason=? WHERE user_id=? AND state=?`,
-		recoveryStateCancelled, reason, userID, recoveryStateGrace)
-	return err
+	return store.EndSessionRecoveryIf(context.TODO(), s.st.DB, userID, recoveryStateGrace, recoveryStateCancelled, reason)
 }
 
 func (s *Server) startSessionRecovery(c *ctx) (J, error) {
@@ -99,8 +96,8 @@ func (s *Server) startSessionRecovery(c *ctx) (J, error) {
 	if v, _ := st["SessionAccountRecovery"].(float64); v != 1 && st["SessionAccountRecovery"] != 1 {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Account recovery is turned off for this account")
 	}
-	var keys int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&keys); err != nil {
+	keys, err := store.UserKeyCount(c.Context(), c.db(), c.userID)
+	if err != nil {
 		return nil, err
 	}
 	if keys == 0 {
@@ -118,10 +115,7 @@ func (s *Server) startSessionRecovery(c *ctx) (J, error) {
 		delay = defaultSessionRecoveryDelay
 	}
 	now := time.Now()
-	if _, err := c.db().Exec(`INSERT INTO session_recovery(user_id,state,reason,start_time,end_time,uid) VALUES(?,?,NULL,?,?,?)
-		ON CONFLICT(user_id) DO UPDATE SET state=excluded.state, reason=NULL, start_time=excluded.start_time,
-		end_time=excluded.end_time, uid=excluded.uid`,
-		c.userID, recoveryStateGrace, now.Unix(), now.Add(delay).Unix(), c.uid); err != nil {
+	if err := store.StartSessionRecovery(c.Context(), c.db(), c.userID, recoveryStateGrace, now.Unix(), now.Add(delay).Unix(), c.uid); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -139,9 +133,7 @@ func (s *Server) abortSessionRecovery(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	_, err := c.db().Exec(`UPDATE session_recovery SET state=?, reason=? WHERE user_id=? AND state=?`,
-		recoveryStateCancelled, recoveryReasonCancelled, c.userID, recoveryStateGrace)
-	if err != nil {
+	if err := store.EndSessionRecoveryIf(c.Context(), c.db(), c.userID, recoveryStateGrace, recoveryStateCancelled, recoveryReasonCancelled); err != nil {
 		return nil, err
 	}
 	res := J{}

@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // The security notice after a recovery-phrase password reset.
@@ -81,14 +84,13 @@ func (s *Server) notifyPhraseReset(c *ctx, factorsRemoved bool, to []string) {
 func (s *Server) sendPhraseResetNotices(ev phraseResetEvent) {
 	ctx := context.Background()
 	db := s.st.DB
-	var name string
-	if err := db.QueryRowContext(ctx, `SELECT name FROM users WHERE id=?`, ev.userID).Scan(&name); err != nil {
+	name, err := store.UserName(ctx, db, ev.userID)
+	if err != nil {
 		s.log.Error("recovery phrase reset notice", "user", ev.userID, "err", err)
 		return
 	}
 	name = deviceLabel(publicEmail(name))
 	to := ev.to
-	var err error
 	brand := s.brand()
 	when := ev.when.UTC().Format("2 January 2006, 15:04 UTC")
 
@@ -97,13 +99,13 @@ func (s *Server) sendPhraseResetNotices(ev phraseResetEvent) {
 	// its own) has nobody else to tell.
 	var orgID, orgName string
 	var admins []string
-	if db.QueryRowContext(ctx, `SELECT o.id, o.name FROM org_members m JOIN organizations o ON o.id=m.org_id
-		WHERE m.user_id=? AND m.state=1`, ev.userID).Scan(&orgID, &orgName) == nil {
-		admins, err = queryStrings(ctx, db, `SELECT user_id FROM org_members WHERE org_id=? AND role=2 AND state=1 AND user_id<>? LIMIT ?`,
-			orgID, ev.userID, phraseResetAdminsMax)
+	if orgID, orgName, err = store.ActiveOrgOf(ctx, db, ev.userID); err == nil {
+		admins, err = store.OtherOrgAdmins(ctx, db, orgID, ev.userID, phraseResetAdminsMax)
 		if err != nil {
 			s.log.Error("recovery phrase reset notice: administrators", "org", orgID, "err", err)
 		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.log.Error("recovery phrase reset notice: organization", "user", ev.userID, "err", err)
 	}
 
 	subject, body := phraseResetMail(brand, name, when, ev, len(admins) > 0)
