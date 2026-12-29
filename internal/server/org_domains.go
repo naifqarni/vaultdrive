@@ -774,6 +774,12 @@ func (s *Server) verifyOrgDomain(ctx context.Context, orgID string) (domain stri
 	if cerr := s.checkOrgDomain(ctx, domain); cerr != nil {
 		problem = cerr.Error()
 	}
+	// A check cut short (the operator's request went away, or the server is
+	// stopping) proves nothing: keep the last result rather than record a
+	// failure that would switch a working address off.
+	if err := ctx.Err(); err != nil {
+		return "", false, "", err
+	}
 	verified = problem == ""
 	if err = store.SetOrgDomainCheck(ctx, s.st.DB, orgID, domain, verified, store.Now(), problem); err != nil {
 		return
