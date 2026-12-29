@@ -75,14 +75,9 @@ func (s *Server) driveRoutes() {
 // member of the share.
 func (s *Server) shareEventScope(c *ctx) (string, error) {
 	shareID := c.r.PathValue("shareID")
-	var volumeID, owner string
-	err := c.db().QueryRow(`SELECT s.volume_id, v.user_id FROM shares s JOIN volumes v ON v.id=s.volume_id
-		WHERE s.id=? AND v.state=1`, shareID).Scan(&volumeID, &owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", errNotFound
-	}
+	volumeID, owner, err := store.ActiveShareVolume(c.Context(), c.db(), shareID)
 	if err != nil {
-		return "", err
+		return "", notFound(err)
 	}
 	if owner != c.userID {
 		if _, err := getMember(c.db(), shareID, c.userID); err != nil {
@@ -417,14 +412,14 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 		if id, ok := b.shareOf[l.ID]; ok {
 			shareID = id
 		} else {
-			err = sql.ErrNoRows
+			err = store.ErrNotFound
 		}
 	} else {
-		err = q.QueryRow(`SELECT id FROM shares WHERE volume_id=? AND link_id=? ORDER BY type LIMIT 1`, l.VolumeID, l.ID).Scan(&shareID)
+		shareID, err = store.LinkShare(context.TODO(), q, l.VolumeID, l.ID)
 	}
 	if err == nil {
 		sharing = J{"ShareID": shareID, "ShareURLID": nil}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
 	parentID := nullStr(l.ParentID)
@@ -439,13 +434,12 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 		if id := a.rootShares[l.ID]; id != "" {
 			rootShare = id
 		}
-		var passKP, nameKP sql.NullString
-		err := q.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, rootShare).Scan(&passKP, &nameKP)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		passKP, nameKP, err := store.ShareRootKeyPackets(context.TODO(), q, rootShare)
+		if err != nil {
 			return nil, err
 		}
-		nodePass = withKeyPacket(nodePass, passKP.String)
-		name = withKeyPacket(name, nameKP.String)
+		nodePass = withKeyPacket(nodePass, passKP)
+		name = withKeyPacket(name, nameKP)
 		if !a.public {
 			if membership, err = s.membershipJSON(q, a.userID, shareID); err != nil {
 				return nil, err
@@ -466,10 +460,9 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 			sharing.(J)["ShareURLID"] = urlID
 		}
 	} else if sharing != nil {
-		var urlID string
-		if err := q.QueryRow(`SELECT id FROM share_urls WHERE share_id=? LIMIT 1`, shareID).Scan(&urlID); err == nil {
+		if urlID, err := store.ShareURLOf(context.TODO(), q, shareID); err == nil {
 			sharing.(J)["ShareURLID"] = urlID
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
 	}
@@ -492,7 +485,7 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 	var total int64
 	if b != nil {
 		total = b.totalSize[l.ID]
-	} else if err := q.QueryRow(`SELECT COALESCE(SUM(size),0) FROM revisions WHERE link_id=? AND state IN (1,2)`, l.ID).Scan(&total); err != nil {
+	} else if total, err = store.FileStoredSize(context.TODO(), q, l.ID); err != nil {
 		return nil, err
 	}
 	file := J{
@@ -1649,9 +1642,11 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 	}
 	var shareRoot string
 	if onlyShare != "" {
-		if err := c.db().QueryRow(`SELECT link_id FROM shares WHERE id=?`, onlyShare).Scan(&shareRoot); err != nil {
+		sk, err := store.GetShareKeys(c.Context(), c.db(), onlyShare)
+		if err != nil {
 			return nil, err
 		}
+		shareRoot = sk.LinkID
 	}
 	events := []J{}
 	for _, e := range res["Events"].([]J) {
@@ -1717,15 +1712,14 @@ func isUnder(q querier, volumeID, linkID, root string) (bool, error) {
 		if cur == root {
 			return true, nil
 		}
-		var parent sql.NullString
-		err := q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent)
-		if errors.Is(err, sql.ErrNoRows) {
+		parent, _, err := store.LinkParent(context.TODO(), q, volumeID, cur)
+		if errors.Is(err, store.ErrNotFound) {
 			return false, nil
 		}
 		if err != nil {
 			return false, err
 		}
-		cur = parent.String
+		cur = parent
 	}
 	return false, nil
 }
@@ -1738,8 +1732,8 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	volumeID := a.volumeID
 	const pageSize = 500
 	since, perr := strconv.ParseInt(strings.TrimSpace(c.r.PathValue("eventID")), 10, 64)
-	var latest int64
-	if err := c.db().QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=?`, volumeID).Scan(&latest); err != nil {
+	latest, err := store.LatestVolumeEvent(c.Context(), c.db(), volumeID)
+	if err != nil {
 		return nil, err
 	}
 	reload := func() (J, error) {
@@ -1757,33 +1751,8 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	// Read the page first and close the rows before checking permissions:
 	// a query while the rows are open needs a second connection, and
 	// enough concurrent polls would exhaust the pool and deadlock.
-	type event struct {
-		id       int64
-		typ      int
-		linkID   string
-		parent   sql.NullString
-		trashed  bool
-		created  int64
-		isShared bool
-	}
-	rows, err := c.db().Query(`SELECT e.id, e.type, e.link_id, e.parent_id, e.trashed, e.created,
-		EXISTS(SELECT 1 FROM shares sh WHERE sh.link_id=e.link_id AND sh.type=2)
-		FROM events e WHERE e.volume_id=? AND e.id>? ORDER BY e.id LIMIT ?`,
-		volumeID, since, pageSize)
+	page, err := store.VolumeEventsAfter(c.Context(), c.db(), volumeID, since, pageSize)
 	if err != nil {
-		return nil, err
-	}
-	var page []event
-	for rows.Next() {
-		var e event
-		if err := rows.Scan(&e.id, &e.typ, &e.linkID, &e.parent, &e.trashed, &e.created, &e.isShared); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		page = append(page, e)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	// Retention deleted events after this cursor: reload everything. Read
@@ -1796,11 +1765,11 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	events := []J{}
 	last := since
 	for _, e := range page {
-		last = e.id
-		parent := e.parent
+		last = e.ID
+		parent := e.ParentID
 		if !a.owner {
 			// Members only hear about changes inside what was shared with them.
-			p, err := a.perms(c.db(), e.linkID)
+			p, err := a.perms(c.db(), e.LinkID)
 			if err == nil && p == 0 && parent.Valid {
 				p, err = a.perms(c.db(), parent.String)
 			}
@@ -1810,12 +1779,12 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 			if p == 0 {
 				continue
 			}
-			if a.roots[e.linkID] != 0 {
+			if a.roots[e.LinkID] != 0 {
 				parent = sql.NullString{}
 			}
 		}
-		events = append(events, J{"EventID": strconv.FormatInt(e.id, 10), "EventType": e.typ, "CreateTime": e.created,
-			"Link": J{"LinkID": e.linkID, "ParentLinkID": nullStr(parent), "IsShared": e.isShared, "IsTrashed": e.trashed}})
+		events = append(events, J{"EventID": strconv.FormatInt(e.ID, 10), "EventType": e.Type, "CreateTime": e.Created,
+			"Link": J{"LinkID": e.LinkID, "ParentLinkID": nullStr(parent), "IsShared": e.Shared, "IsTrashed": e.Trashed}})
 	}
 	conv, err := s.convertibleExternal(c.db(), a)
 	if err != nil {
@@ -1829,35 +1798,23 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 // invitation whose invitee has since got an account (docs/server-behavior.md
 // 11.5). Only people who can manage the share are told, since they are the
 // ones who can turn it into a normal invitation.
-// convertibleExternalQuery lists a volume's invitations of people without an
-// account. Every volume event poll runs it, so it must find the volume's
-// shares by index (shares_volume), not read every share on the server.
-const convertibleExternalQuery = `SELECT s.id, s.link_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
-		JOIN volumes v ON v.id=s.volume_id
-		WHERE s.volume_id=? ORDER BY s.link_id LIMIT 2000`
+// convertibleExternalQuery is store.ConvertibleExternalSQL, for the query
+// plan test.
+const convertibleExternalQuery = store.ConvertibleExternalSQL
 
 func (s *Server) convertibleExternal(q querier, a *access) ([]J, error) {
 	out := []J{}
 	if a.public {
 		return out, nil
 	}
-	rows, err := q.Query(convertibleExternalQuery, a.volumeID)
+	invites, err := store.VolumeExternalInvites(context.TODO(), q, a.volumeID)
 	if err != nil {
 		return nil, err
 	}
 	type pair struct{ share, link, tenant, email string }
-	var all []pair
-	for rows.Next() {
-		var p pair
-		if err := rows.Scan(&p.share, &p.link, &p.tenant, &p.email); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		all = append(all, p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	all := make([]pair, 0, len(invites))
+	for _, e := range invites {
+		all = append(all, pair{e.ShareID, e.LinkID, e.Tenant, e.Email})
 	}
 	// Only invitees who now have an account the volume's organization can
 	// share with (external.go, externalState).
@@ -1893,8 +1850,8 @@ func (s *Server) convertibleExternal(q querier, a *access) ([]J, error) {
 
 // ownerEmail is the primary address of the owner of a volume.
 func (s *Server) ownerEmail(q querier, volumeID string) (string, error) {
-	var userID string
-	if err := q.QueryRow(`SELECT user_id FROM volumes WHERE id=?`, volumeID).Scan(&userID); err != nil {
+	userID, err := store.VolumeUser(context.TODO(), q, volumeID)
+	if err != nil {
 		return "", err
 	}
 	email, err := s.primaryEmail(userID)
@@ -1904,8 +1861,8 @@ func (s *Server) ownerEmail(q querier, volumeID string) (string, error) {
 	// An account its organization closed has no address left, but its
 	// files stay, shared with colleagues (org_share_succession.go): name
 	// it by the address it made the volume with.
-	var creator string
-	if err := q.QueryRow(`SELECT s.creator FROM volumes v JOIN shares s ON s.id=v.share_id WHERE v.id=?`, volumeID).Scan(&creator); err != nil {
+	creator, err := store.VolumeCreator(context.TODO(), q, volumeID)
+	if err != nil {
 		return "", err
 	}
 	return publicEmail(creator), nil
