@@ -1757,7 +1757,7 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	}
 	// Retention deleted events after this cursor: reload everything. Read
 	// after the page, so a deletion while it was read is noticed too.
-	if floor, err := eventFloor(c.db(), driveSyncLog.prefix, volumeID); err != nil {
+	if floor, err := eventFloor(c.Context(), c.db(), driveSyncLog, volumeID); err != nil {
 		return nil, err
 	} else if since < floor {
 		return reload()

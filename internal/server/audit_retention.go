@@ -41,7 +41,7 @@ func (s *Server) PruneLogs(ctx context.Context) (audit, activity int64, err erro
 		return
 	}
 	if keep := retention(s.cfg.ActivityRetention, DefaultActivityRetention); keep >= 0 {
-		activity, err = s.pruneWhere(ctx, "activity", `created < ?`, s.now().Add(-keep).Unix())
+		activity, err = store.PruneActivity(ctx, s.st.DB, s.now().Add(-keep).Unix(), pruneBatch)
 	}
 	return
 }

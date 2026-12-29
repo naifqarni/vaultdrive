@@ -1464,7 +1464,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	}
 	// Retention deleted entries after this cursor (retention.go): reload.
 	// Read after the page, so a deletion meanwhile is noticed.
-	if floor, err := eventFloor(c.db(), calendarSyncLog.prefix, calID); err != nil {
+	if floor, err := eventFloor(c.Context(), c.db(), calendarSyncLog, calID); err != nil {
 		return nil, err
 	} else if since < floor {
 		res["CalendarModelEventID"], res["Refresh"] = latest, calRefreshAll

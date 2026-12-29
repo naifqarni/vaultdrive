@@ -119,23 +119,10 @@ func (s *Server) Retain(ctx context.Context) (RetentionStats, error) {
 
 // --- Sync event logs ---------------------------------------------------
 
-// syncLog describes one sync event table.
-type syncLog struct {
-	table  string
-	stream string // column naming the stream
-	prefix string // of the stream's key in event_floors
-	keep   string // condition on e: the rows that must stay apart from age
-}
-
 var (
-	driveSyncLog = syncLog{table: "events", stream: "volume_id", prefix: "v:",
-		keep: `e.id = (SELECT MAX(x.id) FROM events x WHERE x.volume_id=e.volume_id)
-			OR (e.id = (SELECT MAX(y.id) FROM events y WHERE y.volume_id=e.volume_id AND y.link_id=e.link_id)
-				AND EXISTS (SELECT 1 FROM links l WHERE l.volume_id=e.volume_id AND l.id=e.link_id))`}
-	coreSyncLog = syncLog{table: "user_events", stream: "user_id", prefix: "u:",
-		keep: `e.id = (SELECT MAX(x.id) FROM user_events x WHERE x.user_id=e.user_id)`}
-	calendarSyncLog = syncLog{table: "calendar_model_events", stream: "calendar_id", prefix: "c:",
-		keep: `e.id = (SELECT MAX(x.id) FROM calendar_model_events x WHERE x.calendar_id=e.calendar_id)`}
+	driveSyncLog    = store.DriveSyncLog
+	coreSyncLog     = store.CoreSyncLog
+	calendarSyncLog = store.CalendarSyncLog
 )
 
 func (s *Server) eventRetention() time.Duration {
@@ -163,77 +150,54 @@ func (s *Server) pruneSyncEvents(ctx context.Context) (events, userEvents, calen
 // window in ID order, and raises the floor of every stream it deleted from
 // in the same transaction, so a reader never sees the rows gone without the
 // floor that tells it so.
-func (s *Server) pruneSyncLog(ctx context.Context, l syncLog, cutoff int64) (int64, error) {
+func (s *Server) pruneSyncLog(ctx context.Context, l store.SyncLog, cutoff int64) (int64, error) {
 	var total int64
 	after := int64(0)
 	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		var end sql.NullInt64
-		if err := s.st.DB.QueryRowContext(ctx, `SELECT MAX(id) FROM (SELECT id FROM `+l.table+` WHERE created < ? AND id > ? ORDER BY id LIMIT ?) w`,
-			cutoff, after, syncWindow).Scan(&end); err != nil {
+		end, ok, err := l.WindowEnd(ctx, s.st.DB, cutoff, after, syncWindow)
+		if err != nil {
 			return total, err
 		}
-		if !end.Valid {
+		if !ok {
 			return total, nil
 		}
 		var n int64
-		err := s.st.TxContext(store.WithLocks(ctx, "retention:"+l.table), func(tx *sql.Tx) error {
+		err = s.st.TxContext(store.WithLocks(ctx, "retention:"+l.Table()), func(tx *sql.Tx) error {
 			n = 0
-			rows, err := tx.QueryContext(ctx, `SELECT e.id, e.`+l.stream+` FROM `+l.table+` e
-				WHERE e.id > ? AND e.id <= ? AND e.created < ? AND NOT (`+l.keep+`)`, after, end.Int64, cutoff)
-			if err != nil {
+			events, err := l.Prunable(context.TODO(), tx, after, end, cutoff)
+			if err != nil || len(events) == 0 {
 				return err
 			}
-			var ids []any
+			ids := make([]any, 0, len(events))
 			floors := map[string]int64{}
-			for rows.Next() {
-				var id int64
-				var stream string
-				if err := rows.Scan(&id, &stream); err != nil {
-					rows.Close()
-					return err
-				}
-				ids = append(ids, id)
-				floors[stream] = max(floors[stream], id)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil || len(ids) == 0 {
-				return err
+			for _, e := range events {
+				ids = append(ids, e.ID)
+				floors[e.Stream] = max(floors[e.Stream], e.ID)
 			}
 			for stream, floor := range floors {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO event_floors(stream, floor_id) VALUES(?,?)
-					ON CONFLICT(stream) DO UPDATE SET floor_id = CASE WHEN excluded.floor_id > event_floors.floor_id
-						THEN excluded.floor_id ELSE event_floors.floor_id END`, l.prefix+stream, floor); err != nil {
+				if err := l.RaiseFloor(context.TODO(), tx, stream, floor); err != nil {
 					return err
 				}
 			}
-			res, err := tx.ExecContext(ctx, `DELETE FROM `+l.table+` WHERE id IN (`+placeholders(len(ids))+`)`, ids...)
-			if err != nil {
-				return err
-			}
-			n, _ = res.RowsAffected()
-			return nil
+			n, err = l.Delete(context.TODO(), tx, ids)
+			return err
 		})
 		if err != nil {
 			return total, err
 		}
 		total += n
-		after = end.Int64
+		after = end
 	}
 }
 
 // eventFloor is the highest event ID deleted from a stream: a cursor below
 // it has missed events. Readers check it after reading their page, so a
 // deletion that happened in between is noticed.
-func eventFloor(q querier, prefix, stream string) (int64, error) {
-	var floor int64
-	err := q.QueryRow(`SELECT floor_id FROM event_floors WHERE stream=?`, prefix+stream).Scan(&floor)
-	if err == sql.ErrNoRows {
-		return 0, nil
-	}
-	return floor, err
+func eventFloor(cx context.Context, q querier, l store.SyncLog, stream string) (int64, error) {
+	return l.Floor(cx, q, stream)
 }
 
 // --- Audit log -----------------------------------------------------------
@@ -243,26 +207,17 @@ func eventFloor(q querier, prefix, stream string) (int64, error) {
 // An organization under an active legal hold (org_holds.go) is reported as
 // forever.
 func (s *Server) auditRetentionOverrides(ctx context.Context) (map[string]time.Duration, error) {
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT id, audit_retention_days FROM organizations WHERE audit_retention_days<>0`)
+	days, err := store.OrgAuditRetentions(ctx, s.st.DB)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[string]time.Duration{}
-	for rows.Next() {
-		var id string
-		var days int64
-		if err := rows.Scan(&id, &days); err != nil {
-			return nil, err
-		}
+	for id, days := range days {
 		if days < 0 {
 			out[id] = -1
 		} else {
 			out[id] = time.Duration(days) * 24 * time.Hour
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	// A legal hold keeps the whole log (org_holds.go).
 	held, err := s.heldOrganizations(ctx)
@@ -294,25 +249,6 @@ func (s *Server) auditCutoffs(ctx context.Context) (auditCutoffs, error) {
 		cut.tenants[tenant] = cutoff(keep)
 	}
 	return cut, nil
-}
-
-// pruneWhere deletes the rows of table (a constant of this package) that
-// match where, in batches, so a first run on a large table does not hold
-// the database for long.
-func (s *Server) pruneWhere(ctx context.Context, table, where string, args ...any) (int64, error) {
-	var total int64
-	for {
-		res, err := s.st.DB.ExecContext(ctx, `DELETE FROM `+table+` WHERE id IN (SELECT id FROM `+table+` WHERE `+where+` ORDER BY id LIMIT ?)`,
-			append(args, pruneBatch)...)
-		if err != nil {
-			return total, err
-		}
-		n, _ := res.RowsAffected()
-		total += n
-		if n < pruneBatch {
-			return total, nil
-		}
-	}
 }
 
 // serverAuditRetentionDays is the server's audit retention in days, -1 for
@@ -359,8 +295,8 @@ func (s *Server) setOrgAuditRetention(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue,
 			"Keep the audit log for between "+strconv.Itoa(minOrgAuditRetentionDays)+" and "+strconv.Itoa(maxOrgAuditRetentionDays)+" days, -1 for forever, or 0 for the server's default")
 	}
-	var prev int64
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT audit_retention_days FROM organizations WHERE id=?`, org.id).Scan(&prev); err != nil {
+	prev, err := store.OrgAuditRetentionDays(c.Context(), s.st.DB, org.id)
+	if err != nil {
 		return nil, err
 	}
 	if was, now := s.effectiveAuditDays(prev), s.effectiveAuditDays(d); now >= 0 && (was < 0 || now < was) {
@@ -370,11 +306,11 @@ func (s *Server) setOrgAuditRetention(c *ctx) (J, error) {
 	}
 	// Only from the value the check above saw: a change made meanwhile
 	// may have made this one shorten the log without the password.
-	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET audit_retention_days=? WHERE id=? AND audit_retention_days=?`, d, org.id, prev)
+	changed, err := store.SetOrgAuditRetentionDays(c.Context(), s.st.DB, org.id, d, prev)
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if !changed {
 		return nil, errf(http.StatusConflict, codeNotAllowed, "The audit log retention was changed meanwhile. Reload and try again.")
 	}
 	s.auditEvent(c, org.id, "organization.audit_retention", "days="+strconv.FormatInt(d, 10)+",previous="+strconv.FormatInt(prev, 10))
@@ -383,31 +319,14 @@ func (s *Server) setOrgAuditRetention(c *ctx) (J, error) {
 
 // --- Sessions and expired tokens ------------------------------------------
 
-// deadSession selects sessions that a refresh would refuse (session_tokens.go)
-// and whose access token has run out: nothing can use them again.
-const deadSession = `(created < ? OR (CASE WHEN rotated_at > created THEN rotated_at ELSE created END) < ?) AND access_expires < ?`
-
 // pruneDeadSessions ends the sessions nothing can use again, with what hangs
 // off them (endSession), and deletes such guest sessions.
 func (s *Server) pruneDeadSessions(ctx context.Context) (sessions, guests int64, err error) {
 	now := s.now()
-	args := []any{now.Add(-s.sessionMaxAge()).Unix(), now.Add(-s.sessionIdle()).Unix(), now.Unix()}
+	createdBefore, usedBefore := now.Add(-s.sessionMaxAge()).Unix(), now.Add(-s.sessionIdle()).Unix()
 	for {
-		rows, err := s.st.DB.QueryContext(ctx, `SELECT uid FROM sessions WHERE `+deadSession+` ORDER BY uid LIMIT ?`, append(args, pruneBatch)...)
+		uids, err := store.DeadSessionUIDs(ctx, s.st.DB, createdBefore, usedBefore, now.Unix(), pruneBatch)
 		if err != nil {
-			return sessions, guests, err
-		}
-		var uids []string
-		for rows.Next() {
-			var uid string
-			if err := rows.Scan(&uid); err != nil {
-				rows.Close()
-				return sessions, guests, err
-			}
-			uids = append(uids, uid)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return sessions, guests, err
 		}
 		for _, uid := range uids {
@@ -422,12 +341,13 @@ func (s *Server) pruneDeadSessions(ctx context.Context) (sessions, guests int64,
 		}
 	}
 	for {
-		res, err := s.st.DB.ExecContext(ctx, `DELETE FROM guest_sessions WHERE uid IN (SELECT uid FROM guest_sessions WHERE `+deadSession+` LIMIT ?)`,
-			append(args, pruneBatch)...)
+		if err := ctx.Err(); err != nil {
+			return sessions, guests, err
+		}
+		n, err := store.DeleteDeadGuestSessions(ctx, s.st.DB, createdBefore, usedBefore, now.Unix(), pruneBatch)
 		if err != nil {
 			return sessions, guests, err
 		}
-		n, _ := res.RowsAffected()
 		guests += n
 		if n < pruneBatch {
 			return sessions, guests, nil
@@ -438,28 +358,7 @@ func (s *Server) pruneDeadSessions(ctx context.Context) (sessions, guests int64,
 // pruneExpired deletes rows that are refused once their time has passed, so
 // keeping them changes nothing a client sees.
 func (s *Server) pruneExpired(ctx context.Context) (int64, error) {
-	now := s.now().Unix()
-	var total int64
-	for _, q := range []string{
-		`DELETE FROM share_url_codes WHERE expires < ?`,  // public_email.go
-		`DELETE FROM share_url_grants WHERE expires < ?`, // public_email.go
-		// public.go: a visitor's session past its time is refused. Opening
-		// a link prunes its own organization's only, and a session that
-		// lost its link shows to none, so this is what removes those.
-		`DELETE FROM public_sessions WHERE expires < ?`,
-		// org_member_invite.go: "invalid or has expired". An invitation the
-		// operator has not sent yet (sent_at 0) waits for them however long.
-		`DELETE FROM org_join_tokens WHERE expires < ? AND sent_at <> 0`,
-		`DELETE FROM search_leases WHERE deadline < ?`, // misc.go: a lease past its deadline is ignored
-	} {
-		res, err := s.st.DB.ExecContext(ctx, q, now)
-		if err != nil {
-			return total, err
-		}
-		n, _ := res.RowsAffected()
-		total += n
-	}
-	return total, nil
+	return store.PruneExpired(ctx, s.st.DB, s.now().Unix())
 }
 
 // pruneAuthState deletes expired sign-in state (limit_srp.go): counters
