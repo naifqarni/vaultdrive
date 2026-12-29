@@ -130,3 +130,81 @@ func TestAuditChain(t *testing.T) {
 		t.Fatal("pruned events still due")
 	}
 }
+
+func TestAuditSigning(t *testing.T) {
+	st := openTest(t)
+	ctx := System(context.Background(), "test")
+	q := st.With(ctx)
+	if id, err := RecordedAuditKey(ctx, q); err != nil || id != "" {
+		t.Fatalf("no key: %q %v", id, err)
+	}
+	if err := ReplaceAuditKey(ctx, q, "k0", "p0"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replace before any: %v", err)
+	}
+	if id, err := RecordAuditKey(ctx, q, "k1", "p1"); err != nil || id != "k1" {
+		t.Fatalf("record: %q %v", id, err)
+	}
+	if id, err := RecordAuditKey(ctx, q, "k2", "p2"); err != nil || id != "k1" {
+		t.Fatalf("second server: %q %v", id, err)
+	}
+	if err := ReplaceAuditKey(ctx, q, "k2", "p2"); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := RecordedAuditKey(ctx, q); id != "k2" {
+		t.Fatalf("replaced: %q", id)
+	}
+	if ok, _ := AnyAuditChainSigned(ctx, q); ok {
+		t.Fatal("signed before any chain")
+	}
+	for _, tn := range []string{"t1", "t2"} {
+		seq, prev, err := OpenAuditChain(ctx, q, tn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := AddAuditEvent(ctx, q, auditchain.Event{Seq: seq + 1, Tenant: tn, Time: 1, PrevHash: prev, Hash: "h1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heads, err := AuditHeadsToSign(ctx, q)
+	if err != nil || len(heads) != 2 || !heads[0].Grown {
+		t.Fatalf("to sign: %+v %v", heads, err)
+	}
+	if err := SetAuditSignedHead(ctx, q, auditchain.Checkpoint{Tenant: "t1", Seq: 1, Hash: "h1", Time: 10, KeyID: "k2", Signature: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetAuditSignedHead(ctx, q, auditchain.Checkpoint{Tenant: "t9", Seq: 1}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no such chain: %v", err)
+	}
+	if err := SetAuditAnchorSignature(ctx, q, "t2", auditchain.Anchor{Cutoff: 0, Time: 5, KeyID: "k2", Signature: "as"}); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := GetAuditHead(ctx, q, "t2"); h.Anchor.Signature != "as" || h.Anchor.Time != 5 {
+		t.Fatalf("anchor signed: %+v", h.Anchor)
+	}
+	heads, _ = AuditHeadsToSign(ctx, q)
+	var t1 *AuditHeadToSign
+	for i := range heads {
+		if heads[i].Tenant == "t1" {
+			t1 = &heads[i]
+		}
+	}
+	if t1 == nil || t1.Grown || t1.SignedSeq != 1 {
+		t.Fatalf("t1 after signing: %+v", heads)
+	}
+	if ok, _ := AnyAuditChainSigned(ctx, q); !ok {
+		t.Fatal("t1 is signed")
+	}
+	if ids, err := AuditHeadKeyIDs(ctx, q); err != nil || len(ids) != 1 || ids[0] != "k2" {
+		t.Fatalf("key ids: %v %v", ids, err)
+	}
+	cps, err := AuditCheckpointsDue(ctx, q, 100)
+	if err != nil || len(cps) != 1 || cps[0].Tenant != "t1" || cps[0].Signature != "s" {
+		t.Fatalf("due: %+v %v", cps, err)
+	}
+	if err := AddAuditCheckpoint(ctx, q, cps[0]); err != nil {
+		t.Fatal(err)
+	}
+	if cps, _ := AuditCheckpointsDue(ctx, q, 100); len(cps) != 0 {
+		t.Fatalf("kept already: %+v", cps)
+	}
+}
