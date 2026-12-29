@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/naifqarni/vaultdrive/internal/store"
+
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/srpmod"
@@ -63,9 +65,8 @@ func (s *Server) accountRecoveryRoutes() {
 }
 
 func (s *Server) mnemonicStatus(userID string) (int, error) {
-	var status int
-	err := s.st.DB.QueryRow(`SELECT status FROM mnemonics WHERE user_id=?`, userID).Scan(&status)
-	if errors.Is(err, sql.ErrNoRows) {
+	status, err := store.MnemonicStatus(context.TODO(), s.st.DB, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return mnemonicEnabled, nil
 	}
 	return status, err
@@ -133,9 +134,11 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 		if err := s.authenticate(c); err != nil {
 			return nil, errBadInput
 		}
-		if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
+		name, err := store.UserName(c.Context(), c.db(), c.userID)
+		if err != nil {
 			return nil, err
 		}
+		req.Username = name
 	}
 	name := strings.ToLower(strings.TrimSpace(req.Username))
 	userID, _, _, err := s.lookupLogin(req.Username)
@@ -144,9 +147,9 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 	}
 	var salt, verifier []byte
 	if userID != "" {
-		err := c.db().QueryRow(`SELECT srp_salt, srp_verifier FROM mnemonics WHERE user_id=? AND status=? AND srp_verifier IS NOT NULL`,
-			userID, mnemonicSet).Scan(&salt, &verifier)
-		if errors.Is(err, sql.ErrNoRows) {
+		var err error
+		salt, verifier, err = store.MnemonicVerifier(c.Context(), c.db(), userID, mnemonicSet)
+		if errors.Is(err, store.ErrNotFound) {
 			userID = ""
 		} else if err != nil {
 			return nil, err
@@ -246,7 +249,7 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 		return nil, err
 	}
 	if req.PersistentCookies == 1 {
-		if _, err := c.db().Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+		if err := store.SetSessionPersistent(c.Context(), c.db(), uid, true); err != nil {
 			return nil, err
 		}
 	}
@@ -291,7 +294,7 @@ func (s *Server) mnemonicReauth(c *ctx) (J, error) {
 		}
 	}
 	until := time.Now().Add(passwordScopeTTL).Unix()
-	if _, err := c.db().Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, until, c.uid); err != nil {
+	if err := store.SetSessionScopeUntil(c.Context(), c.db(), c.uid, until); err != nil {
 		return nil, err
 	}
 	if err := s.grantTwoFactorScope(c.uid, until); err != nil {
@@ -301,21 +304,15 @@ func (s *Server) mnemonicReauth(c *ctx) (J, error) {
 }
 
 func (s *Server) mnemonicKeys(userID string) ([]J, error) {
-	rows, err := s.st.DB.Query(`SELECT k.key_id, k.private_key, m.key_salt FROM mnemonic_keys k
-		JOIN mnemonics m ON m.user_id=k.user_id WHERE k.user_id=? ORDER BY k.key_id`, userID)
+	keys, err := store.MnemonicKeys(context.TODO(), s.st.DB, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var id, pk, salt string
-		if err := rows.Scan(&id, &pk, &salt); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"ID": id, "PrivateKey": pk, "Salt": salt})
+	for _, k := range keys {
+		out = append(out, J{"ID": k.ID, "PrivateKey": k.PrivateKey, "Salt": k.Salt})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Server) getMnemonicKeys(c *ctx) (J, error) {
@@ -335,8 +332,7 @@ func (s *Server) getMnemonicReset(c *ctx) (J, error) {
 // markMnemonicOutdated is called in the transaction that adds a user key:
 // a phrase saved before it no longer covers every key.
 func markMnemonicOutdated(tx *sql.Tx, userID string) error {
-	_, err := tx.Exec(`UPDATE mnemonics SET status=? WHERE user_id=? AND status=?`, mnemonicOutdated, userID, mnemonicSet)
-	return err
+	return store.SetMnemonicStatusIf(context.TODO(), tx, userID, mnemonicSet, mnemonicOutdated)
 }
 
 // lockedReactivate reports whether a phrase in this state may be set with
@@ -347,15 +343,15 @@ func lockedReactivate(status int) bool {
 
 // checkAllUserKeys checks that keys names every user key exactly once.
 func checkAllUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
-	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND active=1`, userID).Scan(&n); err != nil {
+	cx := context.TODO()
+	n, err := store.ActiveUserKeyCount(cx, tx, userID)
+	if err != nil {
 		return err
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
-		var owner string
-		err := tx.QueryRow(`SELECT user_id FROM user_keys WHERE id=? AND active=1`, k.ID).Scan(&owner)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != userID) || seen[k.ID] {
+		owner, err := store.ActiveUserKeyOwner(cx, tx, k.ID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && owner != userID) || seen[k.ID] {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
 		}
 		if err != nil {
@@ -431,8 +427,10 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 		err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 			if locked {
 				// The phrase must still be unset or outdated when it is written.
-				status := mnemonicEnabled
-				if err := tx.QueryRow(`SELECT status FROM mnemonics WHERE user_id=?`, c.userID).Scan(&status); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				status, err := store.MnemonicStatus(context.TODO(), tx, c.userID)
+				if errors.Is(err, store.ErrNotFound) {
+					status = mnemonicEnabled
+				} else if err != nil {
 					return err
 				}
 				if !lockedReactivate(status) {
@@ -442,19 +440,14 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			if err := checkAllUserKeys(tx, c.userID, req.MnemonicUserKeys); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`DELETE FROM mnemonic_keys WHERE user_id=?`, c.userID); err != nil {
+			keys := make([]store.MnemonicKey, len(req.MnemonicUserKeys))
+			for i, k := range req.MnemonicUserKeys {
+				keys[i] = store.MnemonicKey{ID: k.ID, PrivateKey: k.PrivateKey}
+			}
+			if err := store.ReplaceMnemonicKeys(context.TODO(), tx, c.userID, keys); err != nil {
 				return err
 			}
-			for _, k := range req.MnemonicUserKeys {
-				if _, err := tx.Exec(`INSERT INTO mnemonic_keys(key_id,user_id,private_key) VALUES(?,?,?)`, k.ID, c.userID, k.PrivateKey); err != nil {
-					return err
-				}
-			}
-			_, err := tx.Exec(`INSERT INTO mnemonics(user_id,status,key_salt,srp_salt,srp_verifier) VALUES(?,?,?,?,?)
-				ON CONFLICT(user_id) DO UPDATE SET status=excluded.status, key_salt=excluded.key_salt,
-				srp_salt=excluded.srp_salt, srp_verifier=excluded.srp_verifier`,
-				c.userID, mnemonicSet, req.MnemonicSalt, salt, verifier)
-			return err
+			return store.SaveMnemonic(context.TODO(), tx, c.userID, mnemonicSet, req.MnemonicSalt, salt, verifier)
 		})
 		if err != nil {
 			return nil, err
@@ -477,13 +470,7 @@ func (s *Server) disableMnemonic(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM mnemonic_keys WHERE user_id=?`, c.userID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO mnemonics(user_id,status) VALUES(?,?)
-			ON CONFLICT(user_id) DO UPDATE SET status=excluded.status, key_salt=NULL, srp_salt=NULL, srp_verifier=NULL`,
-			c.userID, mnemonicDisabled)
-		return err
+		return store.ClearMnemonic(context.TODO(), tx, c.userID, mnemonicDisabled)
 	})
 	if err != nil {
 		return nil, err
@@ -555,6 +542,7 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 	var factors int
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		factors = 0
+		cx := context.TODO()
 		if err := checkAllUserKeys(tx, c.userID, keys); err != nil {
 			return err
 		}
@@ -562,29 +550,30 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			// The same key under the new passphrase, never another key
 			// (as replaceUserKeys): a reset must not be a way past the
 			// checks new keys get, such as the crypto profile.
-			var stored string
-			if err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=? AND active=1`, k.ID, c.userID).Scan(&stored); err != nil {
+			stored, err := store.ActiveUserKey(cx, tx, c.userID, k.ID)
+			if err != nil {
 				return err
 			}
 			if err := sameKey(k.PrivateKey, stored); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, c.userID); err != nil {
+			if err := store.RelockUserKey(cx, tx, c.userID, k.ID, k.PrivateKey, armoredKeyVersion(k.PrivateKey)); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`DELETE FROM session_recovery WHERE user_id=?`, c.userID); err != nil {
+		if err := store.DeleteSessionRecovery(cx, tx, c.userID); err != nil {
 			return err
 		}
 		if removeFactors {
-			if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + (SELECT COUNT(*) FROM fido2_keys WHERE user_id=?1)`,
-				c.userID).Scan(&factors); err != nil {
+			n, err := store.SecondFactorRows(cx, tx, c.userID)
+			if err != nil {
 				return err
 			}
+			factors = n
 			if err := s.removeTOTP(tx, c.userID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`DELETE FROM fido2_keys WHERE user_id=?`, c.userID); err != nil {
+			if err := store.DeleteSecurityKeys(cx, tx, c.userID); err != nil {
 				return err
 			}
 			// The route is audited as the reset; the factors it took away
@@ -592,8 +581,8 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			// security log and their organization's show that the second
 			// factor went too.
 			if factors > 0 {
-				var tenant string
-				if err := tx.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, c.userID).Scan(&tenant); err != nil {
+				tenant, err := store.TenantOf(cx, tx, c.userID)
+				if err != nil {
 					return err
 				}
 				if tenant == "" {
@@ -607,8 +596,7 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 				}
 			}
 		}
-		_, err := tx.Exec(`UPDATE users SET key_salt=?, srp_salt=?, srp_verifier=? WHERE id=?`, keySalt, salt, verifier, c.userID)
-		return err
+		return store.SetUserPassword(cx, tx, c.userID, keySalt, salt, verifier)
 	})
 	if err != nil {
 		return err
@@ -659,9 +647,9 @@ func (s *Server) setRecoverySecret(c *ctx) (J, error) {
 	if err != nil || len(raw) < 16 || len(raw) > 128 || len(req.Signature) > 8<<10 {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid recovery secret")
 	}
-	var keyID, armored string
-	if err := c.db().QueryRow(`SELECT id, private_key FROM user_keys WHERE user_id=? AND is_primary=1 AND active=1`, c.userID).Scan(&keyID, &armored); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	keyID, armored, err := store.PrimaryActiveUserKey(c.Context(), c.db(), c.userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "The account has no keys")
 		}
 		return nil, err
@@ -669,9 +657,8 @@ func (s *Server) setRecoverySecret(c *ctx) (J, error) {
 	if !verifyDetached(armored, req.RecoverySecret, req.Signature) {
 		return nil, errf(http.StatusUnprocessableEntity, codeVerificationFailed, "The recovery secret signature is invalid")
 	}
-	if _, err := c.db().Exec(`INSERT INTO recovery_secrets(key_id,user_id,secret,signature) VALUES(?,?,?,?)
-		ON CONFLICT(key_id) DO UPDATE SET secret=excluded.secret, signature=excluded.signature`,
-		keyID, c.userID, req.RecoverySecret, req.Signature); err != nil {
+	if err := store.SetRecoverySecret(c.Context(), c.db(), c.userID,
+		store.RecoverySecret{KeyID: keyID, Secret: req.RecoverySecret, Signature: req.Signature}); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -704,28 +691,22 @@ func verifyDetached(armoredKey, text, armoredSig string) bool {
 }
 
 func (s *Server) deleteRecoverySecrets(c *ctx) (J, error) {
-	_, err := c.db().Exec(`DELETE FROM recovery_secrets WHERE user_id=?`, c.userID)
-	return J{}, err
+	return J{}, store.DeleteRecoverySecrets(c.Context(), c.db(), c.userID)
 }
 
 // addRecoverySecrets fills RecoverySecret and RecoverySecretSignature of the
 // user keys.
 func (s *Server) addRecoverySecrets(userID string, keys []J) error {
-	rows, err := s.st.DB.Query(`SELECT key_id, secret, signature FROM recovery_secrets WHERE user_id=?`, userID)
+	secrets, err := store.RecoverySecrets(context.TODO(), s.st.DB, userID)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, secret, sig string
-		if err := rows.Scan(&id, &secret, &sig); err != nil {
-			return err
-		}
+	for _, r := range secrets {
 		for _, k := range keys {
-			if k["ID"] == id {
-				k["RecoverySecret"], k["RecoverySecretSignature"] = secret, sig
+			if k["ID"] == r.KeyID {
+				k["RecoverySecret"], k["RecoverySecretSignature"] = r.Secret, r.Signature
 			}
 		}
 	}
-	return rows.Err()
+	return nil
 }
