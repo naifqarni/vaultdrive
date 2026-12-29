@@ -107,28 +107,11 @@ func (s *Server) updateAddress(c *ctx) (J, error) {
 		return nil, err
 	}
 	id := c.r.PathValue("id")
-	var n int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, id, c.userID).Scan(&n); err != nil {
+	if err := s.ownAddress(c, id); err != nil {
 		return nil, err
 	}
-	if n == 0 {
-		return nil, errNotFound
-	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO address_settings(address_id, display_name, signature) VALUES(?, '', '') ON CONFLICT DO NOTHING`, id); err != nil {
-			return err
-		}
-		if req.DisplayName != nil {
-			if _, err := tx.Exec(`UPDATE address_settings SET display_name=? WHERE address_id=?`, *req.DisplayName, id); err != nil {
-				return err
-			}
-		}
-		if req.Signature != nil {
-			if _, err := tx.Exec(`UPDATE address_settings SET signature=? WHERE address_id=?`, *req.Signature, id); err != nil {
-				return err
-			}
-		}
-		return nil
+		return store.SetAddressSettings(context.TODO(), tx, id, req.DisplayName, req.Signature)
 	})
 }
 
@@ -152,10 +135,8 @@ func (s *Server) reactivateUserKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	id := c.r.PathValue("userKeyId")
-	var stored string
-	var active int
-	err := c.db().QueryRow(`SELECT private_key, active FROM user_keys WHERE id=? AND user_id=?`, id, c.userID).Scan(&stored, &active)
-	if errors.Is(err, sql.ErrNoRows) {
+	stored, active, err := store.OwnUserKey(c.Context(), c.db(), c.userID, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	} else if err != nil {
 		return nil, err
@@ -190,42 +171,29 @@ func (s *Server) reactivateUserKey(c *ctx) (J, error) {
 		want[strings.ToLower(fp)] = true
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE user_keys SET private_key=?, active=1, old_key_salt='' WHERE id=? AND user_id=? AND active=0`, req.PrivateKey, id, c.userID)
+		cx := context.TODO()
+		err := store.ReactivateUserKey(cx, tx, c.userID, id, req.PrivateKey)
+		if errors.Is(err, store.ErrNotFound) {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This key is already active")
+		}
 		if err != nil {
 			return err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This key is already active")
 		}
 		// The account's address keys that a reset turned off, with a listed
 		// fingerprint; not those the owner turned off themselves.
-		rows, err := tx.Query(`SELECT k.id, k.address_id, k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
-			JOIN inactive_address_keys i ON i.key_id=k.id WHERE a.user_id=? AND i.by_reset=1`, c.userID)
+		off, err := store.AddressKeysOffByReset(cx, tx, c.userID)
 		if err != nil {
 			return err
 		}
-		type found struct{ id, address string }
-		var back []found
-		for rows.Next() {
-			var kid, aid, pub string
-			if err := rows.Scan(&kid, &aid, &pub); err != nil {
-				rows.Close()
-				return err
-			}
-			if info, err := cryptocompat.InspectKey(pub); err == nil && want[strings.ToLower(info.Fingerprint)] {
-				back = append(back, found{kid, aid})
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
 		changed := map[string]bool{}
-		for _, f := range back {
-			if _, err := tx.Exec(`DELETE FROM inactive_address_keys WHERE key_id=?`, f.id); err != nil {
+		for _, k := range off {
+			if info, err := cryptocompat.InspectKey(k.PublicKey); err != nil || !want[strings.ToLower(info.Fingerprint)] {
+				continue
+			}
+			if err := store.SetAddressKeyActive(cx, tx, k.ID, true); err != nil {
 				return err
 			}
-			changed[f.address] = true
+			changed[k.AddressID] = true
 		}
 		// Every address whose keys changed publishes its new list.
 		for aid := range changed {
@@ -887,11 +855,11 @@ func (s *Server) deleteContacts(c *ctx) (J, error) {
 // its self-audit checked) is kept and returned. Epochs are in kt_epochs.go.
 
 func (s *Server) ownAddress(c *ctx, id string) error {
-	var n int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, id, c.userID).Scan(&n); err != nil {
+	ok, err := store.HasAddress(c.Context(), c.db(), c.userID, id)
+	if err != nil {
 		return err
 	}
-	if n == 0 {
+	if !ok {
 		return errNotFound
 	}
 	return nil
@@ -902,9 +870,8 @@ func (s *Server) getVerifiedEpoch(c *ctx) (J, error) {
 	if err := s.ownAddress(c, id); err != nil {
 		return nil, err
 	}
-	var data, sig string
-	err := c.db().QueryRow(`SELECT data, signature FROM kt_verified_epochs WHERE address_id=?`, id).Scan(&data, &sig)
-	if errors.Is(err, sql.ErrNoRows) {
+	data, sig, err := store.VerifiedEpoch(c.Context(), c.db(), id)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
@@ -925,8 +892,7 @@ func (s *Server) putVerifiedEpoch(c *ctx) (J, error) {
 	if req.Data == "" || req.Signature == "" {
 		return nil, errBadInput
 	}
-	_, err := c.db().Exec(`INSERT INTO kt_verified_epochs(address_id, data, signature) VALUES(?,?,?) ON CONFLICT(address_id) DO UPDATE SET data=excluded.data, signature=excluded.signature`, id, req.Data, req.Signature)
-	return J{}, err
+	return J{}, store.SetVerifiedEpoch(c.Context(), c.db(), id, req.Data, req.Signature)
 }
 
 // ---- Payments and organizations ----
