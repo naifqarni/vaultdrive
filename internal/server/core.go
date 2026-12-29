@@ -208,6 +208,9 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		}
 		name, err := store.UserName(c.Context(), c.db(), c.userID)
 		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				err = fmt.Errorf("user %s: %w", c.userID, sql.ErrNoRows) // signed in: the account is there
+			}
 			return nil, err
 		}
 		req.Username = name
