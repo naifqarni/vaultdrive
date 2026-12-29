@@ -510,7 +510,11 @@ func TestMirrorStuckStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if d := time.Since(start); d > time.Second {
+	// Were the stuck store still asked, each read would wait the 250 ms open
+	// timeout and each write the 1.25 s write limit: at least 5 s for these
+	// 20 rounds. 4 s catches that and leaves room for b's own fsyncs on a
+	// busy CI runner, which took 1.6 s once (1 s was too tight).
+	if d := time.Since(start); d > 4*time.Second {
 		t.Fatalf("a passed-over store still cost %v", d)
 	}
 	// Strict mode fails fast while the store is passed over.
