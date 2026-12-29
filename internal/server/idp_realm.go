@@ -94,9 +94,8 @@ func (s *Server) realmAccountOrigins(ctx context.Context, orgID string) ([]strin
 	if base := strings.TrimRight(s.cfg.PublicURL, "/"); base != "" {
 		out = append(out, appURLFrom(base, "account"))
 	}
-	var d string
-	err := s.st.DB.QueryRowContext(ctx, `SELECT domain FROM org_domains WHERE org_id=? AND verified=1`, orgID).Scan(&d)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	d, err := store.OrgVerifiedDomain(ctx, s.st.DB, orgID)
+	if err != nil {
 		return nil, err
 	}
 	if d != "" {
@@ -134,17 +133,21 @@ func (s *Server) refreshRealmClient(ctx context.Context, orgID string) {
 	if s.cfg.Keycloak == nil {
 		return
 	}
-	var realm string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT realm FROM org_realms WHERE org_id=?`, orgID).Scan(&realm); err != nil {
+	info, err := store.GetOrgRealm(ctx, s.st.DB, orgID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			s.log.Error("our single sign-on: reading the realm", "org", orgID, "err", err)
+		}
 		return
 	}
+	realm := info.Realm
 	spec, err := s.realmClientSpec(ctx, orgID)
 	if err == nil {
 		err = s.updateRealmClient(context.WithoutCancel(ctx), orgID, realm, spec)
 	}
 	if err != nil {
 		s.log.Error("our single sign-on: updating the realm's sign-in addresses", "org", orgID, "realm", realm, "err", err)
-		s.st.DB.ExecContext(ctx, `UPDATE org_realms SET sync_error=? WHERE org_id=?`, "updating the sign-in addresses: "+err.Error(), orgID)
+		s.noteRealmSyncError(ctx, orgID, "updating the sign-in addresses: "+err.Error())
 	}
 }
 
@@ -171,35 +174,22 @@ func (a *adminAPI) orgRealm(r *http.Request) (any, error) {
 		return nil, err
 	}
 	out := J{"Available": a.s.cfg.Keycloak != nil, "Realm": nil}
-	var realm, syncErr, adminGroup, userAdminGroup, securityAdminGroup, teamGroup, storageGroup string
-	var created, synced int64
-	var attached bool
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, created, synced, sync_error, attached, admin_group, user_admin_group, security_admin_group, team_group, storage_group
-		FROM org_realms WHERE org_id=?`, id).
-		Scan(&realm, &created, &synced, &syncErr, &attached, &adminGroup, &userAdminGroup, &securityAdminGroup, &teamGroup, &storageGroup)
-	if errors.Is(err, sql.ErrNoRows) {
+	or, err := store.GetOrgRealm(r.Context(), a.s.st.DB, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var members, suspended int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*), COALESCE(SUM(CASE WHEN u.scim_suspended=1 THEN 1 ELSE 0 END),0)
-		FROM org_members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND u.sso=1`, id).Scan(&members, &suspended); err != nil {
+	realm := or.Realm
+	counts, err := store.GetRealmCounts(r.Context(), a.s.st.DB, id)
+	if err != nil {
 		return nil, err
 	}
-	var admins int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM org_members WHERE org_id=? AND admin_by_idp=1`, id).Scan(&admins); err != nil {
-		return nil, err
-	}
-	var teams int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM labels WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(id)+1, id+":").Scan(&teams); err != nil {
-		return nil, err
-	}
-	info := J{"Name": realm, "CreateTime": created, "SyncTime": synced, "SyncError": syncErr,
-		"Members": members, "Deactivated": suspended, "Attached": attached, "AdminGroup": adminGroup, "GroupAdmins": admins,
-		"UserAdminGroup": userAdminGroup, "SecurityAdminGroup": securityAdminGroup, "TeamGroup": teamGroup, "Teams": teams,
-		"StorageGroup": storageGroup}
+	info := J{"Name": realm, "CreateTime": or.Created, "SyncTime": or.Synced, "SyncError": or.SyncError,
+		"Members": counts.Members, "Deactivated": counts.Deactivated, "Attached": or.Attached, "AdminGroup": or.AdminGroup, "GroupAdmins": counts.GroupAdmins,
+		"UserAdminGroup": or.UserAdminGroup, "SecurityAdminGroup": or.SecurityAdminGroup, "TeamGroup": or.TeamGroup, "Teams": counts.Teams,
+		"StorageGroup": or.StorageGroup}
 	if kc := a.s.cfg.Keycloak; kc != nil {
 		info["Issuer"] = kc.Issuer(realm)
 		info["ConsoleURL"] = kc.ConsoleURL(realm)
@@ -246,29 +236,27 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 	// names someone else on the domain.
 	adminEmail := normEmail(req.AdminEmail)
 	if adminEmail == "" {
-		if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id AND a.ord=1
-			WHERE m.org_id=? AND m.owner=1`, id).Scan(&adminEmail); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if adminEmail, err = store.OwnerPrimaryAddress(r.Context(), a.s.st.DB, id); err != nil {
 			return nil, err
 		}
 	}
 	if _, d, ok := cutLastAt(adminEmail); !ok || d != domain {
 		return nil, adminErr(http.StatusBadRequest, "Enter the email address of the realm's first user, on "+domain)
 	}
-	var taken int
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT (SELECT COUNT(*) FROM org_realms WHERE org_id=?) + (SELECT COUNT(*) FROM sso_providers WHERE org_id=?)`,
-		id, id).Scan(&taken); err != nil {
+	has, err := store.OrgHasSingleSignOn(r.Context(), a.s.st.DB, id)
+	if err != nil {
 		return nil, err
 	}
-	if taken > 0 {
+	if has {
 		return nil, adminErr(http.StatusConflict, "This organization already has single sign-on. Remove it first")
 	}
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT (SELECT COUNT(*) FROM org_realms WHERE realm=?) + (SELECT COUNT(*) FROM sso_providers WHERE domain=?)`,
-		realm, domain).Scan(&taken); err != nil {
+	taken, err := store.RealmOrDomainTaken(r.Context(), a.s.st.DB, realm, domain, false)
+	if err != nil {
 		return nil, err
 	}
 	if listed, err := domainListedByRealm(a.s.st.DB, id, domain); err != nil {
 		return nil, err
-	} else if taken > 0 || listed {
+	} else if taken || listed {
 		return nil, adminErr(http.StatusConflict, "That realm name or email domain is already used by another organization")
 	}
 	spec, err := a.s.realmClientSpec(r.Context(), id)
@@ -317,12 +305,11 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 	}
 	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		now := store.Now()
-		if _, err := tx.Exec(`INSERT INTO org_realms(org_id,realm,created) VALUES(?,?,?)`, id, realm, now); err != nil {
+		if err := store.AddOrgRealm(context.TODO(), tx, store.NewOrgRealm{OrgID: id, Realm: realm}, now); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created) VALUES(?,?,?,?,?,1,?,?)`,
-			id, domain, kc.Issuer(realm), realmClientID, sealed, boolInt(required), now)
-		return err
+		return store.AddSSOProvider(context.TODO(), tx, store.SSOProvider{OrgID: id, Domain: domain, Issuer: kc.Issuer(realm), ClientID: realmClientID,
+			SealedSecret: sealed, Required: required}, now)
 	})
 	if err != nil {
 		return undo(err)
@@ -335,11 +322,11 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 // orgRealmInfo is the realm made for, or attached to, an organization.
 func (a *adminAPI) orgRealmInfo(r *http.Request) (id, realm string, attached bool, err error) {
 	id = r.PathValue("id")
-	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached)
-	if errors.Is(err, sql.ErrNoRows) {
+	info, err := store.GetOrgRealm(r.Context(), a.s.st.DB, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", false, adminErr(http.StatusNotFound, "This organization has no realm in our single sign-on")
 	}
-	return id, realm, attached, err
+	return id, info.Realm, info.Attached, err
 }
 
 // updateRealmClient sets the addresses of Drive's client in an
@@ -347,13 +334,12 @@ func (a *adminAPI) orgRealmInfo(r *http.Request) (id, realm string, attached boo
 // it, so a client the realm's owner made since under the same name is never
 // changed.
 func (s *Server) updateRealmClient(ctx context.Context, orgID, realm string, spec keycloak.ClientSpec) error {
-	var attached bool
-	var id string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT attached, kc_client_id FROM org_realms WHERE org_id=?`, orgID).Scan(&attached, &id); err != nil {
+	info, err := store.GetOrgRealm(ctx, s.st.DB, orgID)
+	if err != nil {
 		return err
 	}
-	if attached {
-		return s.cfg.Keycloak.UpdateClientByID(ctx, realm, id, spec)
+	if info.Attached {
+		return s.cfg.Keycloak.UpdateClientByID(ctx, realm, info.KCClientID, spec)
 	}
 	return s.cfg.Keycloak.UpdateClient(ctx, realm, spec)
 }
@@ -361,11 +347,11 @@ func (s *Server) updateRealmClient(ctx context.Context, orgID, realm string, spe
 // removeAttachedClient removes Drive's client from a customer's attached
 // realm, by the ID it had when we made it.
 func (s *Server) removeAttachedClient(ctx context.Context, orgID, realm string) error {
-	var id string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT kc_client_id FROM org_realms WHERE org_id=?`, orgID).Scan(&id); err != nil {
+	info, err := store.GetOrgRealm(ctx, s.st.DB, orgID)
+	if err != nil {
 		return err
 	}
-	return s.cfg.Keycloak.DeleteClientByID(ctx, realm, id)
+	return s.cfg.Keycloak.DeleteClientByID(ctx, realm, info.KCClientID)
 }
 
 // existingRealmName is the name of a realm the customer already runs: as
@@ -427,16 +413,15 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 		}
 		match, domain = ssoMatchRealm, realmMatchDomain(id)
 	}
-	var taken int
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT (SELECT COUNT(*) FROM org_realms WHERE org_id=?) + (SELECT COUNT(*) FROM sso_providers WHERE org_id=?)`,
-		id, id).Scan(&taken); err != nil {
+	has, err := store.OrgHasSingleSignOn(r.Context(), a.s.st.DB, id)
+	if err != nil {
 		return nil, err
 	}
-	if taken > 0 {
+	if has {
 		return nil, adminErr(http.StatusConflict, "This organization already has single sign-on. Remove it first")
 	}
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT (SELECT COUNT(*) FROM org_realms WHERE LOWER(realm)=LOWER(?)) + (SELECT COUNT(*) FROM sso_providers WHERE domain=?)`,
-		realm, domain).Scan(&taken); err != nil {
+	taken, err := store.RealmOrDomainTaken(r.Context(), a.s.st.DB, realm, domain, true)
+	if err != nil {
 		return nil, err
 	}
 	listed := false
@@ -445,7 +430,7 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
-	if taken > 0 || listed {
+	if taken || listed {
 		return nil, adminErr(http.StatusConflict, "That realm or email domain is already used by another organization")
 	}
 	if err := realmDomainsFree(a.s.st.DB, id, realmDomains); err != nil {
@@ -493,12 +478,12 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 	}
 	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		now := store.Now()
-		if _, err := tx.Exec(`INSERT INTO org_realms(org_id,realm,created,attached,admin_group,kc_client_id) VALUES(?,?,?,1,?,?)`, id, realm, now, adminGroup, clientUUID); err != nil {
+		if err := store.AddOrgRealm(context.TODO(), tx, store.NewOrgRealm{OrgID: id, Realm: realm, Attached: true, AdminGroup: adminGroup,
+			KCClientID: clientUUID}, now); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created,match_by,realm_domains) VALUES(?,?,?,?,?,1,?,?,?,?)`,
-			id, domain, kc.Issuer(realm), realmClientID, sealed, boolInt(required), now, match, strings.Join(realmDomains, " "))
-		return err
+		return store.AddSSOProvider(context.TODO(), tx, store.SSOProvider{OrgID: id, Domain: domain, Issuer: kc.Issuer(realm), ClientID: realmClientID,
+			SealedSecret: sealed, Required: required, MatchBy: match, RealmDomains: strings.Join(realmDomains, " ")}, now)
 	})
 	if err != nil {
 		if derr := kc.DeleteClientByID(ctx, realm, clientUUID); derr != nil {
@@ -601,24 +586,22 @@ func (a *adminAPI) setOrgRealm(r *http.Request) (any, error) {
 				continue
 			}
 			group := strings.TrimSpace(*g.field)
-			if _, err := tx.Exec(`UPDATE org_realms SET `+g.column+`=? WHERE org_id=?`, group, id); err != nil {
+			if err := store.SetRealmGroup(context.TODO(), tx, id, g.column, group); err != nil {
 				return err
 			}
 			if group != "" || g.role == "" {
 				continue
 			}
-			if _, err := tx.Exec(`UPDATE org_members SET admin_by_idp=0 WHERE org_id=? AND admin_by_idp=1
-				AND id IN (SELECT member_id FROM org_role_assignments WHERE role_id=?)`, id, g.role); err != nil {
+			if err := store.ReleaseIdPAdminsOfRole(context.TODO(), tx, id, g.role); err != nil {
 				return err
 			}
 		}
-		var left int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_realms WHERE org_id=? AND (admin_group<>'' OR user_admin_group<>'' OR security_admin_group<>'')`, id).Scan(&left); err != nil {
+		left, err := store.RealmHasRoleGroups(context.TODO(), tx, id)
+		if err != nil {
 			return err
 		}
-		if left == 0 {
-			_, err := tx.Exec(`UPDATE org_members SET admin_by_idp=0 WHERE org_id=?`, id)
-			return err
+		if !left {
+			return store.ReleaseIdPAdmins(context.TODO(), tx, id)
 		}
 		return nil
 	})
@@ -718,13 +701,7 @@ func (a *adminAPI) deleteOrgRealm(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadGateway, "The single sign-on service did not delete the realm: "+err.Error())
 	}
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		for _, q := range []string{`DELETE FROM sso_logins WHERE org_id=?`, `DELETE FROM sso_providers WHERE org_id=?`,
-			`DELETE FROM sso_subjects WHERE org_id=?`, `DELETE FROM org_realms WHERE org_id=?`} {
-			if _, err := tx.Exec(q, id); err != nil {
-				return err
-			}
-		}
-		return nil
+		return store.DeleteOrgSingleSignOn(context.TODO(), tx, id)
 	})
 	if err != nil {
 		return nil, err
@@ -754,7 +731,7 @@ func (s *Server) syncRealm(ctx context.Context, orgID, realm string) (realmSyncR
 	}
 	users, err := kc.Users(ctx, realm)
 	if err != nil {
-		s.st.DB.ExecContext(ctx, `UPDATE org_realms SET sync_error=? WHERE org_id=?`, err.Error(), orgID)
+		s.noteRealmSyncError(ctx, orgID, err.Error())
 		return res, err
 	}
 	enabled := map[string]bool{}
@@ -763,55 +740,36 @@ func (s *Server) syncRealm(ctx context.Context, orgID, realm string) (realmSyncR
 			enabled[strings.ToLower(u.Email)] = u.Enabled
 		}
 	}
-	type member struct {
-		userID, email    string
-		suspended, byIdP bool
-	}
-	var members []member
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT u.id, a.email, u.suspended<>0, u.scim_suspended FROM org_members m
-		JOIN users u ON u.id=m.user_id JOIN addresses a ON a.user_id=u.id AND a.ord=1
-		WHERE m.org_id=? AND m.owner=0 AND u.sso=1`, orgID)
+	members, err := store.RealmMembers(ctx, s.st.DB, orgID)
 	if err != nil {
-		return res, err
-	}
-	for rows.Next() {
-		var m member
-		if err := rows.Scan(&m.userID, &m.email, &m.suspended, &m.byIdP); err != nil {
-			rows.Close()
-			return res, err
-		}
-		members = append(members, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return res, err
 	}
 	if len(users) == 0 && len(members) > 0 {
 		err := errors.New("the realm answered with no users; nothing was changed")
-		s.st.DB.ExecContext(ctx, `UPDATE org_realms SET sync_error=? WHERE org_id=?`, err.Error(), orgID)
+		s.noteRealmSyncError(ctx, orgID, err.Error())
 		return res, err
 	}
 	now := store.Now()
 	for _, m := range members {
-		on := enabled[strings.ToLower(m.email)]
+		on := enabled[strings.ToLower(m.Email)]
 		switch {
-		case !on && !m.suspended:
+		case !on && !m.Suspended:
 			err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
-				if err := deactivateByIdPTx(tx, m.userID); err != nil {
+				if err := deactivateByIdPTx(tx, m.UserID); err != nil {
 					return err
 				}
-				return appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: "sso", action: "sso.member_deactivated", target: "user=" + m.email})
+				return appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: "sso", action: "sso.member_deactivated", target: "user=" + m.Email})
 			})
 			if err != nil {
 				return res, err
 			}
 			res.deactivated++
-		case on && m.suspended && m.byIdP:
+		case on && m.Suspended && m.ByIdP:
 			err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
-				if _, err := tx.Exec(`UPDATE users SET suspended=0, scim_suspended=0 WHERE id=?`, m.userID); err != nil {
+				if err := store.ReactivateUser(context.TODO(), tx, m.UserID); err != nil {
 					return err
 				}
-				return appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: "sso", action: "sso.member_reactivated", target: "user=" + m.email})
+				return appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: "sso", action: "sso.member_reactivated", target: "user=" + m.Email})
 			})
 			if err != nil {
 				return res, err
@@ -833,11 +791,20 @@ func (s *Server) syncRealm(ctx context.Context, orgID, realm string) (realmSyncR
 	}
 	if len(problems) > 0 {
 		err := errors.New(strings.Join(problems, "; "))
-		s.st.DB.ExecContext(ctx, `UPDATE org_realms SET synced=?, sync_error=? WHERE org_id=?`, now, err.Error(), orgID)
+		if serr := store.SetRealmSynced(ctx, s.st.DB, orgID, now, err.Error()); serr != nil {
+			s.log.Warn("our single sign-on: recording the sync's problems", "org", orgID, "err", serr)
+		}
 		return res, err
 	}
-	_, err = s.st.DB.ExecContext(ctx, `UPDATE org_realms SET synced=?, sync_error='' WHERE org_id=?`, now, orgID)
-	return res, err
+	return res, store.SetRealmSynced(ctx, s.st.DB, orgID, now, "")
+}
+
+// noteRealmSyncError records why a realm's sync failed, for the operator
+// console; a failure to record it is only logged.
+func (s *Server) noteRealmSyncError(ctx context.Context, orgID, msg string) {
+	if err := store.SetRealmSyncError(ctx, s.st.DB, orgID, msg); err != nil {
+		s.log.Warn("our single sign-on: recording a sync error", "org", orgID, "err", err)
+	}
 }
 
 // SyncRealms syncs every organization that has a realm in our single
@@ -846,23 +813,15 @@ func (s *Server) SyncRealms(ctx context.Context) {
 	if s.cfg.Keycloak == nil {
 		return
 	}
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT org_id, realm FROM org_realms ORDER BY org_id`)
+	realms, err := store.OrgRealms(ctx, s.st.DB)
 	if err != nil {
 		s.log.Error("our single sign-on: listing realms", "err", err)
 		return
 	}
 	type pair struct{ org, realm string }
 	var all []pair
-	for rows.Next() {
-		var p pair
-		if rows.Scan(&p.org, &p.realm) == nil {
-			all = append(all, p)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		s.log.Error("our single sign-on: listing realms", "err", err)
-		return
+	for _, r := range realms {
+		all = append(all, pair{r.OrgID, r.Realm})
 	}
 	// A few realms at a time: each sync mostly waits on Keycloak, whose
 	// answers slow down as it holds more realms (docs/loadtest-keycloak.md).
