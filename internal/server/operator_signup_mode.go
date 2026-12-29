@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Sign-up modes, chosen by the operator in the admin panel (operator_panel.go). With
@@ -20,16 +20,15 @@ const settingSignupMode = "signup_mode"
 
 // signupMode is the sign-up mode in force.
 func (s *Server) signupMode(ctx context.Context) (string, error) {
-	var v string
-	err := s.st.DB.QueryRowContext(ctx, `SELECT v FROM operator_settings WHERE k=?`, settingSignupMode).Scan(&v)
+	v, err := store.OperatorSetting(ctx, s.st.DB, settingSignupMode)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return "", err
+	case v == "":
 		if s.cfg.AllowSignup {
 			return SignupOpen, nil
 		}
 		return SignupClosed, nil
-	case err != nil:
-		return "", err
 	}
 	return v, nil
 }
@@ -72,9 +71,7 @@ func (s *Server) invited(ctx context.Context, addr string) (bool, error) {
 	if !ok || domain == "" {
 		return false, nil
 	}
-	var n int
-	err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM signup_invites WHERE pattern=? OR pattern=?`, addr, "@"+domain).Scan(&n)
-	return n > 0, err
+	return store.SignupInvited(ctx, s.st.DB, addr, "@"+domain)
 }
 
 // normInvitePattern checks and normalizes an invitation: a whole address,

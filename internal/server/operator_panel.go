@@ -36,11 +36,6 @@ import (
 //go:embed admin
 var adminFiles embed.FS
 
-// sharedOrg selects, on organizations aliased o, the organizations the panel
-// lists: every account that has used the apps has one of its own (orgOf), so
-// only those with a name or more than one user are shown as organizations.
-const sharedOrg = store.SharedOrg
-
 const (
 	adminCookie     = "vd_admin"
 	adminSessionTTL = 12 * time.Hour
@@ -579,16 +574,15 @@ func (a *adminAPI) orgLimits(r *http.Request) (any, error) {
 		if err := store.Lock(tx, "org:"+id); err != nil {
 			return err
 		}
-		var members, assigned int64
-		var found int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
+		found, err := store.OrgExists(context.TODO(), tx, id)
+		if err != nil {
 			return err
 		}
-		if found == 0 {
+		if !found {
 			return adminErr(http.StatusNotFound, "No such organization")
 		}
-		if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(COALESCE(u.max_space, m.invite_max_space, 0)),0) FROM org_members m
-			LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=?`, id).Scan(&members, &assigned); err != nil {
+		members, assigned, err := store.OrgSeatUse(context.TODO(), tx, id)
+		if err != nil {
 			return err
 		}
 		def := a.s.plan()
@@ -605,7 +599,7 @@ func (a *adminAPI) orgLimits(r *http.Request) (any, error) {
 		if seats < members {
 			return adminErr(http.StatusConflict, "The organization already has more users and invitations than that")
 		}
-		if _, err := tx.Exec(`UPDATE organizations SET max_space=?, max_members=? WHERE id=?`, req.MaxSpace, req.MaxMembers, id); err != nil {
+		if err := store.SetOrgLimits(context.TODO(), tx, id, req.MaxSpace, req.MaxMembers); err != nil {
 			return err
 		}
 		// The apps reload the organization, and with it its limits, on this event.
@@ -620,43 +614,21 @@ func (a *adminAPI) orgLimits(r *http.Request) (any, error) {
 
 func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	offset, q := page(r)
-	where, args := "WHERE "+sharedOrg, []any{}
+	raw, pattern := "", ""
 	if q != "" {
-		where += ` AND (LOWER(o.name) COLLATE "C" ILIKE ? ESCAPE '\' OR o.id=?)`
-		args = append(args, likePattern(q), r.URL.Query().Get("q"))
+		raw, pattern = r.URL.Query().Get("q"), likePattern(q)
 	}
-	var total int64
-	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations o `+where, args...).Scan(&total); err != nil {
-		return nil, err
-	}
-	def := a.s.plan()
-	rows, err := a.s.st.SystemQ("operator console").QueryContext(r.Context(), `SELECT o.id, o.name, o.created, o.max_space, o.max_members,
-		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NOT NULL),
-		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NULL),
-		(SELECT COUNT(*) FROM org_members m JOIN users u ON u.id=m.user_id WHERE m.org_id=o.id AND u.suspended<>0),
-		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.tenant_id=o.id),0),
-		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
-		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),''),
-		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),
-		COALESCE((SELECT MAX(t.sent_at) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),0),
-		COALESCE((SELECT MAX(t.expires) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),0),
-		o.suspended, o.delete_at, o.delete_by, o.delete_error
-		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
+	orgs, total, err := store.OperatorOrgs(r.Context(), a.s.st.SystemQ("operator console"), raw, pattern, adminPageSize, offset)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	def := a.s.plan()
 	list := []J{}
-	for rows.Next() {
-		var id, name, owner string
-		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending, inviteSent, inviteExpires int64
-		var orgSuspended bool
-		var deleteAt int64
-		var deleteBy, deleteErr string
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &inviteSent, &inviteExpires, &orgSuspended,
-			&deleteAt, &deleteBy, &deleteErr); err != nil {
-			return nil, err
-		}
+	for _, o := range orgs {
+		id, name, owner, created := o.ID, o.Name, o.Owner, o.Created
+		maxSpace, maxMembers, members, invited, suspended := o.MaxSpace, o.MaxMembers, o.Members, o.Invited, o.SuspendedMembers
+		used, allocated, ownerPending, inviteSent, inviteExpires := o.Used, o.Allocated, o.OwnerPending, o.InviteSent, o.InviteExpires
+		orgSuspended, deleteAt, deleteBy, deleteErr := o.Suspended, o.DeleteAt, o.DeleteBy, o.DeleteError
 		// CustomLimits tells the panel which limits are the organization's
 		// own and which are the server's defaults.
 		custom := J{"MaxSpace": maxSpace > 0, "MaxMembers": maxMembers > 0}
@@ -683,9 +655,6 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			// DeleteTime: when a scheduled deletion happens, 0 if none
 			// (operator_org_offboard.go).
 			"DeleteTime": deleteAt, "DeleteBy": deleteBy, "DeleteError": deleteErr})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	return J{"Organizations": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
 }
@@ -755,18 +724,18 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		return nil, err
 	}
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		var found int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
+		found, err := store.OrgExists(context.TODO(), tx, id)
+		if err != nil {
 			return err
 		}
-		if found == 0 {
+		if !found {
 			return adminErr(http.StatusNotFound, "No such organization")
 		}
-		var other int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>?`, domain, id).Scan(&other); err != nil {
+		other, err := store.SSODomainTaken(context.TODO(), tx, domain, id)
+		if err != nil {
 			return err
 		}
-		if other > 0 {
+		if other {
 			return adminErr(http.StatusConflict, "Another organization already signs in addresses on that domain")
 		}
 		if match == ssoMatchDomain {
@@ -779,30 +748,24 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		if err := realmDomainsFree(tx, id, realmDomains); err != nil {
 			return err
 		}
+		stored, required, has, err := store.SSOProviderSecret(context.TODO(), tx, id)
+		if err != nil {
+			return err
+		}
 		// Kept as stored (sealed for this row), or the new one sealed.
 		secret := sealedSecret
 		if secret == "" {
-			err := tx.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, id).Scan(&secret)
-			if errors.Is(err, sql.ErrNoRows) {
+			if !has {
 				return adminErr(http.StatusBadRequest, "The client secret is required")
 			}
-			if err != nil {
-				return err
-			}
+			secret = stored
 		}
 		// Left out, the policy stays as it is (off for a new provider).
-		var required bool
-		if err := tx.QueryRow(`SELECT required FROM sso_providers WHERE org_id=?`, id).Scan(&required); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
 		if req.Required != nil {
 			required = *req.Required
 		}
-		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created,match_by,realm_domains) VALUES(?,?,?,?,?,?,?,?,?,?)
-			ON CONFLICT(org_id) DO UPDATE SET domain=excluded.domain, issuer=excluded.issuer, client_id=excluded.client_id,
-			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required, org_set=0, match_by=excluded.match_by,
-			realm_domains=excluded.realm_domains`,
-			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now(), match, strings.Join(realmDomains, " "))
+		err = store.PutSSOProvider(context.TODO(), tx, store.SSOProvider{OrgID: id, Domain: domain, Issuer: issuer, ClientID: clientID,
+			SealedSecret: secret, Enabled: enabled, Required: required, MatchBy: match, RealmDomains: strings.Join(realmDomains, " ")}, store.Now())
 		if err == nil && enabled && required {
 			endSessions = true
 		}
@@ -825,17 +788,11 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 func (a *adminAPI) deleteOrgSSO(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM sso_logins WHERE org_id=?`, id); err != nil {
-			return err
-		}
-		res, err := tx.Exec(`DELETE FROM sso_providers WHERE org_id=?`, id)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		err := store.DeleteSSOProvider(context.TODO(), tx, id)
+		if errors.Is(err, store.ErrNotFound) {
 			return adminErr(http.StatusNotFound, "This organization has no identity provider")
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -849,22 +806,13 @@ func (a *adminAPI) signup(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.s.st.SystemQ("operator console").QueryContext(r.Context(), `SELECT pattern, created FROM signup_invites ORDER BY created DESC, pattern`)
+	list, err := store.SignupInvites(r.Context(), a.s.st.SystemQ("operator console"))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	invites := []J{}
-	for rows.Next() {
-		var p string
-		var created int64
-		if err := rows.Scan(&p, &created); err != nil {
-			return nil, err
-		}
-		invites = append(invites, J{"Pattern": p, "CreateTime": created})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, i := range list {
+		invites = append(invites, J{"Pattern": i.Pattern, "CreateTime": i.Created})
 	}
 	return J{"Mode": mode, "Invites": invites, "EmailVerification": a.s.emailVerificationOn()}, nil
 }
@@ -874,8 +822,7 @@ func (a *adminAPI) setSignup(r *http.Request) (any, error) {
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil || !validSignupMode(req.Mode) {
 		return nil, adminErr(http.StatusBadRequest, "Mode must be open, invite or closed")
 	}
-	if _, err := a.s.st.SystemQ("operator console").ExecContext(r.Context(), `INSERT INTO operator_settings(k,v) VALUES(?,?)
-		ON CONFLICT(k) DO UPDATE SET v=excluded.v`, settingSignupMode, req.Mode); err != nil {
+	if err := store.SetOperatorSetting(r.Context(), a.s.st.SystemQ("operator console"), settingSignupMode, req.Mode); err != nil {
 		return nil, err
 	}
 	a.record(r, "", "operator.signup_mode", "mode="+req.Mode)
@@ -891,8 +838,7 @@ func (a *adminAPI) addInvite(r *http.Request) (any, error) {
 	if !ok {
 		return nil, adminErr(http.StatusBadRequest, "Enter an email address, or @domain for a whole domain")
 	}
-	if _, err := a.s.st.SystemQ("operator console").ExecContext(r.Context(), `INSERT INTO signup_invites(pattern,created) VALUES(?,?)
-		ON CONFLICT(pattern) DO NOTHING`, p, store.Now()); err != nil {
+	if err := store.AddSignupInvite(r.Context(), a.s.st.SystemQ("operator console"), p, store.Now()); err != nil {
 		return nil, err
 	}
 	a.record(r, "", "operator.signup_invite_add", "pattern="+p)
@@ -901,12 +847,12 @@ func (a *adminAPI) addInvite(r *http.Request) (any, error) {
 
 func (a *adminAPI) removeInvite(r *http.Request) (any, error) {
 	p := normEmail(r.PathValue("pattern"))
-	res, err := a.s.st.SystemQ("operator console").ExecContext(r.Context(), `DELETE FROM signup_invites WHERE pattern=?`, p)
+	err := store.DeleteSignupInvite(r.Context(), a.s.st.SystemQ("operator console"), p)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, adminErr(http.StatusNotFound, "No such invitation")
+	}
 	if err != nil {
 		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, adminErr(http.StatusNotFound, "No such invitation")
 	}
 	a.record(r, "", "operator.signup_invite_remove", "pattern="+p)
 	return J{}, nil
