@@ -2,11 +2,11 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // A user's own security log (Account app, "Security and privacy", "Session
@@ -108,40 +108,17 @@ func (s *Server) listAuthLogs(c *ctx) (J, error) {
 	}
 	page = max(page, 0)
 
-	actions := make([]any, 0, len(authLogEvents))
-	marks := ""
+	actions := make([]string, 0, len(authLogEvents))
 	for a := range authLogEvents {
 		actions = append(actions, a)
-		if marks != "" {
-			marks += ","
-		}
-		marks += "?"
 	}
-	where := `tenant_id=(SELECT tenant_id FROM users WHERE id=?) AND actor_user=? AND id>? AND action IN (` + marks + `)`
-	args := append([]any{c.userID, c.userID, since}, actions...)
-	var total int
-	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM audit_events WHERE `+where, args...).Scan(&total); err != nil {
-		return nil, err
-	}
-	// A sign-in that went on to ask for the second factor shows as
-	// "awaiting 2FA"; the second factor is the sign-in's success.
-	rows, err := c.db().QueryContext(c.Context(), `SELECT e.time, e.action, e.client_ip,
-		EXISTS(SELECT 1 FROM audit_events f WHERE f.actor_session=e.actor_session AND f.actor_session<>''
-			AND f.action IN ('auth.second_factor','auth.second_factor_failed'))
-		FROM audit_events e WHERE `+strings.ReplaceAll(where, "id>?", "e.id>?")+` ORDER BY e.time DESC, e.id DESC LIMIT ? OFFSET ?`,
-		append(args, size, page*size)...)
+	total, entries, err := store.AuthLogs(c.Context(), c.db(), c.userID, since, actions, size, page*size)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	logs := []J{}
-	for rows.Next() {
-		var t int64
-		var action, ip string
-		var twoFactor bool
-		if err := rows.Scan(&t, &action, &ip, &twoFactor); err != nil {
-			return nil, err
-		}
+	for _, e := range entries {
+		t, action, ip, twoFactor := e.Time, e.Action, e.IP, e.TwoFactor
 		event := authLogEvents[action]
 		if action == "auth.login" && twoFactor {
 			event = authLogLoginAwait2FA
@@ -159,15 +136,12 @@ func (s *Server) listAuthLogs(c *ctx) (J, error) {
 			"Description": authLogDescriptions[event], "InternetProvider": nil, "Location": nil, "Protection": nil, "ProtectionDesc": nil,
 		})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	return J{"Logs": logs, "Total": total}, nil
 }
 
 func (s *Server) clearAuthLogs(c *ctx) (J, error) {
-	var last int64
-	if err := c.db().QueryRowContext(c.Context(), `SELECT COALESCE(MAX(id),0) FROM audit_events WHERE actor_user=?`, c.userID).Scan(&last); err != nil {
+	last, err := store.LastAuditEventOf(c.Context(), c.db(), c.userID)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := s.saveSetting(c.userID, authLogsClearedKey, last); err != nil {
@@ -180,8 +154,8 @@ func (s *Server) clearAuthLogs(c *ctx) (J, error) {
 // route table in audit.go cannot (it records successes only).
 func (s *Server) auditFailure(c *ctx, userID, action string) {
 	ctx := context.WithoutCancel(c.Context())
-	var tenant string
-	if err := c.db().QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant); err != nil {
+	tenant, err := store.TenantOf(ctx, c.db(), userID)
+	if err != nil {
 		return
 	}
 	s.appendAudit(ctx, auditRecord{tenant: tenant, user: userID, session: c.uid, action: action, ip: s.clientIP(c.r)})
@@ -190,9 +164,8 @@ func (s *Server) auditFailure(c *ctx, userID, action string) {
 // savedNumber reads one numeric value of the user's saved settings, 0 when
 // there is none.
 func (s *Server) savedNumber(userID, key string) (int64, error) {
-	var raw string
-	err := s.st.DB.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
+	raw, err := store.UserSettingsData(context.TODO(), s.st.DB, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return 0, nil
 	}
 	if err != nil {
