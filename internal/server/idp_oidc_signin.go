@@ -205,18 +205,28 @@ func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
 	return store.ActiveNonOwnerMember(context.TODO(), q, p.orgID, userID)
 }
 
-// ssoConvertsAccount is ssoConverts for any of the account's own addresses.
-func ssoConvertsAccount(q querier, p ssoProvider, userID string) (bool, error) {
+// ssoHidesPassword reports whether ssoInfo answers a password account as it
+// answers a name nobody has: the organization requires single sign-on and the
+// account is one of its members other than the owner, in any state, with the
+// typed address or one of its own on the provider's domain. Only the answer
+// depends on it; who may sign in is ssoConverts's (ssoUser).
+func ssoHidesPassword(q querier, p ssoProvider, userID, email string) (bool, error) {
 	if !p.required || p.byRealm {
 		return false, nil
+	}
+	if member, err := store.NonOwnerMember(context.TODO(), q, p.orgID, userID); err != nil || !member {
+		return false, err
+	}
+	if onProviderDomain(p, email) {
+		return true, nil
 	}
 	emails, err := store.UserEmails(context.TODO(), q, userID)
 	if err != nil {
 		return false, err
 	}
-	for _, email := range emails {
-		if onProviderDomain(p, email) {
-			return store.ActiveNonOwnerMember(context.TODO(), q, p.orgID, userID)
+	for _, e := range emails {
+		if onProviderDomain(p, e) {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -370,19 +380,17 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 		}
 	}
 	if err == nil && !sso {
-		// Moved by the address typed, or by the account's own addresses when
-		// a bare name was typed: a member who must use single sign-on is sent
-		// to the provider like a name nobody has, so the answer does not tell
-		// the organization's members apart. Only the owner and addresses off
-		// the provider's domain still get a password challenge.
-		converts, err := ssoConverts(c.db(), p, userID, email)
-		if err == nil && !converts {
-			converts, err = ssoConvertsAccount(c.db(), p, userID)
-		}
+		// A member who must use single sign-on is sent to the provider like
+		// a name nobody has, so the answer does not tell the organization's
+		// members apart: by the address typed or by the account's own when a
+		// bare name was typed, and in any state (a disabled or invited member
+		// too; the callback, ssoUser, still refuses those). Only the owner and
+		// addresses off the provider's domain still get a password challenge.
+		hidden, err := ssoHidesPassword(c.db(), p, userID, email)
 		if err != nil {
 			return nil, err
 		}
-		if !converts {
+		if !hidden {
 			return none()
 		}
 	}

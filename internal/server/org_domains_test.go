@@ -490,8 +490,17 @@ func TestOrgDomainSingleSignOn(t *testing.T) {
 	if _, err := s.st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, s.acme); err != nil {
 		t.Fatal(err)
 	}
+	for i, state := range []int{0, 2} { // disabled and invited members too
+		name := []string{"dis", "inv"}[i]
+		if _, err := account.Create(s.st, account.Params{Name: name, Email: name + "@acme.test", Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created,state) VALUES(?,?,(SELECT id FROM users WHERE name=?),1,1,1,?)`, "m-"+name, s.acme, name, state); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, intent := range []string{"Auto", "SSO"} {
-		for _, name := range []string{"carol", "carol@acme.test", "nobody", "nobody@acme.test", "mallory", "mallory@rival.test", "nobody@rival.test"} {
+		for _, name := range []string{"carol", "carol@acme.test", "dis", "dis@acme.test", "inv", "inv@acme.test", "nobody", "nobody@acme.test", "mallory", "mallory@rival.test", "nobody@rival.test"} {
 			if res := acmeHost.ok("POST", "/auth/v4/info", J{"Username": name, "Intent": intent}); res["SSOChallengeToken"] == nil || len(res) != 2 {
 				t.Errorf("%s (%s) with single sign-on required: %v", name, intent, res)
 			}
