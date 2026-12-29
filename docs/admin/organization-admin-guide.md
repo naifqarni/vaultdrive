@@ -219,12 +219,12 @@ What members get:
 - Anyone who types an address on the domain is sent to your provider, which must mark the
   address as verified. An address with no account yet gets one on first sign-in, within the
   user limit.
-- **On your organization's own Account address**, the sign-in page shows a **Sign in with
-  single sign-on** button above the password form. It goes to your provider without asking for
-  an address first. Nothing happens on its own: people who sign in with a password, such as the
-  owner, use the form below the button. When single sign-on is required, the button is the
-  page's main action, and the form still refuses everyone but the owner and addresses outside
-  the domain.
+- **On your organization's own Account address**, the sign-in page offers **Sign in with
+  single sign-on**, which goes to your provider without asking for an address first. Nothing
+  happens on its own. When single sign-on is optional, the password form comes first and the
+  single sign-on button under it. When it is required, the page shows only the button and a small
+  **Sign in with a password** link for the owner; the form behind it still refuses everyone but
+  the owner and addresses outside the domain. There is no "Create account" on this address.
 - Accounts that already have a password keep using it, which includes administrators, so
   turning SSO on cannot lock you out.
 - **Require single sign-on** (off by default) moves password users on the domain to the
