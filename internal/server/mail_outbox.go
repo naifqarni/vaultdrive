@@ -178,6 +178,12 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 	if w.NextTry > now.Unix() {
 		return false, nil
 	}
+	// Claims and results are written even if ctx ends meanwhile, so a
+	// message that went out is never left waiting; a worker shutting down
+	// does not start one.
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	claimed, err := store.ClaimMail(ctx, s.st.DB, id, mailWaiting, attempts, now.Add(mailClaim).Unix())
 	if err != nil || !claimed {
 		return false, err // another node has it
@@ -186,6 +192,12 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 	if sendErr == nil {
 		s.m.mail.With(kind, "sent").Inc()
 		return true, store.MailSent(ctx, s.st.DB, id, mailSent, s.now().Unix())
+	}
+	if err := ctx.Err(); err != nil {
+		// Shutting down cut the try short: it is not the provider's
+		// failure, so it neither gives up nor reschedules. The claim
+		// runs out and the next worker tries again.
+		return false, err
 	}
 	msg := sendErr.Error()
 	if len(msg) > 300 {
