@@ -105,9 +105,8 @@ const (
 
 // readWatermark loads one stored policy; ok is false when there is none.
 func readWatermark(q querier, scope, id string) (mode string, p watermarkPolicy, ok bool, err error) {
-	var data string
-	err = q.QueryRow(`SELECT mode, data FROM watermark_policies WHERE scope=? AND scope_id=?`, scope, id).Scan(&mode, &data)
-	if errors.Is(err, sql.ErrNoRows) {
+	mode, data, err := store.WatermarkPolicy(context.TODO(), q, scope, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return wmModeInherit, defaultWatermark(), false, nil
 	}
 	if err != nil {
@@ -122,17 +121,13 @@ func readWatermark(q querier, scope, id string) (mode string, p watermarkPolicy,
 
 func (s *Server) writeWatermark(c *ctx, scope, id, mode string, p watermarkPolicy) error {
 	if mode == wmModeInherit {
-		_, err := c.db().ExecContext(c.Context(), `DELETE FROM watermark_policies WHERE scope=? AND scope_id=?`, scope, id)
-		return err
+		return store.DeleteWatermarkPolicy(c.Context(), c.db(), scope, id)
 	}
 	data, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	_, err = c.db().ExecContext(c.Context(), `INSERT INTO watermark_policies(scope,scope_id,mode,data,updated,updated_by) VALUES(?,?,?,?,?,?)
-		ON CONFLICT(scope,scope_id) DO UPDATE SET mode=excluded.mode, data=excluded.data, updated=excluded.updated, updated_by=excluded.updated_by`,
-		scope, id, mode, string(data), store.Now(), c.userID)
-	return err
+	return store.SetWatermarkPolicy(c.Context(), c.db(), scope, id, mode, string(data), store.Now(), c.userID)
 }
 
 // volumeTenant is the organization (tenant) whose data a volume holds: the
@@ -141,9 +136,8 @@ func (s *Server) writeWatermark(c *ctx, scope, id, mode string, p watermarkPolic
 // to its organization, not to the administrator who made it (who is only
 // its volume's user_id), so it has none.
 func volumeTenant(q querier, volumeID string) (tenant, owner string, err error) {
-	err = q.QueryRow(`SELECT CASE WHEN v.org_id<>'' THEN v.org_id ELSE u.tenant_id END, CASE WHEN v.org_id<>'' THEN '' ELSE v.user_id END
-		FROM volumes v JOIN users u ON u.id=v.user_id WHERE v.id=?`, volumeID).Scan(&tenant, &owner)
-	if errors.Is(err, sql.ErrNoRows) {
+	tenant, owner, err = store.VolumeTenantOwner(context.TODO(), q, volumeID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", errNotFound
 	}
 	return tenant, owner, err
@@ -165,10 +159,9 @@ func effectiveWatermark(q querier, volumeID, linkID, topLinkID string) (p waterm
 		return org, wmScopeOrg, "", nil
 	}
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
-		var mode, data string
-		err := q.QueryRow(`SELECT w.scope_id, w.mode, w.data FROM shares s JOIN watermark_policies w ON w.scope='share' AND w.scope_id=s.id
-			WHERE s.volume_id=? AND s.link_id=? ORDER BY s.created, s.id LIMIT 1`, volumeID, cur).Scan(&shareID, &mode, &data)
+		id, mode, data, err := store.ShareWatermarkOnLink(context.TODO(), q, volumeID, cur)
 		if err == nil {
+			shareID = id
 			p = defaultWatermark()
 			if err := json.Unmarshal([]byte(data), &p); err != nil {
 				return p, "", "", err
@@ -178,21 +171,20 @@ func effectiveWatermark(q querier, volumeID, linkID, topLinkID string) (p waterm
 			}
 			return p, wmScopeShare, shareID, nil
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			return p, "", "", err
 		}
 		if cur == topLinkID {
 			break
 		}
-		var parent sql.NullString
-		err = q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent)
-		if errors.Is(err, sql.ErrNoRows) {
+		parent, _, err := store.LinkParent(context.TODO(), q, volumeID, cur)
+		if errors.Is(err, store.ErrNotFound) {
 			break
 		}
 		if err != nil {
 			return p, "", "", err
 		}
-		cur = parent.String
+		cur = parent
 	}
 	if hasOrg {
 		return org, wmScopeOrg, "", nil
@@ -222,15 +214,18 @@ func (s *Server) watermarkJSON(c *ctx, p watermarkPolicy, source, shareID string
 	return J{"Watermark": w, "Viewer": viewer}
 }
 
-// viewerJSON names the signed-in caller for the {email} and {name} placeholders.
-func (s *Server) viewerJSON(c *ctx) J {
-	var name, display, email string
-	_ = c.db().QueryRowContext(c.Context(), `SELECT u.name, u.display_name, COALESCE((SELECT a.email FROM addresses a WHERE a.user_id=u.id ORDER BY a.ord LIMIT 1),'')
-		FROM users u WHERE u.id=?`, c.userID).Scan(&name, &display, &email)
+// viewerJSON names the signed-in caller for the {email} and {name}
+// placeholders. A failed read fails the request rather than draw a
+// watermark that names nobody.
+func (s *Server) viewerJSON(c *ctx) (J, error) {
+	name, display, email, err := store.Viewer(c.Context(), c.db(), c.userID)
+	if err != nil {
+		return nil, err
+	}
 	if display == "" {
 		display = publicEmail(name)
 	}
-	return J{"Email": publicEmail(email), "DisplayName": display, "Anonymous": false}
+	return J{"Email": publicEmail(email), "DisplayName": display, "Anonymous": false}, nil
 }
 
 // linkWatermark serves GET /drive/v2/volumes/{volumeID}/links/{linkID}/watermark.
@@ -251,7 +246,11 @@ func (s *Server) linkWatermark(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.watermarkJSON(c, p, source, shareID, owner != "" && owner == c.userID && !p.IncludeOwner, s.viewerJSON(c)), nil
+	viewer, err := s.viewerJSON(c)
+	if err != nil {
+		return nil, err
+	}
+	return s.watermarkJSON(c, p, source, shareID, owner != "" && owner == c.userID && !p.IncludeOwner, viewer), nil
 }
 
 // publicWatermark serves GET /drive/urls/{token}/watermark for visitors of
@@ -392,9 +391,7 @@ const watermarkEventDedup = 60
 func (s *Server) auditAccess(c *ctx, tenant, user, session, action, target string) {
 	ctx := context.WithoutCancel(c.Context())
 	ip, now := s.clientIP(c.r), store.Now()
-	var n int
-	if err := c.db().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND time>=? AND actor_user=? AND action=?
-		AND target=? AND client_ip=?`, tenant, now-watermarkEventDedup, user, action, target, ip).Scan(&n); err == nil && n > 0 {
+	if n, err := store.RecentAccessEvents(ctx, c.db(), tenant, now-watermarkEventDedup, user, action, target, ip); err == nil && n > 0 {
 		return
 	}
 	s.appendAudit(ctx, auditRecord{tenant: tenant, at: now, user: user, session: session, action: action, target: target, ip: ip})
@@ -528,11 +525,8 @@ func (s *Server) setShareWatermark(c *ctx) (J, error) {
 // use the share settings: .../links/{linkID}/watermark/settings.
 func (s *Server) linkShare(h handler) handler {
 	return func(c *ctx) (J, error) {
-		var shareID string
-		err := c.db().QueryRowContext(c.Context(), `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id
-			WHERE s.volume_id=? AND s.link_id=? AND (s.type=? OR (s.type=1 AND v.org_id<>'')) ORDER BY s.created, s.id LIMIT 1`,
-			c.r.PathValue("volumeID"), c.r.PathValue("linkID"), shareStandard).Scan(&shareID)
-		if errors.Is(err, sql.ErrNoRows) {
+		shareID, err := store.SettingsShareOfLink(c.Context(), c.db(), c.r.PathValue("volumeID"), c.r.PathValue("linkID"), shareStandard)
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, errNotFound
 		}
 		if err != nil {
@@ -559,6 +553,5 @@ func (s *Server) watermarkRoutes() {
 // deleteShareWatermarks removes the watermark policies of the shares of
 // linkID that are about to be deleted (all but a volume's root share).
 func deleteShareWatermarks(tx *sql.Tx, volumeID, linkID string) error {
-	_, err := tx.Exec(`DELETE FROM watermark_policies WHERE scope='share' AND scope_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`, volumeID, linkID)
-	return err
+	return store.DeleteShareWatermarks(context.TODO(), tx, volumeID, linkID)
 }
