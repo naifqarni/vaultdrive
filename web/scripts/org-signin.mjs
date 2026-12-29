@@ -6,9 +6,10 @@
 //
 //   - Single sign-on required: one "Sign in with single sign-on" button, and a small "Sign in with
 //     a password" link under it. The link opens the usual form, titled "Sign in with a password",
-//     with a note that only the owner may use it there, and "Back to single sign-on". The server
-//     still refuses everyone else's password (passwordRefusedBySSO), so the link weakens nothing;
-//     every visitor sees the same page, so it says nothing about which accounts may use one.
+//     with a note that only the owner (and people outside its domain) may use it there, and "Back
+//     to single sign-on". The server still refuses everyone else's password (passwordRefusedBySSO),
+//     so the link weakens nothing; every visitor sees the same page, so it says nothing about which
+//     accounts may use one.
 //   - Single sign-on optional: the form first, with Continue as the main button, then "or" and
 //     single sign-on as the lighter second button.
 //   - On both, no "Create account": an organization's address is for its own people.
@@ -81,13 +82,17 @@ const useOrgSSO = (): OrgSSO => {
     const [sso, setSSO] = useState<OrgSSO>(undefined);
     useEffect(() => {
         const ac = new AbortController();
-        const timer = window.setTimeout(() => ac.abort(), 5000);
+        let gone = false;
+        const timer = window.setTimeout(() => ac.abort(), 2500);
         fetch('/api/auth/sso/org?check=1', { credentials: 'same-origin', signal: ac.signal })
             .then((r) => (r.ok ? r.json() : null))
-            .then((j) => setSSO(j && j.SSO === true ? { Required: j.Required === true } : null))
-            .catch(() => setSSO(null))
+            .then((j) => !gone && setSSO(j && j.SSO === true ? { Required: j.Required === true } : null))
+            .catch(() => !gone && setSSO(null))
             .finally(() => window.clearTimeout(timer));
-        return () => ac.abort();
+        return () => {
+            gone = true;
+            ac.abort();
+        };
     }, []);
     return sso;
 };
@@ -114,11 +119,28 @@ const OrgSSOButton = ({ main }: { main: boolean }) => (
     [
         '    const handleSubmit = async () => {',
         `    const vdOrg = useOrgSSO();
-    const [vdPassword, setVdPassword] = useState(
+    // Kept in the address (?password=1), so coming back from the password step keeps the form.
+    const [vdPassword, setVdPasswordState] = useState(
         () => new URLSearchParams(window.location.search).get('password') === '1'
     );
+    const setVdPassword = (on: boolean) => {
+        const url = new URL(window.location.href);
+        if (on) {
+            url.searchParams.set('password', '1');
+        } else {
+            url.searchParams.delete('password');
+        }
+        window.history.replaceState(window.history.state, '', url);
+        setVdPasswordState(on);
+    };
     const vdSSOOnly = !!vdOrg?.Required && !vdPassword;
     const vdOwnerForm = !!vdOrg?.Required && vdPassword;
+    // The field asks for focus while the form waits for the answer, hidden; give it once shown.
+    useEffect(() => {
+        if (vdOrg !== undefined && !vdSSOOnly && document.activeElement === document.body) {
+            document.getElementById('username')?.focus();
+        }
+    }, [vdOrg, vdSSOOnly]);
 
     const handleSubmit = async () => {`,
     ],
@@ -160,7 +182,7 @@ const OrgSSOButton = ({ main }: { main: boolean }) => (
         `                    <TestflightBanner />
                     {vdOwnerForm && (
                         <p className="color-weak mt-0 mb-6" data-testid="org-password-note">
-                            {c('vd:OrgSignIn').t\`Only the organization's owner can use a password here.\`}
+                            {c('vd:OrgSignIn').t\`Only the organization's owner and people outside its domain can use a password here.\`}
                         </p>
                     )}
 `,

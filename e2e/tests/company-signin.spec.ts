@@ -656,7 +656,7 @@ test('f. on the organization\'s own address the sign-in page offers single sign-
             await r.page.getByTestId('org-password-link').click();
             await expect(r.page.locator('#username')).toBeVisible();
             await expect(r.page.getByRole('heading', { name: 'Sign in with a password' })).toBeVisible();
-            await expect(r.page.getByTestId('org-password-note')).toHaveText("Only the organization's owner can use a password here.");
+            await expect(r.page.getByTestId('org-password-note')).toHaveText("Only the organization's owner and people outside its domain can use a password here.");
             await expect(button(r.page)).toHaveCount(0);
             await shot(r.page, 'org-signin-required-password');
             await r.page.getByTestId('org-sso-back').click();

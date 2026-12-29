@@ -34,7 +34,8 @@ export const LedgerAuthFooter = ({ className }: { className?: string }) => (
 );
 
 /**
- * "Check that the address in your browser ends in <domain>": short, under the card, lined up with
+ * "Check that the site in your browser's address bar ends in .<domain>" (with the dot, which
+ * "evil<domain>" does not have): short, under the card, lined up with
  * its form. The domain is fixed at build time
  * (BRAND_DOMAIN, filled in by web/scripts/ledger-auth.mjs), never read from the page's own
  * address: a copied page on another host then still names the real domain, which won't match its
@@ -46,15 +47,15 @@ export const LedgerHostCheck = () => {
     const domain = LEDGER_DOMAIN.startsWith('__') ? '' : LEDGER_DOMAIN;
     const value = (
         <bdi key="domain" dir="ltr" className="ledger-v">
-            {domain}
+            .{domain}
         </bdi>
     );
     return (
         <p className="ledger-host-check" data-testid="ledger-host-check">
             <span>
                 {domain
-                    ? c('vd:Ledger').jt`Check that the address in your browser ends in ${value}.`
-                    : c('vd:Ledger').t`Check the address in your browser.`}
+                    ? c('vd:Ledger').jt`Check that the site in your browser's address bar ends in ${value}.`
+                    : c('vd:Ledger').t`Check the site in your browser's address bar.`}
             </span>
         </p>
     );
