@@ -2,7 +2,11 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Tenant-scoped audit log (docs/architecture.md, section 3a, point 6).
@@ -143,7 +147,8 @@ func (s *Server) audit(c *ctx, pattern string, res J) {
 		tenant = c.tenantID
 	}
 	if tenant == "" {
-		if err := c.db().QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
+		var err error
+		if tenant, err = store.TenantOf(ctx, c.db(), user); err != nil {
 			tenant = c.tenantID // the account is gone, as after leaving
 			if tenant == "" {
 				s.log.Error("audit: tenant", "err", err, "action", action)
@@ -189,12 +194,19 @@ func (s *Server) auditDataTenant(c *ctx, pattern string) string {
 		return ""
 	}
 	var tenant string
+	var err error
 	switch {
 	case strings.Contains(pattern, "{volumeID}"):
-		c.db().QueryRowContext(c.Context(), `SELECT tenant_id FROM volumes WHERE id=?`, c.r.PathValue("volumeID")).Scan(&tenant)
+		tenant, err = store.VolumeTenant(c.Context(), c.db(), c.r.PathValue("volumeID"))
 	case strings.Contains(pattern, "{shareID}"):
-		c.db().QueryRowContext(c.Context(), `SELECT v.tenant_id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE s.id=?`,
-			c.r.PathValue("shareID")).Scan(&tenant)
+		tenant, err = store.ShareVolumeTenant(c.Context(), c.db(), c.r.PathValue("shareID"))
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, sql.ErrNoRows) {
+		// The action then goes in the actor's log (auditEvent), not lost.
+		s.log.Warn("audit: tenant of the data", "err", err, "route", pattern)
+	}
+	if err != nil {
+		return ""
 	}
 	return tenant
 }

@@ -581,7 +581,7 @@ func (a *adminAPI) resetOperator(r *http.Request) (any, error) {
 		return nil, err
 	}
 	code := randomCode(20)
-	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+	err = a.s.st.TxContext(store.WithLocks(r.Context(), operatorAccountsLock), func(tx *sql.Tx) error {
 		_, err := newEnrollment(tx, name, operatorOf(r.Context()).name, code, false, false)
 		return err
 	})
@@ -608,8 +608,8 @@ func (a *adminAPI) disableOperator(disabled bool) adminHandler {
 		if err != nil {
 			return nil, err
 		}
-		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-			_, err := setOperatorDisabledTx(tx, name, disabled)
+		err = a.s.st.TxContext(store.WithLocks(r.Context(), operatorAccountsLock), func(tx *sql.Tx) error {
+			_, err := setOperatorDisabledTx(tx, name, disabled, false)
 			return err
 		})
 		if err != nil {

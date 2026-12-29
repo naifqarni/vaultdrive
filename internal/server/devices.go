@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -94,11 +95,9 @@ func (s *Server) createDevice(c *ctx) (J, error) {
 	if err := s.requireDriveKeys(c, req.Share.Key, req.Link.NodeKey); err != nil {
 		return nil, err
 	}
-	var email, keyID string
-	err := c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.Share.AddressID, c.userID).Scan(&email, &keyID)
+	email, keyID, err := store.PrimaryAddressKey(c.Context(), c.db(), req.Share.AddressID, c.userID)
 	email = publicEmail(email)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}
 	if err != nil {
@@ -124,15 +123,10 @@ func (s *Server) createDevice(c *ctx) (J, error) {
 		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, shareID, volumeID, shareDevice, linkID, email, req.Share.AddressID, keyID,
-			req.Share.Key, req.Share.Passphrase, req.Share.PassphraseSignature, now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,node_key,node_passphrase,node_passphrase_sig,
-			signature_email,name_signature_email,node_hash_key,created,modified) VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?,?,?)`,
-			linkID, volumeID, linkFolder, stateActive, req.Link.Name, req.Link.NodeKey, req.Link.NodePassphrase,
-			req.Link.NodePassphraseSignature, email, email, req.Link.NodeHashKey, now, now); err != nil {
+		if err := store.AddDeviceRoot(context.TODO(), tx, store.DeviceRoot{VolumeID: volumeID, ShareID: shareID, LinkID: linkID,
+			Email: email, AddressID: req.Share.AddressID, AddressKeyID: keyID, ShareKey: req.Share.Key, SharePass: req.Share.Passphrase,
+			SharePassSig: req.Share.PassphraseSignature, Name: req.Link.Name, NodeKey: req.Link.NodeKey, NodePass: req.Link.NodePassphrase,
+			NodePassSig: req.Link.NodePassphraseSignature, NodeHashKey: req.Link.NodeHashKey, Now: now}, shareDevice, linkFolder, stateActive); err != nil {
 			return err
 		}
 		return store.AddDevice(c.Context(), tx, store.Device{ID: deviceID, UserID: c.userID, VolumeID: volumeID, ShareID: shareID,
@@ -195,7 +189,7 @@ func (s *Server) deleteDevice(c *ctx) (J, error) {
 		if err := deleteTree(tx, volumeID, root); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, shareID); err != nil {
+		if err := store.DeleteShare(context.TODO(), tx, shareID); err != nil {
 			return err
 		}
 		return store.DeleteDevice(c.Context(), tx, c.userID, d.ID)

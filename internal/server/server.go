@@ -970,20 +970,18 @@ func (s *Server) sessionAlive(uid string) bool {
 	if uid == "" {
 		return false
 	}
-	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=?`, uid).Scan(&n); err != nil {
+	alive, err := store.SessionExists(context.TODO(), s.st.DB, uid)
+	if err != nil {
 		return false // the database failed: not proven alive
 	}
-	if n > 0 {
+	if alive {
 		return true
 	}
-	var urlID string
-	var expires int64
-	if err := s.st.SystemQ("live editing: is the public link session alive").QueryRow(`SELECT share_url_id, expires FROM public_sessions WHERE uid=?`, uid).Scan(&urlID, &expires); err != nil ||
-		urlID == "" || expires < store.Now() {
+	urlID, _, expires, err := store.PublicSession(context.TODO(), s.st.SystemQ("live editing: is the public link session alive"), uid)
+	if err != nil || urlID == "" || expires < store.Now() {
 		return false
 	}
-	_, err := s.activeURLIn(s.st.SystemQ("live editing: is the public link still usable"), urlID)
+	_, err = s.activeURLIn(s.st.SystemQ("live editing: is the public link still usable"), urlID)
 	return err == nil
 }
 

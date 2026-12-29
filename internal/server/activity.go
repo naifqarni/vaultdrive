@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -75,9 +76,8 @@ type activity struct {
 }
 
 func addActivity(q querier, volumeID string, a activity) error {
-	_, err := q.Exec(`INSERT INTO activity(volume_id,link_id,link_type,parent_id,from_parent_id,actor_user,target_user,action,detail,created)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, volumeID, a.LinkID, a.LinkType, a.ParentID, a.FromParentID, a.Actor, a.Target, a.Action, a.Detail, store.Now())
-	return err
+	return store.AddActivity(context.TODO(), q, store.Activity{VolumeID: volumeID, LinkID: a.LinkID, LinkType: a.LinkType, ParentID: a.ParentID,
+		FromParentID: a.FromParentID, Actor: a.Actor, Target: a.Target, Act: a.Action, Detail: a.Detail})
 }
 
 // linkActivity records an action on a link as it is now.
@@ -87,17 +87,14 @@ func linkActivity(q querier, volumeID, actor, action string, l *link) error {
 
 // shareActivity records an action on the shared link of a share.
 func shareActivity(q querier, shareID string, a activity) error {
-	var volumeID string
-	var parent sql.NullString
-	err := q.QueryRow(`SELECT s.volume_id, s.link_id, l.type, l.parent_id FROM shares s JOIN links l ON l.volume_id=s.volume_id AND l.id=s.link_id
-		WHERE s.id=?`, shareID).Scan(&volumeID, &a.LinkID, &a.LinkType, &parent)
-	if errors.Is(err, sql.ErrNoRows) {
+	volumeID, linkID, linkType, parentID, err := store.ShareLink(context.TODO(), q, shareID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	a.ParentID = parent.String
+	a.LinkID, a.LinkType, a.ParentID = linkID, linkType, parentID
 	return addActivity(q, volumeID, a)
 }
 
@@ -151,9 +148,8 @@ func (st *activitySettings) emailOn() bool {
 
 func loadActivitySettings(q querier, userID string) (activitySettings, error) {
 	st := defaultActivitySettings()
-	var raw string
-	err := q.QueryRow(`SELECT data FROM activity_settings WHERE user_id=?`, userID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
+	raw, err := store.ActivitySettings(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return st, nil
 	}
 	if err != nil {
@@ -190,21 +186,12 @@ func (s *Server) activityEmailAddress(userID string) (string, error) {
 			return v, nil
 		}
 	}
-	rows, err := s.st.SystemQ("activity emails").Query(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
+	emails, err := store.UserEmailsInOrder(context.TODO(), s.st.SystemQ("activity emails"), userID)
 	if err != nil {
 		return "", err
 	}
-	var emails []string
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			rows.Close()
-			return "", err
-		}
-		emails = append(emails, publicEmail(e))
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return "", err
+	for i := range emails {
+		emails[i] = publicEmail(emails[i])
 	}
 	for _, e := range emails {
 		if s.externalAddress(e) {
@@ -283,16 +270,8 @@ func (s *Server) updateActivitySettings(c *ctx) (J, error) {
 			return err
 		}
 		on := st.emailOn()
-		if _, err := tx.Exec(`INSERT INTO activity_settings(user_id,data,email_on) VALUES(?,?,?)
-			ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, email_on=excluded.email_on`, c.userID, string(b), on); err != nil {
-			return err
-		}
 		// Turning emails on starts from now, not with a mail of everything so far.
-		if on && !wasOn {
-			_, err = tx.Exec(`UPDATE activity_settings SET mailed_id=(SELECT COALESCE(MAX(id),0) FROM activity), mailed_at=?
-				WHERE user_id=?`, store.Now(), c.userID)
-		}
-		return err
+		return store.SetActivitySettings(context.TODO(), tx, c.userID, string(b), on, on && !wasOn, store.Now())
 	})
 	if err != nil {
 		return nil, err
@@ -310,13 +289,7 @@ const (
 	activityScanLimit = 2000
 )
 
-type activityRow struct {
-	ID                                       int64
-	VolumeID, LinkID, ParentID, FromParentID string
-	Actor, Target, Act, Detail               string
-	LinkType                                 int
-	Created                                  int64
-}
+type activityRow = store.Activity
 
 // feedQuery selects a user's activity.
 type feedQuery struct {
@@ -356,24 +329,9 @@ func (s *Server) feed(fq feedQuery) (rows []activityRow, more bool, last int64, 
 		}
 		volumes = map[string]bool{fq.volume: volumes[fq.volume]}
 	}
-	args := []any{fq.userID}
-	where := `(target_user=?`
-	if len(volumes) > 0 {
-		where += ` OR volume_id IN (?` + strings.Repeat(",?", len(volumes)-1) + `)`
-		for v := range volumes {
-			args = append(args, v)
-		}
-	}
-	// A deleted shared drive takes its history with it: nothing in it can
-	// be opened or named any more, not even by the people it was shared with.
-	where += `) AND volume_id NOT IN (SELECT id FROM volumes WHERE state<>1)`
-	if fq.volume != "" {
-		where += ` AND volume_id=?`
-		args = append(args, fq.volume)
-	}
-	if fq.link != "" {
-		where += ` AND link_id=?`
-		args = append(args, fq.link)
+	f := store.ActivityFilter{UserID: fq.userID, Volume: fq.volume, Link: fq.link, Forward: fq.forward, Limit: fq.size + 1}
+	for v := range volumes {
+		f.Volumes = append(f.Volumes, v)
 	}
 
 	rights := map[string]*access{}
@@ -383,7 +341,8 @@ func (s *Server) feed(fq feedQuery) (rows []activityRow, more bool, last int64, 
 		last = fq.after
 	}
 	for scanned < activityScanLimit {
-		batch, err := s.activityBatch(where, args, fq.forward, last, fq.size+1)
+		f.Cursor = last
+		batch, err := store.ActivityBatch(context.TODO(), s.st.SystemQ("activity emails"), f)
 		if err != nil {
 			return nil, false, 0, err
 		}
@@ -449,58 +408,7 @@ func (fq *feedQuery) wants(st *activitySettings, r *activityRow) bool {
 // activityVolumes maps each volume whose activity the user may read to
 // whether they own it.
 func (s *Server) activityVolumes(userID string) (map[string]bool, error) {
-	rows, err := s.st.SystemQ("activity emails").Query(`SELECT id, 1 FROM volumes WHERE user_id=? AND state=1
-		UNION SELECT DISTINCT s.volume_id, 0 FROM members m JOIN shares s ON s.id=m.share_id
-		JOIN volumes v ON v.id=s.volume_id WHERE m.user_id=? AND v.user_id<>? AND v.state=1`, userID, userID, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var id string
-		var owner int
-		if err := rows.Scan(&id, &owner); err != nil {
-			return nil, err
-		}
-		out[id] = out[id] || owner == 1
-	}
-	return out, rows.Err()
-}
-
-// activityBatch reads the next entries after cursor: older ones, or newer
-// ones with forward. The rows are read in full before the caller runs more
-// queries: the server must not ask for a second connection while holding
-// the first (make test-one-conn).
-func (s *Server) activityBatch(where string, args []any, forward bool, cursor int64, n int) ([]activityRow, error) {
-	a := append([]any{}, args...)
-	order := `DESC`
-	switch {
-	case forward:
-		where += ` AND id>?`
-		a = append(a, cursor)
-		order = `ASC`
-	case cursor > 0:
-		where += ` AND id<?`
-		a = append(a, cursor)
-	}
-	a = append(a, n)
-	rows, err := s.st.SystemQ("activity emails").Query(`SELECT id, volume_id, link_id, link_type, parent_id, from_parent_id, actor_user, target_user, action, detail, created
-		FROM activity WHERE `+where+` ORDER BY id `+order+` LIMIT ?`, a...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []activityRow
-	for rows.Next() {
-		var r activityRow
-		if err := rows.Scan(&r.ID, &r.VolumeID, &r.LinkID, &r.LinkType, &r.ParentID, &r.FromParentID, &r.Actor, &r.Target, &r.Act,
-			&r.Detail, &r.Created); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return store.ActivityVolumes(context.TODO(), s.st.SystemQ("activity emails"), userID)
 }
 
 // canSeeActivity reports whether a user may see an entry. The owner of a
@@ -549,11 +457,8 @@ func (s *Server) activityActor(cache map[string]J, userID string) (J, error) {
 	if j, ok := cache[userID]; ok {
 		return j, nil
 	}
-	var name, display string
-	var email sql.NullString
-	err := s.st.SystemQ("activity emails").QueryRow(`SELECT u.name, u.display_name, (SELECT email FROM addresses WHERE user_id=u.id ORDER BY ord LIMIT 1)
-		FROM users u WHERE u.id=?`, userID).Scan(&name, &display, &email)
-	if errors.Is(err, sql.ErrNoRows) {
+	name, display, email, err := store.Viewer(context.TODO(), s.st.SystemQ("activity emails"), userID)
+	if errors.Is(err, store.ErrNotFound) {
 		cache[userID] = J{"DisplayName": "", "Email": ""} // a deleted account
 		return cache[userID], nil
 	}
@@ -566,7 +471,7 @@ func (s *Server) activityActor(cache map[string]J, userID string) (J, error) {
 	if display == name {
 		display = publicEmail(name)
 	}
-	cache[userID] = J{"DisplayName": display, "Email": publicEmail(email.String)}
+	cache[userID] = J{"DisplayName": display, "Email": publicEmail(email)}
 	return cache[userID], nil
 }
 

@@ -228,19 +228,16 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 	db := k.s.st.With(ctx)
 	// A certificate got for this very epoch and tree within the last hour
 	// (its epoch was not written in the end) is used again.
-	var c ktEpochCert
-	var notBefore, notAfter int64
-	err := db.QueryRow(`SELECT certificate, certificate_issuer, certificate_time, not_before, not_after, domain FROM kt_issued
-		WHERE epoch_id=? AND chain_hash=? AND domain=? AND certificate<>'' AND issued_at>? ORDER BY issued_at DESC LIMIT 1`,
-		epoch, chainHash, k.domain, k.s.now().Add(-ktReuseFor).Unix()).
-		Scan(&c.pem, &c.issuer, &c.certTime, &notBefore, &notAfter, &c.domain)
+	got, err := store.KTReusableCert(ctx, db, epoch, chainHash, k.domain, k.s.now().Add(-ktReuseFor).Unix())
+	c := ktEpochCert{pem: got.PEM, issuer: got.Issuer, certTime: got.CertTime, domain: got.Domain}
+	notBefore, notAfter := got.NotBefore, got.NotAfter
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		if _, err := db.Exec(`DELETE FROM kt_issued WHERE issued_at<?`, k.s.now().Add(-30*24*time.Hour).Unix()); err != nil {
+	case errors.Is(err, store.ErrNotFound):
+		if err := store.PruneKTIssued(ctx, db, k.s.now().Add(-30*24*time.Hour).Unix()); err != nil {
 			return ktEpochCert{}, err
 		}
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM kt_issued WHERE issued_at>?`, k.s.now().Add(-7*24*time.Hour).Unix()).Scan(&n); err != nil {
+		n, err := store.KTIssuedSince(ctx, db, k.s.now().Add(-7*24*time.Hour).Unix())
+		if err != nil {
 			return ktEpochCert{}, err
 		}
 		if n >= ktWeeklyCap {
@@ -258,9 +255,7 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 		// Counted before it is asked for, so that one got but not
 		// recorded (a crash, a failed write) still counts.
 		id := store.NewID()
-		if _, err := db.Exec(`INSERT INTO kt_issued(id, epoch_id, chain_hash, certificate, certificate_issuer, certificate_time,
-			not_before, not_after, domain, issued_at) VALUES(?,?,?,'',?,?,0,0,?,?)`,
-			id, epoch, chainHash, c.issuer, c.certTime, c.domain, c.certTime); err != nil {
+		if err := store.AddKTIssued(ctx, db, id, epoch, chainHash, c.issuer, c.certTime, c.domain); err != nil {
 			return ktEpochCert{}, err
 		}
 		chain, leaf, err := k.issue(ctx, k.names(epoch, chainHash, c.certTime))
@@ -268,8 +263,7 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 			return ktEpochCert{}, fmt.Errorf("kt: certificate of epoch %d: %w", epoch, err)
 		}
 		c.pem, notBefore, notAfter = chain, leaf.NotBefore.Unix(), leaf.NotAfter.Unix()
-		if _, err := db.Exec(`UPDATE kt_issued SET certificate=?, not_before=?, not_after=? WHERE id=?`,
-			c.pem, notBefore, notAfter, id); err != nil {
+		if err := store.SetKTIssuedCert(ctx, db, id, c.pem, notBefore, notAfter); err != nil {
 			return ktEpochCert{}, err
 		}
 	case err != nil:
@@ -292,11 +286,10 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 // server still holds the lease: one that ran out and was taken over leaves
 // the epoch to the other server.
 func (k *ktCerts) stillHeld(tx *sql.Tx) error {
-	var holder string
 	// Held until the commit, so the lease cannot change hands between this
 	// check and the write.
-	q := `SELECT holder FROM kt_lease WHERE id=1 FOR UPDATE`
-	if err := tx.QueryRow(q).Scan(&holder); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	holder, err := store.KTLeaseHolderForUpdate(context.TODO(), tx)
+	if err != nil {
 		return err
 	}
 	if holder != k.holder {
@@ -335,13 +328,13 @@ func (k *ktCerts) issue(ctx context.Context, names []string) (string, *x509.Cert
 		return "", nil, fmt.Errorf("ACME order: %w", err)
 	}
 	db := k.s.st.With(store.System(context.WithoutCancel(ctx), "key transparency certificates"))
-	if _, err := db.Exec(`DELETE FROM kt_acme_challenges WHERE expires<?`, k.s.now().Unix()); err != nil {
+	if err := store.PruneACMEChallenges(context.TODO(), db, k.s.now().Unix()); err != nil {
 		return "", nil, err
 	}
 	var tokens []string
 	defer func() {
 		for _, t := range tokens {
-			if _, err := db.Exec(`DELETE FROM kt_acme_challenges WHERE token=?`, t); err != nil {
+			if err := store.DeleteACMEChallenge(context.TODO(), db, t); err != nil {
 				k.s.log.Warn("key transparency: removing an ACME challenge", "err", err)
 			}
 		}
@@ -368,9 +361,7 @@ func (k *ktCerts) issue(ctx context.Context, names []string) (string, *x509.Cert
 		if err != nil {
 			return "", nil, err
 		}
-		if _, err := db.Exec(`INSERT INTO kt_acme_challenges(token, key_authorization, expires) VALUES(?,?,?)
-			ON CONFLICT(token) DO UPDATE SET key_authorization=excluded.key_authorization, expires=excluded.expires`,
-			chal.Token, answer, k.s.now().Add(ktChallengeFor).Unix()); err != nil {
+		if err := store.SetACMEChallenge(context.TODO(), db, chal.Token, answer, k.s.now().Add(ktChallengeFor).Unix()); err != nil {
 			return "", nil, err
 		}
 		tokens = append(tokens, chal.Token)
@@ -431,19 +422,11 @@ func (k *ktCerts) issue(ctx context.Context, names []string) (string, *x509.Cert
 // lease takes kt_lease for this server, or reports that another holds it.
 func (k *ktCerts) lease(ctx context.Context) (bool, error) {
 	now := k.s.now().Unix()
-	res, err := k.s.st.With(ctx).Exec(`INSERT INTO kt_lease(id, holder, expires) VALUES(1,?,?)
-		ON CONFLICT(id) DO UPDATE SET holder=excluded.holder, expires=excluded.expires
-		WHERE kt_lease.expires<? OR kt_lease.holder=excluded.holder`,
-		k.holder, now+int64(ktLeaseFor/time.Second), now)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	return store.TakeKTLease(ctx, k.s.st.With(ctx), k.holder, now, now+int64(ktLeaseFor/time.Second))
 }
 
 func (k *ktCerts) release(ctx context.Context) {
-	if _, err := k.s.st.With(context.WithoutCancel(ctx)).Exec(`DELETE FROM kt_lease WHERE holder=?`, k.holder); err != nil {
+	if err := store.ReleaseKTLease(ctx, k.s.st.With(context.WithoutCancel(ctx)), k.holder); err != nil {
 		k.s.log.Warn("key transparency: releasing the epoch lease", "err", err)
 	}
 }
@@ -473,10 +456,10 @@ func (k *ktCerts) serveChallenge(w http.ResponseWriter, r *http.Request) bool {
 	}
 	var answer string
 	var expires int64
-	err := sql.ErrNoRows
+	err := store.ErrNotFound
 	if reACMEToken.MatchString(token) {
-		err = k.s.st.With(store.System(r.Context(), "key transparency ACME challenge")).
-			QueryRow(`SELECT key_authorization, expires FROM kt_acme_challenges WHERE token=?`, token).Scan(&answer, &expires)
+		ctx := store.System(r.Context(), "key transparency ACME challenge")
+		answer, expires, err = store.ACMEChallenge(ctx, k.s.st.With(ctx), token)
 	}
 	if err != nil || expires < k.s.now().Unix() {
 		// Only misses count against the address, so that others behind

@@ -167,25 +167,6 @@ var orgExportNotOrg = map[string]bool{
 	"audit_signing_key": true, "audit_legacy_watermark": true,
 }
 
-// tableColumns lists every table of the database with its columns.
-func (s *Server) tableColumns(ctx context.Context) (map[string][]string, error) {
-	q := `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema=current_schema()`
-	rows, err := s.st.DB.QueryContext(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string][]string{}
-	for rows.Next() {
-		var t, c string
-		if err := rows.Scan(&t, &c); err != nil {
-			return nil, err
-		}
-		out[t] = append(out[t], c)
-	}
-	return out, rows.Err()
-}
-
 // orgIDSets gathers the ids an organization's rows hang on: the
 // organization, its accounts, and what each account owns (userOwned).
 func (s *Server) orgIDSets(ctx context.Context, orgID string) (map[string][]any, error) {
@@ -197,7 +178,7 @@ func (s *Server) orgIDSets(ctx context.Context, orgID string) (map[string][]any,
 			sets[set] = append(sets[set], id)
 		}
 	}
-	users, err := queryStrings(ctx, s.st.DB, `SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, orgID)
+	users, err := store.OrgAccounts(ctx, s.st.DB, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -207,11 +188,7 @@ func (s *Server) orgIDSets(ctx context.Context, orgID string) (map[string][]any,
 			if o.set == "session" {
 				continue
 			}
-			args := make([]any, strings.Count(o.query, "?"))
-			for i := range args {
-				args[i] = u
-			}
-			ids, err := queryStrings(ctx, s.st.DB, o.query, args...)
+			ids, err := store.OwnedIDs(ctx, s.st.DB, o.query, u)
 			if err != nil {
 				return nil, fmt.Errorf("%s ids: %w", o.set, err)
 			}
@@ -220,39 +197,10 @@ func (s *Server) orgIDSets(ctx context.Context, orgID string) (map[string][]any,
 			}
 		}
 	}
-	for _, o := range []struct{ set, query string }{
-		{"member", `SELECT id FROM org_members WHERE org_id=?`},
-		{"calendar", `SELECT c.id FROM calendars c JOIN org_members m ON m.user_id=c.owner_user_id WHERE m.org_id=?`},
-		{"calmember", `SELECT cm.id FROM calendar_members cm JOIN calendars c ON c.id=cm.calendar_id JOIN org_members m ON m.user_id=c.owner_user_id WHERE m.org_id=?`},
-		{"sharedevent", `SELECT e.shared_event_id FROM calendar_events e JOIN calendars c ON c.id=e.calendar_id JOIN org_members m ON m.user_id=c.owner_user_id WHERE m.org_id=?`},
-		{"label", `SELECT l.id FROM labels l JOIN org_members m ON m.user_id=l.user_id WHERE m.org_id=?`},
-	} {
-		ids, err := queryStrings(ctx, s.st.DB, o.query, orgID)
-		if err != nil {
-			return nil, fmt.Errorf("%s ids: %w", o.set, err)
-		}
-		for _, id := range ids {
-			add(o.set, id)
-		}
-	}
-	return sets, nil
-}
-
-func queryStrings(ctx context.Context, db *sql.DB, q string, args ...any) ([]string, error) {
-	rows, err := db.QueryContext(ctx, q, args...)
-	if err != nil {
+	if err := store.OrgExportIDs(ctx, s.st.DB, orgID, add); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return sets, nil
 }
 
 // exportValue makes a database value JSON: text as a string, other bytes
@@ -278,60 +226,34 @@ func (s *Server) exportTable(ctx context.Context, w io.Writer, table string, col
 	n := 0
 	enc := json.NewEncoder(w)
 	for _, col := range cols {
-		ids := sets[orgExportColumn(table, col)]
-		for len(ids) > 0 {
-			k := min(len(ids), 500)
-			q := fmt.Sprintf(`SELECT * FROM %s WHERE %s IN (?%s)`, table, col, strings.Repeat(",?", k-1))
-			rows, err := s.st.DB.QueryContext(ctx, q, ids[:k]...)
+		err := store.EachRowWhereIn(ctx, s.st.DB, table, col, sets[orgExportColumn(table, col)], func(names []string, vals []any) error {
+			row := make(map[string]any, len(names))
+			for i, name := range names {
+				row[name] = exportValue(vals[i])
+			}
+			line, err := json.Marshal(row)
 			if err != nil {
-				return n, fmt.Errorf("%s.%s: %w", table, col, err)
+				return err
 			}
-			names, err := rows.Columns()
-			if err != nil {
-				rows.Close()
-				return n, err
+			h := sha256.Sum256(line)
+			if seen[h] {
+				return nil
 			}
-			vals := make([]any, len(names))
-			ptrs := make([]any, len(names))
-			for i := range vals {
-				ptrs[i] = &vals[i]
+			seen[h] = true
+			if err := enc.Encode(json.RawMessage(line)); err != nil {
+				return err
 			}
-			for rows.Next() {
-				if err := rows.Scan(ptrs...); err != nil {
-					rows.Close()
-					return n, err
-				}
-				row := make(map[string]any, len(names))
-				for i, name := range names {
-					row[name] = exportValue(vals[i])
-				}
-				line, err := json.Marshal(row)
-				if err != nil {
-					rows.Close()
-					return n, err
-				}
-				h := sha256.Sum256(line)
-				if seen[h] {
-					continue
-				}
-				seen[h] = true
-				if err := enc.Encode(json.RawMessage(line)); err != nil {
-					rows.Close()
-					return n, err
-				}
-				n++
-				if table == "blocks" {
-					if id, ok := row["id"].(string); ok {
-						key, _ := row["storage_key"].(string)
-						*blockIDs = append(*blockIDs, [2]string{id, blockKey(id, key)})
-					}
+			n++
+			if table == "blocks" {
+				if id, ok := row["id"].(string); ok {
+					key, _ := row["storage_key"].(string)
+					*blockIDs = append(*blockIDs, [2]string{id, blockKey(id, key)})
 				}
 			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return n, err
-			}
-			ids = ids[k:]
+			return nil
+		})
+		if err != nil {
+			return n, err
 		}
 	}
 	return n, nil
@@ -347,7 +269,7 @@ type exportFile struct {
 
 // writeOrgExport writes an organization's export to w as a gzipped tar.
 func (s *Server) writeOrgExport(ctx context.Context, w io.Writer, orgID, orgName string) error {
-	tables, err := s.tableColumns(ctx)
+	tables, err := store.TableColumns(ctx, s.st.DB)
 	if err != nil {
 		return err
 	}

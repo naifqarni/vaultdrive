@@ -29,11 +29,8 @@ func (s *Server) requestScope(c *ctx) (store.Scope, error) {
 
 func (s *Server) scopeFor(ctx context.Context, userID, tenant, urlID string) (store.Scope, error) {
 	if urlID != "" {
-		var tenant string
-		err := s.st.SystemQ("public link session: owner of the link").QueryRowContext(ctx,
-			`SELECT v.tenant_id FROM share_urls u JOIN shares sh ON sh.id=u.share_id JOIN volumes v ON v.id=sh.volume_id WHERE u.id=?`,
-			urlID).Scan(&tenant)
-		if errors.Is(err, sql.ErrNoRows) {
+		tenant, err := store.ShareURLTenant(ctx, s.st.SystemQ("public link session: owner of the link"), urlID)
+		if errors.Is(err, store.ErrNotFound) {
 			return store.Scope{}, errf(422, codeNotExists, "The link is no longer available")
 		}
 		if err != nil {
@@ -56,7 +53,8 @@ func (s *Server) scopeFor(ctx context.Context, userID, tenant, urlID string) (st
 func (s *Server) actingQ(ctx context.Context, userID, urlID string) (store.Q, error) {
 	var tenant string
 	if urlID == "" {
-		err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant)
+		var err error
+		tenant, err = store.TenantOf(ctx, s.st.DB, userID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return store.Q{}, errNotFound
 		}
@@ -74,24 +72,7 @@ func (s *Server) actingQ(ctx context.Context, userID, urlID string) (store.Q, er
 // sharedTenants are the organizations other than tenant that hold a share
 // userID is a member of or invited to.
 func (s *Server) sharedTenants(ctx context.Context, userID, tenant string) ([]string, error) {
-	rows, err := s.st.SystemQ("request scope: organizations that shared with the caller").QueryContext(ctx,
-		`SELECT v.tenant_id FROM members m JOIN shares sh ON sh.id=m.share_id JOIN volumes v ON v.id=sh.volume_id
-			WHERE m.user_id=?1 AND v.tenant_id<>?2
-		UNION SELECT v.tenant_id FROM invitations i JOIN shares sh ON sh.id=i.share_id JOIN volumes v ON v.id=sh.volume_id
-			WHERE i.invitee_user_id=?1 AND v.tenant_id<>?2`, userID, tenant)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return store.SharedTenants(ctx, s.st.SystemQ("request scope: organizations that shared with the caller"), userID, tenant)
 }
 
 // scopeRequest puts the request's scope (requestScope) on c, once its
@@ -137,9 +118,8 @@ func (c *ctx) rescope() {
 	if c.publicURL != "" || c.userID == "" {
 		return
 	}
-	var tenant string
-	if err := c.s.st.SystemQ("request scope: the caller's organization changed").QueryRow(
-		`SELECT tenant_id FROM users WHERE id=?`, c.userID).Scan(&tenant); err != nil {
+	tenant, err := store.TenantOf(context.TODO(), c.s.st.SystemQ("request scope: the caller's organization changed"), c.userID)
+	if err != nil {
 		slog.Warn("re-scoping a request", "user", c.userID, "err", err)
 		return
 	}
@@ -153,9 +133,11 @@ func (c *ctx) rescope() {
 // has just created the account.
 func (s *Server) asUser(c *ctx, userID string) (*ctx, error) {
 	nc := &ctx{s: s, w: c.w, r: c.r, userID: userID}
-	if err := c.db().QueryRowContext(c.Context(), `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&nc.tenantID); err != nil {
+	tenant, err := store.TenantOf(c.Context(), c.db(), userID)
+	if err != nil {
 		return nil, err
 	}
+	nc.tenantID = tenant
 	if err := s.scopeRequest(nc); err != nil {
 		return nil, err
 	}

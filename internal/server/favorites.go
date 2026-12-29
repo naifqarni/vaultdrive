@@ -2,7 +2,6 @@ package server
 
 import (
 	"cmp"
-	"database/sql"
 	"errors"
 	"slices"
 
@@ -52,7 +51,7 @@ func (s *Server) listFavorites(c *ctx) (J, error) {
 		if ok {
 			// Inside a trashed folder: hidden like a trashed item, and kept
 			// for when the folder is restored.
-			trashed, err := inTrash(c.db(), f.VolumeID, f.LinkID)
+			trashed, err := store.InTrash(c.Context(), c.db(), f.VolumeID, f.LinkID)
 			if err != nil {
 				return nil, err
 			}
@@ -84,7 +83,7 @@ func (s *Server) addFavorite(c *ctx) (J, error) {
 	}
 	var state int
 	if ok {
-		if err := c.db().QueryRow(`SELECT state FROM links WHERE volume_id=? AND id=?`, volumeID, linkID).Scan(&state); err != nil {
+		if state, err = store.LinkStateOf(c.Context(), c.db(), volumeID, linkID); err != nil {
 			return nil, err
 		}
 	}
@@ -110,84 +109,62 @@ func (s *Server) removeFavorite(c *ctx) (J, error) {
 // two. Trashed files, files in a trashed folder, and files the caller can no
 // longer read, are left out.
 func (s *Server) listRecent(c *ctx) (J, error) {
-	type item struct {
-		volumeID, linkID string
-		time             int64
-	}
-	var items []item
-	seen := map[[2]string]int{}
-	add := func(query string, args ...any) error {
-		rows, err := c.db().Query(query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.volumeID, &it.linkID, &it.time); err != nil {
-				return err
-			}
-			key := [2]string{it.volumeID, it.linkID}
-			if i, dup := seen[key]; dup {
-				items[i].time = max(items[i].time, it.time)
-				continue
-			}
-			seen[key] = len(items)
-			items = append(items, it)
-		}
-		return rows.Err()
-	}
-	if err := add(`SELECT r.volume_id, r.link_id, r.access_time FROM recently_accessed r
-		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=?2 AND l.type=?3
-		WHERE r.user_id=?1 ORDER BY r.access_time DESC, r.link_id LIMIT ?4`, c.userID, stateActive, linkFile, recentMax); err != nil {
+	opened, err := store.RecentlyOpened(c.Context(), c.db(), c.userID, nil, recentMax)
+	if err != nil {
 		return nil, err
 	}
-	var volumeID string
-	err := c.db().QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, c.userID).Scan(&volumeID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var changed []store.RecentFile
+	volumeID, err := store.MainVolume(c.Context(), c.db(), c.userID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	if volumeID != "" {
-		if err := add(`SELECT volume_id, id, modified FROM links
-			WHERE volume_id=? AND state=? AND type=? ORDER BY modified DESC, id LIMIT ?`, volumeID, stateActive, linkFile, recentMax); err != nil {
+	if err == nil {
+		if changed, err = store.RecentlyChanged(c.Context(), c.db(), volumeID, nil, recentMax); err != nil {
 			return nil, err
 		}
 	}
-	sortRecent(items, func(it item) (int64, string) { return it.time, it.linkID })
+	items := mergeRecent(opened, changed)
+	sortRecent(items, func(it store.RecentFile) (int64, string) { return it.Time, it.LinkID })
 	out := []J{}
 	rights := readRights{}
 	for _, it := range items {
 		if len(out) == recentMax {
 			break
 		}
-		ok, err := s.canRead(rights, c.db(), c.userID, it.volumeID, it.linkID)
+		ok, err := s.canRead(rights, c.db(), c.userID, it.VolumeID, it.LinkID)
 		if err == nil && ok {
 			// A file in a trashed folder is in the trash too.
 			var trashed bool
-			trashed, err = inTrash(c.db(), it.volumeID, it.linkID)
+			trashed, err = store.InTrash(c.Context(), c.db(), it.VolumeID, it.LinkID)
 			ok = !trashed
 		}
 		if err != nil {
 			return nil, err
 		}
 		if ok {
-			out = append(out, J{"VolumeID": it.volumeID, "LinkID": it.linkID, "Time": it.time})
+			out = append(out, J{"VolumeID": it.VolumeID, "LinkID": it.LinkID, "Time": it.Time})
 		}
 	}
 	return J{"Items": out}, nil
 }
 
-// inTrash reports whether a link or one of the folders above it is trashed:
-// trashing a folder leaves what is inside it as it was, but all of it is
-// in the trash with the folder.
-func inTrash(q querier, volumeID, linkID string) (bool, error) {
-	var n int
-	err := q.QueryRow(`WITH RECURSIVE up(id, parent, state, d) AS (
-		SELECT id, parent_id, state, 0 FROM links WHERE volume_id=?1 AND id=?2
-		UNION ALL SELECT l.id, l.parent_id, l.state, up.d+1 FROM links l JOIN up ON l.id=up.parent
-		WHERE l.volume_id=?1 AND up.d<1000)
-		SELECT COUNT(*) FROM up WHERE state=?3`, volumeID, linkID, stateTrashed).Scan(&n)
-	return n > 0, err
+// mergeRecent joins lists of recent files, keeping each file once, in the
+// order first seen, with the later of its times.
+func mergeRecent(lists ...[]store.RecentFile) []store.RecentFile {
+	var out []store.RecentFile
+	seen := map[[2]string]int{}
+	for _, l := range lists {
+		for _, f := range l {
+			key := [2]string{f.VolumeID, f.LinkID}
+			if i, dup := seen[key]; dup {
+				out[i].Time = max(out[i].Time, f.Time)
+				continue
+			}
+			seen[key] = len(out)
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // sortRecent orders items newest first, then by id.

@@ -1,6 +1,11 @@
 package server
 
-import "strings"
+import (
+	"context"
+	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
 
 // Email domains an organization has claimed (docs/architecture.md, section
 // 3a). An organization claims a domain through its identity provider
@@ -29,20 +34,5 @@ func domainSuffixes(domain string) []string {
 // domainClaimedByOther reports whether an organization other than orgID
 // claims the domain or a domain above it. orgID "" means any organization.
 func domainClaimedByOther(q querier, domain, orgID string) (bool, error) {
-	suffixes := domainSuffixes(domain)
-	if len(suffixes) == 0 {
-		return false, nil
-	}
-	in := strings.TrimSuffix(strings.Repeat("?,", len(suffixes)), ",")
-	args := []any{}
-	for range 2 {
-		for _, d := range suffixes {
-			args = append(args, d)
-		}
-		args = append(args, orgID)
-	}
-	var n int
-	err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM sso_providers WHERE domain IN (`+in+`) AND org_id<>?)
-		+ (SELECT COUNT(*) FROM org_domains WHERE domain IN (`+in+`) AND org_id<>?)`, args...).Scan(&n)
-	return n > 0, err
+	return store.DomainClaimedElsewhere(context.TODO(), q, domainSuffixes(domain), orgID)
 }

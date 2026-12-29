@@ -2,11 +2,12 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // The mail outbox in the operator panel (docs/admin.md, "Email").
@@ -56,35 +57,29 @@ func (a *adminAPI) mailRoutes(mux *adminMux) {
 
 // mailCounts counts the outbox's messages by state.
 func (s *Server) mailCounts(ctx context.Context) (J, error) {
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT state, COUNT(*) FROM mail_outbox GROUP BY state`)
+	counts, err := store.MailCounts(ctx, s.st.DB)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := J{"waiting": int64(0), "sent": int64(0), "failed": int64(0)}
-	for rows.Next() {
-		var st int
-		var n int64
-		if err := rows.Scan(&st, &n); err != nil {
-			return nil, err
-		}
+	for st, n := range counts {
 		if name, ok := mailStates[st]; ok {
 			out[name] = n
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // mailList lists the outbox, newest first. state is waiting, sent or
 // failed (all when empty); q matches part of the recipient.
 func (a *adminAPI) mailList(r *http.Request) (any, error) {
 	offset, q := page(r)
-	conds, args := []string{}, []any{}
+	var f store.MailFilter
 	if want := r.URL.Query().Get("state"); want != "" {
 		found := false
 		for st, name := range mailStates {
 			if name == want {
-				conds, args, found = append(conds, "state=?"), append(args, st), true
+				f.HasState, f.State, found = true, st, true
 			}
 		}
 		if !found {
@@ -92,44 +87,23 @@ func (a *adminAPI) mailList(r *http.Request) (any, error) {
 		}
 	}
 	if q != "" {
-		conds, args = append(conds, `LOWER(recipient) COLLATE "C" ILIKE ? ESCAPE '\'`), append(args, likePattern(q))
-	}
-	where := ""
-	if len(conds) > 0 {
-		where = " WHERE " + strings.Join(conds, " AND ")
+		f.RecipientLike = likePattern(q)
 	}
 	ctx := r.Context()
-	var total int64
-	if err := a.s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM mail_outbox`+where, args...).Scan(&total); err != nil {
-		return nil, err
-	}
-	rows, err := a.s.st.DB.QueryContext(ctx, `SELECT id, kind, recipient, subject, state, attempts, next_try, last_error, created, finished,
-		body<>'' OR mime IS NOT NULL FROM mail_outbox`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
+	total, msgs, err := store.MailPage(ctx, a.s.st.DB, f, adminPageSize, offset)
 	if err != nil {
 		return nil, err
 	}
 	list := []J{}
-	for rows.Next() {
-		var id, nextTry, created, finished int64
-		var kind, to, subject, lastErr string
-		var st, attempts int
-		var hasText bool
-		if err := rows.Scan(&id, &kind, &to, &subject, &st, &attempts, &nextTry, &lastErr, &created, &finished, &hasText); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		e := J{"ID": id, "Kind": kind, "To": to, "Subject": redactSubject(kind, subject), "State": mailStates[st], "Attempts": attempts,
-			"LastError": lastErr, "CreateTime": created, "FinishTime": finished,
+	for _, m := range msgs {
+		e := J{"ID": m.ID, "Kind": m.Kind, "To": m.Recipient, "Subject": redactSubject(m.Kind, m.Subject), "State": mailStates[m.State],
+			"Attempts": m.Attempts, "LastError": m.LastError, "CreateTime": m.Created, "FinishTime": m.Finished,
 			// CanRetry: the text is still there to send again.
-			"CanRetry": st != mailSent && hasText && !mailSecretSubject[kind]}
-		if st == mailWaiting {
-			e["NextTry"] = nextTry
+			"CanRetry": m.State != mailSent && m.HasText && !mailSecretSubject[m.Kind]}
+		if m.State == mailWaiting {
+			e["NextTry"] = m.NextTry
 		}
 		list = append(list, e)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	counts, err := a.s.mailCounts(ctx)
 	if err != nil {
@@ -145,8 +119,8 @@ func (a *adminAPI) mailTarget(r *http.Request) (id int64, kind string, state int
 	if err != nil {
 		return 0, "", 0, false, adminErr(http.StatusNotFound, "No such message")
 	}
-	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT kind, state, body<>'' OR mime IS NOT NULL FROM mail_outbox WHERE id=?`, id).Scan(&kind, &state, &hasText)
-	if errors.Is(err, sql.ErrNoRows) {
+	kind, state, hasText, err = store.OutboxMailState(r.Context(), a.s.st.DB, id)
+	if errors.Is(err, store.ErrNotFound) {
 		err = adminErr(http.StatusNotFound, "No such message")
 	}
 	return
@@ -170,12 +144,11 @@ func (a *adminAPI) mailRetry(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusConflict, "This message's text was erased, so it cannot be sent again")
 	}
 	ctx := r.Context()
-	res, err := a.s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, attempts=0, next_try=?, finished=0 WHERE id=? AND state=?`,
-		mailWaiting, a.s.now().Unix(), id, st)
+	restarted, err := store.RestartMail(ctx, a.s.st.DB, id, st, mailWaiting, a.s.now().Unix())
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if !restarted {
 		return nil, adminErr(http.StatusConflict, "The message changed meanwhile. Reload and try again")
 	}
 	sent, err := a.s.deliverMail(context.WithoutCancel(ctx), id)
@@ -185,7 +158,11 @@ func (a *adminAPI) mailRetry(r *http.Request) (any, error) {
 	a.record(r, "", "operator.mail_retry", "message="+strconv.FormatInt(id, 10)+",sent="+strconv.FormatBool(sent))
 	var lastErr string
 	if !sent {
-		a.s.st.DB.QueryRowContext(ctx, `SELECT last_error FROM mail_outbox WHERE id=?`, id).Scan(&lastErr)
+		// Best effort: the try is done and recorded either way.
+		if lastErr, err = store.MailLastError(context.WithoutCancel(ctx), a.s.st.DB, id); err != nil {
+			a.s.log.Warn("operator mail retry: reading the last error", "message", id, "err", err)
+			lastErr = ""
+		}
 	}
 	return J{"Sent": sent, "LastError": lastErr}, nil
 }
@@ -197,7 +174,7 @@ func (a *adminAPI) mailDiscard(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `DELETE FROM mail_outbox WHERE id=?`, id); err != nil {
+	if err := store.DeleteMail(r.Context(), a.s.st.DB, id); err != nil {
 		return nil, err
 	}
 	a.record(r, "", "operator.mail_discard", "message="+strconv.FormatInt(id, 10))

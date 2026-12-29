@@ -1,10 +1,12 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"net/http"
 	"reflect"
 	"strconv"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Metadata limits (security review, finding 9). Quota counts block bytes
@@ -121,12 +123,8 @@ func (s *Server) maxLinks() int {
 // maxLinks links on all their volumes. Trashed links and drafts count: both
 // keep their metadata in the database.
 func (s *Server) checkLinkCap(q querier, volumeID string, n int) error {
-	var count int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id IN
-		(SELECT id FROM volumes WHERE user_id=(SELECT user_id FROM volumes WHERE id=?))`, volumeID).Scan(&count); err != nil {
-		if err == sql.ErrNoRows {
-			return nil
-		}
+	count, err := store.OwnerLinkCount(context.TODO(), q, volumeID)
+	if err != nil {
 		return err
 	}
 	if count+n > s.maxLinks() {

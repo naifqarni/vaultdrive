@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 
 	"github.com/naifqarni/vaultdrive/internal/rts"
@@ -96,14 +95,10 @@ func (s *Server) docsSessionAlive(cl *rts.Claims) (bool, error) {
 	}
 	q := s.st.SystemQ("live editing: re-check session")
 	if cl.ShareURLID == "" {
-		var n int
-		err := q.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, cl.SessionUID, cl.UserID).Scan(&n)
-		return n > 0, err
+		return store.SessionOfUser(context.TODO(), q, cl.SessionUID, cl.UserID)
 	}
-	var urlID string
-	var expires int64
-	err := q.QueryRow(`SELECT share_url_id, expires FROM public_sessions WHERE uid=?`, cl.SessionUID).Scan(&urlID, &expires)
-	if errors.Is(err, sql.ErrNoRows) {
+	urlID, _, expires, err := store.PublicSession(context.TODO(), q, cl.SessionUID)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {

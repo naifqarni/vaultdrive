@@ -145,9 +145,8 @@ func (s *Server) sendHeldMails(c *ctx) {
 			continue
 		}
 		sent[key] = true
-		var n int
-		if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM mail_outbox WHERE kind=? AND LOWER(recipient)=LOWER(?) AND created>?`,
-			mailCalendarHeld, m.to, since).Scan(&n); err != nil {
+		n, err := store.MailsSentTo(c.Context(), s.st.DB, mailCalendarHeld, m.to, since)
+		if err != nil {
 			s.log.Error("calendar: held invitation mail", "err", err)
 			continue
 		}

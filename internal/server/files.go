@@ -49,10 +49,6 @@ func (s *Server) fileRoutes() {
 
 type revision = store.Revision
 
-const revCols = store.RevisionCols
-
-func scanRevision(r scanner) (*revision, error) { return store.ScanRevision(r) }
-
 func getRevision(cx context.Context, q querier, linkID, revisionID string) (*revision, error) {
 	v, err := store.GetRevision(cx, q, linkID, revisionID)
 	if errors.Is(err, store.ErrNotFound) {

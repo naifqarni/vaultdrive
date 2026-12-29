@@ -366,14 +366,11 @@ func (s *Server) calendarFeedICS(r *http.Request, urlID string) ([]byte, error) 
 	// A suspended or closed owner's links, and those of an organization
 	// that no longer allows public links, are closed, as Drive's are
 	// (activeURLIn).
-	var off bool
-	var tenant string
-	if err := db.QueryRowContext(r.Context(), `SELECT `+linkHolderOff("u")+`, `+linkPolicyTenant("u", "u.tenant_id")+`
-		FROM calendars c JOIN users u ON u.id=c.owner_user_id WHERE c.id=?`,
-		calID).Scan(&off, &tenant); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errCalendarLink
-		}
+	off, tenant, err := store.CalendarLinkHolder(r.Context(), db, calID, memberStateDisabled)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errCalendarLink
+	}
+	if err != nil {
 		return nil, err
 	}
 	if off {
@@ -402,8 +399,7 @@ func (s *Server) calendarFeedICS(r *http.Request, urlID string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	events, err := queryCalEvents(db, `SELECT `+calEventCols+` FROM calendar_events WHERE calendar_id=? AND is_personal_single_edit=0
-		ORDER BY start_time, id LIMIT ?`, calID, maxFeedEvents)
+	events, err := store.CalendarFeedEvents(r.Context(), db, calID, maxFeedEvents)
 	if err != nil {
 		return nil, err
 	}

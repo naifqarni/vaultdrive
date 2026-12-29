@@ -1,9 +1,9 @@
 package server
 
 import (
-	"database/sql"
 	"errors"
-	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // The Docs page's list: the office files (documents, spreadsheets and
@@ -48,72 +48,39 @@ func (s *Server) officeFileRoutes() {
 }
 
 func (s *Server) listOfficeFiles(c *ctx) (J, error) {
-	type item struct {
-		volumeID, linkID string
-		time             int64
-	}
-	var items []item
-	seen := map[[2]string]int{}
-	marks := "?" + strings.Repeat(",?", len(officeMIMETypes)-1)
-	add := func(query string, args ...any) error {
-		for _, m := range officeMIMETypes {
-			args = append(args, m)
-		}
-		args = append(args, officeFilesMax)
-		rows, err := c.db().Query(query+` AND l.mime IN (`+marks+`) ORDER BY t DESC, l.id LIMIT ?`, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.volumeID, &it.linkID, &it.time); err != nil {
-				return err
-			}
-			key := [2]string{it.volumeID, it.linkID}
-			if i, dup := seen[key]; dup {
-				items[i].time = max(items[i].time, it.time)
-				continue
-			}
-			seen[key] = len(items)
-			items = append(items, it)
-		}
-		return rows.Err()
-	}
-	var volumeID string
-	err := c.db().QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND locked=0 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, c.userID).Scan(&volumeID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var changed []store.RecentFile
+	volumeID, err := store.MainVolume(c.Context(), c.db(), c.userID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	if volumeID != "" {
-		if err := add(`SELECT l.volume_id, l.id, l.modified AS t FROM links l
-			WHERE l.volume_id=? AND l.state=? AND l.type=?`, volumeID, stateActive, linkFile); err != nil {
+	if err == nil {
+		if changed, err = store.RecentlyChanged(c.Context(), c.db(), volumeID, officeMIMETypes, officeFilesMax); err != nil {
 			return nil, err
 		}
 	}
-	if err := add(`SELECT r.volume_id, r.link_id, r.access_time AS t FROM recently_accessed r
-		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=? AND l.type=?
-		WHERE r.user_id=?`, stateActive, linkFile, c.userID); err != nil {
+	opened, err := store.RecentlyOpened(c.Context(), c.db(), c.userID, officeMIMETypes, officeFilesMax)
+	if err != nil {
 		return nil, err
 	}
-	sortRecent(items, func(it item) (int64, string) { return it.time, it.linkID })
+	items := mergeRecent(changed, opened)
+	sortRecent(items, func(it store.RecentFile) (int64, string) { return it.Time, it.LinkID })
 	out := []J{}
 	rights := readRights{}
 	for _, it := range items {
 		if len(out) == officeFilesMax {
 			break
 		}
-		ok, err := s.canRead(rights, c.db(), c.userID, it.volumeID, it.linkID)
+		ok, err := s.canRead(rights, c.db(), c.userID, it.VolumeID, it.LinkID)
 		if err == nil && ok {
 			var trashed bool
-			trashed, err = inTrash(c.db(), it.volumeID, it.linkID)
+			trashed, err = store.InTrash(c.Context(), c.db(), it.VolumeID, it.LinkID)
 			ok = !trashed
 		}
 		if err != nil {
 			return nil, err
 		}
 		if ok {
-			out = append(out, J{"VolumeID": it.volumeID, "LinkID": it.linkID, "Time": it.time})
+			out = append(out, J{"VolumeID": it.VolumeID, "LinkID": it.LinkID, "Time": it.Time})
 		}
 	}
 	return J{"Items": out}, nil

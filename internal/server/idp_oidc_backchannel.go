@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -41,27 +42,7 @@ func recordSSOSubject(tx *sql.Tx, orgID, subject, userID string) error {
 	if subject == "" {
 		return nil
 	}
-	_, err := tx.Exec(`INSERT INTO sso_subjects(org_id,subject,user_id,seen) VALUES(?,?,?,?)
-		ON CONFLICT(org_id,subject) DO UPDATE SET user_id=excluded.user_id, seen=excluded.seen`, orgID, subject, userID, store.Now())
-	return err
-}
-
-// endSessionsTx ends every session of an account.
-func endSessionsTx(tx *sql.Tx, userID string) (int64, error) {
-	for _, q := range []string{
-		`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-		`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-		`DELETE FROM session_info WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-	} {
-		if _, err := tx.Exec(q, userID); err != nil {
-			return 0, err
-		}
-	}
-	res, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	return store.RecordSSOSubject(context.TODO(), tx, orgID, subject, userID, store.Now())
 }
 
 // ssoBackchannelLogout serves POST /auth/sso/backchannel-logout.
@@ -168,15 +149,14 @@ func (s *Server) ssoBackchannelLogout(c *ctx) {
 	}
 	var ended int64
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var userID string
-		err := tx.QueryRow(`SELECT user_id FROM sso_subjects WHERE org_id=? AND subject=?`, p.orgID, cl.Subject).Scan(&userID)
-		if errors.Is(err, sql.ErrNoRows) {
+		userID, err := store.SSOSubjectUser(context.TODO(), tx, p.orgID, cl.Subject)
+		if errors.Is(err, store.ErrNotFound) {
 			return nil // never signed in here: nothing to end
 		}
 		if err != nil {
 			return err
 		}
-		if ended, err = endSessionsTx(tx, userID); err != nil {
+		if ended, err = store.EndUserSessions(context.TODO(), tx, userID); err != nil {
 			return err
 		}
 		return appendAuditTx(tx, auditRecord{tenant: p.orgID, at: s.now().Unix(), user: userID, action: "sso.backchannel_logout",

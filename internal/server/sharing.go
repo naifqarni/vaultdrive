@@ -60,14 +60,6 @@ type member struct {
 	Created                                int64
 }
 
-// memberPermsSQL is the permissions a member holds, for a query that joins
-// members as m and their share as s. When the owner lets editors manage
-// access (EditorsCanShare), editors are administrators of the share, as in
-// Proton: the clients then offer them the share dialog, and the server lets
-// them invite and manage people. Turning the setting off makes them editors
-// again, since what is stored stays the editor role.
-const memberPermsSQL = store.MemberPermsSQL
-
 func getMember(q querier, shareID, userID string) (member, error) {
 	r, err := store.GetShareMembership(context.TODO(), q, shareID, userID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -172,10 +164,10 @@ func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, erro
 func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
 	// Members lose access, and invitees an invitation they still see in
 	// their lists, so their shared-with-me lists need a reload.
-	if err := notifyShareMembers(tx, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID); err != nil {
+	if err := notifyShareMembers(tx, store.ShareSelect{VolumeID: volumeID, LinkID: linkID, NotRoot: true}); err != nil {
 		return err
 	}
-	if err := notifyInvitees(tx, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID); err != nil {
+	if err := notifyInvitees(tx, store.ShareSelect{VolumeID: volumeID, LinkID: linkID, NotRoot: true}); err != nil {
 		return err
 	}
 	// The share's organization rules go with it (watermark.go).
@@ -310,7 +302,7 @@ func (s *Server) setEditorsCanShare(c *ctx) (J, error) {
 		}
 		// Editors become administrators of the share, or stop being ones:
 		// their apps reload what is shared with them.
-		return notifyShareMembers(tx, `s.id=? AND m.permissions=?`, sh.ID, permWrite)
+		return notifyShareMembers(tx, store.ShareSelect{ShareID: sh.ID, Permissions: permWrite})
 	})
 }
 
@@ -441,17 +433,6 @@ func notFound(err error) error {
 	return err
 }
 
-// changed turns "no row was affected" into a not-found error.
-func changed(res sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	return nil
-}
-
 func (s *Server) updateInvitation(c *ctx) (J, error) {
 	var req struct{ Permissions int }
 	if err := c.body(&req); err != nil {
@@ -567,7 +548,7 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 		if err := notFound(store.SetMemberPermissions(context.TODO(), tx, sh.ID, c.r.PathValue("memberID"), req.Permissions)); err != nil {
 			return err
 		}
-		return notifyShareMembers(tx, `m.id=? AND s.id=?`, c.r.PathValue("memberID"), sh.ID)
+		return notifyShareMembers(tx, store.ShareSelect{MemberID: c.r.PathValue("memberID"), ShareID: sh.ID})
 	})
 }
 

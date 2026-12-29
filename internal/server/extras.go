@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strconv"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Smaller Drive routes from the API that the SDK and apps call around the
@@ -66,8 +69,7 @@ func (s *Server) recordCreator(h handler) handler {
 			id = res["LinkID"]
 		}
 		if linkID, ok := id.(string); ok && linkID != "" {
-			if _, err := c.db().Exec(`INSERT INTO public_created(link_id, uid) VALUES(?,?)
-				ON CONFLICT(link_id) DO UPDATE SET uid=excluded.uid`, linkID, c.uid); err != nil {
+			if err := store.NoteVisitorCreated(c.Context(), c.db(), linkID, c.uid); err != nil {
 				return nil, err
 			}
 		}
@@ -87,22 +89,21 @@ func (s *Server) removeMine(c *ctx) (J, error) {
 			return notMine
 		}
 		if c.publicURL != "" {
-			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM public_created WHERE link_id=? AND uid=?`, l.ID, c.uid).Scan(&n); err != nil {
+			mine, err := store.VisitorCreated(context.TODO(), tx, l.ID, c.uid)
+			if err != nil {
 				return err
 			}
-			if n == 0 {
+			if !mine {
 				return notMine
 			}
 		} else {
-			var n int
 			if mine, err := ownsAddress(tx, c.userID, l.SigEmail.String); err != nil {
 				return err
 			} else if !mine {
 				return notMine
 			}
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM revisions WHERE link_id=? AND signature_email IS NOT NULL
-				AND signature_email NOT IN (SELECT email FROM addresses WHERE user_id=?)`, l.ID, c.userID).Scan(&n); err != nil {
+			n, err := store.RevisionsSignedByOthers(context.TODO(), tx, l.ID, c.userID)
+			if err != nil {
 				return err
 			}
 			if n > 0 {
@@ -110,15 +111,15 @@ func (s *Server) removeMine(c *ctx) (J, error) {
 			}
 		}
 		if l.Type == linkFolder {
-			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM links WHERE parent_id=? AND state IN (0,1,2)`, l.ID).Scan(&n); err != nil {
+			n, err := store.LiveChildCount(context.TODO(), tx, l.ID)
+			if err != nil {
 				return err
 			}
 			if n > 0 {
 				return errf(422, codeInvalidRequirements, "The folder is not empty")
 			}
 		}
-		if _, err := tx.Exec(`DELETE FROM public_created WHERE link_id=?`, l.ID); err != nil {
+		if err := store.ForgetVisitorCreated(context.TODO(), tx, l.ID); err != nil {
 			return err
 		}
 		return deleteTree(tx, volumeID, l)
@@ -144,20 +145,11 @@ func (s *Server) listTrashV2(c *ctx) (J, error) {
 	if page < 0 {
 		page = 0
 	}
-	rows, err := c.db().Query(`SELECT id FROM links WHERE volume_id=? AND state=2 ORDER BY seq LIMIT ? OFFSET ?`, a.volumeID, size, page*size)
+	ids, err := store.TrashedLinkIDs(c.Context(), c.db(), a.volumeID, size, page*size)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return J{"TrashedLinkIDs": ids}, rows.Err()
+	return J{"TrashedLinkIDs": ids}, nil
 }
 
 // revisionThumbnails hands out download URLs for one thumbnail type of
@@ -180,14 +172,12 @@ func (s *Server) revisionThumbnails(c *ctx) (J, error) {
 	base := c.baseURL()
 	thumbs, errs := []J{}, []J{}
 	for _, revID := range req.RevisionIDs {
-		var linkID, blockID string
-		err := c.db().QueryRow(`SELECT r.link_id, b.id FROM revisions r JOIN blocks b ON b.revision_id=r.id
-			WHERE r.id=? AND r.volume_id=? AND r.state IN (1,2) AND b.kind=1 AND b.idx=? AND b.uploaded=1`, revID, a.volumeID, req.Type).Scan(&linkID, &blockID)
+		linkID, blockID, err := store.RevisionThumbnail(c.Context(), c.db(), a.volumeID, revID, req.Type)
 		if err == nil {
 			err = a.need(c.db(), linkID, permRead)
 		}
 		var ae *apiError
-		if errors.Is(err, sql.ErrNoRows) || errors.As(err, &ae) {
+		if errors.Is(err, store.ErrNotFound) || errors.As(err, &ae) {
 			errs = append(errs, J{"RevisionID": revID, "Error": "Thumbnail not found", "Code": codeNotExists})
 			continue
 		}
@@ -216,21 +206,15 @@ func (s *Server) acceptBody(c *ctx) (J, error) {
 // missingHashKeys lists the caller's folders that have no node hash key, so
 // that a client can generate one (sanitization).
 func (s *Server) missingHashKeys(c *ctx) (J, error) {
-	rows, err := c.db().Query(`SELECT l.id, l.volume_id, v.share_id FROM links l JOIN volumes v ON v.id=l.volume_id
-		WHERE v.user_id=? AND l.type=1 AND l.state IN (1,2) AND (l.node_hash_key IS NULL OR l.node_hash_key='')`, c.userID)
+	folders, err := store.FoldersWithoutHashKey(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var linkID, volumeID, shareID string
-		if err := rows.Scan(&linkID, &volumeID, &shareID); err != nil {
-			return nil, err
-		}
-		out = append(out, J{"LinkID": linkID, "VolumeID": volumeID, "ShareID": shareID})
+	for _, f := range folders {
+		out = append(out, J{"LinkID": f.LinkID, "VolumeID": f.VolumeID, "ShareID": f.ShareID})
 	}
-	return J{"NodesWithMissingNodeHashKey": out}, rows.Err()
+	return J{"NodesWithMissingNodeHashKey": out}, nil
 }
 
 func (s *Server) fixMissingHashKeys(c *ctx) (J, error) {
@@ -245,10 +229,7 @@ func (s *Server) fixMissingHashKeys(c *ctx) (J, error) {
 			if n.PGPArmoredEncryptedNodeHashKey == "" {
 				return errBadInput
 			}
-			res, err := tx.Exec(`UPDATE links SET node_hash_key=? WHERE id=? AND volume_id=? AND type=1
-				AND (node_hash_key IS NULL OR node_hash_key='') AND volume_id IN (SELECT id FROM volumes WHERE user_id=?)`,
-				n.PGPArmoredEncryptedNodeHashKey, n.LinkID, n.VolumeID, c.userID)
-			if err := changed(res, err); err != nil {
+			if err := store.SetMissingHashKey(context.TODO(), tx, c.userID, n.VolumeID, n.LinkID, n.PGPArmoredEncryptedNodeHashKey); err != nil {
 				return err
 			}
 		}
@@ -263,11 +244,8 @@ func (s *Server) checklist(c *ctx) (J, error) {
 }
 
 func (s *Server) onboarding(c *ctx) (J, error) {
-	var pending, volumes int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM invitations WHERE invitee_user_id=?`, c.userID).Scan(&pending); err != nil {
-		return nil, err
-	}
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=?`, c.userID).Scan(&volumes); err != nil {
+	pending, volumes, err := store.Onboarding(c.Context(), c.db(), c.userID)
+	if err != nil {
 		return nil, err
 	}
 	return J{"HasPendingInvitations": pending > 0, "IsFreshAccount": volumes == 0}, nil

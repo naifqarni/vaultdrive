@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -20,6 +21,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Moving from Nextcloud (docs/nextcloud-migration.md), a vaultdrive extension
@@ -287,20 +290,11 @@ func (s *Server) ncTarget(c *ctx) (ncDest, error) {
 	return ncDest{base: base, dial: base, hc: ncGuarded, typed: true}, nil
 }
 
-type ncState struct {
-	State                             string
-	Folders, Files, Bytes             int64
-	DoneFiles, DoneBytes, FailedFiles int64
-	SharesDone, SharesSkipped         int64
-	Started, Updated, Finished        int64
-}
+type ncState = store.NextcloudMove
 
 func loadNCState(q querier, userID string) (ncState, error) {
-	var st ncState
-	err := q.QueryRow(`SELECT state, folders, files, bytes, done_files, done_bytes, failed_files, shares_done, shares_skipped, started, updated, finished
-		FROM nextcloud_migrations WHERE user_id=?`, userID).Scan(&st.State, &st.Folders, &st.Files, &st.Bytes, &st.DoneFiles, &st.DoneBytes,
-		&st.FailedFiles, &st.SharesDone, &st.SharesSkipped, &st.Started, &st.Updated, &st.Finished)
-	if errors.Is(err, sql.ErrNoRows) {
+	st, err := store.GetNextcloudMove(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return ncState{}, nil
 	}
 	return st, err
@@ -398,13 +392,7 @@ func (s *Server) ncPutState(c *ctx) (J, error) {
 		set(&st.SharesDone, req.SharesDone)
 		set(&st.SharesSkipped, req.SharesSkipped)
 		st.Updated = now
-		_, err = tx.Exec(`INSERT INTO nextcloud_migrations(user_id,state,folders,files,bytes,done_files,done_bytes,failed_files,shares_done,shares_skipped,started,updated,finished)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-			ON CONFLICT(user_id) DO UPDATE SET state=excluded.state, folders=excluded.folders, files=excluded.files, bytes=excluded.bytes,
-			done_files=excluded.done_files, done_bytes=excluded.done_bytes, failed_files=excluded.failed_files, shares_done=excluded.shares_done,
-			shares_skipped=excluded.shares_skipped, started=excluded.started, updated=excluded.updated, finished=excluded.finished`,
-			c.userID, st.State, st.Folders, st.Files, st.Bytes, st.DoneFiles, st.DoneBytes, st.FailedFiles, st.SharesDone, st.SharesSkipped,
-			st.Started, st.Updated, st.Finished)
+		err = store.PutNextcloudMove(context.TODO(), tx, c.userID, st)
 		return err
 	})
 	if err != nil {

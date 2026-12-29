@@ -96,3 +96,28 @@ func DeleteDevice(ctx context.Context, q Querier, userID, id string) error {
 	}
 	return nil
 }
+
+// DeviceRoot is the share and root folder made for a new device.
+type DeviceRoot struct {
+	VolumeID, ShareID, LinkID            string
+	Email, AddressID, AddressKeyID       string
+	ShareKey, SharePass, SharePassSig    string
+	Name, NodeKey, NodePass, NodePassSig string
+	NodeHashKey                          string
+	Now                                  int64
+}
+
+// AddDeviceRoot adds a device's share and its root folder in the volume. The
+// device row is added by AddDevice, in the same transaction.
+func AddDeviceRoot(ctx context.Context, q Querier, r DeviceRoot, shareType, linkType, linkState int) error {
+	w := ctxWrite(ctx)
+	if _, err := q.ExecContext(w, `INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, r.ShareID, r.VolumeID, shareType, r.LinkID, r.Email, r.AddressID, r.AddressKeyID,
+		r.ShareKey, r.SharePass, r.SharePassSig, r.Now); err != nil {
+		return err
+	}
+	_, err := q.ExecContext(w, `INSERT INTO links(id,volume_id,parent_id,type,state,name,node_key,node_passphrase,node_passphrase_sig,
+		signature_email,name_signature_email,node_hash_key,created,modified) VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.LinkID, r.VolumeID, linkType, linkState, r.Name, r.NodeKey, r.NodePass, r.NodePassSig, r.Email, r.Email, r.NodeHashKey, r.Now, r.Now)
+	return err
+}

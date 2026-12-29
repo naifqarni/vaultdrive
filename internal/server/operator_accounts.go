@@ -147,13 +147,13 @@ func totpURI(name, secret string) string {
 		"&algorithm=SHA1&digits=6&period=30"
 }
 
-func activeOperators(q interface {
-	QueryRow(string, ...any) *sql.Row
-}) (int64, error) {
-	var n int64
-	err := q.QueryRow(`SELECT COUNT(*) FROM operators WHERE status=?`, operatorActive).Scan(&n)
-	return n, err
+func activeOperators(q store.Querier) (int64, error) {
+	return store.ActiveOperatorCount(context.TODO(), q, operatorActive)
 }
+
+// operatorAccountsLock serializes changes to operator accounts, so that two
+// of them at once cannot both see another active operator and leave none.
+const operatorAccountsLock = "operator-accounts"
 
 // newEnrollment makes a pending account (create), or puts an existing one
 // back to pending, with a fresh setup code, and ends its sessions and
@@ -163,16 +163,15 @@ func activeOperators(q interface {
 func newEnrollment(tx *sql.Tx, name, by, code string, create, allowLast bool) (id string, err error) {
 	now := store.Now()
 	exp := time.Now().Add(operatorEnrollTTL).Unix()
-	var status int
-	err = tx.QueryRow(`SELECT id, status FROM operators WHERE name=?`, name).Scan(&id, &status)
+	id, status, err := store.OperatorStatusByName(context.TODO(), tx, name)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		if !create {
 			return "", errNoOperator
 		}
 		id = randomOperatorID()
-		_, err = tx.Exec(`INSERT INTO operators(id,name,status,enroll_hash,enroll_expires,created,created_by) VALUES(?,?,?,?,?,?,?)`,
-			id, name, operatorPending, sha256Hex(code), exp, now, by)
+		err = store.AddOperatorAccount(context.TODO(), tx, store.NewOperator{ID: id, Name: name, Status: operatorPending,
+			CodeHash: sha256Hex(code), CodeExpires: exp, Created: now, CreatedBy: by})
 		return id, err
 	case err != nil:
 		return "", err
@@ -188,8 +187,7 @@ func newEnrollment(tx *sql.Tx, name, by, code string, create, allowLast bool) (i
 			return "", errLastOperator
 		}
 	}
-	if _, err := tx.Exec(`UPDATE operators SET status=?, password_hash='', totp_secret='', totp_pending='', totp_last_step=0,
-		enroll_hash=?, enroll_expires=? WHERE id=?`, operatorPending, sha256Hex(code), exp, id); err != nil {
+	if err := store.RestartOperatorSetup(context.TODO(), tx, id, operatorPending, sha256Hex(code), exp); err != nil {
 		return "", err
 	}
 	return id, endOperatorAccess(tx, id)
@@ -198,11 +196,7 @@ func newEnrollment(tx *sql.Tx, name, by, code string, create, allowLast bool) (i
 // endOperatorAccess signs an operator out everywhere and revokes their API
 // tokens.
 func endOperatorAccess(tx *sql.Tx, id string) error {
-	if _, err := tx.Exec(`DELETE FROM operator_sessions WHERE operator_id=?`, id); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`DELETE FROM operator_tokens WHERE operator_id=?`, id)
-	return err
+	return store.EndOperatorAccess(context.TODO(), tx, id)
 }
 
 // cliUser names the system user running an operator command, for the logs.
@@ -256,7 +250,7 @@ func enrollOperatorCLI(st *store.Store, name, user string, create bool) (string,
 	code := randomCode(20)
 	by := cliActor(user)
 	var id string
-	err = st.Tx(func(tx *sql.Tx) error {
+	err = st.TxContext(store.WithLocks(context.Background(), operatorAccountsLock), func(tx *sql.Tx) error {
 		var err error
 		id, err = newEnrollment(tx, name, by, code, create, true)
 		return err
@@ -281,9 +275,9 @@ func SetOperatorDisabled(st *store.Store, name, user string, disabled bool) erro
 		return err
 	}
 	var id string
-	err = st.Tx(func(tx *sql.Tx) error {
+	err = st.TxContext(store.WithLocks(context.Background(), operatorAccountsLock), func(tx *sql.Tx) error {
 		var err error
-		id, err = setOperatorDisabledTx(tx, name, disabled)
+		id, err = setOperatorDisabledTx(tx, name, disabled, true)
 		return err
 	})
 	if err != nil {
@@ -297,11 +291,11 @@ func SetOperatorDisabled(st *store.Store, name, user string, disabled bool) erro
 		Action: action, Target: "operator=" + id + ",name=" + name, Tenant: "operator"})
 }
 
-func setOperatorDisabledTx(tx *sql.Tx, name string, disabled bool) (string, error) {
-	var id, password string
-	var status int
-	err := tx.QueryRow(`SELECT id, status, password_hash FROM operators WHERE name=?`, name).Scan(&id, &status, &password)
-	if errors.Is(err, sql.ErrNoRows) {
+// setOperatorDisabledTx disables or enables an operator. Disabling the last
+// active one is refused unless allowLast (the command line).
+func setOperatorDisabledTx(tx *sql.Tx, name string, disabled, allowLast bool) (string, error) {
+	id, status, password, err := store.OperatorPasswordState(context.TODO(), tx, name)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", errNoOperator
 	}
 	if err != nil {
@@ -316,8 +310,7 @@ func setOperatorDisabledTx(tx *sql.Tx, name string, disabled bool) (string, erro
 			// (AdminPasswordOnly) has a password, and may be enabled.
 			return "", errNeverSetUp
 		}
-		_, err = tx.Exec(`UPDATE operators SET status=? WHERE id=?`, operatorActive, id)
-		return id, err
+		return id, store.SetOperatorStatus(context.TODO(), tx, id, operatorActive)
 	}
 	if status == operatorDisabled {
 		return "", errIsDisabled
@@ -326,10 +319,18 @@ func setOperatorDisabledTx(tx *sql.Tx, name string, disabled bool) (string, erro
 		// A pending account has nothing to sign in with yet: disabling it
 		// voids its setup code, and any password chosen with it, so that
 		// enabling it later cannot finish a setup someone else started.
-		_, err = tx.Exec(`UPDATE operators SET status=?, enroll_hash='', enroll_expires=0, password_hash='', totp_pending='' WHERE id=?`, operatorDisabled, id)
-		return id, err
+		return id, store.DisableOperatorSetup(context.TODO(), tx, id, operatorDisabled)
 	}
-	if _, err := tx.Exec(`UPDATE operators SET status=? WHERE id=?`, operatorDisabled, id); err != nil {
+	if !allowLast {
+		n, err := activeOperators(tx)
+		if err != nil {
+			return "", err
+		}
+		if n <= 1 {
+			return "", errLastOperator
+		}
+	}
+	if err := store.SetOperatorStatus(context.TODO(), tx, id, operatorDisabled); err != nil {
 		return "", err
 	}
 	return id, endOperatorAccess(tx, id)
@@ -352,24 +353,18 @@ var operatorStatusNames = map[int]string{operatorPending: "pending", operatorAct
 
 // ListOperators lists every operator account by name.
 func ListOperators(ctx context.Context, st *store.Store) ([]OperatorInfo, error) {
-	rows, err := st.DB.QueryContext(ctx, `SELECT id, name, status, created, created_by, last_sign_in, enroll_expires, totp_secret<>''
-		FROM operators ORDER BY name`)
+	accounts, err := store.OperatorAccounts(ctx, st.DB)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	list := []OperatorInfo{}
-	for rows.Next() {
-		var o OperatorInfo
-		var status int
-		if err := rows.Scan(&o.ID, &o.Name, &status, &o.Created, &o.CreatedBy, &o.LastSignIn, &o.SetupExpires, &o.Authenticator); err != nil {
-			return nil, err
-		}
-		o.Status = operatorStatusNames[status]
-		if status != operatorPending {
+	for _, a := range accounts {
+		o := OperatorInfo{ID: a.ID, Name: a.Name, Status: operatorStatusNames[a.Status], Created: a.Created, CreatedBy: a.CreatedBy,
+			LastSignIn: a.LastSignIn, SetupExpires: a.SetupExpires, Authenticator: a.Authenticator}
+		if a.Status != operatorPending {
 			o.SetupExpires = 0
 		}
 		list = append(list, o)
 	}
-	return list, rows.Err()
+	return list, nil
 }

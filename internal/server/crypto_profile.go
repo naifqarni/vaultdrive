@@ -1,11 +1,12 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"net/http"
 
 	"github.com/naifqarni/vaultdrive/internal/cryptocompat"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Post-quantum key profiles (docs/crypto-cnsa.md).
@@ -75,12 +76,11 @@ func orgCryptoProfile(q querier, orgID string) (string, error) {
 	if orgID == "" {
 		return "", nil
 	}
-	var p string
-	err := q.QueryRow(`SELECT crypto_profile FROM organizations WHERE id=?`, orgID).Scan(&p)
-	if err != nil {
-		return "", ignoreNoRows(err)
+	p, err := store.OrgCryptoProfile(context.TODO(), q, orgID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
 	}
-	return p, nil
+	return p, err
 }
 
 // effectiveCryptoProfile is the profile for keys made in tenant orgID: the
@@ -100,9 +100,11 @@ func (s *Server) effectiveCryptoProfile(q querier, orgID string) (profile, sourc
 
 // userOrgID is the organization a user is a member of, or "".
 func userOrgID(q querier, userID string) (string, error) {
-	var orgID string
-	err := q.QueryRow(`SELECT org_id FROM org_members WHERE user_id=?`, userID).Scan(&orgID)
-	return orgID, ignoreNoRows(err)
+	orgID, err := store.MembershipOrg(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	return orgID, err
 }
 
 func (s *Server) cryptoProfileRoutes() {
@@ -128,8 +130,10 @@ func (s *Server) callerTenant(c *ctx) (string, error) {
 	switch {
 	case c.publicURL != "":
 		var volumeOrg, owner string
-		err = s.st.SystemQ("crypto profile: public link owner").QueryRow(`SELECT v.org_id, v.user_id FROM share_urls u JOIN shares s ON s.id=u.share_id
-			JOIN volumes v ON v.id=s.volume_id WHERE u.id=?`, c.publicURL).Scan(&volumeOrg, &owner)
+		volumeOrg, owner, err = store.PublicLinkVolumeOwner(context.TODO(), s.st.SystemQ("crypto profile: public link owner"), c.publicURL)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", nil // a link gone meanwhile: the server's profile
+		}
 		tenant = volumeOrg
 		if err == nil && tenant == "" {
 			tenant, err = userOrgID(s.st.DB, owner)
@@ -137,7 +141,7 @@ func (s *Server) callerTenant(c *ctx) (string, error) {
 	case c.userID != "":
 		tenant, err = userOrgID(s.st.DB, c.userID)
 	}
-	return tenant, ignoreNoRows(err)
+	return tenant, err
 }
 
 // getCryptoProfile serves GET /core/v4/crypto/profile.
@@ -178,11 +182,10 @@ func (s *Server) requireDriveKeys(c *ctx, armoredKeys ...string) error {
 // volumeProfileTenant is the organization a volume belongs to: its own for a
 // shared drive, else its owner's.
 func volumeProfileTenant(q querier, volumeID string) (string, error) {
-	var org, owner string
 	// A volume that can't be read is refused: its profile can't be known,
 	// and the caller's alone may be the weaker one.
-	err := q.QueryRow(`SELECT org_id, user_id FROM volumes WHERE id=?`, volumeID).Scan(&org, &owner)
-	if errors.Is(err, sql.ErrNoRows) {
+	org, owner, err := store.VolumeOrgOwner(context.TODO(), q, volumeID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", errNotFound
 	}
 	if err != nil || org != "" {
@@ -273,7 +276,7 @@ func (s *Server) setCryptoProfile(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
 			"This server requires the "+s.serverCryptoProfile()+" profile or stronger")
 	}
-	if _, err := s.st.DB.Exec(`UPDATE organizations SET crypto_profile=? WHERE id=?`, body.Profile, org.id); err != nil {
+	if err := store.SetOrgCryptoProfile(context.TODO(), s.st.DB, org.id, body.Profile); err != nil {
 		return nil, err
 	}
 	p, source, err := s.effectiveCryptoProfile(s.st.DB, org.id)

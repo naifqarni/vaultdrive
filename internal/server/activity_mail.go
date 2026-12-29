@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/mail"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Activity emails, Nextcloud's "Send activity emails": each user picks the
@@ -75,27 +78,8 @@ func (s *Server) SendActivityEmails(ctx context.Context) (int, error) {
 	if s.cfg.Mailer == nil {
 		return 0, nil
 	}
-	type pending struct {
-		user   string
-		mailed int64
-	}
-	rows, err := s.st.SystemQ("activity emails").QueryContext(ctx, `SELECT user_id, mailed_id FROM activity_settings WHERE email_on=1`)
+	users, err := store.ActivityMailUsers(ctx, s.st.SystemQ("activity emails"))
 	if err != nil {
-		return 0, err
-	}
-	var users []pending
-	for rows.Next() {
-		var p pending
-		if err := rows.Scan(&p.user, &p.mailed); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		users = append(users, p)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	// One user's failure (a bounced address, say) does not hold up the others.
@@ -105,9 +89,9 @@ func (s *Server) SendActivityEmails(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		ok, err := s.sendActivityEmail(ctx, p.user, p.mailed)
+		ok, err := s.sendActivityEmail(ctx, p.UserID, p.Mailed)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("user %s: %w", p.user, err))
+			errs = append(errs, fmt.Errorf("user %s: %w", p.UserID, err))
 		} else if ok {
 			sent++
 		}
@@ -132,24 +116,39 @@ func (s *Server) sendActivityEmail(ctx context.Context, userID string, mailed in
 	if len(entries) > 0 && now < entries[0].Created+batchDelay(st.EmailBatch) {
 		return false, nil // not due yet
 	}
-	// Claim the entries; another instance that got here first wins.
-	res, err := s.st.SystemQ("activity emails").ExecContext(ctx, `UPDATE activity_settings SET mailed_id=?, mailed_at=? WHERE user_id=? AND mailed_id=?`,
-		last, now, userID, mailed)
-	if err != nil {
-		return false, err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 || len(entries) == 0 {
+	if len(entries) == 0 {
+		// Nothing to mail in what was scanned: move past it.
+		_, err := store.ClaimActivityMail(ctx, s.st.SystemQ("activity emails"), userID, mailed, last, now)
 		return false, err
 	}
 	subject, body, opts, err := s.activityEmail(userID, entries, more)
 	if err != nil {
 		return false, err
 	}
-	// Through the outbox, so a digest the mail provider refuses is tried
-	// again instead of being lost with the entries it claimed.
-	id, err := s.enqueueMailWith(ctx, mailActivity, addr, subject, body, opts)
+	o, err := json.Marshal(opts)
 	if err != nil {
-		return false, fmt.Errorf("queue: %w", err)
+		return false, err
+	}
+	// Claim the entries and queue the digest together: another instance
+	// that claimed first wins, and a digest that can't be queued leaves its
+	// entries unclaimed for the next round. Through the outbox, so a digest
+	// the mail provider refuses is tried again.
+	var id int64
+	claimed := false
+	err = s.st.TxContext(store.System(context.WithoutCancel(ctx), "activity emails"), func(tx *sql.Tx) error {
+		var err error
+		if claimed, err = store.ClaimActivityMail(context.TODO(), tx, userID, mailed, last, now); err != nil || !claimed {
+			return err
+		}
+		id, err = store.EnqueueMail(context.TODO(), tx, store.QueuedMail{Kind: mailActivity, Recipient: addr, Subject: subject, Body: body,
+			Options: string(o), Now: now})
+		if err != nil {
+			return fmt.Errorf("queue: %w", err)
+		}
+		return nil
+	})
+	if err != nil || !claimed {
+		return false, err
 	}
 	if _, err := s.deliverMail(ctx, id); err != nil {
 		return false, err

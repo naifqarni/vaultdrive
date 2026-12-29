@@ -1,6 +1,10 @@
 package server
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
 
 // maxAppVersion bounds the stored x-pm-appversion header.
 const maxAppVersion = 100
@@ -19,7 +23,7 @@ func (s *Server) recordSessionClient(c *ctx, res J) {
 		ver = ver[:maxAppVersion]
 	}
 	// Best effort: a failure only leaves the App column empty.
-	_, _ = c.db().ExecContext(c.Context(), `UPDATE session_info SET app_version=? WHERE uid=? AND app_version<>?`, ver, uid, ver)
+	_ = store.SetSessionAppVersion(c.Context(), c.db(), uid, ver)
 }
 
 var clientProducts = map[string]string{

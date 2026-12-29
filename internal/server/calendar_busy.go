@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -101,13 +100,14 @@ func (s *Server) busyTarget(c *ctx, email string) (userID string, ok bool, err e
 	if g, err := guestHost(q, c.userID); err != nil || g != "" {
 		return "", false, err
 	}
-	err = q.QueryRowContext(c.Context(), `SELECT user_id FROM addresses WHERE LOWER(email)=?`, normEmail(email)).Scan(&userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
+	owners, err := store.AddressOwners(c.Context(), q, normEmail(email))
 	if err != nil {
 		return "", false, err
 	}
+	if len(owners) != 1 {
+		return "", false, nil // not hosted here (addresses are unique, case ignored; more than one would be a guess)
+	}
+	userID = owners[0]
 	if g, err := guestHost(q, userID); err != nil || g != "" {
 		return "", false, err
 	}

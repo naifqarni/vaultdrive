@@ -105,7 +105,7 @@ func (s *Server) ktCTListOn() bool { return s.ktClients != ktClientsOff }
 
 // loadKTCTList reads the stored list into memory.
 func (s *Server) loadKTCTList(ctx context.Context) error {
-	cur, err := readKTCTList(s.st.With(store.System(ctx, "key transparency CT log list")))
+	cur, err := readKTCTList(ctx, s.st.With(store.System(ctx, "key transparency CT log list")))
 	if err != nil {
 		return err
 	}
@@ -115,21 +115,16 @@ func (s *Server) loadKTCTList(ctx context.Context) error {
 	return nil
 }
 
-type ktCTQuerier interface {
-	QueryRow(query string, args ...any) *sql.Row
-}
-
-func readKTCTList(q ktCTQuerier) (*ktCTList, error) {
-	var list, sig, source string
-	var stored int64
-	err := q.QueryRow(`SELECT list, signature, stored, source FROM kt_ct_log_list WHERE id=1`).Scan(&list, &sig, &stored, &source)
-	if errors.Is(err, sql.ErrNoRows) {
+func readKTCTList(ctx context.Context, q store.Querier) (*ktCTList, error) {
+	row, err := store.GetCTLogList(ctx, q)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rawSig, err := base64.StdEncoding.DecodeString(sig)
+	list, stored, source := row.List, row.Stored, row.Source
+	rawSig, err := base64.StdEncoding.DecodeString(row.Signature)
 	if err != nil {
 		return nil, fmt.Errorf("kt: stored CT log list signature: %w", err)
 	}
@@ -153,21 +148,18 @@ func storeKTCTList(ctx context.Context, st *store.Store, list, sig []byte, sourc
 		return info, err
 	}
 	err = st.TxContext(store.System(ctx, "key transparency CT log list"), func(tx *sql.Tx) error {
-		var ts int64
-		err := tx.QueryRow(`SELECT list_time FROM kt_ct_log_list WHERE id=1`).Scan(&ts)
+		row := store.CTLogList{List: string(list), Signature: base64.StdEncoding.EncodeToString(sig), ListTime: info.Timestamp.Unix(),
+			Version: info.Version, Stored: now.Unix(), Source: source}
+		ts, err := store.CTLogListTime(context.TODO(), tx)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			_, err = tx.Exec(`INSERT INTO kt_ct_log_list(id, list, signature, list_time, version, stored, source) VALUES(1,?,?,?,?,?,?)`,
-				string(list), base64.StdEncoding.EncodeToString(sig), info.Timestamp.Unix(), info.Version, now.Unix(), source)
-			return err
+		case errors.Is(err, store.ErrNotFound):
+			return store.AddCTLogList(context.TODO(), tx, row)
 		case err != nil:
 			return err
 		case info.Timestamp.Unix() <= ts:
 			return errKTCTListOlder
 		}
-		_, err = tx.Exec(`UPDATE kt_ct_log_list SET list=?, signature=?, list_time=?, version=?, stored=?, source=? WHERE id=1`,
-			string(list), base64.StdEncoding.EncodeToString(sig), info.Timestamp.Unix(), info.Version, now.Unix(), source)
-		return err
+		return store.ReplaceCTLogList(context.TODO(), tx, row)
 	})
 	return info, err
 }
@@ -181,7 +173,7 @@ func ImportKTCTLogList(st *store.Store, list, sig []byte) (kt.CTLogList, error) 
 
 // KTCTLogListStatus is the stored list, if any.
 func KTCTLogListStatus(st *store.Store) (info kt.CTLogList, stored time.Time, source string, ok bool, err error) {
-	cur, err := readKTCTList(st.With(store.System(context.Background(), "key transparency CT log list")))
+	cur, err := readKTCTList(context.Background(), st.With(store.System(context.Background(), "key transparency CT log list")))
 	if err != nil || cur == nil {
 		return kt.CTLogList{}, time.Time{}, "", false, err
 	}

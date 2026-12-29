@@ -32,7 +32,12 @@ func ScanRevision(r interface{ Scan(...any) error }) (*Revision, error) {
 }
 
 // DetachBlocksSQL takes blocks off their revision, so that the clean-up
-// removes their data: append the condition naming the blocks.
+// removes their data: append the condition naming the blocks. blocks has
+// UNIQUE(revision_id, kind, idx), so idx becomes -rowid, unique to the row
+// and never a real index (those start at 1 and thumbnail types at 0):
+// detaching two blocks with the same kind and index, in one statement or
+// while an earlier detached block still waits for removal, must not
+// collide.
 const DetachBlocksSQL = `UPDATE blocks SET revision_id='', idx=-rowid WHERE `
 
 // GetRevision returns a revision of a file, or ErrNotFound.

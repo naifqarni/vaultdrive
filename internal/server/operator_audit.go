@@ -68,21 +68,13 @@ func appendOperatorLog(ctx context.Context, st *store.Store, e opEntry) error {
 		if err := store.Lock(tx, "operator-log"); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE operator_audit_head SET seq=seq+1 WHERE id=1`); err != nil {
-			return err
-		}
 		row := e
-		if err := tx.QueryRow(`SELECT seq, hash FROM operator_audit_head WHERE id=1`).Scan(&row.Seq, &row.PrevHash); err != nil {
+		var err error
+		if row.Seq, row.PrevHash, err = store.NextOperatorLogSeq(context.TODO(), tx); err != nil {
 			return err
 		}
 		row.Hash = row.chainHash()
-		if _, err := tx.Exec(`INSERT INTO operator_audit(seq,time,operator_id,operator_name,action,target,tenant,client_ip,request_id,prev_hash,hash)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, row.Seq, row.Time, row.OperatorID, row.OperatorName, row.Action, row.Target,
-			row.Tenant, row.ClientIP, row.RequestID, row.PrevHash, row.Hash); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`UPDATE operator_audit_head SET hash=? WHERE id=1`, row.Hash)
-		return err
+		return store.AddOperatorLogEntry(context.TODO(), tx, store.OperatorLogEntry(row))
 	})
 }
 
@@ -101,7 +93,11 @@ type OperatorLogCheck struct {
 // VerifyOperatorLog walks the whole operator log and checks every link.
 func VerifyOperatorLog(ctx context.Context, st *store.Store) (OperatorLogCheck, error) {
 	var c OperatorLogCheck
-	if err := st.DB.QueryRowContext(ctx, `SELECT seq, hash FROM operator_audit_head WHERE id=1`).Scan(&c.HeadSeq, &c.HeadHash); err != nil {
+	var err error
+	if c.HeadSeq, c.HeadHash, err = store.OperatorLogHead(ctx, st.DB); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			err = sql.ErrNoRows // verifyOperatorLog's "no head" answer
+		}
 		return c, err
 	}
 	fail := func(seq int64, problem string) (OperatorLogCheck, error) {
@@ -112,26 +108,12 @@ func VerifyOperatorLog(ctx context.Context, st *store.Store) (OperatorLogCheck, 
 	var want int64 = 1
 	const batch = 1000
 	for {
-		rows, err := st.DB.QueryContext(ctx, `SELECT seq,time,operator_id,operator_name,action,target,tenant,client_ip,request_id,prev_hash,hash
-			FROM operator_audit WHERE seq>=? ORDER BY seq LIMIT ?`, want, batch)
+		page, err := store.OperatorLogFrom(ctx, st.DB, want, batch)
 		if err != nil {
 			return c, err
 		}
-		var page []opEntry
-		for rows.Next() {
-			var e opEntry
-			if err := rows.Scan(&e.Seq, &e.Time, &e.OperatorID, &e.OperatorName, &e.Action, &e.Target, &e.Tenant,
-				&e.ClientIP, &e.RequestID, &e.PrevHash, &e.Hash); err != nil {
-				rows.Close()
-				return c, err
-			}
-			page = append(page, e)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return c, err
-		}
-		for _, e := range page {
+		for _, se := range page {
+			e := opEntry(se)
 			switch {
 			case e.Seq != want:
 				return fail(want, "entry "+strconv.FormatInt(want, 10)+" is missing")
@@ -160,33 +142,18 @@ func VerifyOperatorLog(ctx context.Context, st *store.Store) (OperatorLogCheck, 
 // operator's name, the start of an action, or text in its target.
 func (a *adminAPI) operatorLog(r *http.Request) (any, error) {
 	offset, q := page(r)
-	where, args := "", []any{}
+	var f store.OperatorLogFilter
 	if q != "" {
-		where = `WHERE LOWER(operator_name)=? OR LOWER(action) COLLATE "C" ILIKE ? ESCAPE '\' OR LOWER(target) COLLATE "C" ILIKE ? ESCAPE '\'`
-		args = append(args, q, strings.TrimPrefix(likePattern(q), "%"), likePattern(q))
+		f = store.OperatorLogFilter{Name: q, ActionLike: strings.TrimPrefix(likePattern(q), "%"), TargetLike: likePattern(q)}
 	}
-	var total int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM operator_audit `+where, args...).Scan(&total); err != nil {
-		return nil, err
-	}
-	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT seq,time,operator_id,operator_name,action,target,tenant,client_ip,request_id,hash
-		FROM operator_audit `+where+` ORDER BY seq DESC LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
+	total, entries, err := store.OperatorLogPage(r.Context(), a.s.st.DB, f, adminPageSize, offset)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	list := []J{}
-	for rows.Next() {
-		var seq, at int64
-		var id, name, action, target, tenant, ip, reqID, hash string
-		if err := rows.Scan(&seq, &at, &id, &name, &action, &target, &tenant, &ip, &reqID, &hash); err != nil {
-			return nil, err
-		}
-		list = append(list, J{"Seq": seq, "Time": at, "OperatorID": id, "Operator": name, "Action": action,
-			"Target": target, "TenantID": tenant, "ClientIP": ip, "RequestID": reqID, "Hash": hash})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, e := range entries {
+		list = append(list, J{"Seq": e.Seq, "Time": e.Time, "OperatorID": e.OperatorID, "Operator": e.OperatorName, "Action": e.Action,
+			"Target": e.Target, "TenantID": e.Tenant, "ClientIP": e.ClientIP, "RequestID": e.RequestID, "Hash": e.Hash})
 	}
 	return J{"Entries": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
 }

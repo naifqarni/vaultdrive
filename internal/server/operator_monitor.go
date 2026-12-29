@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/obs"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Monitoring (docs/monitoring.md): the operator's view of a running node.
@@ -89,40 +90,19 @@ func (s *Server) Stats(ctx context.Context) (Stats, error) {
 }
 
 func (s *Server) collectStats(ctx context.Context, now time.Time) (Stats, error) {
-	st := Stats{At: now}
-	for _, q := range []struct {
-		dst *int64
-		sql string
-		arg []any
-	}{
-		{&st.Users, `SELECT COUNT(*) FROM users`, nil},
-		{&st.Organizations, `SELECT COUNT(*) FROM organizations`, nil},
-		{&st.Sessions, `SELECT COUNT(*) FROM sessions`, nil},
-		{&st.ActiveSessions, `SELECT COUNT(*) FROM sessions WHERE access_expires > ?`, []any{now.Unix()}},
-		{&st.Volumes, `SELECT COUNT(*) FROM volumes`, nil},
-		{&st.Files, `SELECT COUNT(*) FROM links WHERE type=2`, nil},
-		{&st.StorageUsedBytes, `SELECT COALESCE(SUM(bytes),0) FROM volume_usage`, nil},
-		{&st.StorageQuotaBytes, `SELECT COALESCE(SUM(max_space),0) FROM users`, nil},
-		{&st.PublicLinks, `SELECT COUNT(*) FROM share_urls`, nil},
-		{&st.MailWaiting, `SELECT COUNT(*) FROM mail_outbox WHERE state=?`, []any{mailWaiting}},
-		{&st.MailOldestWaitingSecs, `SELECT COALESCE(MIN(created),0) FROM mail_outbox WHERE state=?`, []any{mailWaiting}},
-		{&st.MailGaveUp, `SELECT COUNT(*) FROM mail_outbox WHERE state=?`, []any{mailGaveUp}},
-		{&st.DatabaseBytes, s.databaseSizeQuery(), nil},
-	} {
-		if err := s.st.SystemQ("server metrics").QueryRowContext(ctx, q.sql, q.arg...).Scan(q.dst); err != nil {
-			return Stats{}, fmt.Errorf("stats: %s: %w", q.sql, err)
-		}
+	t, err := store.ServerTotals(ctx, s.st.SystemQ("server metrics"), now.Unix(), mailWaiting, mailGaveUp)
+	if err != nil {
+		return Stats{}, err
 	}
+	st := Stats{At: now, Users: t.Users, Organizations: t.Organizations, Sessions: t.Sessions, ActiveSessions: t.ActiveSessions,
+		Volumes: t.Volumes, Files: t.Files, StorageUsedBytes: t.StorageUsedBytes, StorageQuotaBytes: t.StorageQuotaBytes,
+		PublicLinks: t.PublicLinks, DatabaseBytes: t.DatabaseBytes, MailWaiting: t.MailWaiting,
+		MailOldestWaitingSecs: t.MailOldestWaiting, MailGaveUp: t.MailGaveUp}
 	if st.MailOldestWaitingSecs > 0 {
 		st.MailOldestWaitingSecs = max(0, now.Unix()-st.MailOldestWaitingSecs)
 	}
 	st.DataDiskFreeBytes, st.DataDiskTotalBytes = diskSpace(s.cfg.DataDir)
 	return st, nil
-}
-
-// databaseSizeQuery returns the size of the database in bytes.
-func (s *Server) databaseSizeQuery() string {
-	return `SELECT pg_database_size(current_database())`
 }
 
 // registerMonitorMetrics adds the totals, the Go runtime and the build to

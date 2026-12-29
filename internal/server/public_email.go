@@ -237,7 +237,7 @@ func (s *Server) linkCodeHash(urlID, email, code string) string {
 
 // auditLink records a step on a restricted link in the audit log of the
 // link owner's organization (for an account the organization closed, the
-// organization that closed it: linkPolicyTenant). Visitors have no account, so their events have
+// organization that closed it: store.LinkPolicyTenant). Visitors have no account, so their events have
 // no actor; the target names the link and the address typed (for the
 // owner's change, the number of addresses).
 func (s *Server) auditLink(c *ctx, u *shareURL, action, detail string) {

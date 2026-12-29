@@ -119,12 +119,6 @@ type dbQuerier = querier
 
 type link = store.Link
 
-const linkCols = store.LinkCols
-
-type scanner interface{ Scan(...any) error }
-
-func scanLink(r scanner) (*link, error) { return store.ScanLink(r) }
-
 func getLink(cx context.Context, q querier, volumeID, linkID string) (*link, error) {
 	if err := lockVolume(cx, q, volumeID); err != nil {
 		return nil, err
@@ -1408,15 +1402,6 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 	}
 	return addEvent(context.TODO(), tx, volumeID, evDelete, l)
 }
-
-// detachBlocks starts a statement that detaches blocks from their revision,
-// marking them for removeOrphanBlocks: revision_id becomes empty. blocks has
-// UNIQUE(revision_id, kind, idx), so idx becomes -rowid, unique to the row and
-// never a real index (those start at 1 and thumbnail types at 0): detaching
-// two blocks with the same kind and index, in one statement or while an
-// earlier detached block is still waiting for removal, must not collide.
-// Postgres tables have a rowid column too (see the schema, internal/store/migrations).
-const detachBlocks = store.DetachBlocksSQL
 
 // removeOrphanBlocks deletes the stored data of blocks whose revision is gone.
 func (s *Server) removeOrphanBlocks() {

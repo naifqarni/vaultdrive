@@ -497,7 +497,7 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser, tier bool) error {
 // such a person needs while they stay a member: every session of theirs
 // ends, with those they opened as other members (endUserSessionsTx,
 // endSessionsOpenedAsMembers), sign-in is refused (signInRefusal), and the
-// public links they hold or made stop opening (linkHolderOff). What only
+// public links they hold or made stop opening (store.LinkHolderOff). What only
 // removal does (handing over shared drives, detaching organization
 // addresses, closing the account and deleting its links) is left to an
 // administrator deleting the member, which a mistaken provider must not

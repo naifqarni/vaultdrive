@@ -1,11 +1,13 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Invitation emails. With Config.Mailer set, the server tells people about
@@ -123,12 +125,8 @@ func (s *Server) mailExternalInvitation(c *ctx, inviter, invitee string, d email
 // invitationEmails loads the inviter and invitee of an invitation of shareID.
 // table is "invitations" or "external_invitations".
 func (s *Server) invitationEmails(q querier, table, id, shareID string) (inviter, invitee string, err error) {
-	query := `SELECT inviter_email, invitee_email FROM invitations WHERE id=? AND share_id=?`
-	if table == "external_invitations" {
-		query = `SELECT inviter_email, invitee_email FROM external_invitations WHERE id=? AND share_id=?`
-	}
-	err = q.QueryRow(query, id, shareID).Scan(&inviter, &invitee)
-	if errors.Is(err, sql.ErrNoRows) {
+	inviter, invitee, err = store.InvitationEmails(context.TODO(), q, table == "external_invitations", id, shareID)
+	if errors.Is(err, store.ErrNotFound) {
 		err = errNotFound
 	}
 	return inviter, invitee, err
