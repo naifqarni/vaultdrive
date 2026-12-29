@@ -1,7 +1,7 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -124,9 +124,8 @@ type entitlement struct {
 // operator set them (operator_panel.go). An unknown organization gets the defaults.
 func (s *Server) orgPlan(q querier, orgID string) (planInfo, error) {
 	p := s.plan()
-	var maxSpace, maxMembers int64
-	err := q.QueryRow(`SELECT max_space, max_members FROM organizations WHERE id=?`, orgID).Scan(&maxSpace, &maxMembers)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	maxSpace, maxMembers, err := store.OrgLimits(context.TODO(), q, orgID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return p, err
 	}
 	if maxSpace > 0 {
@@ -244,8 +243,8 @@ func (s *Server) planRoutes() {
 func (s *Server) accountEntitlements(c *ctx) (J, error) {
 	org, member := []J{}, []J{}
 	if s.planEnabled() {
-		var maxSpace int64
-		if err := c.db().QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
+		maxSpace, err := store.UserMaxSpace(c.Context(), c.db(), c.userID)
+		if err != nil {
 			return nil, err
 		}
 		p, err := s.callerPlan(c)

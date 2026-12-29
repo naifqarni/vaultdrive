@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Links in emails go to the organization's own address (org_domains.go)
@@ -30,11 +32,7 @@ func (s *Server) orgSiteURL(ctx context.Context, orgID string) (string, error) {
 	if orgID == "" {
 		return "", nil
 	}
-	var d string
-	err := s.st.DB.QueryRowContext(ctx, `SELECT domain FROM org_domains WHERE org_id=? AND verified=1`, orgID).Scan(&d)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
+	d, err := store.OrgVerifiedDomain(ctx, s.st.DB, orgID)
 	if err != nil {
 		return "", err
 	}

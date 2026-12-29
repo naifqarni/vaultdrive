@@ -2,6 +2,8 @@ package server
 
 import (
 	"net/http"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Organization rules inside the Proton API (docs/code-map.md).
@@ -59,8 +61,8 @@ func (s *Server) orgPasswordSignInRules(c *ctx, userID string, limits []failLimi
 	}
 	// The password step is refused outside the organization's allowed
 	// networks too, not only the requests after it (org_networks.go).
-	var tenant string
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant); err != nil {
+	tenant, err := store.TenantOf(c.Context(), s.st.DB, userID)
+	if err != nil {
 		return err
 	}
 	if err := s.checkNetwork(c.r, userID, tenant); err != nil {

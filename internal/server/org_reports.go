@@ -4,6 +4,8 @@ import (
 	"encoding/csv"
 	"strconv"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Usage and sharing reports of an organization (docs/org-reports.md).
@@ -43,46 +45,26 @@ func roleName(r int) string {
 }
 
 func (s *Server) memberReport(c *ctx, orgID string) ([]memberReportRow, error) {
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT m.id, COALESCE(u.display_name,''), COALESCE(u.name, m.invite_email),
-		COALESCE((SELECT email FROM addresses a WHERE a.user_id=m.user_id ORDER BY a.ord, a.email LIMIT 1), m.invite_email),
-		m.role, m.state, m.private,
-		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.user_id=m.user_id AND v.org_id=''),0),
-		COALESCE(u.max_space, m.invite_max_space), m.created,
-		(SELECT COALESCE(MAX(s.created),0) FROM sessions s WHERE s.user_id=m.user_id),
-		(SELECT COALESCE(MAX(s.rotated_at),0) FROM sessions s WHERE s.user_id=m.user_id),
-		(SELECT COUNT(*) FROM sessions s WHERE s.user_id=m.user_id),
-		(SELECT COUNT(*) FROM totp t WHERE t.user_id=m.user_id AND t.secret IS NOT NULL),
-		(SELECT COUNT(*) FROM fido2_keys f WHERE f.user_id=m.user_id),
-		COALESCE(u.sso,0)
-		FROM org_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=? ORDER BY m.created, m.id LIMIT ?`, orgID, reportMaxRows)
+	rows, err := store.MemberReport(c.Context(), s.st.DB, orgID, reportMaxRows)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []memberReportRow
-	for rows.Next() {
-		var r memberReportRow
-		var display string
-		var role, totp, keys int
-		var rotated int64
-		if err := rows.Scan(&r.memberID, &display, &r.name, &r.email, &role, &r.state, &r.private, &r.usedSpace, &r.maxSpace,
-			&r.created, &r.lastActive, &rotated, &r.sessions, &totp, &keys, &r.sso); err != nil {
-			return nil, err
+	for _, m := range rows {
+		r := memberReportRow{memberID: m.MemberID, name: m.Name, email: m.Email, role: roleName(m.Role), state: m.State, private: m.Private,
+			usedSpace: m.UsedSpace, maxSpace: m.MaxSpace, created: m.Created, lastActive: max(m.LastActive, m.Rotated), sessions: m.Sessions, sso: m.SSO}
+		if m.Display != "" {
+			r.name = m.Display
 		}
-		r.lastActive = max(r.lastActive, rotated)
-		if display != "" {
-			r.name = display
-		}
-		r.role = roleName(role)
-		if totp > 0 {
+		if m.TOTP > 0 {
 			r.twoFactor |= twoFactorTOTP
 		}
-		if keys > 0 {
+		if m.SecurityKeys > 0 {
 			r.twoFactor |= twoFactorFIDO2
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 type sharingReportRow struct {
@@ -93,75 +75,16 @@ type sharingReportRow struct {
 	customPassword                                    bool
 }
 
-// orgVolumes selects the volumes of an organization: its members' own and
-// its shared drives. ?1 is the organization.
-const orgVolumes = `(SELECT id FROM volumes WHERE org_id=?1 OR (org_id='' AND user_id IN (SELECT user_id FROM org_members WHERE org_id=?1 AND user_id IS NOT NULL)))`
-
-// orgEmails selects the addresses of an organization's members.
-const orgEmails = `(SELECT lower(a.email) FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE m.org_id=?1)`
-
 func (s *Server) sharingReport(c *ctx, orgID string) ([]sharingReportRow, error) {
-	ctx := c.Context()
+	rows, err := store.SharingReport(c.Context(), s.st.DB, orgID, reportMaxRows)
+	if err != nil {
+		return nil, err
+	}
 	var out []sharingReportRow
-	add := func(q string, scan func(scanner) (sharingReportRow, error)) error {
-		rows, err := s.st.DB.QueryContext(ctx, q, orgID, reportMaxRows)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			r, err := scan(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, r)
-		}
-		return rows.Err()
-	}
-	err := add(`SELECT u.share_id, sh.link_id, sh.volume_id, u.creator_email, u.permissions, u.flags, u.created, COALESCE(u.expires,0),
-		u.num_accesses, COALESCE(u.last_access,0)
-		FROM share_urls u JOIN shares sh ON sh.id=u.share_id WHERE sh.volume_id IN `+orgVolumes+` ORDER BY u.created LIMIT ?2`,
-		func(sc scanner) (sharingReportRow, error) {
-			r := sharingReportRow{kind: "public_link", recipient: "anyone with the link"}
-			var flags int
-			err := sc.Scan(&r.shareID, &r.linkID, &r.volumeID, &r.owner, &r.permissions, &flags, &r.created, &r.expires, &r.accesses, &r.lastAccess)
-			r.customPassword = flags&1 != 0
-			return r, err
-		})
-	if err != nil {
-		return nil, err
-	}
-	err = add(`SELECT i.share_id, sh.link_id, sh.volume_id, i.inviter_email, i.invitee_email, i.permissions, i.created
-		FROM external_invitations i JOIN shares sh ON sh.id=i.share_id WHERE sh.volume_id IN `+orgVolumes+` ORDER BY i.created LIMIT ?2`,
-		func(sc scanner) (sharingReportRow, error) {
-			r := sharingReportRow{kind: "external_invitation"}
-			err := sc.Scan(&r.shareID, &r.linkID, &r.volumeID, &r.owner, &r.recipient, &r.permissions, &r.created)
-			return r, err
-		})
-	if err != nil {
-		return nil, err
-	}
-	err = add(`SELECT i.share_id, sh.link_id, sh.volume_id, i.inviter_email, i.invitee_email, i.permissions, i.created
-		FROM invitations i JOIN shares sh ON sh.id=i.share_id WHERE sh.volume_id IN `+orgVolumes+`
-		AND lower(i.invitee_email) NOT IN `+orgEmails+` ORDER BY i.created LIMIT ?2`,
-		func(sc scanner) (sharingReportRow, error) {
-			r := sharingReportRow{kind: "invitation_outside"}
-			err := sc.Scan(&r.shareID, &r.linkID, &r.volumeID, &r.owner, &r.recipient, &r.permissions, &r.created)
-			return r, err
-		})
-	if err != nil {
-		return nil, err
-	}
-	err = add(`SELECT m.share_id, sh.link_id, sh.volume_id, m.inviter_email, m.email, m.permissions, m.created
-		FROM members m JOIN shares sh ON sh.id=m.share_id WHERE sh.volume_id IN `+orgVolumes+`
-		AND lower(m.email) NOT IN `+orgEmails+` ORDER BY m.created LIMIT ?2`,
-		func(sc scanner) (sharingReportRow, error) {
-			r := sharingReportRow{kind: "member_outside"}
-			err := sc.Scan(&r.shareID, &r.linkID, &r.volumeID, &r.owner, &r.recipient, &r.permissions, &r.created)
-			return r, err
-		})
-	if err != nil {
-		return nil, err
+	for _, r := range rows {
+		out = append(out, sharingReportRow{kind: r.Kind, shareID: r.ShareID, linkID: r.LinkID, volumeID: r.VolumeID, owner: r.Owner,
+			recipient: r.Recipient, permissions: r.Permissions, created: r.Created, expires: r.Expires, lastAccess: r.LastAccess,
+			accesses: r.Accesses, customPassword: r.CustomPassword})
 	}
 	if len(out) > reportMaxRows {
 		out = out[:reportMaxRows]

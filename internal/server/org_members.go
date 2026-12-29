@@ -954,11 +954,10 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 	uid := r.userID.String
 	// A person added through our single sign-on already has their address;
 	// the app adds it again for a private user.
-	var existing string
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT a.id FROM addresses a JOIN users u ON u.id=a.user_id WHERE a.user_id=? AND a.email=? AND u.sso=1`, uid, email).Scan(&existing); err == nil {
-		return s.addressByID(&ctx{s: s, w: c.w, r: c.r, userID: uid}, existing)
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	if existing, err := store.SSOAddressOf(c.Context(), s.st.DB, uid, email); err != nil {
 		return nil, err
+	} else if existing != "" {
+		return s.addressByID(&ctx{s: s, w: c.w, r: c.r, userID: uid}, existing)
 	}
 	if err := s.enrolRealmAddress(c, org.id, uid, email); err != nil {
 		return nil, err
