@@ -20,14 +20,16 @@ const settingSignupMode = "signup_mode"
 
 // signupMode is the sign-up mode in force.
 func (s *Server) signupMode(ctx context.Context) (string, error) {
-	v, err := store.OperatorSetting(ctx, s.st.DB, settingSignupMode)
+	v, set, err := store.OperatorSetting(ctx, s.st.DB, settingSignupMode)
 	switch {
 	case err != nil:
 		return "", err
-	case v == "":
+	case !set:
 		if s.cfg.AllowSignup {
 			return SignupOpen, nil
 		}
+		return SignupClosed, nil
+	case !validSignupMode(v): // fails closed on anything unexpected
 		return SignupClosed, nil
 	}
 	return v, nil

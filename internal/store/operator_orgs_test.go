@@ -104,16 +104,16 @@ func TestOperatorOrgs(t *testing.T) {
 	}
 
 	// Sign-up.
-	if v, err := OperatorSetting(ctx, q, "signup_mode"); err != nil || v != "" {
-		t.Fatalf("unset: %q %v", v, err)
+	if v, ok, err := OperatorSetting(ctx, q, "signup_mode"); err != nil || ok || v != "" {
+		t.Fatalf("unset: %q %v %v", v, ok, err)
 	}
 	for _, m := range []string{"invite", "closed"} {
 		if err := SetOperatorSetting(ctx, q, "signup_mode", m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if v, err := OperatorSetting(ctx, q, "signup_mode"); err != nil || v != "closed" {
-		t.Fatalf("set twice: %q %v", v, err)
+	if v, ok, err := OperatorSetting(ctx, q, "signup_mode"); err != nil || !ok || v != "closed" {
+		t.Fatalf("set twice: %q %v %v", v, ok, err)
 	}
 	for _, i := range []SignupInvite{{"@acme.test", 1}, {"bob@x.test", 2}, {"bob@x.test", 3}} {
 		if err := AddSignupInvite(ctx, q, i.Pattern, i.Created); err != nil {

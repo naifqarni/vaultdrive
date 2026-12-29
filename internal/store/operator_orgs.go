@@ -184,14 +184,14 @@ func DeleteSignupInvite(ctx context.Context, q Querier, pattern string) error {
 	return affected(res, err)
 }
 
-// OperatorSetting reads one of the operator's settings; "" when unset.
-func OperatorSetting(ctx context.Context, q Querier, key string) (string, error) {
-	var v string
-	err := q.QueryRowContext(ctx, `SELECT v FROM operator_settings WHERE k=?`, key).Scan(&v)
+// OperatorSetting reads one of the operator's settings; ok is false when
+// it was never set.
+func OperatorSetting(ctx context.Context, q Querier, key string) (v string, ok bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT v FROM operator_settings WHERE k=?`, key).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", false, nil
 	}
-	return v, err
+	return v, err == nil, err
 }
 
 // SetOperatorSetting sets one of the operator's settings.
