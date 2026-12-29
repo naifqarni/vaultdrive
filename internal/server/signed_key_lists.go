@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/naifqarni/vaultdrive/internal/cryptocompat"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Signed key lists.
@@ -192,23 +194,13 @@ type sklKey struct {
 }
 
 func addressKeysForSKL(q querier, addressID string) ([]sklKey, error) {
-	rows, err := q.Query(`SELECT k.id, k.public_key, k.is_primary, ik.key_id IS NULL, k.key_version, k.flags FROM address_keys k
-		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id WHERE k.address_id=?`, addressID)
+	rows, err := store.SKLKeys(context.TODO(), q, addressID)
 	if err != nil {
 		return nil, err
 	}
-	var keys []sklKey
-	for rows.Next() {
-		var k sklKey
-		if err := rows.Scan(&k.id, &k.publicKey, &k.primary, &k.active, &k.version, &k.flags); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		keys = append(keys, k)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	keys := make([]sklKey, 0, len(rows))
+	for _, r := range rows {
+		keys = append(keys, sklKey{id: r.ID, publicKey: r.PublicKey, primary: r.Primary, active: r.Active, version: r.Version, flags: r.Flags})
 	}
 	if len(keys) > maxSKLItems {
 		return nil, invalidSKL("the address has too many keys")
@@ -293,11 +285,7 @@ func verifySKL(q querier, addressID string, l *signedKeyList) error {
 
 // latestSKLRevision is the address's latest list revision, 0 for none.
 func latestSKLRevision(q querier, addressID string) (int64, error) {
-	var rev sql.NullInt64
-	if err := q.QueryRow(`SELECT MAX(revision) FROM signed_key_lists WHERE address_id=?`, addressID).Scan(&rev); err != nil {
-		return 0, err
-	}
-	return rev.Int64, nil
+	return store.LatestSKLRevision(context.TODO(), q, addressID)
 }
 
 // recordSKL checks l and keeps it as the address's next revision. A nil list
@@ -326,12 +314,11 @@ func (s *Server) recordSKL(tx *sql.Tx, addressID string, l *signedKeyList) error
 	// random salt), so a signature already on file is a replay. It is
 	// refused, so that a stolen session cannot roll the address back to an
 	// earlier list.
-	var replays int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM signed_key_lists WHERE address_id=? AND signature=?`,
-		addressID, l.Signature).Scan(&replays); err != nil {
+	replay, err := store.SKLSignatureUsed(context.TODO(), tx, addressID, l.Signature)
+	if err != nil {
 		return err
 	}
-	if replays > 0 {
+	if replay {
 		return invalidSKL("this list was already published")
 	}
 	if rev+1 > ktMaxRevision {
@@ -339,13 +326,11 @@ func (s *Server) recordSKL(tx *sql.Tx, addressID string, l *signedKeyList) error
 	}
 	// The epoch that will include the list, which the clients note down to
 	// check later that it was (ExpectedMinEpochID).
-	var expected int64
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(epoch_id), 0)+1 FROM kt_epochs`).Scan(&expected); err != nil {
+	expected, err := store.NextKTEpoch(context.TODO(), tx)
+	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO signed_key_lists(address_id, revision, data, signature, expected_min_epoch_id, created) VALUES(?,?,?,?,?,?)`,
-		addressID, rev+1, l.Data, l.Signature, expected, s.now().Unix())
-	return err
+	return store.AddSKL(context.TODO(), tx, addressID, rev+1, l.Data, l.Signature, expected, s.now().Unix())
 }
 
 // requireSKL is recordSKL for the routes on which Proton's clients always
@@ -376,7 +361,7 @@ func (s *Server) migrationSKL(tx *sql.Tx, addressID string, l *signedKeyList) er
 }
 
 // fetchedSKL is a list as the clients read it (FetchedSignedKeyList).
-func fetchedSKL(rev int64, data, sig string, minEpoch, maxEpoch, expectedMin sql.NullInt64) J {
+func fetchedSKL(l store.SKL) J {
 	n := func(v sql.NullInt64) any {
 		if v.Valid {
 			return v.Int64
@@ -384,31 +369,21 @@ func fetchedSKL(rev int64, data, sig string, minEpoch, maxEpoch, expectedMin sql
 		return nil
 	}
 	return J{
-		"Revision": rev, "Data": data, "Signature": sig,
-		"MinEpochID": n(minEpoch), "MaxEpochID": n(maxEpoch), "ExpectedMinEpochID": n(expectedMin),
+		"Revision": l.Revision, "Data": l.Data, "Signature": l.Signature,
+		"MinEpochID": n(l.MinEpoch), "MaxEpochID": n(l.MaxEpoch), "ExpectedMinEpochID": n(l.ExpectedMinEpoch),
 	}
-}
-
-const sklColumns = `revision, data, signature, min_epoch_id, max_epoch_id, expected_min_epoch_id`
-
-func scanSKL(row interface{ Scan(...any) error }) (J, error) {
-	var rev int64
-	var data, sig string
-	var minE, maxE, expMin sql.NullInt64
-	if err := row.Scan(&rev, &data, &sig, &minE, &maxE, &expMin); err != nil {
-		return nil, err
-	}
-	return fetchedSKL(rev, data, sig, minE, maxE, expMin), nil
 }
 
 // latestSKL is the address's latest list, or nil (JSON null) for none.
 func latestSKL(q querier, addressID string) (any, error) {
-	l, err := scanSKL(q.QueryRow(`SELECT `+sklColumns+` FROM signed_key_lists WHERE address_id=?
-		ORDER BY revision DESC LIMIT 1`, addressID))
-	if errors.Is(err, sql.ErrNoRows) {
+	l, err := store.LatestSKL(context.TODO(), q, addressID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
-	return l, err
+	if err != nil {
+		return nil, err
+	}
+	return fetchedSKL(l), nil
 }
 
 func (s *Server) signedKeyListRoutes() {
@@ -430,7 +405,7 @@ func (s *Server) sklAddress(c *ctx) (string, error) {
 	}
 	var keys int
 	if found {
-		if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM address_keys WHERE address_id=?`, addrID).Scan(&keys); err != nil {
+		if keys, err = store.AddressKeysOn(c.Context(), s.st.DB, addrID); err != nil {
 			return "", err
 		}
 	}
@@ -454,21 +429,15 @@ func (s *Server) getSignedKeyLists(c *ctx) (J, error) {
 			return nil, errBadInput
 		}
 	}
-	rows, err := s.st.DB.Query(`SELECT `+sklColumns+` FROM signed_key_lists WHERE address_id=? AND revision>?
-		ORDER BY revision LIMIT 20`, addrID, after)
+	rows, err := store.SKLsAfter(c.Context(), s.st.DB, addrID, after, 20)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	lists := []J{}
-	for rows.Next() {
-		l, err := scanSKL(rows)
-		if err != nil {
-			return nil, err
-		}
-		lists = append(lists, l)
+	lists := make([]J, 0, len(rows))
+	for _, l := range rows {
+		lists = append(lists, fetchedSKL(l))
 	}
-	return J{"SignedKeyLists": lists}, rows.Err()
+	return J{"SignedKeyLists": lists}, nil
 }
 
 // getSignedKeyList returns one revision of an address's list. Android asks
@@ -487,14 +456,11 @@ func (s *Server) getSignedKeyList(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := scanSKL(s.st.DB.QueryRow(`SELECT `+sklColumns+` FROM signed_key_lists WHERE address_id=? AND revision=?`, addrID, rev))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
-	}
+	l, err := store.SKLAt(c.Context(), s.st.DB, addrID, rev)
 	if err != nil {
-		return nil, err
+		return nil, notFound(err)
 	}
-	return J{"SignedKeyList": l}, nil
+	return J{"SignedKeyList": fetchedSKL(l)}, nil
 }
 
 // postSignedKeyList publishes a new list for one of the caller's addresses
@@ -520,12 +486,11 @@ func (s *Server) postSignedKeyList(c *ctx) (J, error) {
 		if err := verifySKL(tx, req.AddressID, req.SignedKeyList); err != nil {
 			return err
 		}
-		var data string
-		err := tx.QueryRow(`SELECT data FROM signed_key_lists WHERE address_id=? ORDER BY revision DESC LIMIT 1`, req.AddressID).Scan(&data)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		last, err := store.LatestSKL(context.TODO(), tx, req.AddressID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		if err != nil || data != req.SignedKeyList.Data {
+		if err != nil || last.Data != req.SignedKeyList.Data {
 			if err := s.recordSKL(tx, req.AddressID, req.SignedKeyList); err != nil {
 				return err
 			}
@@ -562,27 +527,25 @@ func (s *Server) putSignedKeyListSignature(c *ctx) (J, error) {
 		if rev == 0 || req.Revision != rev {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Only the latest signed key list can be signed again")
 		}
-		var data string
-		var minEpoch sql.NullInt64
-		if err := tx.QueryRow(`SELECT data, min_epoch_id FROM signed_key_lists WHERE address_id=? AND revision=?`, req.AddressID, rev).Scan(&data, &minEpoch); err != nil {
+		l, err := store.SKLAt(context.TODO(), tx, req.AddressID, rev)
+		if err != nil {
 			return err
 		}
-		if minEpoch.Valid {
+		if l.MinEpoch.Valid {
 			// Committed to an epoch: its signature is history now.
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This signed key list is in an epoch already")
 		}
-		var replays int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM signed_key_lists WHERE address_id=? AND signature=?`, req.AddressID, req.Signature).Scan(&replays); err != nil {
+		replay, err := store.SKLSignatureUsed(context.TODO(), tx, req.AddressID, req.Signature)
+		if err != nil {
 			return err
 		}
-		if replays > 0 {
+		if replay {
 			return invalidSKL("this signature was already published")
 		}
-		if err := verifySKL(tx, req.AddressID, &signedKeyList{Data: data, Signature: req.Signature}); err != nil {
+		if err := verifySKL(tx, req.AddressID, &signedKeyList{Data: l.Data, Signature: req.Signature}); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`UPDATE signed_key_lists SET signature=? WHERE address_id=? AND revision=?`, req.Signature, req.AddressID, rev)
-		return err
+		return store.SetSKLSignature(context.TODO(), tx, req.AddressID, rev, req.Signature)
 	})
 	if err != nil {
 		return nil, err
@@ -592,11 +555,11 @@ func (s *Server) putSignedKeyListSignature(c *ctx) (J, error) {
 
 // ownAddressIn fails unless addressID is one of userID's addresses.
 func ownAddressIn(q querier, userID, addressID string) error {
-	var n int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, addressID, userID).Scan(&n); err != nil {
+	ok, err := store.HasAddress(context.TODO(), q, userID, addressID)
+	if err != nil {
 		return err
 	}
-	if n == 0 {
+	if !ok {
 		return errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
 	}
 	return nil
