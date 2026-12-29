@@ -29,7 +29,10 @@ func TestOperatorChangesLeaveOneActive(t *testing.T) {
 	}
 	change := []func(tx *sql.Tx) error{
 		func(tx *sql.Tx) error { _, err := setOperatorDisabledTx(tx, "bob", true, false); return err },
-		func(tx *sql.Tx) error { _, err := newEnrollment(tx, "ann", "bob", "new-code", false, false); return err },
+		func(tx *sql.Tx) error {
+			_, err := newEnrollment(tx, "ann", "bob", "new-code", false, false)
+			return err
+		},
 	}
 	for round := 0; round < 2; round++ {
 		errs := make([]error, 2)
