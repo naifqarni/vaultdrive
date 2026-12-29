@@ -789,6 +789,10 @@ func (s *Server) getKTProof(c *ctx) (J, error) {
 	proofType := 0 // absence
 	if p.Found {
 		if proofType, err = store.KTLeafKind(c.Context(), c.db(), hex.EncodeToString(key[:])); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				// The tree has it: a missing row is broken data, a 500.
+				err = fmt.Errorf("kt: proved leaf %x is not stored", key)
+			}
 			return nil, err
 		}
 	}
