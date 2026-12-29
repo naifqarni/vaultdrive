@@ -71,10 +71,17 @@ func (s *Server) noteOrgHomeUsed(c *ctx, org string) {
 		s.log.Error("custom domains: recording the first use of an address", "org", org, "err", err)
 		return
 	}
-	if marked {
-		s.log.Info("custom domains: the organization's own address works; its accounts now sign in there only", "org", org)
-		s.appendAudit(ctx, auditRecord{tenant: org, user: c.userID, session: c.uid, action: "org.domain_in_use", target: "organization=" + org + ",host=" + hostName(r.Host), ip: s.clientIP(r)})
+	if !marked {
+		// Not recorded: a guest, which doesn't count (and mustn't make every
+		// server reload its hosts on each request), or another server got
+		// there first, so this server's list is out of date.
+		if g, err := store.GuestHost(ctx, s.st.DB, c.userID); err == nil && g == "" {
+			s.reloadOrgHosts(ctx)
+		}
+		return
 	}
+	s.log.Info("custom domains: the organization's own address works; its accounts now sign in there only", "org", org)
+	s.appendAudit(ctx, auditRecord{tenant: org, user: c.userID, session: c.uid, action: "org.domain_in_use", target: "organization=" + org + ",host=" + hostName(r.Host), ip: s.clientIP(r)})
 	s.reloadOrgHosts(ctx)
 	s.announceCacheDrop(cacheHosts, "")
 }
