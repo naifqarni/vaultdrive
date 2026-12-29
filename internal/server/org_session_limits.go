@@ -470,6 +470,7 @@ func (s *Server) markSignIn(c *ctx, uid, kind string, state int) error {
 // the password step that no longer fits is held or refused now (and then
 // ended), like a new one. A held sign-in left too long ends.
 func (s *Server) settleSignIn(c *ctx, uid, userID string) (string, error) {
+	s.log.Warn("DEBUG settle called", "uid", uid)
 	defer s.lockSignIns(userID)()
 	kind, state, created, err := store.SignInPending(c.Context(), s.st.DB, uid)
 	if err != nil {
@@ -493,6 +494,7 @@ func (s *Server) settleSignIn(c *ctx, uid, userID string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		s.debugSignIns("settle uid="+uid+" kind="+kind, all, r)
 		if int64(len(countedSignIns(all, kind, uid, r, s.now()))) >= limit {
 			if state == signInHeld {
 				return limitSessionChoice, nil
@@ -583,6 +585,7 @@ func (s *Server) checkForkLimit(c *ctx, independent bool, childClientID string) 
 	if err != nil {
 		return err
 	}
+	s.log.Warn("DEBUG forkpush", "uid", c.uid, "state", state, "kind", kind, "limit", c.limit)
 	if state != 0 {
 		r, err := s.sessionRulesOf(c.Context(), c.userID)
 		if err != nil {
@@ -960,4 +963,11 @@ func (s *Server) listMemberSignIns(c *ctx) (J, error) {
 		})
 	}
 	return J{"SignIns": out, "Limits": J{"MaxBrowserSessions": rules.maxWeb, "MaxDeviceSessions": rules.maxDevice}}, nil
+}
+
+func (s *Server) debugSignIns(what string, all []signIn, r userSessionRules) {
+	now := s.now()
+	for _, g := range all {
+		s.log.Warn("DEBUG "+what, "id", g.id, "kind", g.kind, "held", g.held, "waiting", g.waiting, "byAdmin", g.byAdmin, "active", g.active(r, now), "uids", strings.Join(g.uids, ","), "app", g.appVersion)
+	}
 }

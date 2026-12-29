@@ -1,4 +1,5 @@
 [
+  { "shard": "orgsess", "specs": "org-sessions" },
   { "shard": "drive", "specs": "drive-flows activity favorites search phone-layout first-use" },
   { "shard": "files", "specs": "files-deep trash-links" },
   { "shard": "photos-office", "specs": "photos office docs-home office-coedit office-isolation" },
