@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"database/sql"
 	"errors"
@@ -77,14 +78,10 @@ type authDevice struct {
 	rejected, lastActivity     int64
 }
 
-const authDeviceColumns = `id, user_id, name, state, code_version, activation_token, activation_address_id,
-	encrypted_secret, token_hash, created, activated, rejected, last_activity`
-
-func scanAuthDevice(row interface{ Scan(...any) error }) (authDevice, error) {
-	var d authDevice
-	err := row.Scan(&d.id, &d.userID, &d.name, &d.state, &d.codeVersion, &d.activationToken, &d.addressID,
-		&d.secret, &d.tokenHash, &d.created, &d.activated, &d.rejected, &d.lastActivity)
-	return d, err
+func fromStoreDevice(d store.AuthDevice) authDevice {
+	return authDevice{id: d.ID, userID: d.UserID, name: d.Name, state: d.State, codeVersion: d.CodeVersion,
+		activationToken: d.ActivationToken, addressID: d.AddressID, secret: d.Secret, tokenHash: d.TokenHash,
+		created: d.Created, activated: d.Activated, rejected: d.Rejected, lastActivity: d.LastActivity}
 }
 
 // json is the AuthDevice object. The device token is only there for the
@@ -110,18 +107,20 @@ func (d authDevice) json(token string) J {
 
 // isSSO reports whether the account signs in through an identity provider.
 func isSSO(q querier, userID string) (bool, error) {
-	var sso bool
-	err := q.QueryRow(`SELECT sso FROM users WHERE id=?`, userID).Scan(&sso)
+	sso, err := store.UserSignsInBySSO(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, sql.ErrNoRows // callers tell a missing account apart this way
+	}
 	return sso, err
 }
 
 // ownAuthDevice loads one of the caller's devices.
 func ownAuthDevice(q querier, userID, id string) (authDevice, error) {
-	d, err := scanAuthDevice(q.QueryRow(`SELECT `+authDeviceColumns+` FROM auth_devices WHERE id=? AND user_id=?`, id, userID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, errAuthDeviceNotFound
+	d, err := store.UserAuthDevice(context.TODO(), q, userID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return authDevice{}, errAuthDeviceNotFound
 	}
-	return d, err
+	return fromStoreDevice(d), err
 }
 
 func validDeviceCiphertext(v string) bool {
@@ -129,20 +128,15 @@ func validDeviceCiphertext(v string) bool {
 }
 
 func (s *Server) listAuthDevices(c *ctx) (J, error) {
-	rows, err := c.db().QueryContext(c.Context(), `SELECT `+authDeviceColumns+` FROM auth_devices WHERE user_id=? ORDER BY created, id`, c.userID)
+	devices, err := store.UserAuthDevices(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		d, err := scanAuthDevice(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d.json(""))
+	for _, d := range devices {
+		out = append(out, fromStoreDevice(d).json(""))
 	}
-	return J{"AuthDevices": out}, rows.Err()
+	return J{"AuthDevices": out}, nil
 }
 
 func (s *Server) getAuthDevice(c *ctx) (J, error) {
@@ -190,8 +184,9 @@ func (s *Server) createAuthDevice(c *ctx) (J, error) {
 		if !sso {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Device sign-in is for accounts that use single sign-on")
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM auth_devices WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+		cx := context.TODO()
+		n, err := store.AuthDeviceCount(cx, tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if n >= maxAuthDevices {
@@ -200,9 +195,8 @@ func (s *Server) createAuthDevice(c *ctx) (J, error) {
 		if req.ActivationToken != "" {
 			// Encrypted to the member's primary address key, which is how
 			// their other devices and their administrators can read it.
-			var addr string
-			err := tx.QueryRow(`SELECT id FROM addresses WHERE user_id=? ORDER BY ord, id LIMIT 1`, c.userID).Scan(&addr)
-			if errors.Is(err, sql.ErrNoRows) {
+			addr, err := store.FirstAddressID(cx, tx, c.userID)
+			if errors.Is(err, store.ErrNotFound) {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The account has no address yet")
 			}
 			if err != nil {
@@ -212,9 +206,8 @@ func (s *Server) createAuthDevice(c *ctx) (J, error) {
 			d.activationToken = sql.NullString{String: req.ActivationToken, Valid: true}
 			d.addressID = sql.NullString{String: addr, Valid: true}
 		}
-		_, err = tx.Exec(`INSERT INTO auth_devices(id,user_id,state,name,token_hash,activation_token,activation_address_id,code_version,session_uid,created,last_activity)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, d.id, d.userID, d.state, d.name, d.tokenHash, d.activationToken, d.addressID, d.codeVersion, c.uid, now, now)
-		return err
+		return store.AddAuthDevice(cx, tx, store.AuthDevice{ID: d.id, UserID: d.userID, State: d.state, Name: d.name, TokenHash: d.tokenHash,
+			ActivationToken: d.activationToken, AddressID: d.addressID, CodeVersion: d.codeVersion, Created: now, LastActivity: now}, c.uid)
 	})
 	if err != nil {
 		return nil, err
@@ -241,8 +234,8 @@ func (s *Server) activateAuthDevice(c *ctx) (J, error) {
 		if d.state == authDeviceRejected {
 			return errf(http.StatusUnprocessableEntity, codeAuthDeviceRejected, "This device was rejected")
 		}
-		var keys int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&keys); err != nil {
+		keys, err := store.UserKeyCount(context.TODO(), tx, c.userID)
+		if err != nil {
 			return err
 		}
 		if keys == 0 {
@@ -259,15 +252,9 @@ func (s *Server) activateAuthDevice(c *ctx) (J, error) {
 // activateDevice makes a device active with the given ciphertext. The
 // activation token has served its purpose and is dropped.
 func activateDevice(q querier, id, secret string) error {
-	_, err := q.Exec(`UPDATE auth_devices SET state=?, encrypted_secret=?, activation_token=NULL, activated=?, rejected=0 WHERE id=?`,
-		authDeviceActive, secret, store.Now(), id)
-	if err != nil {
-		return err
-	}
 	// A member moved to single sign-on has now opened their keys on a
 	// device: the welcome that explains the move is not needed again.
-	_, err = q.Exec(`UPDATE users SET sso_converted=0 WHERE sso_converted<>0 AND id=(SELECT user_id FROM auth_devices WHERE id=?)`, id)
-	return err
+	return store.ActivateAuthDevice(context.TODO(), q, id, secret, authDeviceActive, store.Now())
 }
 
 // associateAuthDevice gives a browser the ciphertext for its device. The
@@ -290,12 +277,12 @@ func (s *Server) associateAuthDevice(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeAuthDeviceRejected, "This device was rejected")
 	case d.state != authDeviceActive || !d.secret.Valid:
 		// Still seen, so the member's other devices show it as waiting.
-		if _, err := c.db().ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
+		if err := store.TouchAuthDevice(c.Context(), c.db(), d.id, c.uid, store.Now()); err != nil {
 			return nil, err
 		}
 		return nil, errf(http.StatusUnprocessableEntity, codeAuthDeviceNotActive, "This device is not active yet")
 	}
-	if _, err := c.db().ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
+	if err := store.TouchAuthDevice(c.Context(), c.db(), d.id, c.uid, store.Now()); err != nil {
 		return nil, err
 	}
 	return J{"AuthDevice": J{"ID": d.id, "EncryptedSecret": d.secret.String}}, nil
@@ -324,7 +311,7 @@ func (s *Server) askAdminForAuthDevice(c *ctx) (J, error) {
 		} else if !on {
 			return errAdminDeviceApprovalOff
 		}
-		if _, err := tx.Exec(`UPDATE auth_devices SET state=? WHERE id=?`, authDevicePendingAdmin, d.id); err != nil {
+		if err := store.SetAuthDeviceState(context.TODO(), tx, d.id, authDevicePendingAdmin); err != nil {
 			return err
 		}
 		return s.notifyOrg(tx, org.id)
@@ -349,25 +336,23 @@ func (s *Server) rejectAuthDevice(c *ctx) (J, error) {
 // rejectDevice refuses a device. Its ciphertext goes too: a rejected device
 // that was active must not be able to read the passphrase again.
 func rejectDevice(q querier, id string) error {
-	_, err := q.Exec(`UPDATE auth_devices SET state=?, rejected=?, encrypted_secret=NULL, activation_token=NULL WHERE id=?`,
-		authDeviceRejected, store.Now(), id)
-	return err
+	return store.RejectAuthDevice(context.TODO(), q, id, authDeviceRejected, store.Now())
 }
 
 func (s *Server) deleteAuthDevice(c *ctx) (J, error) {
-	res, err := c.db().ExecContext(c.Context(), `DELETE FROM auth_devices WHERE id=? AND user_id=?`, c.r.PathValue("deviceId"), c.userID)
+	err := store.DeleteUserAuthDevice(c.Context(), c.db(), c.userID, c.r.PathValue("deviceId"))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errAuthDeviceNotFound
+	}
 	if err != nil {
 		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, errAuthDeviceNotFound
 	}
 	return J{}, nil
 }
 
 // deleteOtherAuthDevices keeps only the device this session uses.
 func (s *Server) deleteOtherAuthDevices(c *ctx) (J, error) {
-	if _, err := c.db().ExecContext(c.Context(), `DELETE FROM auth_devices WHERE user_id=? AND session_uid<>?`, c.userID, c.uid); err != nil {
+	if err := store.DeleteAuthDevicesOutside(c.Context(), c.db(), c.userID, c.uid); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -386,19 +371,18 @@ func setSessionDeviceSecret(tx *sql.Tx, userID, sessionUID, secret string) error
 	if !validDeviceCiphertext(secret) {
 		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The device's encrypted secret is required")
 	}
-	var id string
-	err = tx.QueryRow(`SELECT id FROM auth_devices WHERE user_id=? AND session_uid=? AND state<>? ORDER BY created DESC, id LIMIT 1`,
-		userID, sessionUID, authDeviceRejected).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+	cx := context.TODO()
+	id, err := store.SessionAuthDevice(cx, tx, userID, sessionUID, authDeviceRejected)
+	if errors.Is(err, store.ErrNotFound) {
 		return errf(http.StatusUnprocessableEntity, codeAuthDeviceNotFound, "This browser has no device yet")
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM auth_devices WHERE user_id=? AND id<>?`, userID, id); err != nil {
+	if err := store.DeleteOtherAuthDevices(cx, tx, userID, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE users SET sso_temporary=0 WHERE id=?`, userID); err != nil {
+	if err := store.SetSSOTemporary(cx, tx, userID, false); err != nil {
 		return err
 	}
 	return activateDevice(tx, id, secret)
@@ -430,58 +414,24 @@ func (s *Server) pendingMemberAuthDevices(c *ctx) (J, error) {
 	if on, err := adminDeviceApproval(c.db(), org.id); err != nil || !on {
 		return J{"MemberAuthDevices": out}, err
 	}
-	rows, err := c.db().QueryContext(c.Context(), `SELECT m.id, `+prefixColumns("d", authDeviceColumns)+` FROM auth_devices d
-		JOIN org_members m ON m.user_id=d.user_id WHERE m.org_id=? AND d.state=? ORDER BY d.created, d.id`, org.id, authDevicePendingAdmin)
+	devices, err := store.OrgAuthDevicesIn(c.Context(), c.db(), org.id, authDevicePendingAdmin)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var memberID string
-		d, err := scanAuthDevice(prefixScan{rows, &memberID})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, memberDeviceJSON(d, memberID))
+	for _, d := range devices {
+		out = append(out, memberDeviceJSON(fromStoreDevice(d.AuthDevice), d.MemberID))
 	}
-	return J{"MemberAuthDevices": out}, rows.Err()
-}
-
-// prefixColumns qualifies a column list with a table alias.
-func prefixColumns(alias, cols string) string {
-	parts := strings.Split(cols, ",")
-	for i, p := range parts {
-		parts[i] = alias + "." + strings.TrimSpace(p)
-	}
-	return strings.Join(parts, ", ")
-}
-
-// prefixScan scans one leading column before the ones the caller asks for.
-type prefixScan struct {
-	row   interface{ Scan(...any) error }
-	first any
-}
-
-func (p prefixScan) Scan(dest ...any) error {
-	return p.row.Scan(append([]any{p.first}, dest...)...)
+	return J{"MemberAuthDevices": out}, nil
 }
 
 // memberDevice loads a device of a member of an administrator's
 // organization. With a member ID the device must be that member's.
 func memberDevice(q querier, org orgMembership, deviceID, memberID string) (authDevice, string, error) {
-	query := `SELECT m.id, ` + prefixColumns("d", authDeviceColumns) + ` FROM auth_devices d
-		JOIN org_members m ON m.user_id=d.user_id WHERE d.id=? AND m.org_id=?`
-	args := []any{deviceID, org.id}
-	if memberID != "" {
-		query += ` AND m.id=?`
-		args = append(args, memberID)
+	d, err := store.OrgMemberAuthDevice(context.TODO(), q, org.id, deviceID, memberID)
+	if errors.Is(err, store.ErrNotFound) {
+		return authDevice{}, "", errAuthDeviceNotFound
 	}
-	var found string
-	d, err := scanAuthDevice(prefixScan{q.QueryRow(query, args...), &found})
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, "", errAuthDeviceNotFound
-	}
-	return d, found, err
+	return fromStoreDevice(d.AuthDevice), d.MemberID, err
 }
 
 func (s *Server) getMemberAuthDevice(c *ctx) (J, error) {
@@ -552,16 +502,17 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 		if err := replaceUserKeys(tx, userID, req.UserKeys); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM auth_devices WHERE user_id=? AND id<>?`, userID, d.id); err != nil {
+		cx := context.TODO()
+		if err := store.DeleteOtherAuthDevices(cx, tx, userID, d.id); err != nil {
 			return err
 		}
 		if err := activateDevice(tx, d.id, req.EncryptedSecret); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE users SET sso_temporary=1 WHERE id=?`, userID); err != nil {
+		if err := store.SetSSOTemporary(cx, tx, userID, true); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(`SELECT session_uid FROM auth_devices WHERE id=?`, d.id).Scan(&keep); err != nil {
+		if keep, err = store.AuthDeviceSession(cx, tx, d.id); err != nil {
 			return err
 		}
 		if err := addUserEvent(tx, userID, userEventOrg); err != nil {
@@ -611,8 +562,11 @@ func (s *Server) mailMemberNotice(tx *sql.Tx, c *ctx, userID, kind string, n mem
 	if err != nil {
 		return nil, err
 	}
-	var admin string
-	if err := tx.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord LIMIT 1`, c.userID).Scan(&admin); err != nil {
+	admin, err := store.FirstAddressEmail(context.TODO(), tx, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	if admin == "" {
 		admin = "An administrator"
 	} else {
 		admin = publicEmail(admin)
@@ -638,26 +592,20 @@ func (s *Server) mailMemberNotice(tx *sql.Tx, c *ctx, userID, kind string, n mem
 // memberNoticeRecipients lists the addresses of a member, and the login of a
 // single sign-on account (the address its provider vouched for), once each.
 func memberNoticeRecipients(q querier, userID string) ([]string, error) {
-	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=?
-		UNION SELECT name FROM users WHERE id=? AND sso=1 AND name COLLATE "C" ILIKE '%@%'`, userID, userID)
+	all, err := store.NoticeRecipients(context.TODO(), q, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	seen := map[string]bool{}
 	var out []string
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			return nil, err
-		}
+	for _, e := range all {
 		e = strings.ToLower(publicEmail(e))
 		if e != "" && !seen[e] {
 			seen[e] = true
 			out = append(out, e)
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // deviceAdminResetMail tells a member that an administrator let a new
@@ -737,17 +685,17 @@ func deviceLabel(name string) string {
 // passphrase. All of them must be given: one left out could no longer be
 // unlocked.
 func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
-	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND active=1`, userID).Scan(&n); err != nil {
+	cx := context.TODO()
+	n, err := store.ActiveUserKeyCount(cx, tx, userID)
+	if err != nil {
 		return err
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
 		// The same key under a new passphrase, never another key: whoever
 		// sends these could otherwise swap a member's keys for their own.
-		var stored string
-		err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=? AND active=1`, k.ID, userID).Scan(&stored)
-		if errors.Is(err, sql.ErrNoRows) {
+		stored, err := store.ActiveUserKey(cx, tx, userID, k.ID)
+		if errors.Is(err, store.ErrNotFound) {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
 		}
 		if err != nil {
@@ -756,12 +704,15 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 		if err := sameKey(k.PrivateKey, stored); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, userID)
+		if seen[k.ID] {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
+		}
+		err = store.RelockUserKey(cx, tx, userID, k.ID, k.PrivateKey, armoredKeyVersion(k.PrivateKey))
+		if errors.Is(err, store.ErrNotFound) {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
+		}
 		if err != nil {
 			return err
-		}
-		if m, _ := res.RowsAffected(); m == 0 || seen[k.ID] {
-			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
 		}
 		seen[k.ID] = true
 	}
@@ -773,21 +724,10 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 
 // endUserSessionsExcept ends every session of an account except one.
 func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
-	rows, err := c.db().QueryContext(c.Context(), `SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, userID, keep)
+	// Not cut off by the client leaving (endSession is not either): these
+	// sessions hold what the change just replaced.
+	uids, err := store.SessionsOfExcept(c.bg(), c.db(), userID, keep)
 	if err != nil {
-		return err
-	}
-	var uids []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		uids = append(uids, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, u := range uids {

@@ -124,11 +124,19 @@ func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
 // administrator opened from it as a member (by_admin, authAsMember) and
 // their forks: those are the administrator's, and end with the session
 // they were opened from.
+// endSessionTimeout bounds ending a session.
+const endSessionTimeout = 30 * time.Second
+
 func (s *Server) endSession(c *ctx, uid string, cascade bool) error {
+	// Ending a session is never cut off by the client leaving: a sign-out,
+	// a revocation or a reused refresh token must take effect.
 	ctx := context.Background()
 	if c != nil {
-		ctx = c.Context()
+		ctx = context.WithoutCancel(c.Context())
 	}
+	// Bounded all the same, so a lock wait cannot hold the request forever.
+	ctx, cancel := context.WithTimeout(ctx, endSessionTimeout)
+	defer cancel()
 	err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		children := []string{uid}
 		for i := 0; i < len(children); i++ {
