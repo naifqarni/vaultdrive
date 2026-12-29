@@ -724,8 +724,8 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 
 // endUserSessionsExcept ends every session of an account except one.
 func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
-	// Not cut off by the client leaving: these sessions hold what the
-	// change just replaced.
+	// Not cut off by the client leaving (endSession is not either): these
+	// sessions hold what the change just replaced.
 	uids, err := store.SessionsOfExcept(c.bg(), c.db(), userID, keep)
 	if err != nil {
 		return err

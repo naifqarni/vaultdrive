@@ -125,9 +125,11 @@ func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
 // their forks: those are the administrator's, and end with the session
 // they were opened from.
 func (s *Server) endSession(c *ctx, uid string, cascade bool) error {
+	// Ending a session is never cut off by the client leaving: a sign-out,
+	// a revocation or a reused refresh token must take effect.
 	ctx := context.Background()
 	if c != nil {
-		ctx = c.Context()
+		ctx = context.WithoutCancel(c.Context())
 	}
 	err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		children := []string{uid}

@@ -90,7 +90,7 @@ func TestAuthDevices(t *testing.T) {
 	if _, err := SessionAuthDevice(ctx, q, "u1", "s9", 4); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a rejected device is not the session's: %v", err)
 	}
-	if d, err := UserAuthDevice(ctx, q, "u1", "d2"); err != nil || d.Secret.Valid || d.Rejected != 8 {
+	if d, err := UserAuthDevice(ctx, q, "u1", "d2"); err != nil || d.Secret.Valid || d.ActivationToken.Valid || d.State != 4 || d.Rejected != 8 {
 		t.Fatalf("rejected keeps no secret: %+v %v", d, err)
 	}
 	if err := SetSSOTemporary(cctx, q, "u1", false); err != nil {
@@ -126,8 +126,14 @@ func TestAuthDevices(t *testing.T) {
 	if n, _ := AuthDeviceCount(ctx, q, "u1"); n != 1 {
 		t.Fatalf("outside the session: %d left", n)
 	}
+	if err := AddAuthDevice(cctx, q, AuthDevice{ID: "d3", UserID: "u1", State: 2, Name: "n", TokenHash: "hd3", CodeVersion: 1}, "s9"); err != nil {
+		t.Fatal(err)
+	}
 	if err := DeleteOtherAuthDevices(cctx, q, "u1", "d2"); err != nil {
 		t.Fatal(err)
+	}
+	if ds, _ := UserAuthDevices(ctx, q, "u1"); len(ds) != 1 || ds[0].ID != "d2" {
+		t.Fatalf("other devices than d2 stay: %+v", ds)
 	}
 	if err := DeleteUserAuthDevice(cctx, q, "u2", "d2"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("delete someone else's: %v", err)
