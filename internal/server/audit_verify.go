@@ -53,25 +53,6 @@ type auditIntegrity struct {
 	state          auditState
 }
 
-// auditCheckpoints lists tenant's kept checkpoints up to seq through.
-func auditCheckpoints(ctx context.Context, db *sql.DB, tenant string, through int64) ([]auditchain.Checkpoint, error) {
-	rows, err := db.QueryContext(ctx, `SELECT seq,hash,time,key_id,signature FROM audit_checkpoints
-		WHERE tenant_id=? AND seq<=? ORDER BY seq, id`, tenant, through)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []auditchain.Checkpoint
-	for rows.Next() {
-		c := auditchain.Checkpoint{Tenant: tenant}
-		if err := rows.Scan(&c.Seq, &c.Hash, &c.Time, &c.KeyID, &c.Signature); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
 // verifyAuditChain checks tenant's chain from the oldest kept event to the
 // head, against the signed head, the anchor, the kept checkpoints, extra
 // checkpoints an administrator kept, and this server's witness. With a
@@ -101,13 +82,13 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 		return rep, false, err
 	}
 	rep.state = st
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND seq=0`, tenant).Scan(&rep.LegacyEvents); err != nil {
+	if rep.LegacyEvents, err = store.AuditLegacyCount(ctx, db, tenant); err != nil {
 		return rep, false, err
 	}
 	// Every kept checkpoint: one beyond the head the state named is either
 	// newer than this read (checked against the state read again below) or
 	// shows the end of the chain was cut off.
-	all, err := auditCheckpoints(ctx, db, tenant, 1<<62)
+	all, err := store.AuditCheckpoints(ctx, db, tenant, 1<<62)
 	if err != nil {
 		return rep, false, err
 	}
@@ -154,35 +135,27 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 		rep.expiredThrough, rep.expiredHashes = start, map[int64]string{}
 	}
 	var expiredHash string
-	rows, err := db.QueryContext(ctx, `SELECT seq,tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id,prev_hash,hash
-		FROM audit_events WHERE tenant_id=? AND seq>0 AND seq<=? ORDER BY seq`, tenant, st.headSeq)
-	if err != nil {
-		return rep, false, err
-	}
-	for rows.Next() {
-		e, err := scanAuditEvent(rows)
-		if err != nil {
-			rows.Close()
-			return rep, false, err
-		}
-		v.Add(e)
-		rep.LastSeq = e.Seq
-		if expiring {
-			// Times count only as verified: up to the first event to be
-			// kept, while the chain checks out.
-			if e.Time >= cutoff || e.Seq > expireLimit || !v.OK() {
-				expiring = false
-			} else {
-				rep.expiredThrough, expiredHash = e.Seq, e.Hash
-				if (e.Seq-start)%pruneBatch == 0 {
-					rep.expiredHashes[e.Seq] = e.Hash
+	if st.headSeq > 0 {
+		err = store.EachAuditEvent(ctx, db, store.AuditEventRange{Tenant: tenant, Through: st.headSeq}, func(e auditchain.Event) error {
+			v.Add(e)
+			rep.LastSeq = e.Seq
+			if expiring {
+				// Times count only as verified: up to the first event to be
+				// kept, while the chain checks out.
+				if e.Time >= cutoff || e.Seq > expireLimit || !v.OK() {
+					expiring = false
+				} else {
+					rep.expiredThrough, expiredHash = e.Seq, e.Hash
+					if (e.Seq-start)%pruneBatch == 0 {
+						rep.expiredHashes[e.Seq] = e.Hash
+					}
 				}
 			}
+			return nil
+		})
+		if err != nil {
+			return rep, false, err
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return rep, false, err
 	}
 	if rep.expiredThrough > start {
 		rep.expiredHashes[rep.expiredThrough] = expiredHash
@@ -190,8 +163,8 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 	// The newest event, then the state again: an event and the head move
 	// in one transaction, so read in this order an honest head is never
 	// behind.
-	var maxSeq int64
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0) FROM audit_events WHERE tenant_id=? AND seq>0`, tenant).Scan(&maxSeq); err != nil {
+	maxSeq, err := store.AuditMaxSeq(ctx, db, tenant)
+	if err != nil {
 		return rep, false, err
 	}
 	st2, err := auditChainState(ctx, db, tenant)
@@ -295,22 +268,18 @@ func fillAuditReport(rep *auditIntegrity, v *auditchain.Verifier, st auditState)
 // added outside the server. It is a best effort: such events are never
 // vouched for, and one given a small free id and an early time passes.
 func (s *Server) legacyProblem(ctx context.Context, tenant string, st auditState) (string, error) {
-	var firstID, firstTime sql.NullInt64
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT id, time FROM audit_events WHERE tenant_id=? AND seq>0 ORDER BY seq LIMIT 1`, tenant).Scan(&firstID, &firstTime); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	firstID, firstTime, ok, err := store.FirstChainedAuditEvent(ctx, s.st.DB, tenant)
+	if err != nil || !ok {
 		return "", err
-	}
-	if !firstID.Valid {
-		return "", nil
 	}
 	// Events written outside the chain by versions before signing (some
 	// writes were not chained yet) are below the watermark.
-	var watermark int64
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(max_row), 0) FROM audit_legacy_watermark`).Scan(&watermark); err != nil {
+	watermark, err := store.AuditLegacyWatermark(ctx, s.st.DB)
+	if err != nil {
 		return "", err
 	}
-	var n int64
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND seq=0 AND id>? AND (id>? OR time>?)`,
-		tenant, watermark, firstID.Int64, firstTime.Int64).Scan(&n); err != nil {
+	n, err := store.LateLegacyAuditEvents(ctx, s.st.DB, tenant, watermark, firstID, firstTime)
+	if err != nil {
 		return "", err
 	}
 	if n > 0 {
@@ -336,14 +305,14 @@ func (s *Server) pruneAudit(ctx context.Context, cut auditCutoffs) (int64, error
 	var errs []error
 	// Every tenant with audit events, one index lookup each.
 	for after := ""; ; {
-		var tenant sql.NullString
-		if err := s.st.DB.QueryRowContext(ctx, `SELECT MIN(tenant_id) FROM audit_events WHERE tenant_id > ?`, after).Scan(&tenant); err != nil {
+		tenant, ok, err := store.NextAuditTenant(ctx, s.st.DB, after)
+		if err != nil {
 			return total, err
 		}
-		if !tenant.Valid {
+		if !ok {
 			break
 		}
-		after = tenant.String
+		after = tenant
 		cutoff := cut.of(after)
 		if cutoff <= 0 {
 			continue
@@ -363,14 +332,11 @@ func (s *Server) pruneAudit(ctx context.Context, cut auditCutoffs) (int64, error
 }
 
 func (s *Server) pruneAuditTenant(ctx context.Context, tenant string, cutoff int64) (int64, error) {
-	res, err := s.st.DB.ExecContext(ctx, `DELETE FROM audit_events WHERE tenant_id=? AND seq=0 AND time<?`, tenant, cutoff)
+	removed, err := store.DeleteLegacyAuditBefore(ctx, s.st.DB, tenant, cutoff)
 	if err != nil {
-		return 0, err
+		return removed, err
 	}
-	removed, _ := res.RowsAffected()
-	var due int
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events e WHERE e.tenant_id=? AND e.seq>0 AND e.time<?
-		AND e.seq>COALESCE((SELECT h.pruned_seq FROM audit_chain_heads h WHERE h.tenant_id=e.tenant_id),0) LIMIT 1`, tenant, cutoff).Scan(&due); err != nil || due == 0 {
+	if due, err := store.AuditEventsDue(ctx, s.st.DB, tenant, cutoff); err != nil || !due {
 		return removed, err
 	}
 	rep, err := s.verifyAuditChain(ctx, tenant, nil, cutoff)
@@ -397,33 +363,20 @@ func (s *Server) pruneAuditTenant(ctx context.Context, tenant string, cutoff int
 			if err := store.Lock(tx, "audit:"+tenant); err != nil {
 				return err
 			}
-			var anchor int64
-			if err := tx.QueryRow(`SELECT pruned_seq FROM audit_chain_heads WHERE tenant_id=?`, tenant).Scan(&anchor); err != nil {
+			// context.TODO(): the statements keep the transaction's scope.
+			anchor, err := store.AuditPrunedSeq(context.TODO(), tx, tenant)
+			if err != nil {
 				return err
 			}
-			var stored string
-			if err := tx.QueryRow(`SELECT hash FROM audit_events WHERE tenant_id=? AND seq=?`, tenant, last).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			stored, err := store.AuditEventHash(context.TODO(), tx, tenant, last)
+			if err != nil {
 				return err
 			}
 			if anchor != cur || stored != hash {
 				return fmt.Errorf("audit chain: %s changed while it was being pruned", tenant)
 			}
-			res, err := tx.Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq>? AND seq<=?`, tenant, cur, last)
-			if err != nil {
-				return err
-			}
-			n, _ = res.RowsAffected()
 			now := s.now().Unix()
-			a := s.auditSigner.Anchor(tenant, last, hash, cutoff, now)
-			if _, err := tx.Exec(`UPDATE audit_chain_heads SET pruned_seq=?,pruned_hash=?,anchor_cutoff=?,anchor_time=?,anchor_key_id=?,anchor_signature=?
-				WHERE tenant_id=?`, a.Seq, a.Hash, a.Cutoff, a.Time, a.KeyID, a.Signature, tenant); err != nil {
-				return err
-			}
-			// Checkpoints below the anchor can no longer be compared with
-			// events; the newest of them is kept, as evidence of when the
-			// removed events were signed.
-			if _, err := tx.Exec(`DELETE FROM audit_checkpoints WHERE tenant_id=? AND seq<? AND id<>(SELECT id FROM audit_checkpoints
-				WHERE tenant_id=? AND seq<? ORDER BY seq DESC, id DESC LIMIT 1)`, tenant, last, tenant, last); err != nil {
+			if n, err = store.PruneAuditEvents(context.TODO(), tx, tenant, cur, s.auditSigner.Anchor(tenant, last, hash, cutoff, now)); err != nil {
 				return err
 			}
 			return appendAuditTx(tx, auditRecord{tenant: tenant, at: now, user: "server", action: "audit.pruned",
@@ -685,15 +638,15 @@ func (s *Server) exportOrgEventsJSON(c *ctx, orgID string) {
 		return
 	}
 	st := integrity.state
-	where, args := ` WHERE tenant_id=? AND seq>0 AND seq<=?`, []any{orgID, st.headSeq}
+	r := store.AuditEventRange{Tenant: orgID, Through: st.headSeq}
 	narrowed := false
 	if t, ok := orgEventTime(q.Get("StartTime")); ok {
-		where, args, narrowed = where+` AND time>=?`, append(args, t), true
+		r.Since, narrowed = &t, true
 	}
 	if t, ok := orgEventTime(q.Get("EndTime")); ok {
-		where, args, narrowed = where+` AND time<=?`, append(args, t), true
+		r.Until, narrowed = &t, true
 	}
-	cps, err := auditCheckpoints(c.Context(), s.st.DB, orgID, st.headSeq)
+	cps, err := store.AuditCheckpoints(c.Context(), s.st.DB, orgID, st.headSeq)
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
 		return
@@ -701,29 +654,28 @@ func (s *Server) exportOrgEventsJSON(c *ctx, orgID string) {
 	if cps == nil {
 		cps = []auditchain.Checkpoint{}
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT seq,tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id,prev_hash,hash
-		FROM audit_events`+where+` ORDER BY seq`, args...)
-	if err != nil {
-		s.writeErr(c.w, c.r, err)
-		return
-	}
-	defer rows.Close()
-	c.w.Header().Set("Content-Type", "application/x-ndjson")
-	c.w.Header().Set("Content-Disposition", "attachment; filename=organization-audit-log.jsonl")
 	enc := json.NewEncoder(c.w)
-	for rows.Next() {
-		e, err := scanAuditEvent(rows)
-		if err != nil {
-			s.log.Error("audit export", "err", err)
-			return
+	started := false
+	if err := store.EachAuditEvent(c.Context(), s.st.DB, r, func(e auditchain.Event) error {
+		if !started {
+			started = true
+			c.w.Header().Set("Content-Type", "application/x-ndjson")
+			c.w.Header().Set("Content-Disposition", "attachment; filename=organization-audit-log.jsonl")
 		}
-		enc.Encode(J{"Seq": e.Seq, "Tenant": e.Tenant, "Time": e.Time, "ActorUser": e.ActorUser, "ActorSession": e.ActorSession,
+		return enc.Encode(J{"Seq": e.Seq, "Tenant": e.Tenant, "Time": e.Time, "ActorUser": e.ActorUser, "ActorSession": e.ActorSession,
 			"Action": e.Action, "EventName": orgEventName(e.Action), "Target": e.Target, "IP": e.IP, "RequestID": e.RequestID,
 			"PrevHash": e.PrevHash, "Hash": e.Hash})
-	}
-	if err := rows.Err(); err != nil {
+	}); err != nil {
+		if !started {
+			s.writeErr(c.w, c.r, err)
+			return
+		}
 		s.log.Error("audit export", "err", err)
 		return // no head line: the download reads as cut short
+	}
+	if !started {
+		c.w.Header().Set("Content-Type", "application/x-ndjson")
+		c.w.Header().Set("Content-Disposition", "attachment; filename=organization-audit-log.jsonl")
 	}
 	enc.Encode(J{"Head": J{"Algorithm": auditHashVersion, "Tenant": orgID, "Seq": integrity.LastSeq, "Hash": integrity.HeadHash,
 		"Intact": integrity.Intact, "CheckedAt": integrity.CheckedAt, "Problem": integrity.Problem, "Narrowed": narrowed,
@@ -752,19 +704,5 @@ func VerifyAudit(ctx context.Context, st *store.Store, keys auditchain.Keys, wit
 
 // AuditTenants lists every tenant that has audit events or a chain.
 func AuditTenants(ctx context.Context, st *store.Store) ([]string, error) {
-	rows, err := st.DB.QueryContext(store.System(ctx, "audit verify"),
-		`SELECT tenant_id FROM audit_chain_heads UNION SELECT DISTINCT tenant_id FROM audit_events ORDER BY 1`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return store.AuditTenants(store.System(ctx, "audit verify"), st.DB)
 }
