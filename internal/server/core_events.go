@@ -281,11 +281,14 @@ func (s *Server) readCoreEvents(c *ctx) (*coreEventPage, error) {
 		return nil, err
 	}
 	since, perr := strconv.ParseInt(strings.TrimSpace(c.r.PathValue("id")), 10, 64)
+	if perr != nil {
+		since = -1 // not a cursor at all
+	}
 	// The newest event of this user, not of the server: compared with the
 	// server-wide counter, a cursor would tell any user how much every
 	// other tenant is doing.
 	newest, _ := strconv.ParseInt(latest, 10, 64)
-	if perr != nil || since < 0 || since > newest {
+	if since < 0 || since > newest {
 		// A cursor this server never issued: the client reloads everything.
 		return &coreEventPage{refresh: J{"EventID": latest, "More": 0, "Refresh": refreshAll}}, nil
 	}
