@@ -241,8 +241,20 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 	}
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		for _, k := range req.AddressKeys {
-			if err := store.RelockAddressKey(context.TODO(), tx, c.userID, k.ID, k.PrivateKey, k.Token, k.Signature); err != nil {
-				return notFound(err)
+			if relock {
+				if err := store.RelockAddressKey(context.TODO(), tx, c.userID, k.ID, k.PrivateKey, k.Token, k.Signature); err != nil {
+					return notFound(err)
+				}
+				continue
+			}
+			// No password was asked for: only keys still without a token.
+			// A token given to one meanwhile needs the password.
+			err := store.RelockTokenlessAddressKey(context.TODO(), tx, c.userID, k.ID, k.PrivateKey, k.Token, k.Signature)
+			if errors.Is(err, store.ErrNotFound) {
+				return errNeedPassword()
+			}
+			if err != nil {
+				return err
 			}
 		}
 		for _, addressID := range addresses {

@@ -218,7 +218,7 @@ func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
 			return err
 		}
 		if verifier != nil {
-			return store.SetUserSRP(context.TODO(), tx, c.userID, srpSalt, verifier)
+			return store.SetSRPVerifier(context.TODO(), tx, c.userID, srpSalt, verifier)
 		}
 		return nil
 	})
@@ -252,7 +252,7 @@ func (s *Server) updateLoginPassword(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := store.SetUserSRP(c.Context(), c.db(), c.userID, salt, verifier); err != nil {
+	if err := store.SetSRPVerifier(c.Context(), c.db(), c.userID, salt, verifier); err != nil {
 		return nil, err
 	}
 	if err := s.endOtherSessions(c); err != nil {

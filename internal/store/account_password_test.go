@@ -44,7 +44,7 @@ func TestAccountPasswordAndAddressKeys(t *testing.T) {
 	if _, err := TwoFactorScopeUntil(ctx, q, "s1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second-factor scope kept: %v", err)
 	}
-	if err := SetUserSRP(cctx, q, "u1", []byte("s"), []byte("v")); err != nil {
+	if err := SetSRPVerifier(cctx, q, "u1", []byte("s"), []byte("v")); err != nil {
 		t.Fatal(err)
 	}
 	if s, v, err := UserSRP(ctx, q, "u1"); err != nil || string(s) != "s" || string(v) != "v" {
@@ -82,6 +82,15 @@ func TestAccountPasswordAndAddressKeys(t *testing.T) {
 	}
 	if err := RelockAddressKey(cctx, q, "u1", "k9", "x", "y", "z"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("relocked someone else's key: %v", err)
+	}
+	if err := RelockTokenlessAddressKey(cctx, q, "u1", "k1", "x", "y", "z"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replaced a token as tokenless: %v", err)
+	}
+	if err := RelockTokenlessAddressKey(cctx, q, "u1", "k2", "np", "nt", "ns"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RelockTokenlessAddressKey(cctx, q, "u1", "k2", "x", "y", "z"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("tokenless twice: %v", err)
 	}
 	if err := RelockAddressKey(cctx, q, "u1", "k2", "np", "nt", "ns"); err != nil {
 		t.Fatal(err)

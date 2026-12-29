@@ -8,11 +8,9 @@ import (
 
 // LockSession takes back a session's password and second-factor scopes.
 func LockSession(ctx context.Context, q Querier, uid string) error {
-	ctx = ctxWrite(ctx)
-	if _, err := q.ExecContext(ctx, `DELETE FROM session_scope_2fa WHERE uid=?`, uid); err != nil {
-		return err
-	}
-	_, err := q.ExecContext(ctx, `UPDATE session_info SET scope_until=0 WHERE uid=?`, uid)
+	// One statement, so the session never keeps one scope without the other.
+	_, err := q.ExecContext(ctxWrite(ctx), `WITH f AS (DELETE FROM session_scope_2fa WHERE uid=?1)
+		UPDATE session_info SET scope_until=0 WHERE uid=?1`, uid)
 	return err
 }
 
@@ -20,13 +18,6 @@ func LockSession(ctx context.Context, q Querier, uid string) error {
 func GrantPasswordScope(ctx context.Context, q Querier, uid string, until int64) error {
 	_, err := q.ExecContext(ctxWrite(ctx), `INSERT INTO session_info(uid,scope_until) VALUES(?,?)
 		ON CONFLICT(uid) DO UPDATE SET scope_until=excluded.scope_until`, uid, until)
-	return err
-}
-
-// SetUserSRP stores an account's new login password: its SRP salt and
-// verifier.
-func SetUserSRP(ctx context.Context, q Querier, userID string, salt, verifier []byte) error {
-	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID)
 	return err
 }
 
@@ -89,6 +80,13 @@ func SetAddressKeyActive(ctx context.Context, q Querier, keyID string, active bo
 	}
 	_, err := q.ExecContext(ctxWrite(ctx), query, keyID)
 	return err
+}
+
+// RelockTokenlessAddressKey is RelockAddressKey for a key that has no token
+// yet: ErrNotFound when it is not the account's, or has one by now.
+func RelockTokenlessAddressKey(ctx context.Context, q Querier, userID, keyID, privateKey, token, signature string) error {
+	return affected(q.ExecContext(ctxWrite(ctx), `UPDATE address_keys SET private_key=?, token=?, signature=?
+		WHERE id=? AND token='' AND address_id IN (SELECT id FROM addresses WHERE user_id=?)`, privateKey, token, signature, keyID, userID))
 }
 
 // RelockAddressKey stores one of an account's address keys locked anew,
