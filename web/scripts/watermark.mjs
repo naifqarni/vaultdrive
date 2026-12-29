@@ -96,6 +96,7 @@ if (existsSync(drive)) {
         mimeType: preview.content.mimeType || preview.node.mediaType,
         contents: preview.content.data,
         rootRef: preview.rootRef,
+        streaming: !!preview.content.videoStreaming,
     });
 `,
         'preview hook'
@@ -107,6 +108,37 @@ if (existsSync(drive)) {
         'preview loading'
     );
     patch(preview, '                contents={preview.content.data}\n', '                contents={vdWatermark.contents}\n', 'preview contents');
+
+    // The public link page of a single file shows it in PartialPreview, not the modal Preview.
+    const partial = 'applications/drive/src/app/modals/preview/PartialPreview.tsx';
+    patch(
+        partial,
+        "import { usePreviewState } from './usePreviewState';",
+        "import { usePreviewState } from './usePreviewState';\nimport { usePreviewWatermark } from '../../vaultdrive/watermark/usePreviewWatermark';",
+        'public file preview import'
+    );
+    patch(
+        partial,
+        '    const sheetsEnabled = useFlagsDriveSheet();\n',
+        `    const sheetsEnabled = useFlagsDriveSheet();
+    const vdWatermark = usePreviewWatermark({
+        nodeUid: preview.node.nodeUid || nodeUid,
+        fileName: preview.node.name,
+        mimeType: preview.content.mimeType || preview.node.mediaType,
+        contents: preview.content.data,
+        rootRef: preview.rootRef,
+        streaming: !!preview.content.videoStreaming,
+    });
+`,
+        'public file preview hook'
+    );
+    patch(
+        partial,
+        '                isLoading={preview.isContentLoading}\n',
+        '                isLoading={preview.isContentLoading || (!!preview.content.data && vdWatermark.stamping)}\n',
+        'public file preview loading'
+    );
+    patch(partial, '                contents={preview.content.data}\n', '                contents={vdWatermark.contents}\n', 'public file preview contents');
 
     const dm = 'applications/drive/src/app/modules/download/DownloadManager.ts';
     patch(

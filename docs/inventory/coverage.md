@@ -11,7 +11,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 203 (96%) | 1 |
 | Android | 202 | 201 (99%) | 191 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
-| Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
+| Calendar web | 181 | 181 (100%) | 167 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 355 | 355 (100%) | 343 (96%) | 12 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
@@ -28,9 +28,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 79 | 79 (100%) | 79 (100%) | 0 |
+| Organizations and multi-user | 78 | 78 (100%) | 78 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 60 | 60 (100%) | 47 (78%) | 13 |
+| Other services (payments, feature flags, telemetry, ...) | 61 | 61 (100%) | 48 (78%) | 13 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 37 (100%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -443,7 +443,6 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/members/{param}/devices/{param}/reject` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /core/v4/members/{param}/keys/unprivatize` | Organizations and multi-user | Calendar web, Web | yes | yes | – |
 | `POST /core/v4/members/{param}/unprivatize` | Organizations and multi-user | Calendar web, Web | yes | yes | – |
-| `PUT /core/v4/members/{param}/vpn` | Organizations and multi-user | Calendar web, Web | yes | yes | – |
 | `GET /core/v4/organizations` | Organizations and multi-user | Android, Apple, Calendar web, Web, Windows | yes | yes | – |
 | `POST /core/v4/organizations/2fa/remind` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/organizations/keys` | Organizations and multi-user | Android, Calendar web, Web | yes | yes | – |
@@ -565,6 +564,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /tests/ping` | Other services (payments, feature flags, telemetry, ...) | Android, Calendar web, Web | yes | yes | – |
 | `POST /v4/users` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | yes | – |
 | `POST /vpn/v1/business/mdm-login` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – | yes |
+| `PUT /vpn/v1/business/members/{id}/vpn` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `GET /drive/photos/albums/shared-with-me` | Photos and albums | SDK and CLI, Android, Apple | yes | yes | – |
 | `GET /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | yes | yes | – |
 | `POST /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | yes | yes | – |

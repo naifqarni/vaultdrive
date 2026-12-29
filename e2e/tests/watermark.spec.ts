@@ -308,6 +308,36 @@ test('watermark: a public link visitor sees and downloads it', async ({ browser 
     }
 });
 
+test('watermark: a link to a single file shows it watermarked', async ({ browser }) => {
+    // A link to one file opens it in the public page's own preview (PartialPreview), not the
+    // dialog a folder link uses. The folder's custom watermark is the nearest policy above it.
+    await page.goto('/');
+    await openFolder(page, folderName);
+    await selectItem(page, textName);
+    await page.getByTestId('toolbar-share-link').click();
+    const section = page.getByTestId('share-modal-shareWithAnyoneSection');
+    await expect(section).toBeVisible();
+    await section.locator('label:has(input[type="checkbox"])').first().click();
+    await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
+    const link = page.getByTestId('share-anyone-url');
+    await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
+    const { pathname, hash } = new URL(await link.inputValue());
+    await page.keyboard.press('Escape');
+
+    const guestContext = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const guest = await guestContext.newPage();
+    try {
+        await guest.goto(`${pathname}${hash}`);
+        await expect(guest.getByText('Nothing to see here.')).toBeVisible({ timeout: 60_000 });
+        const overlay = guest.locator('.vd-watermark');
+        await expect(overlay).toHaveCount(1, { timeout: 30_000 });
+        await expect(overlay.locator('text').first()).toHaveText('CONFIDENTIAL · Anonymous');
+        await guest.screenshot({ path: 'results/watermark-public-file.png' });
+    } finally {
+        await guestContext.close();
+    }
+});
+
 /** The entries of a ZIP file by name, inflated. */
 const unzip = (buf: Buffer): Map<string, Buffer> => {
     const files = new Map<string, Buffer>();

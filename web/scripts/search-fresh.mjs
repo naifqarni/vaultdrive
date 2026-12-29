@@ -136,6 +136,7 @@ const VD_NUDGE_EVENTS = [
 ];
 
 let vdNudgeTimer: ReturnType<typeof setTimeout> | undefined;
+let vdSendTimer: ReturnType<typeof setTimeout> | undefined;
 const vdPollSoon = () => {
     if (vdNudgeTimer) {
         return;
@@ -167,7 +168,13 @@ const vdStartNudgeSources = () => {
         getBusDriver().onLocalEmit((type) => {
             if (nudgeEvents.has(type)) {
                 vdPollSoon();
-                channel?.postMessage(1);
+                // One message per burst of local actions; the other tabs gather theirs the same way.
+                if (!vdSendTimer) {
+                    channel?.postMessage(1);
+                    vdSendTimer = setTimeout(() => {
+                        vdSendTimer = undefined;
+                    }, VD_NUDGE_DELAY_MS);
+                }
             }
         });
     } catch (error) {
