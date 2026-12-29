@@ -173,8 +173,8 @@ func (s *Server) RunKTEpochs(ctx context.Context, every time.Duration) {
 }
 
 func (s *Server) ktEpochDue(ctx context.Context, every time.Duration) (bool, error) {
-	var last sql.NullInt64
-	err := s.st.With(store.System(ctx, "key transparency epochs")).QueryRow(`SELECT MAX(claimed_time) FROM kt_epochs`).Scan(&last)
+	sctx := store.System(ctx, "key transparency epochs")
+	last, err := store.KTLastClaimed(sctx, s.st.With(sctx))
 	if err != nil {
 		return false, err
 	}
@@ -215,14 +215,14 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 		defer s.ktCerts.release(ctx)
 	}
 
-	var last int64
-	prevChain := hex.EncodeToString(make([]byte, sha256.Size))
-	err := q.QueryRow(`SELECT epoch_id, chain_hash FROM kt_epochs ORDER BY epoch_id DESC LIMIT 1`).Scan(&last, &prevChain)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	last, prevChain, err := store.KTLatestEpoch(ctx, q)
+	if errors.Is(err, store.ErrNotFound) {
+		last, prevChain = 0, hex.EncodeToString(make([]byte, sha256.Size))
+	} else if err != nil {
 		return 0, err
 	}
 	next := last + 1
-	pending, err := ktPendingLists(q)
+	pending, err := ktPendingLists(ctx, q)
 	if err != nil {
 		return 0, err
 	}
@@ -249,10 +249,9 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 				return 0, err
 			default:
 				prefix := kt.IdentityPrefix(out)
-				var holder string
-				err := q.QueryRow(`SELECT holder FROM kt_identities WHERE vrf_prefix=?`, prefix).Scan(&holder)
+				holder, err := store.KTHolder(ctx, q, prefix)
 				switch {
-				case errors.Is(err, sql.ErrNoRows):
+				case errors.Is(err, store.ErrNotFound):
 					if c, ok := claims[prefix]; ok {
 						holder = c
 					} else {
@@ -290,7 +289,7 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 		// proofs' build queue, which callers can fill.
 		prevTree := s.ktCached(last)
 		if prevTree == nil {
-			if prevTree, err = ktLoadTree(q, last); err != nil {
+			if prevTree, err = ktLoadTree(ctx, q, last); err != nil {
 				return 0, err
 			}
 		}
@@ -330,8 +329,8 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 	}
 
 	err = s.st.TxContext(ctx, func(tx *sql.Tx) error {
-		var latest int64
-		if err := tx.QueryRow(`SELECT COALESCE(MAX(epoch_id), 0) FROM kt_epochs`).Scan(&latest); err != nil {
+		latest, err := store.KTMaxEpoch(context.TODO(), tx)
+		if err != nil {
 			return err
 		}
 		if latest != last {
@@ -345,42 +344,29 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 		// The holders written above are still these (a primary key stops
 		// a second one).
 		for prefix, addressID := range claims {
-			var holder string
-			if err := tx.QueryRow(`SELECT holder FROM kt_identities WHERE vrf_prefix=?`, prefix).Scan(&holder); err != nil || holder != addressID {
-				if err == nil {
+			holder, err := store.KTHolder(context.TODO(), tx, prefix)
+			if err != nil || holder != addressID {
+				if err == nil || errors.Is(err, store.ErrNotFound) {
 					err = errKTRace
 				}
 				return err
 			}
 		}
+		lists := make([]store.KTEpochList, 0, len(adds))
 		for _, a := range adds {
-			if _, err := tx.Exec(`INSERT INTO kt_leaves(leaf_key, leaf_value, epoch_id, kind) VALUES(?,?,?,1)`,
-				hex.EncodeToString(a.leaf.Key[:]), hex.EncodeToString(a.leaf.Value[:]), next); err != nil {
-				return err
-			}
-			res, err := tx.Exec(`UPDATE signed_key_lists SET min_epoch_id=?, max_epoch_id=? WHERE address_id=? AND revision=? AND min_epoch_id IS NULL`,
-				next, next, a.addressID, a.revision)
-			if err != nil {
-				return err
-			}
-			// No row: the list went with its address (deleted meanwhile).
-			// Its leaf stays, as a deleted address's leaves do, so that the
-			// epoch and its certificate do not depend on what users do
-			// while the certificate is being got.
-			if _, err := res.RowsAffected(); err != nil {
-				return err
-			}
+			lists = append(lists, store.KTEpochList{AddressID: a.addressID, Revision: a.revision,
+				Leaf: store.KTLeaf{Key: hex.EncodeToString(a.leaf.Key[:]), Value: hex.EncodeToString(a.leaf.Value[:])}})
 		}
-		// Each address's latest list in the tree is in this epoch too.
-		if _, err := tx.Exec(`UPDATE signed_key_lists SET max_epoch_id=? WHERE min_epoch_id IS NOT NULL
-			AND revision=(SELECT MAX(revision) FROM signed_key_lists x WHERE x.address_id=signed_key_lists.address_id AND x.min_epoch_id IS NOT NULL)`,
-			next); err != nil {
+		// A list gone with its address (deleted meanwhile) keeps its leaf,
+		// as a deleted address's leaves do, so that the epoch and its
+		// certificate do not depend on what users do while the certificate
+		// is being got.
+		if err := store.AddKTEpochLists(context.TODO(), tx, next, lists); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO kt_epochs(epoch_id, tree_hash, chain_hash, prev_chain_hash, claimed_time,
-			certificate, certificate_issuer, certificate_time, domain) VALUES(?,?,?,?,?,?,?,?,?)`,
-			next, hex.EncodeToString(root[:]), chainHex, prevChain, cert.claimedMS, cert.pem, cert.issuer, cert.certTime, cert.domain)
-		return err
+		return store.AddKTEpoch(context.TODO(), tx, store.KTEpoch{ID: next, TreeHash: hex.EncodeToString(root[:]), ChainHash: chainHex,
+			PrevChainHash: prevChain, ClaimedTime: cert.claimedMS, Certificate: cert.pem, CertificateIssuer: int64(cert.issuer),
+			CertificateTime: cert.certTime, Domain: cert.domain})
 	})
 	if err != nil {
 		return 0, err
@@ -400,19 +386,18 @@ func (s *Server) ktClaim(ctx context.Context, next int64, claims, emails map[str
 			if err := store.Lock(tx, "address-canonical:"+kt.CanonicalEmail(emails[prefix])); err != nil {
 				return err
 			}
-			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=?`, addressID).Scan(&n); err != nil {
+			ok, err := store.AddressExists(context.TODO(), tx, addressID)
+			if err != nil {
 				return err
 			}
-			if n == 0 {
+			if !ok {
 				return errKTRace
 			}
-			if _, err := tx.Exec(`INSERT INTO kt_identities(vrf_prefix, holder, epoch_id) VALUES(?,?,?)
-				ON CONFLICT(vrf_prefix) DO NOTHING`, prefix, addressID, next); err != nil {
+			if err := store.ClaimKTIdentity(context.TODO(), tx, prefix, addressID, next); err != nil {
 				return err
 			}
-			var holder string
-			if err := tx.QueryRow(`SELECT holder FROM kt_identities WHERE vrf_prefix=?`, prefix).Scan(&holder); err != nil {
+			holder, err := store.KTHolder(context.TODO(), tx, prefix)
+			if err != nil {
 				return err
 			}
 			if holder != addressID {
@@ -428,24 +413,16 @@ func (s *Server) ktClaim(ctx context.Context, next int64, claims, emails map[str
 // addresses an organization attached without proof, which the server
 // cannot speak for. The oldest account's come first, so of two spellings
 // of one address in the same epoch the older account holds it.
-func ktPendingLists(q querier) ([]ktPending, error) {
-	rows, err := q.Query(`SELECT l.address_id, a.email, l.revision, l.data FROM signed_key_lists l
-		JOIN addresses a ON a.id=l.address_id JOIN users u ON u.id=a.user_id
-		WHERE l.min_epoch_id IS NULL AND a.unvouched=0 AND a.email COLLATE "C" NOT ILIKE ?
-		ORDER BY u.created, l.address_id, l.revision`, guestPrefix+"%")
+func ktPendingLists(ctx context.Context, q querier) ([]ktPending, error) {
+	rows, err := store.KTPendingLists(ctx, q, guestPrefix+"%")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var pending []ktPending
-	for rows.Next() {
-		var p ktPending
-		if err := rows.Scan(&p.addressID, &p.email, &p.revision, &p.data); err != nil {
-			return nil, err
-		}
-		pending = append(pending, p)
+	pending := make([]ktPending, 0, len(rows))
+	for _, r := range rows {
+		pending = append(pending, ktPending{addressID: r.AddressID, email: r.Email, data: r.Data, revision: r.Revision})
 	}
-	return pending, rows.Err()
+	return pending, nil
 }
 
 // ktMaxRevision is the highest revision a leaf path holds: the client
@@ -455,18 +432,14 @@ func ktPendingLists(q querier) ([]ktPending, error) {
 const ktMaxRevision = 1<<16 - 1
 
 // ktLoadTree reads the tree of an epoch: every leaf added up to it.
-func ktLoadTree(q querier, epoch int64) (*kt.Tree, error) {
-	rows, err := q.Query(`SELECT leaf_key, leaf_value FROM kt_leaves WHERE epoch_id<=?`, epoch)
+func ktLoadTree(ctx context.Context, q querier, epoch int64) (*kt.Tree, error) {
+	rows, err := store.KTLeaves(ctx, q, epoch)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var leaves []kt.Leaf
-	for rows.Next() {
-		var k, v string
-		if err := rows.Scan(&k, &v); err != nil {
-			return nil, err
-		}
+	leaves := make([]kt.Leaf, 0, len(rows))
+	for _, r := range rows {
+		k, v := r.Key, r.Value
 		var l kt.Leaf
 		if err := decodeHash(k, &l.Key); err != nil {
 			return nil, err
@@ -475,9 +448,6 @@ func ktLoadTree(q querier, epoch int64) (*kt.Tree, error) {
 			return nil, err
 		}
 		leaves = append(leaves, l)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	return kt.NewTree(leaves)
 }
@@ -589,7 +559,7 @@ func (s *Server) ktBuild(epoch int64, b *ktBuild) {
 	}
 	ctx, cancel := context.WithTimeout(store.System(context.Background(), "key transparency proofs"), ktBuildTimeout)
 	defer cancel()
-	b.tree, b.err = ktLoadTree(s.st.With(ctx), epoch)
+	b.tree, b.err = ktLoadTree(ctx, s.st.With(ctx), epoch)
 	s.kt.mu.Lock()
 	delete(s.kt.builds, epoch)
 	if b.err == nil {
@@ -613,14 +583,9 @@ const (
 	ktPEMEnd   = "-----END CERTIFICATE-----"
 )
 
-const ktEpochColumns = `epoch_id, tree_hash, chain_hash, prev_chain_hash, claimed_time, certificate, certificate_issuer, certificate_time, domain`
-
-func scanKTEpoch(row interface{ Scan(...any) error }) (J, error) {
-	var id, claimed, issuer, certTime int64
-	var tree, chain, prev, cert, domain string
-	if err := row.Scan(&id, &tree, &chain, &prev, &claimed, &cert, &issuer, &certTime, &domain); err != nil {
-		return nil, err
-	}
+func ktEpochJ(e store.KTEpoch) J {
+	id, tree, chain, prev, claimed, cert, issuer, certTime, domain := e.ID, e.TreeHash, e.ChainHash, e.PrevChainHash,
+		e.ClaimedTime, e.Certificate, e.CertificateIssuer, e.CertificateTime, e.Domain
 	// The web client splits the chain on a blank line between certificates
 	// (parseCertChain), which certificates stored before that was so lack.
 	cert = strings.ReplaceAll(cert, ktPEMEnd+"\n"+ktPEMBegin, ktPEMEnd+"\n\n"+ktPEMBegin)
@@ -630,7 +595,7 @@ func scanKTEpoch(row interface{ Scan(...any) error }) (J, error) {
 	return J{
 		"EpochID": id, "TreeHash": tree, "ChainHash": chain, "PrevChainHash": prev, "ClaimedTime": claimed,
 		"Certificate": cert, "CertificateIssuer": issuer, "CertificateTime": certTime, "Domain": domain,
-	}, nil
+	}
 }
 
 // ktQueryInt reads an optional non-negative integer parameter.
@@ -668,25 +633,19 @@ func (s *Server) getKTEpochs(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Page is too large")
 	}
 	q := c.db()
-	var total int64
-	if err := q.QueryRow(`SELECT COUNT(*) FROM kt_epochs WHERE epoch_id>?`, since).Scan(&total); err != nil {
-		return nil, err
-	}
-	rows, err := q.Query(`SELECT `+ktEpochColumns+` FROM kt_epochs WHERE epoch_id>? ORDER BY epoch_id DESC LIMIT ? OFFSET ?`,
-		since, size, page*size)
+	total, err := store.KTEpochCount(c.Context(), q, since)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	epochs := []J{}
-	for rows.Next() {
-		e, err := scanKTEpoch(rows)
-		if err != nil {
-			return nil, err
-		}
-		epochs = append(epochs, e)
+	rows, err := store.KTEpochs(c.Context(), q, since, size, page*size)
+	if err != nil {
+		return nil, err
 	}
-	return J{"Total": total, "Epochs": epochs}, rows.Err()
+	epochs := make([]J, 0, len(rows))
+	for _, e := range rows {
+		epochs = append(epochs, ktEpochJ(e))
+	}
+	return J{"Total": total, "Epochs": epochs}, nil
 }
 
 var errNoEpoch = errf(http.StatusUnprocessableEntity, codeNotExists, "Epoch not found")
@@ -696,12 +655,11 @@ func (s *Server) ktEpochParam(c *ctx) (int64, error) {
 	if err != nil || id < 1 {
 		return 0, errNoEpoch
 	}
-	var n int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM kt_epochs WHERE epoch_id=?`, id).Scan(&n); err != nil {
+	if _, err := store.GetKTEpoch(c.Context(), c.db(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return 0, errNoEpoch
+		}
 		return 0, err
-	}
-	if n == 0 {
-		return 0, errNoEpoch
 	}
 	return id, nil
 }
@@ -711,7 +669,11 @@ func (s *Server) getKTEpoch(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanKTEpoch(c.db().QueryRow(`SELECT `+ktEpochColumns+` FROM kt_epochs WHERE epoch_id=?`, id))
+	e, err := store.GetKTEpoch(c.Context(), c.db(), id)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	return ktEpochJ(e), nil
 }
 
 // ktIdentifierVisible says whether the caller may ask about identifier (a
@@ -723,13 +685,11 @@ func (s *Server) getKTEpoch(c *ctx) (J, error) {
 // nobody about addresses they could not look up anyway.
 func (s *Server) ktIdentifierVisible(c *ctx, identifier, prefix string) (bool, error) {
 	q := c.db()
-	var holder string
-	err := q.QueryRow(`SELECT holder FROM kt_identities WHERE vrf_prefix=?`, prefix).Scan(&holder)
+	holder, err := store.KTHolder(c.Context(), q, prefix)
 	switch {
 	case err == nil:
-		var userID string
-		err := q.QueryRow(`SELECT user_id FROM addresses WHERE id=?`, holder).Scan(&userID)
-		if errors.Is(err, sql.ErrNoRows) {
+		userID, err := store.AddressUser(c.Context(), q, holder)
+		if errors.Is(err, store.ErrNotFound) {
 			// The address was deleted; its leaves stay, and so does the
 			// answer an unknown address gets.
 			return false, nil
@@ -741,7 +701,7 @@ func (s *Server) ktIdentifierVisible(c *ctx, identifier, prefix string) (bool, e
 			return true, nil
 		}
 		return s.userReachable(q, c.tenantID, userID)
-	case !errors.Is(err, sql.ErrNoRows):
+	case !errors.Is(err, store.ErrNotFound):
 		return false, err
 	}
 	_, addrID, found, err := s.ktAddressFor(c, identifier)
@@ -757,21 +717,16 @@ func (s *Server) ktAddressFor(c *ctx, identifier string) (userID, addressID stri
 		return
 	}
 	want := kt.CanonicalEmail(identifier)
-	rows, err := c.db().Query(`SELECT id, email FROM addresses WHERE user_id=?`, c.userID)
+	addrs, err := store.UserAddressEmails(c.Context(), c.db(), c.userID)
 	if err != nil {
 		return "", "", false, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, email string
-		if err := rows.Scan(&id, &email); err != nil {
-			return "", "", false, err
-		}
-		if kt.CanonicalEmail(email) == want {
-			return c.userID, id, true, nil
+	for _, a := range addrs {
+		if kt.CanonicalEmail(a.Email) == want {
+			return c.userID, a.ID, true, nil
 		}
 	}
-	return "", "", false, rows.Err()
+	return "", "", false, nil
 }
 
 var errKTUnknownAddress = errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
@@ -833,7 +788,11 @@ func (s *Server) getKTProof(c *ctx) (J, error) {
 	}
 	proofType := 0 // absence
 	if p.Found {
-		if err := c.db().QueryRow(`SELECT kind FROM kt_leaves WHERE leaf_key=?`, hex.EncodeToString(key[:])).Scan(&proofType); err != nil {
+		if proofType, err = store.KTLeafKind(c.Context(), c.db(), hex.EncodeToString(key[:])); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				// The tree has it: a missing row is broken data, a 500.
+				err = fmt.Errorf("kt: proved leaf %x is not stored", key)
+			}
 			return nil, err
 		}
 	}
