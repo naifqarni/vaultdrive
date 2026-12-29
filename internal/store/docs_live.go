@@ -147,7 +147,7 @@ type PathLink struct {
 // that they are not trashed, moved or deleted meanwhile. If a folder moved
 // between the walk and the lock, the rows no longer form a path: the caller
 // checks and reads again.
-func LockDocPath(ctx context.Context, q Querier, volumeID, linkID string) ([]PathLink, error) {
+func LockDocPath(ctx context.Context, q Querier, volumeID, linkID string) (_ []PathLink, err error) {
 	rows, err := q.QueryContext(ctx, `WITH RECURSIVE up(id, d) AS (
 		SELECT id, 0 FROM links WHERE volume_id=?1 AND id=?2
 		UNION ALL SELECT p.parent_id, up.d+1 FROM links p JOIN up ON p.id=up.id WHERE p.volume_id=?1 AND p.parent_id IS NOT NULL AND p.parent_id<>'' AND up.d<1000)
@@ -156,7 +156,7 @@ func LockDocPath(ctx context.Context, q Querier, volumeID, linkID string) ([]Pat
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	var out []PathLink
 	for rows.Next() {
 		var p PathLink
