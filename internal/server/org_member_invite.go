@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -97,17 +98,24 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 		if err := s.checkOrgCapacity(tx, org.id, maxSpace, ""); err != nil {
 			return err
 		}
-		var hasKey int
-		tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=? AND private_key IS NOT NULL`, org.id).Scan(&hasKey)
-		if hasKey == 0 {
+		hasKey, err := store.OrgHasKey(context.TODO(), tx, org.id)
+		if err != nil {
+			return err
+		}
+		if !hasKey {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up the organization key first")
 		}
 		login := "member-" + memberID
 		if address != "" {
 			login = address
-			taken := 0
-			tx.QueryRow(`SELECT (SELECT COUNT(*) FROM users WHERE name=?1)+(SELECT COUNT(*) FROM addresses WHERE email=?1)`, address).Scan(&taken)
-			if taken > 0 {
+			taken, err := store.LoginNameTaken(context.TODO(), tx, address)
+			if err == nil && !taken {
+				taken, err = store.AddressTaken(context.TODO(), tx, address)
+			}
+			if err != nil {
+				return err
+			}
+			if taken {
 				return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 			}
 		}
@@ -117,13 +125,13 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 		rand.Read(salt)
 		rand.Read(verifier)
 		verifier[255] = 0
-		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
-			userID, login, name, salt, verifier, maxSpace, store.Now()); err != nil {
+		if err := store.AddSignupUser(context.TODO(), tx, store.SignupUser{ID: userID, Name: login, DisplayName: name,
+			Salt: salt, Verifier: verifier, MaxSpace: maxSpace, Created: store.Now()}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,temporary_password,created)
-			VALUES(?,?,?,?,?,1,0,?,?,?,0,?)`, memberID, org.id, userID, memberRoleMember, boolInt(private), max(maxVPN, 0), max(maxAI, 0), max(maxLumo, 0),
-			store.Now()); err != nil {
+		if err := store.AddInvitedMember(context.TODO(), tx, store.InvitedMember{ID: memberID, OrgID: org.id, UserID: userID,
+			Role: memberRoleMember, Private: private, MaxVPN: max(maxVPN, 0), MaxAI: max(maxAI, 0), MaxLumo: max(maxLumo, 0),
+			Created: store.Now()}); err != nil {
 			return err
 		}
 		if address != "" {
@@ -144,14 +152,13 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 					return err
 				}
 			}
-			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, address,
-				boolInt(!vouched)); err != nil {
+			if err := store.AddInvitedAddress(context.TODO(), tx, store.NewID(), userID, address, !vouched); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO org_unprivatizations(member_id,state,admin_email,invitation_email,invitation_data,invitation_signature,private_intent,created)
-			VALUES(?,?,?,?,?,?,?,?)`, memberID, unprivPending, primaryEmail(tx, c.userID), invitee,
-			nullIfEmpty(inv.Data), nullIfEmpty(inv.Signature), boolInt(private), store.Now()); err != nil {
+		if err := store.AddInvitationRequest(context.TODO(), tx, store.InvitationRequest{MemberID: memberID, State: unprivPending,
+			AdminEmail: primaryEmail(tx, c.userID), InvitationEmail: invitee, Data: inv.Data, Signature: inv.Signature,
+			PrivateIntent: private, Created: store.Now()}); err != nil {
 			return err
 		}
 		if err := setJoinToken(tx, memberID, userID, token); err != nil {
@@ -178,25 +185,20 @@ func cutLastAt(email string) (local, domain string, ok bool) {
 // in place of any earlier one; its 7 days start now.
 func setJoinToken(tx *sql.Tx, memberID, userID, token string) error {
 	now := time.Now()
-	_, err := tx.Exec(`INSERT INTO org_join_tokens(member_id,user_id,token_hash,expires,sent_at) VALUES(?,?,?,?,?)
-		ON CONFLICT(member_id) DO UPDATE SET token_hash=excluded.token_hash, expires=excluded.expires, sent_at=excluded.sent_at`,
-		memberID, userID, hashToken(token), now.Add(joinLinkTTL).Unix(), now.Unix())
-	return err
+	return store.SetJoinToken(context.TODO(), tx, memberID, userID, hashToken(token), now.Add(joinLinkTTL).Unix(), now.Unix())
 }
 
 // holdJoinToken marks an invited user as waiting for a link that has not
 // been emailed (sent_at 0). Its token is random and thrown away, so the
 // row signs nobody in; setJoinToken replaces it when the link is sent.
 func holdJoinToken(tx *sql.Tx, memberID, userID string) error {
-	_, err := tx.Exec(`INSERT INTO org_join_tokens(member_id,user_id,token_hash,expires,sent_at) VALUES(?,?,?,?,0)`,
-		memberID, userID, hashToken(newToken()), time.Now().Add(joinLinkTTL).Unix())
-	return err
+	return store.HoldJoinToken(context.TODO(), tx, memberID, userID, hashToken(newToken()), time.Now().Add(joinLinkTTL).Unix())
 }
 
 // mailJoinLink emails an invited user the link that lets them join.
 func (s *Server) mailJoinLink(c *ctx, orgID, invitee, token string) {
-	var orgName string
-	c.db().QueryRow(`SELECT name FROM organizations WHERE id=?`, orgID).Scan(&orgName)
+	// A missing name only leaves it out of the email.
+	orgName, _ := store.OrgName(c.Context(), c.db(), orgID)
 	inviter := primaryEmail(c.db(), c.userID)
 	link := appURLFrom(s.orgSiteURLOrServerFor(c, orgID), "account") + "/join#token=" + token
 	subject, body := orgJoinMail(s.mailLang(c.db(), invitee, c.userID), s.brand(), inviter, strings.TrimSpace(orgName), link, invitee)
@@ -216,9 +218,11 @@ func (s *Server) resendJoinLink(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pending int
-	c.db().QueryRow(`SELECT COUNT(*) FROM org_join_tokens WHERE member_id=?`, r.id).Scan(&pending)
-	if !ok || pending == 0 || !r.userID.Valid {
+	pending, err := store.HasJoinToken(c.Context(), c.db(), r.id)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || !pending || !r.userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This user has already joined")
 	}
 	token := newToken()
@@ -236,10 +240,8 @@ func (s *Server) authJoinLink(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	var userID string
-	var expires int64
-	err := c.db().QueryRow(`SELECT user_id, expires FROM org_join_tokens WHERE token_hash=?`, hashToken(strings.TrimSpace(req.Token))).Scan(&userID, &expires)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && time.Now().Unix() > expires) {
+	userID, expires, err := store.JoinTokenUser(c.Context(), c.db(), hashToken(strings.TrimSpace(req.Token)))
+	if errors.Is(err, store.ErrNotFound) || (err == nil && time.Now().Unix() > expires) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This invitation link is invalid or has expired. Ask your administrator to send a new one")
 	}
 	if err != nil {
@@ -279,10 +281,8 @@ type joinRequest struct {
 // finishJoin completes an invited user's first keys/setup, in its
 // transaction. It reports false for anyone else.
 func (s *Server) finishJoin(tx *sql.Tx, userID string, req joinRequest) (bool, error) {
-	var memberID, orgID string
-	err := tx.QueryRow(`SELECT t.member_id, m.org_id FROM org_join_tokens t JOIN org_members m ON m.id=t.member_id WHERE t.user_id=?`, userID).
-		Scan(&memberID, &orgID)
-	if errors.Is(err, sql.ErrNoRows) {
+	memberID, orgID, err := store.JoiningMember(context.TODO(), tx, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -292,28 +292,30 @@ func (s *Server) finishJoin(tx *sql.Tx, userID string, req joinRequest) (bool, e
 	if err != nil {
 		return false, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Choose a password to join")
 	}
-	if _, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
+	if err := store.SetSRPVerifier(context.TODO(), tx, userID, salt, verifier); err != nil {
 		return false, err
 	}
 	// No request left (an administrator cancelled it): nothing asks for
 	// the organization's copy, so the keys are the user's own.
-	private := true
-	if err := tx.QueryRow(`SELECT private_intent FROM org_unprivatizations WHERE member_id=?`, memberID).Scan(&private); err != nil &&
-		!errors.Is(err, sql.ErrNoRows) {
+	private, found, err := store.RequestPrivateIntent(context.TODO(), tx, memberID)
+	if err != nil {
 		return false, err
+	}
+	if !found {
+		private = true
 	}
 	if private {
 		// Nothing for the organization: the user's keys are theirs alone.
-		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, memberID); err != nil {
+		if err := store.DeleteUnprivatization(context.TODO(), tx, memberID); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(`UPDATE org_members SET private=1 WHERE id=?`, memberID); err != nil {
+		if err := store.MakeMemberPrivate(context.TODO(), tx, memberID); err != nil {
 			return false, err
 		}
 	} else if err := storeOrgKeyCopy(tx, memberID, req); err != nil {
 		return false, err
 	}
-	if _, err := tx.Exec(`DELETE FROM org_join_tokens WHERE member_id=?`, memberID); err != nil {
+	if err := store.DeleteJoinTokens(context.TODO(), tx, memberID); err != nil {
 		return false, err
 	}
 	return true, s.notifyOrg(tx, orgID)
@@ -329,12 +331,11 @@ func storeOrgKeyCopy(tx *sql.Tx, memberID string, req joinRequest) error {
 		return err
 	}
 	keys, _ := json.Marshal([]string{req.OrgPrimaryUserKey})
-	res, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
-		unprivReady, string(keys), req.OrgActivationToken, memberID)
+	n, err := store.StoreOrgKeyCopy(context.TODO(), tx, memberID, unprivReady, string(keys), req.OrgActivationToken)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
+	if n != 1 {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization's request to manage your keys is gone. Ask your administrator")
 	}
 	return nil
@@ -345,11 +346,8 @@ func storeOrgKeyCopy(tx *sql.Tx, memberID string, req joinRequest) error {
 // the organization's copy of the key to keep. It does nothing for anyone
 // else.
 func (s *Server) finishSSOJoin(tx *sql.Tx, userID string, req joinRequest) error {
-	var memberID, orgID string
-	err := tx.QueryRow(`SELECT m.id, m.org_id FROM org_members m JOIN users u ON u.id=m.user_id
-		JOIN org_unprivatizations p ON p.member_id=m.id WHERE u.id=? AND u.sso=1 AND p.state=? AND p.private_intent=0`, userID, unprivPending).
-		Scan(&memberID, &orgID)
-	if errors.Is(err, sql.ErrNoRows) {
+	memberID, orgID, err := store.PendingSSOJoin(context.TODO(), tx, userID, unprivPending)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {

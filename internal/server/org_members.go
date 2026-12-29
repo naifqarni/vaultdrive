@@ -817,13 +817,6 @@ func orgAssignedSpace(q querier, orgID, exceptMember string) (members, assigned 
 	return store.OrgAssignedSpace(context.TODO(), q, orgID, exceptMember)
 }
 
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 // withPath returns a copy of the request context with a path value set.
 func (c *ctx) withPath(name, value string) *ctx {
 	r := c.r.Clone(c.r.Context())
