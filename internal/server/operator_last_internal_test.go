@@ -27,14 +27,19 @@ func TestOperatorChangesLeaveOneActive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	change := []func(tx *sql.Tx) error{
-		func(tx *sql.Tx) error { _, err := setOperatorDisabledTx(tx, "bob", true, false); return err },
-		func(tx *sql.Tx) error {
-			_, err := newEnrollment(tx, "ann", "bob", "new-code", false, false)
-			return err
-		},
+	disable := func(name string) func(tx *sql.Tx) error {
+		return func(tx *sql.Tx) error { _, err := setOperatorDisabledTx(tx, name, true, false); return err }
 	}
-	for round := 0; round < 2; round++ {
+	reset := func(tx *sql.Tx) error {
+		_, err := newEnrollment(tx, "ann", "bob", "new-code", false, false)
+		return err
+	}
+	for round := 0; round < 4; round++ {
+		// A disable against a reset, then the two disabling each other.
+		change := []func(tx *sql.Tx) error{disable("bob"), reset}
+		if round >= 2 {
+			change[1] = disable("ann")
+		}
 		errs := make([]error, 2)
 		var wg sync.WaitGroup
 		for i := range change {
