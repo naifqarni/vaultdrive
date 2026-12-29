@@ -182,7 +182,7 @@ func OperatorTokens(ctx context.Context, q Querier, operatorID string) ([]Operat
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OperatorToken
+	out := []OperatorToken{}
 	for rows.Next() {
 		var t OperatorToken
 		if err := rows.Scan(&t.ID, &t.Label, &t.Created, &t.Expires, &t.LastUsed); err != nil {

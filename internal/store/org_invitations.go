@@ -77,7 +77,7 @@ func PendingInvitations(ctx context.Context, q Querier, userID string, state int
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Invitation
+	out := []Invitation{}
 	for rows.Next() {
 		var r Invitation
 		if err := rows.Scan(&r.ID, &r.OrgID, &r.OrgName, &r.MaxSpace); err != nil {

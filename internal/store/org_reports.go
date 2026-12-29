@@ -31,7 +31,7 @@ func MemberReport(ctx context.Context, q Querier, orgID string, limit int) ([]Me
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MemberReportRow
+	out := []MemberReportRow{}
 	for rows.Next() {
 		var r MemberReportRow
 		if err := rows.Scan(&r.MemberID, &r.Display, &r.Name, &r.Email, &r.Role, &r.State, &r.Private, &r.UsedSpace, &r.MaxSpace,
@@ -66,7 +66,7 @@ const reportOrgEmails = `(SELECT lower(a.email) FROM addresses a JOIN org_member
 // addresses that are not the organization's, up to limit of each, in
 // that order.
 func SharingReport(ctx context.Context, q Querier, orgID string, limit int) ([]SharingReportRow, error) {
-	var out []SharingReportRow
+	out := []SharingReportRow{}
 	add := func(query string, scan func(interface{ Scan(...any) error }) (SharingReportRow, error)) error {
 		rows, err := q.QueryContext(ctx, query, orgID, limit)
 		if err != nil {

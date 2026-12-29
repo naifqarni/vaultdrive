@@ -204,7 +204,7 @@ func RealmMembers(ctx context.Context, q Querier, orgID string) ([]RealmMember, 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []RealmMember
+	out := []RealmMember{}
 	for rows.Next() {
 		var m RealmMember
 		if err := rows.Scan(&m.UserID, &m.Email, &m.Suspended, &m.ByIdP); err != nil {
@@ -231,7 +231,7 @@ func OrgRealms(ctx context.Context, q Querier) ([]RealmOfOrg, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []RealmOfOrg
+	out := []RealmOfOrg{}
 	for rows.Next() {
 		var r RealmOfOrg
 		if err := rows.Scan(&r.OrgID, &r.Realm); err != nil {

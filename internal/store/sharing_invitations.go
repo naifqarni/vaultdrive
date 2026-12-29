@@ -51,7 +51,7 @@ func ShareInvitations(ctx context.Context, q Querier, shareID string) ([]ShareIn
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ShareInvitationRow
+	out := []ShareInvitationRow{}
 	for rows.Next() {
 		var r ShareInvitationRow
 		if err := rows.Scan(&r.ID, &r.InviterEmail, &r.InviteeEmail, &r.Permissions, &r.KeyPacket, &r.KeyPacketSig, &r.Created); err != nil {
@@ -113,7 +113,7 @@ func ShareMemberList(ctx context.Context, q Querier, shareID string) ([]ShareMem
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ShareMemberRow
+	out := []ShareMemberRow{}
 	for rows.Next() {
 		var r ShareMemberRow
 		if err := rows.Scan(&r.ID, &r.InviterEmail, &r.Email, &r.Permissions, &r.KeyPacket, &r.KeyPacketSig, &r.SessionKeySig, &r.Created); err != nil {
@@ -156,7 +156,7 @@ func InvitationsFor(ctx context.Context, q Querier, userID string) ([]PendingInv
 		return nil, err
 	}
 	defer rows.Close()
-	var out []PendingInvitation
+	out := []PendingInvitation{}
 	for rows.Next() {
 		var r PendingInvitation
 		if err := rows.Scan(&r.ID, &r.ShareID, &r.VolumeID, &r.LinkType); err != nil {
@@ -176,7 +176,7 @@ func InvitationsOnLink(ctx context.Context, q Querier, userID, volumeID, linkID 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []PendingInvitation
+	out := []PendingInvitation{}
 	for rows.Next() {
 		var r PendingInvitation
 		if err := rows.Scan(&r.ID, &r.ShareID, &r.LinkType); err != nil {
@@ -275,7 +275,7 @@ func SharedWith(ctx context.Context, q Querier, userID string) ([]SharedWithRow,
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SharedWithRow
+	out := []SharedWithRow{}
 	for rows.Next() {
 		var r SharedWithRow
 		if err := rows.Scan(&r.VolumeID, &r.ShareID, &r.LinkID, &r.LinkType); err != nil {

@@ -37,7 +37,7 @@ func UserEventsOfKinds(ctx context.Context, q Querier, userID string, since int6
 		return nil, err
 	}
 	defer rows.Close()
-	var out []UserEvent
+	out := []UserEvent{}
 	for rows.Next() {
 		var e UserEvent
 		if err := rows.Scan(&e.ID, &e.Kind, &e.Target); err != nil {

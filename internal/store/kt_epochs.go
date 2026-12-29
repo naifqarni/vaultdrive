@@ -99,7 +99,7 @@ func KTPendingLists(ctx context.Context, q Querier, notLike string) ([]KTPending
 		return nil, err
 	}
 	defer rows.Close()
-	var out []KTPending
+	out := []KTPending{}
 	for rows.Next() {
 		var p KTPending
 		if err := rows.Scan(&p.AddressID, &p.Email, &p.Revision, &p.Data); err != nil {
@@ -120,7 +120,7 @@ func KTLeaves(ctx context.Context, q Querier, epoch int64) ([]KTLeaf, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []KTLeaf
+	out := []KTLeaf{}
 	for rows.Next() {
 		var l KTLeaf
 		if err := rows.Scan(&l.Key, &l.Value); err != nil {
@@ -192,7 +192,7 @@ func KTEpochs(ctx context.Context, q Querier, since, limit, offset int64) ([]KTE
 		return nil, err
 	}
 	defer rows.Close()
-	var out []KTEpoch
+	out := []KTEpoch{}
 	for rows.Next() {
 		e, err := scanKTEpoch(rows)
 		if err != nil {
@@ -229,7 +229,7 @@ func UserAddressEmails(ctx context.Context, q Querier, userID string) ([]UserAdd
 		return nil, err
 	}
 	defer rows.Close()
-	var out []UserAddress
+	out := []UserAddress{}
 	for rows.Next() {
 		var a UserAddress
 		if err := rows.Scan(&a.ID, &a.Email); err != nil {

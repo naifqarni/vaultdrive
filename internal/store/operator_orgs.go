@@ -73,7 +73,7 @@ func OperatorOrgs(ctx context.Context, q Querier, raw, pattern string, limit, of
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []OperatorOrg
+	out := []OperatorOrg{}
 	for rows.Next() {
 		var o OperatorOrg
 		if err := rows.Scan(&o.ID, &o.Name, &o.Created, &o.MaxSpace, &o.MaxMembers, &o.Members, &o.Invited, &o.SuspendedMembers,
@@ -155,7 +155,7 @@ func SignupInvites(ctx context.Context, q Querier) ([]SignupInvite, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SignupInvite
+	out := []SignupInvite{}
 	for rows.Next() {
 		var i SignupInvite
 		if err := rows.Scan(&i.Pattern, &i.Created); err != nil {

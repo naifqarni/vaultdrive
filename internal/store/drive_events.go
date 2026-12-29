@@ -77,7 +77,7 @@ func VolumeEventsAfter(ctx context.Context, q Querier, volumeID string, since in
 		return nil, err
 	}
 	defer rows.Close()
-	var out []VolumeEvent
+	out := []VolumeEvent{}
 	for rows.Next() {
 		var e VolumeEvent
 		if err := rows.Scan(&e.ID, &e.Type, &e.LinkID, &e.ParentID, &e.Trashed, &e.Created, &e.Shared); err != nil {
@@ -106,7 +106,7 @@ func VolumeExternalInvites(ctx context.Context, q Querier, volumeID string) ([]E
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ExternalInvite
+	out := []ExternalInvite{}
 	for rows.Next() {
 		var e ExternalInvite
 		if err := rows.Scan(&e.ShareID, &e.LinkID, &e.Tenant, &e.Email); err != nil {

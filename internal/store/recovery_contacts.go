@@ -61,7 +61,7 @@ func Accesses(ctx context.Context, q Querier, userID string, side AccessSide) ([
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*DelegatedAccess
+	out := []*DelegatedAccess{}
 	for rows.Next() {
 		a, err := scanAccess(rows)
 		if err != nil {

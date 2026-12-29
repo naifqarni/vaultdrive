@@ -48,7 +48,7 @@ func AccountUserKeys(ctx context.Context, q Querier, userID string) ([]AccountUs
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AccountUserKey
+	out := []AccountUserKey{}
 	for rows.Next() {
 		var k AccountUserKey
 		if err := rows.Scan(&k.ID, &k.PrivateKey, &k.Primary, &k.Active); err != nil {
@@ -78,7 +78,7 @@ func KeySalts(ctx context.Context, q Querier, userID string) (string, []KeySalt,
 		return "", nil, err
 	}
 	defer rows.Close()
-	var out []KeySalt
+	out := []KeySalt{}
 	for rows.Next() {
 		var k KeySalt
 		if err := rows.Scan(&k.ID, &k.OldSalt); err != nil {
@@ -155,7 +155,7 @@ func AccountAddresses(ctx context.Context, q Querier, userID string) ([]AccountA
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AccountAddress
+	out := []AccountAddress{}
 	for rows.Next() {
 		var a AccountAddress
 		var kid, priv, pub, token, sig sql.NullString
@@ -194,7 +194,7 @@ func AddressPublicKeysOf(ctx context.Context, q Querier, addressID string) ([]Ad
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AddressPublicKey
+	out := []AddressPublicKey{}
 	for rows.Next() {
 		var k AddressPublicKey
 		if err := rows.Scan(&k.PublicKey, &k.Active, &k.Flags); err != nil {

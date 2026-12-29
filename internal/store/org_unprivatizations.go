@@ -121,7 +121,7 @@ func ActiveUserKeys(ctx context.Context, q Querier, userID string) ([]IDKey, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []IDKey
+	out := []IDKey{}
 	for rows.Next() {
 		var k IDKey
 		if err := rows.Scan(&k.ID, &k.PrivateKey); err != nil {

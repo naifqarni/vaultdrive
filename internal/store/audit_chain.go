@@ -72,7 +72,7 @@ func AuditCheckpoints(ctx context.Context, q Querier, tenant string, through int
 		return nil, err
 	}
 	defer rows.Close()
-	var out []auditchain.Checkpoint
+	out := []auditchain.Checkpoint{}
 	for rows.Next() {
 		c := auditchain.Checkpoint{Tenant: tenant}
 		if err := rows.Scan(&c.Seq, &c.Hash, &c.Time, &c.KeyID, &c.Signature); err != nil {

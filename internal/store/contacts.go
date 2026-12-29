@@ -63,7 +63,7 @@ func contactEmails(ctx context.Context, q Querier, query string, args ...any) ([
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ContactEmail
+	out := []ContactEmail{}
 	for rows.Next() {
 		var e ContactEmail
 		if err := rows.Scan(&e.ID, &e.ContactID, &e.Name, &e.Email, &e.Ord, &e.Proton); err != nil {
@@ -216,7 +216,7 @@ func OrgContacts(ctx context.Context, q Querier, userID, email string) ([]OrgCon
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OrgContact
+	out := []OrgContact{}
 	for rows.Next() {
 		var o OrgContact
 		if err := rows.Scan(&o.MemberID, &o.OrgID, &o.UserID, &o.Name, &o.Email, &o.Created, &o.Linked); err != nil {
