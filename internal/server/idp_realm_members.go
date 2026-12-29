@@ -53,7 +53,7 @@ func (s *Server) orgRealmProvider(ctx context.Context, q querier, orgID string) 
 	if err != nil {
 		return "", p, false, err
 	}
-	p, err = scanSSOProvider(q.QueryRow(`SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
+	p, err = ssoProviderOf(context.TODO(), q, orgID, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", p, false, nil
 	}

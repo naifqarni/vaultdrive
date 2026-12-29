@@ -111,6 +111,9 @@ type SSOProvider struct {
 	SealedSecret                    string
 	Enabled, Required               bool
 	MatchBy, RealmDomains           string
+	// OrgSet: the organization's administrator set it, not the operator
+	// (read only: PutSSOProvider clears it).
+	OrgSet bool
 }
 
 // PutSSOProvider sets an organization's identity provider, replacing the

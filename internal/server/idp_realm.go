@@ -655,7 +655,7 @@ func (a *adminAPI) resetRealmAdmin(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
 	}
 	email := normEmail(req.Email)
-	p, err := scanSSOProvider(a.s.st.DB.QueryRowContext(r.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, id))
+	p, err := ssoProviderOf(r.Context(), a.s.st.DB, id, false)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

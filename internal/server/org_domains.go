@@ -295,7 +295,7 @@ func (s *Server) loginHostRefusal(c *ctx, userID string) (hide bool, err error) 
 func (s *Server) ssoProviderOnHost(c *ctx, email string) (ssoProvider, bool, error) {
 	org, onOrgHost := s.hostOrg(c.r)
 	if onOrgHost {
-		p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, org))
+		p, err := ssoProviderOf(c.Context(), c.db(), org, true)
 		if err == nil {
 			return p, true, nil
 		}

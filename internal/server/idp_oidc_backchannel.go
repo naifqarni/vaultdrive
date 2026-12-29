@@ -92,22 +92,14 @@ func (s *Server) ssoBackchannelLogout(c *ctx) {
 		return
 	}
 	issuer := strings.TrimRight(unverified.Issuer, "/")
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE issuer=? OR issuer=?`, issuer, issuer+"/")
+	list, err := store.SSOProvidersByIssuer(c.Context(), s.st.DB, issuer)
 	if err != nil {
 		s.writeErr(w, c.r, err)
 		return
 	}
 	var providers []ssoProvider
-	for rows.Next() {
-		p, err := scanSSOProvider(rows)
-		if err == nil {
-			providers = append(providers, p)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		s.writeErr(w, c.r, err)
-		return
+	for _, p := range list {
+		providers = append(providers, fromStoreSSO(p))
 	}
 	if len(providers) == 0 {
 		fail(http.StatusBadRequest, "unknown issuer")
