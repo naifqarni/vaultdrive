@@ -164,10 +164,10 @@ func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, erro
 func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
 	// Members lose access, and invitees an invitation they still see in
 	// their lists, so their shared-with-me lists need a reload.
-	if err := notifyShareMembers(tx, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID); err != nil {
+	if err := notifyShareMembers(tx, store.ShareSelect{VolumeID: volumeID, LinkID: linkID, NotRoot: true}); err != nil {
 		return err
 	}
-	if err := notifyInvitees(tx, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID); err != nil {
+	if err := notifyInvitees(tx, store.ShareSelect{VolumeID: volumeID, LinkID: linkID, NotRoot: true}); err != nil {
 		return err
 	}
 	// The share's organization rules go with it (watermark.go).
@@ -302,7 +302,7 @@ func (s *Server) setEditorsCanShare(c *ctx) (J, error) {
 		}
 		// Editors become administrators of the share, or stop being ones:
 		// their apps reload what is shared with them.
-		return notifyShareMembers(tx, `s.id=? AND m.permissions=?`, sh.ID, permWrite)
+		return notifyShareMembers(tx, store.ShareSelect{ShareID: sh.ID, Permissions: permWrite})
 	})
 }
 
@@ -548,7 +548,7 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 		if err := notFound(store.SetMemberPermissions(context.TODO(), tx, sh.ID, c.r.PathValue("memberID"), req.Permissions)); err != nil {
 			return err
 		}
-		return notifyShareMembers(tx, `m.id=? AND s.id=?`, c.r.PathValue("memberID"), sh.ID)
+		return notifyShareMembers(tx, store.ShareSelect{MemberID: c.r.PathValue("memberID"), ShareID: sh.ID})
 	})
 }
 

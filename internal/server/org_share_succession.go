@@ -405,7 +405,7 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 			ip:     s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
 			return err
 		}
-		if err := notifyShareMembers(tx, `s.id=?`, o.id); err != nil {
+		if err := notifyShareMembers(tx, store.ShareSelect{ShareID: o.id}); err != nil {
 			return err
 		}
 		if o.drive {

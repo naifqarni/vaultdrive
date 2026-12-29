@@ -68,41 +68,31 @@ func addUserEventTarget(q querier, userID string, kind int, target string) error
 	if err := store.Lock(q, "user_events:"+userID); err != nil {
 		return err
 	}
-	_, err := q.Exec(`INSERT INTO user_events(user_id,kind,target,created) VALUES(?,?,?,?)`, userID, kind, target, store.Now())
-	return err
+	return store.AddUserEvent(context.TODO(), q, userID, kind, target, store.Now())
 }
 
 // notifyShareMembers records a share-access event for every member of the
-// shares selected by where (a condition on the shares table, aliased s).
-func notifyShareMembers(q querier, where string, args ...any) error {
-	return notifyUsers(q, `SELECT DISTINCT m.user_id FROM members m JOIN shares s ON s.id=m.share_id WHERE `+where, args...)
+// shares sel picks.
+func notifyShareMembers(q querier, sel store.ShareSelect) error {
+	users, err := store.MembersOfShares(context.TODO(), q, sel)
+	if err != nil {
+		return err
+	}
+	return notifyUsers(q, users)
 }
 
 // notifyInvitees does the same for the people with a pending invitation to
 // those shares, whose lists show the invitation.
-func notifyInvitees(q querier, where string, args ...any) error {
-	return notifyUsers(q, `SELECT DISTINCT i.invitee_user_id FROM invitations i JOIN shares s ON s.id=i.share_id WHERE `+where, args...)
-}
-
-// notifyUsers records a share-access event for each user the query selects.
-func notifyUsers(q querier, query string, args ...any) error {
-	rows, err := q.Query(query, args...)
+func notifyInvitees(q querier, sel store.ShareSelect) error {
+	users, err := store.InviteesOfShares(context.TODO(), q, sel)
 	if err != nil {
 		return err
 	}
-	var users []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		users = append(users, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
+	return notifyUsers(q, users)
+}
+
+// notifyUsers records a share-access event for each of users.
+func notifyUsers(q querier, users []string) error {
 	for _, u := range users {
 		if err := addUserEvent(q, u, userEventShare); err != nil {
 			return err
@@ -116,13 +106,12 @@ func notifyUsers(q querier, query string, args ...any) error {
 // it from them, restoring it shows it again. Their apps reload that list
 // on DriveShareRefresh; they do not follow the owner's volume events.
 func notifySharedItemMembers(q querier, volumeID, linkID string) error {
-	return notifyShareMembers(q, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID)
+	return notifyShareMembers(q, store.ShareSelect{VolumeID: volumeID, LinkID: linkID, NotRoot: true})
 }
 
 // latestUserEvent is the newest core event ID of a user, as clients store it.
 func (s *Server) latestUserEvent(userID string) (string, error) {
-	var id int64
-	err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM user_events WHERE user_id=?`, userID).Scan(&id)
+	id, err := store.NewestUserEventOf(context.TODO(), s.st.DB, userID)
 	return strconv.FormatInt(id, 10), err
 }
 
@@ -204,32 +193,26 @@ func (s *Server) checkUserChanged(c *ctx) error {
 	// Most polls find nothing changed: answer those with a read, since a
 	// transaction takes the database's write lock and every poll would
 	// queue behind every write.
-	var seenUser, seenSettings, seenAddrs string
-	if err := c.db().QueryRow(`SELECT hash, settings, addresses FROM user_snapshots WHERE user_id=?`, userID).
-		Scan(&seenUser, &seenSettings, &seenAddrs); err == nil &&
-		seenUser == now.user && seenSettings == now.settings && seenAddrs == string(addrs) {
+	snap := store.UserSnapshot{User: now.user, Settings: now.settings, Addresses: string(addrs)}
+	if seen, err := store.GetUserSnapshot(c.Context(), c.db(), userID); err == nil && seen == snap {
 		return nil
 	}
 	return s.st.TxContext(store.WithLocks(context.WithoutCancel(c.Context()), "user:"+userID), func(tx *sql.Tx) error {
-		var oldUser, oldSettings, oldAddrs string
-		err := tx.QueryRow(`SELECT hash, settings, addresses FROM user_snapshots WHERE user_id=?`, userID).
-			Scan(&oldUser, &oldSettings, &oldAddrs)
-		if errors.Is(err, sql.ErrNoRows) {
+		prev, err := store.GetUserSnapshot(context.TODO(), tx, userID)
+		if errors.Is(err, store.ErrNotFound) {
 			// First look: the client fetched the user when it signed in.
-			_, err = tx.Exec(`INSERT INTO user_snapshots(user_id,hash,settings,addresses) VALUES(?,?,?,?)`,
-				userID, now.user, now.settings, string(addrs))
-			return err
+			return store.AddUserSnapshot(context.TODO(), tx, userID, snap)
 		}
 		if err != nil {
 			return err
 		}
-		if oldUser == now.user && oldSettings == now.settings && oldAddrs == string(addrs) {
+		if prev == snap {
 			return nil
 		}
-		if _, err := tx.Exec(`UPDATE user_snapshots SET hash=?, settings=?, addresses=? WHERE user_id=?`,
-			now.user, now.settings, string(addrs), userID); err != nil {
+		if err := store.SetUserSnapshot(context.TODO(), tx, userID, snap); err != nil {
 			return err
 		}
+		oldUser, oldSettings, oldAddrs := prev.User, prev.Settings, prev.Addresses
 		if oldUser != now.user {
 			if err := addUserEvent(tx, userID, userEventUser); err != nil {
 				return err
@@ -309,22 +292,15 @@ func (s *Server) readCoreEvents(c *ctx) (*coreEventPage, error) {
 	if err := s.checkUserChanged(c); err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? ORDER BY id LIMIT ?`,
-		c.userID, since, coreEventsPage+1)
+	events, err := store.UserEventsAfter(c.Context(), c.db(), c.userID, since, coreEventsPage+1)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	p := &coreEventPage{since: since, last: since, kinds: map[int]bool{}, calTargets: map[int][]string{}}
 	seenAddr := map[string]bool{}
 	n := 0
-	for rows.Next() {
-		var id int64
-		var kind int
-		var target string
-		if err := rows.Scan(&id, &kind, &target); err != nil {
-			return nil, err
-		}
+	for _, e := range events {
+		id, kind, target := e.ID, e.Kind, e.Target
 		if n == coreEventsPage {
 			p.more = true
 			break
@@ -343,10 +319,6 @@ func (s *Server) readCoreEvents(c *ctx) (*coreEventPage, error) {
 			p.calTargets[kind] = append(p.calTargets[kind], target)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
 	// Retention deleted events after this cursor (retention.go): reload
 	// everything. Read after the page, so a deletion meanwhile is noticed.
 	if floor, err := eventFloor(context.TODO(), s.st.DB, coreSyncLog, c.userID); err != nil {

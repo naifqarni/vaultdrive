@@ -487,10 +487,10 @@ func (s *Server) restoreInto(ctx context.Context, tx *sql.Tx, userID, from strin
 		moved = append(moved, id)
 	}
 	// Members of the volume's other shares see them move.
-	if err := notifyShareMembers(tx, `s.volume_id=?`, from); err != nil {
+	if err := notifyShareMembers(tx, store.ShareSelect{VolumeID: from}); err != nil {
 		return "", err
 	}
-	if err := notifyInvitees(tx, `s.volume_id=?`, from); err != nil {
+	if err := notifyInvitees(tx, store.ShareSelect{VolumeID: from}); err != nil {
 		return "", err
 	}
 	if err := moveVolumeRows(tx, from, into); err != nil {
@@ -554,10 +554,10 @@ func (s *Server) deleteLockedVolumes(c *ctx) (J, error) {
 		if err := refuseIfVolumeHeld(tx, volumeID); err != nil {
 			return err
 		}
-		if err := notifyShareMembers(tx, `s.volume_id=?`, volumeID); err != nil {
+		if err := notifyShareMembers(tx, store.ShareSelect{VolumeID: volumeID}); err != nil {
 			return err
 		}
-		if err := notifyInvitees(tx, `s.volume_id=?`, volumeID); err != nil {
+		if err := notifyInvitees(tx, store.ShareSelect{VolumeID: volumeID}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM watermark_policies WHERE scope='share' AND scope_id IN (SELECT id FROM shares WHERE volume_id=?)`, volumeID); err != nil {
