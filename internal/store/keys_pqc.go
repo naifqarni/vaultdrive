@@ -78,8 +78,10 @@ func AddUserKey(ctx context.Context, q Querier, id, userID, privateKey string, p
 	return err
 }
 
-// KeepTokenBeforeUpgrade keeps an address key's token and signature as
-// they were before the post-quantum upgrade replaces them.
-func KeepTokenBeforeUpgrade(ctx context.Context, q Querier, keyID string) error {
-	return affected(q.ExecContext(ctxWrite(ctx), `UPDATE address_keys SET token_before_upgrade=token, signature_before_upgrade=signature WHERE id=?`, keyID))
+// KeepTokenBeforeUpgrade keeps one of an account's address keys' token and
+// signature as they were before the post-quantum upgrade replaces them
+// (ErrNotFound when the key isn't the account's).
+func KeepTokenBeforeUpgrade(ctx context.Context, q Querier, userID, keyID string) error {
+	return affected(q.ExecContext(ctxWrite(ctx), `UPDATE address_keys SET token_before_upgrade=token, signature_before_upgrade=signature
+		WHERE id=? AND address_id IN (SELECT id FROM addresses WHERE user_id=?)`, keyID, userID))
 }

@@ -441,6 +441,15 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 	if err := c.body(&body); err != nil {
 		return nil, err
 	}
+	// A key named twice would have its kept token overwritten by the
+	// first entry's new one.
+	seen := make(map[string]bool, len(body.AddressKeyTokens))
+	for _, t := range body.AddressKeyTokens {
+		if seen[t.AddressKeyID] {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "An address key is listed twice")
+		}
+		seen[t.AddressKeyID] = true
+	}
 	// upgrade: without the password, as the sign-in upgrade's own step. The
 	// server cannot check that the new key packets open, so what they
 	// replace is kept (token_before_upgrade).
@@ -482,7 +491,7 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 				return err
 			}
 			if upgrade {
-				if err := store.KeepTokenBeforeUpgrade(context.TODO(), tx, t.AddressKeyID); err != nil {
+				if err := store.KeepTokenBeforeUpgrade(context.TODO(), tx, c.userID, t.AddressKeyID); err != nil {
 					return err
 				}
 			}

@@ -73,7 +73,7 @@ func TestKeysPQC(t *testing.T) {
 	if k, _ := PrimaryUserKey(ctx, q, "u1"); k != "pkn" {
 		t.Fatalf("a non-primary key took over: %q", k)
 	}
-	if err := KeepTokenBeforeUpgrade(cctx, q, "ak1"); err != nil {
+	if err := KeepTokenBeforeUpgrade(cctx, q, "u1", "ak1"); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := SetMemberAddressKeyToken(ctx, q, "u1", "ak1", "tok2", "sig2"); err != nil || !ok {
@@ -84,7 +84,10 @@ func TestKeysPQC(t *testing.T) {
 		before != "tok" || sig != "sig" {
 		t.Fatalf("kept: %q %q %v", before, sig, err)
 	}
-	if err := KeepTokenBeforeUpgrade(ctx, q, "ak9"); !errors.Is(err, ErrNotFound) {
+	if err := KeepTokenBeforeUpgrade(ctx, q, "u1", "ak9"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing key: %v", err)
+	}
+	if err := KeepTokenBeforeUpgrade(ctx, q, "u2", "ak1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("someone else's key: %v", err)
 	}
 }
