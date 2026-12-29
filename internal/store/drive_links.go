@@ -96,7 +96,11 @@ func VolumeMainShare(ctx context.Context, q Querier, volumeID string) (string, e
 }
 
 // MemberPermsSQL is a member's permissions (m, of share s): an editor of a
-// share whose editors may share also manages its sharing.
+// share whose editors may share also manages its sharing. When the owner
+// lets editors manage access (EditorsCanShare), editors are administrators
+// of the share, as in Proton: the clients then offer them the share dialog,
+// and the server lets them invite and manage people. Turning the setting
+// off makes them editors again, since what is stored stays the editor role.
 const MemberPermsSQL = `CASE WHEN m.permissions=6 AND s.editors_can_share<>0 THEN 22 ELSE m.permissions END`
 
 // ShareRoot is a share of a volume a user is a member of: its root link,

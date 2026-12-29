@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -43,33 +44,27 @@ func (s *Server) externalState(q querier, tenant, email string) (int, error) {
 
 // shareTenant is the tenant of the volume a share is in.
 func shareTenant(q querier, shareID string) (string, error) {
-	var t string
-	err := q.QueryRow(`SELECT v.tenant_id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE s.id=?`, shareID).Scan(&t)
-	return t, err
+	return store.ShareVolumeTenant(context.TODO(), q, shareID)
 }
 
 func (s *Server) externalJSON(q querier, id string) (J, error) {
-	var inviter, invitee, sig, shareID string
-	var perms int
-	var created int64
-	err := q.QueryRow(`SELECT inviter_email, invitee_email, permissions, signature, created, share_id FROM external_invitations WHERE id=?`, id).
-		Scan(&inviter, &invitee, &perms, &sig, &created, &shareID)
-	if errors.Is(err, sql.ErrNoRows) {
+	e, err := store.GetExternalInvitation(context.TODO(), q, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	tenant, err := shareTenant(q, shareID)
+	tenant, err := shareTenant(q, e.ShareID)
 	if err != nil {
 		return nil, err
 	}
-	state, err := s.externalState(q, tenant, invitee)
+	state, err := s.externalState(q, tenant, e.InviteeEmail)
 	if err != nil {
 		return nil, err
 	}
-	return J{"ExternalInvitationID": id, "InviterEmail": inviter, "InviteeEmail": invitee, "Permissions": perms,
-		"ExternalInvitationSignature": sig, "State": state, "CreateTime": created}, nil
+	return J{"ExternalInvitationID": id, "InviterEmail": e.InviterEmail, "InviteeEmail": e.InviteeEmail, "Permissions": e.Permissions,
+		"ExternalInvitationSignature": e.Signature, "State": state, "CreateTime": e.Created}, nil
 }
 
 func (s *Server) inviteExternal(c *ctx) (J, error) {
@@ -91,8 +86,11 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 		return nil, err
 	}
 	id := store.NewID()
-	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
+	// One invitation of a share at a time, so that two at once cannot both
+	// find the person not invited yet.
+	shareID := c.r.PathValue("shareID")
+	err := s.st.TxContext(store.WithLocks(c.Context(), "share-invites:"+shareID), func(tx *sql.Tx) error {
+		sh, err := s.manageShare(tx, c.userID, shareID)
 		if err != nil {
 			return err
 		}
@@ -106,10 +104,9 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		var inviter string
-		err = tx.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, in.InviterAddressID, c.userID).Scan(&inviter)
+		inviter, err := store.UserAddressEmail(context.TODO(), tx, c.userID, in.InviterAddressID)
 		inviter = publicEmail(inviter)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			return errf(422, codeInvalidValue, "The inviter address is not yours")
 		}
 		if err != nil {
@@ -120,16 +117,15 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 		} else if state == extRegistered {
 			return errf(422, codeInvalidValue, "This person has an account; invite them directly")
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM external_invitations WHERE share_id=? AND LOWER(invitee_email)=LOWER(?)`, sh.ID, in.InviteeEmail).Scan(&n); err != nil {
+		n, err := store.ExternalInviteeCount(context.TODO(), tx, sh.ID, in.InviteeEmail)
+		if err != nil {
 			return err
 		}
 		if n > 0 {
 			return errf(422, codeAlreadyExists, "This person was already invited")
 		}
-		_, err = tx.Exec(`INSERT INTO external_invitations(id,share_id,inviter_email,invitee_email,permissions,signature,created) VALUES(?,?,?,?,?,?,?)`,
-			id, sh.ID, inviter, in.InviteeEmail, in.Permissions, in.ExternalInvitationSignature, store.Now())
-		return err
+		return store.AddExternalInvitation(context.TODO(), tx, store.ExternalInvitation{ID: id, ShareID: sh.ID, InviterEmail: inviter,
+			InviteeEmail: in.InviteeEmail, Permissions: in.Permissions, Signature: in.ExternalInvitationSignature, Created: store.Now()})
 	})
 	if err != nil {
 		return nil, err
@@ -149,9 +145,8 @@ func (s *Server) externalOf(q querier, c *ctx) (string, error) {
 		return "", err
 	}
 	id := c.r.PathValue("invitationID")
-	var perms int
-	err = q.QueryRow(`SELECT permissions FROM external_invitations WHERE id=? AND share_id=?`, id, sh.ID).Scan(&perms)
-	if errors.Is(err, sql.ErrNoRows) {
+	perms, err := store.ExternalInvitationPerms(context.TODO(), q, id, sh.ID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", errNotFound
 	}
 	if err != nil {
@@ -183,8 +178,7 @@ func (s *Server) updateExternalInvitation(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = c.db().Exec(`UPDATE external_invitations SET permissions=? WHERE id=?`, req.Permissions, id)
-	return J{}, err
+	return J{}, store.SetExternalInvitationPerms(c.Context(), c.db(), id, req.Permissions)
 }
 
 func (s *Server) deleteExternalInvitation(c *ctx) (J, error) {
@@ -192,8 +186,7 @@ func (s *Server) deleteExternalInvitation(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = c.db().Exec(`DELETE FROM external_invitations WHERE id=?`, id)
-	return J{}, err
+	return J{}, store.DeleteExternalInvitation(c.Context(), c.db(), id)
 }
 
 // resendExternalInvitation sends the invitation email again. Without a
@@ -220,21 +213,8 @@ func (s *Server) listExternalInvitations(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT id FROM external_invitations WHERE share_id=? ORDER BY created`, sh.ID)
+	ids, err := store.ExternalInvitationIDs(c.Context(), c.db(), sh.ID)
 	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := []J{}
@@ -251,35 +231,18 @@ func (s *Server) listExternalInvitations(c *ctx) (J, error) {
 // listConvertibleInvitations lists, across the shares the caller can manage,
 // the external invitations whose invitee now has an account.
 func (s *Server) listConvertibleInvitations(c *ctx) (J, error) {
-	rows, err := c.db().Query(`SELECT e.id, s.id, s.volume_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
-		JOIN volumes v ON v.id=s.volume_id
-		WHERE (v.user_id=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.share_id=s.id AND m.user_id=?1 AND (`+memberPermsSQL+` & ?2)=?2))
-		ORDER BY e.created`, c.userID, permAdmin)
+	found, err := store.ManagedExternalInvitations(c.Context(), c.db(), c.userID, permAdmin)
 	if err != nil {
-		return nil, err
-	}
-	type row struct{ id, shareID, volumeID, tenant, email string }
-	var found []row
-	for rows.Next() {
-		var x row
-		if err := rows.Scan(&x.id, &x.shareID, &x.volumeID, &x.tenant, &x.email); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		found = append(found, x)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, x := range found {
-		if st, err := s.externalState(c.db(), x.tenant, x.email); err != nil {
+		if st, err := s.externalState(c.db(), x.Tenant, x.InviteeEmail); err != nil {
 			return nil, err
 		} else if st != extRegistered {
 			continue
 		}
-		out = append(out, J{"VolumeID": x.volumeID, "ShareID": x.shareID, "ExternalInvitationID": x.id})
+		out = append(out, J{"VolumeID": x.VolumeID, "ShareID": x.ShareID, "ExternalInvitationID": x.ID})
 	}
 	return J{"ExternalInvitations": out, "AnchorID": nil, "More": false}, nil
 }

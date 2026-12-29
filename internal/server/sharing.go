@@ -60,14 +60,6 @@ type member struct {
 	Created                                int64
 }
 
-// memberPermsSQL is the permissions a member holds, for a query that joins
-// members as m and their share as s. When the owner lets editors manage
-// access (EditorsCanShare), editors are administrators of the share, as in
-// Proton: the clients then offer them the share dialog, and the server lets
-// them invite and manage people. Turning the setting off makes them editors
-// again, since what is stored stays the editor role.
-const memberPermsSQL = store.MemberPermsSQL
-
 func getMember(q querier, shareID, userID string) (member, error) {
 	r, err := store.GetShareMembership(context.TODO(), q, shareID, userID)
 	if errors.Is(err, store.ErrNotFound) {
