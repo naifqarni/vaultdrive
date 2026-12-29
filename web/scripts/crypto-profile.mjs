@@ -121,7 +121,10 @@ if (!deps) {
         ],
     ]);
 } else {
-    execFileSync(join(here, '../openpgp/build.sh'), [src], { stdio: 'inherit' });
+    // The OpenPGP.js build's stderr goes to stdout: npm's deprecation warnings there are not patch
+    // skips, and patch_step (web/build-deps.sh) fails the build on every stderr line it does not
+    // know. A failed build still stops here, by its exit status.
+    execFileSync(join(here, '../openpgp/build.sh'), [src], { stdio: ['inherit', 'inherit', 1] });
 
     const pnpm = join(src, 'node_modules/.pnpm');
     const pkgDirs = (prefix, inner) =>
