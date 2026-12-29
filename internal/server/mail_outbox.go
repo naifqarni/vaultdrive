@@ -101,17 +101,6 @@ func (s *Server) enqueueMail(ctx context.Context, kind, to, subject, body string
 	return store.EnqueueMail(ctx, s.st.DB, store.QueuedMail{Kind: kind, Recipient: to, Subject: subject, Body: body, Now: s.now().Unix()})
 }
 
-// enqueueMailWith stores a message with header options (mail.Options) for
-// the worker and returns its ID.
-func (s *Server) enqueueMailWith(ctx context.Context, kind, to, subject, body string, o mail.Options) (int64, error) {
-	opts, err := json.Marshal(o)
-	if err != nil {
-		return 0, err
-	}
-	return store.EnqueueMail(ctx, s.st.DB, store.QueuedMail{Kind: kind, Recipient: to, Subject: subject, Body: body,
-		Options: string(opts), Now: s.now().Unix()})
-}
-
 // enqueueMailTx stores a message in tx, so that it is sent if and only if
 // the change it announces is committed. Deliver the returned IDs after the
 // commit (deliverSoon); the worker sends them otherwise.
