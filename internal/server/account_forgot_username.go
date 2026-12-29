@@ -2,9 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // "Forgot username?" on the sign-in page (POST core/v4/reset/username).
@@ -76,60 +79,38 @@ func (s *Server) usernamesForEmail(c *ctx, email string) ([]string, error) {
 	ids := map[string]bool{}
 	// Recovery emails live in the settings document (account_settings.go).
 	// The LIKE only narrows the rows; each one is checked exactly below.
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT user_id, data FROM user_settings WHERE LOWER(data) COLLATE "C" ILIKE ? ESCAPE '\'`,
-		"%"+likeEscape(email)+"%")
+	settings, err := store.SettingsContaining(c.Context(), s.st.DB, "%"+likeEscape(email)+"%")
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for _, r := range settings {
 		var doc struct{ Email struct{ Value *string } }
-		if json.Unmarshal([]byte(raw), &doc) == nil && doc.Email.Value != nil && normEmail(*doc.Email.Value) == email {
-			ids[id] = true
+		if json.Unmarshal([]byte(r.Data), &doc) == nil && doc.Email.Value != nil && normEmail(*doc.Email.Value) == email {
+			ids[r.UserID] = true
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	// Accounts that sign in with an outside address (or an organization's
 	// work address) whose name is not that address.
-	rows, err = s.st.DB.QueryContext(c.Context(), `SELECT user_id FROM addresses WHERE LOWER(email)=?`, email)
+	owners, err := store.AddressOwners(c.Context(), s.st.DB, email)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for _, id := range owners {
 		ids[id] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	var names []string
 	for id := range ids {
-		var name string
-		var suspended, scimSuspended int
-		err := s.st.DB.QueryRowContext(c.Context(), `SELECT name, suspended, scim_suspended FROM users WHERE id=?`, id).
-			Scan(&name, &suspended, &scimSuspended)
-		if err != nil {
-			if ignoreNoRows(err) == nil {
-				continue
-			}
-			return nil, err
-		}
-		if suspended != 0 || scimSuspended != 0 {
+		u, err := store.GetResetStanding(c.Context(), s.st.DB, id)
+		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
-		names = append(names, name)
+		if err != nil {
+			return nil, err
+		}
+		if u.Suspended != 0 || u.SCIMSuspended != 0 {
+			continue
+		}
+		names = append(names, u.Name)
 	}
 	sort.Strings(names)
 	if len(names) > forgotUsernameMaxAccounts {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -42,37 +43,29 @@ func (s *Server) canDeleteAccount(userID string) error {
 	if err != nil {
 		return err
 	}
-	var others int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND id<>?`, m.id, m.memberID).Scan(&others); err != nil {
+	ctx := context.TODO()
+	others, err := store.OtherOrgMembers(ctx, s.st.DB, m.id, m.memberID)
+	if err != nil {
 		return err
 	}
 	if others == 0 {
 		return nil
 	}
-	var name string
-	if err := s.st.DB.QueryRow(`SELECT name FROM organizations WHERE id=?`, m.id).Scan(&name); err != nil {
+	name, err := store.OrgName(ctx, s.st.DB, m.id)
+	if errors.Is(err, store.ErrNotFound) {
+		// A membership without its organization is broken data: a 500,
+		// logged, not a "not found" for the person.
+		return fmt.Errorf("organization %s of a membership is missing", m.id)
+	}
+	if err != nil {
 		return err
 	}
 	org := "your organization"
 	if name != "" {
 		org = "the organization " + name
 	}
-	rows, err := s.st.DB.Query(`SELECT user_id FROM org_members WHERE org_id=? AND role=? AND state=? AND user_id IS NOT NULL AND user_id<>?
-		ORDER BY owner DESC, created, id`, m.id, memberRoleAdmin, memberStateEnabled, userID)
+	ids, err := store.EnabledOrgAdminsExcept(ctx, s.st.DB, m.id, memberRoleAdmin, memberStateEnabled, userID)
 	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	var admins []string
