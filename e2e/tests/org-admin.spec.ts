@@ -547,7 +547,7 @@ test('g. the member changes their password and signs in with the new one', async
 test('h. the member lists their sessions and revokes another one', async () => {
     await carolAccount.goto(`${accountURL}/u/0/drive/security/sessions`);
     const revoke = carolAccount.getByRole('row').getByRole('button', { name: /^(Revoke|Sign out)( session)?( of .+)?$/ });
-    await expect(carolAccount.getByText(/^(Current session|This device)$/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(carolAccount.getByText(/^(Current session|This device)$/).filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 });
     // This session and the Drive one.
     await expect(revoke.first()).toBeVisible();
     const before = await revoke.count();
@@ -568,7 +568,7 @@ test('h. the member lists their sessions and revokes another one', async () => {
     await expect(carolAccount.getByText('Session revoked').first()).toBeVisible({ timeout: 30_000 });
     // The page drops only the row it revoked; read the list again to see the fork gone too.
     await carolAccount.reload();
-    await expect(carolAccount.getByText(/^(Current session|This device)$/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(carolAccount.getByText(/^(Current session|This device)$/).filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 });
     await expect(revocable(/Drive for /)).toHaveCount(0);
     await expect(revoke).toHaveCount(before - (sso ? 2 : 1));
     expect(await isSignedOut(carolDrive, `${driveURL}/`)).toBe(true);
