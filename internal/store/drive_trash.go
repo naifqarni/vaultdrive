@@ -5,15 +5,15 @@ import (
 	"database/sql"
 )
 
-// TrashLink moves a link to the trash.
-func TrashLink(ctx context.Context, q Querier, id string, now int64) error {
-	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE links SET state=2, trashed=?, modified=? WHERE id=?`, now, now, id)
+// TrashLink moves a link of a volume to the trash.
+func TrashLink(ctx context.Context, q Querier, volumeID, id string, now int64) error {
+	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE links SET state=2, trashed=?, modified=? WHERE volume_id=? AND id=?`, now, now, volumeID, id)
 	return err
 }
 
-// RestoreLink takes a link out of the trash.
-func RestoreLink(ctx context.Context, q Querier, id string, now int64) error {
-	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE links SET state=1, trashed=NULL, modified=? WHERE id=?`, now, id)
+// RestoreLink takes a link of a volume out of the trash.
+func RestoreLink(ctx context.Context, q Querier, volumeID, id string, now int64) error {
+	_, err := q.ExecContext(ctxWrite(ctx), `UPDATE links SET state=1, trashed=NULL, modified=? WHERE volume_id=? AND id=?`, now, volumeID, id)
 	return err
 }
 

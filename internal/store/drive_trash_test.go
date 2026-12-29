@@ -33,7 +33,7 @@ func TestDriveTrash(t *testing.T) {
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
 	for _, id := range []string{"x", "f"} {
-		if err := TrashLink(cctx, q, id, 5); err != nil {
+		if err := TrashLink(cctx, q, "v1", id, 5); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,7 +44,7 @@ func TestDriveTrash(t *testing.T) {
 	if links, err := TrashedLinks(ctx, q, "v1"); err != nil || len(links) != 2 || !links[0].Trashed.Valid {
 		t.Fatalf("trashed: %v %v", links, err)
 	}
-	if err := RestoreLink(cctx, q, "f", 6); err != nil {
+	if err := RestoreLink(cctx, q, "v1", "f", 6); err != nil {
 		t.Fatal(err)
 	}
 	if links, _ := TrashedLinks(ctx, q, "v1"); len(links) != 1 || links[0].ID != "x" {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -1286,7 +1287,7 @@ func (s *Server) trashLinks(c *ctx) (J, error) {
 		if l.State != stateActive {
 			return errf(422, codeInvalidRequirements, "The item is not active")
 		}
-		if err := store.TrashLink(context.TODO(), tx, l.ID, store.Now()); err != nil {
+		if err := store.TrashLink(context.TODO(), tx, volumeID, l.ID, store.Now()); err != nil {
 			return err
 		}
 		l.State = stateTrashed
@@ -1358,7 +1359,7 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 		if err := nameConflict(c.Context(), tx, volumeID, l.ParentID.String, l.NameHash.String, l.ID); err != nil {
 			return err
 		}
-		if err := store.RestoreLink(context.TODO(), tx, l.ID, store.Now()); err != nil {
+		if err := store.RestoreLink(context.TODO(), tx, volumeID, l.ID, store.Now()); err != nil {
 			return err
 		}
 		l.State = stateActive
@@ -1522,6 +1523,10 @@ func (s *Server) listTrash(c *ctx) (J, error) {
 	}
 	if page < 0 {
 		page = 0
+	}
+	if page > math.MaxInt32/size {
+		// Past any trash: an empty page, not an overflowed offset.
+		return J{"Trash": []J{}}, nil
 	}
 	items, err := store.TrashPage(c.Context(), c.db(), volumeID, size, page*size)
 	if err != nil {
