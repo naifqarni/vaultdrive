@@ -317,7 +317,7 @@ test('b. set up the organization', async () => {
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
         // Plans whose users bring their own email skip the admin's storage step: the admin
         // keeps their storage, and shares it out per user below.
-        await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('Organization activated').first()).toBeVisible({ timeout: 30_000 });
     }
     await openUsers(page);
     const self = page.getByRole('row').filter({ hasText: username });

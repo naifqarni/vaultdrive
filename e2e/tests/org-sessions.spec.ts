@@ -63,7 +63,7 @@ const setUpOrganization = async (page: Page) => {
         await reauth(page, admin.pass);
         await page.locator('#organization-name').fill('Sessions test');
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-        await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('Organization activated').first()).toBeVisible({ timeout: 30_000 });
     }
 };
 

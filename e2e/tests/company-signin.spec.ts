@@ -298,7 +298,7 @@ test('a. the administrator links the company identity provider and turns single 
     await reauth(page, itAdmin.password);
     await expect(page.locator('#organization-name')).toHaveValue(orgName, { timeout: 30_000 });
     await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-    await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Organization activated').first()).toBeVisible({ timeout: 30_000 });
 
     // Then opens Single sign-on.
     await page.goto(hostUrl('account', '/u/0/drive/single-sign-on'));
