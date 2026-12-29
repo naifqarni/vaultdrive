@@ -277,7 +277,7 @@ func SetOperatorDisabled(st *store.Store, name, user string, disabled bool) erro
 	var id string
 	err = st.TxContext(store.WithLocks(context.Background(), operatorAccountsLock), func(tx *sql.Tx) error {
 		var err error
-		id, err = setOperatorDisabledTx(tx, name, disabled)
+		id, err = setOperatorDisabledTx(tx, name, disabled, true)
 		return err
 	})
 	if err != nil {
@@ -291,7 +291,9 @@ func SetOperatorDisabled(st *store.Store, name, user string, disabled bool) erro
 		Action: action, Target: "operator=" + id + ",name=" + name, Tenant: "operator"})
 }
 
-func setOperatorDisabledTx(tx *sql.Tx, name string, disabled bool) (string, error) {
+// setOperatorDisabledTx disables or enables an operator. Disabling the last
+// active one is refused unless allowLast (the command line).
+func setOperatorDisabledTx(tx *sql.Tx, name string, disabled, allowLast bool) (string, error) {
 	id, status, password, err := store.OperatorPasswordState(context.TODO(), tx, name)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", errNoOperator
@@ -318,6 +320,15 @@ func setOperatorDisabledTx(tx *sql.Tx, name string, disabled bool) (string, erro
 		// voids its setup code, and any password chosen with it, so that
 		// enabling it later cannot finish a setup someone else started.
 		return id, store.DisableOperatorSetup(context.TODO(), tx, id, operatorDisabled)
+	}
+	if !allowLast {
+		n, err := activeOperators(tx)
+		if err != nil {
+			return "", err
+		}
+		if n <= 1 {
+			return "", errLastOperator
+		}
 	}
 	if err := store.SetOperatorStatus(context.TODO(), tx, id, operatorDisabled); err != nil {
 		return "", err

@@ -609,7 +609,7 @@ func (a *adminAPI) disableOperator(disabled bool) adminHandler {
 			return nil, err
 		}
 		err = a.s.st.TxContext(store.WithLocks(r.Context(), operatorAccountsLock), func(tx *sql.Tx) error {
-			_, err := setOperatorDisabledTx(tx, name, disabled)
+			_, err := setOperatorDisabledTx(tx, name, disabled, false)
 			return err
 		})
 		if err != nil {
