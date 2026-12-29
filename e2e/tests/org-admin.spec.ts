@@ -399,7 +399,7 @@ test('a. admin signs in; the organization is set up', async () => {
         await reauth(page, password);
         await page.locator('#organization-name').fill(`Org Admin ${run}`);
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-        await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('Organization activated').first()).toBeVisible({ timeout: 30_000 });
     }
     await openUsers(page);
 });

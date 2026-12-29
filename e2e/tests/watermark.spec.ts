@@ -472,7 +472,7 @@ test('watermark: the organization locks one in, owners included', async () => {
                 await admin.locator('#organization-name').fill(`Watermark Org ${run}`);
             }
             await admin.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-            await expect(admin.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+            await expect(admin.getByText('Organization activated').first()).toBeVisible({ timeout: 30_000 });
         }
         // Admins find it by name in the settings sidebar.
         await admin.getByRole('link', { name: 'Watermark', exact: true }).click();

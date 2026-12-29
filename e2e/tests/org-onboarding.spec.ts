@@ -234,7 +234,7 @@ test('b. the administrator is asked to set up the organization, and does', async
     await reauth(adminPage, admin.password);
     await expect(adminPage.locator('#organization-name')).toHaveValue(org, { timeout: 30_000 });
     await adminPage.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-    await expect(adminPage.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+    await expect(adminPage.getByText('Organization activated').first()).toBeVisible({ timeout: 30_000 });
     await adminPage.reload();
     await expect(adminPage.getByRole('navigation').first()).toBeVisible({ timeout: 60_000 });
     await expect(gate).toBeHidden({ timeout: 10_000 });

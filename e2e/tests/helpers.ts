@@ -360,7 +360,7 @@ export const handleOrgSetup = async (page: Page, password: string) => {
             await button.click();
         }
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-        await page.getByText('Organization activated').waitFor({ timeout: 30_000 });
+        await page.getByText('Organization activated').first().waitFor({ timeout: 30_000 });
     });
 };
 
