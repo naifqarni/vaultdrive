@@ -695,3 +695,15 @@ func TestUserSettingsWeekAndTimeDefaults(t *testing.T) {
 		t.Fatalf("after changing: WeekStart %v, TimeFormat %v", set["WeekStart"], set["TimeFormat"])
 	}
 }
+
+// A sign-up mode the server doesn't know counts as closed, even where the
+// configuration would open sign-up.
+func TestSignupUnknownModeIsClosed(t *testing.T) {
+	c, st, _ := newServerWith(t, server.Config{AllowSignup: true})
+	for _, v := range []string{"", "bogus"} {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO operator_settings(k,v) VALUES('signup_mode',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, v); err != nil {
+			t.Fatal(err)
+		}
+		c.refused("POST", "/core/v4/users", J{"Username": "eve", "Auth": verifierFor(t, c, "eve password")}, 422, 12087)
+	}
+}
