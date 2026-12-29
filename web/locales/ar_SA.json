@@ -17010,8 +17010,17 @@
 "Sign in with single sign-on": [
 "الدخول عبر تسجيل الدخول الموحّد"
 ],
-"or use your password": [
-"أو استخدم كلمة المرور"
+"or": [
+"أو"
+],
+"Sign in with a password": [
+"الدخول بكلمة المرور"
+],
+"Back to single sign-on": [
+"العودة إلى تسجيل الدخول الموحّد"
+],
+"Only the organization's owner and people outside its domain can use a password here.": [
+"لا يستخدم كلمة المرور هنا إلا مالك المؤسسة ومن هم خارج نطاقها."
 ]
 },
 "vd:OrgSSO": {
@@ -19490,11 +19499,11 @@
 "Open source": [
 "مفتوح المصدر"
 ],
-"Before you type your password, check that the address in your browser's address bar ends in ${ value }.": [
-"قبل كتابة كلمة المرور، تحقّق من أن العنوان في شريط العنوان بالمتصفح ينتهي بـ ${ value }."
+"Check that the site in your browser's address bar ends in ${ value }.": [
+"تحقّق من أن الموقع في شريط عنوان المتصفح ينتهي بـ ${ value }."
 ],
-"Before you type your password, check the address in your browser's address bar.": [
-"قبل كتابة كلمة المرور، تحقّق من العنوان في شريط العنوان بالمتصفح."
+"Check the site in your browser's address bar.": [
+"تحقّق من الموقع في شريط عنوان المتصفح."
 ],
 "A device stays signed in until you sign out there or change your password on another device. It is also signed out after 90 days without use, and after 180 days at most, or sooner if your organization sets shorter limits. Sign out any device you don't recognize, then change your password.": [
 "يبقى الجهاز مسجّل الدخول حتى تسجّل الخروج منه أو تغيّر كلمة المرور من جهاز آخر. ويُسجَّل خروجه أيضًا بعد 90 يومًا دون استخدام، وبعد 180 يومًا كحد أقصى، أو قبل ذلك إذا حدّدت مؤسستك مددًا أقصر. سجّل الخروج من أي جهاز لا تعرفه، ثم غيّر كلمة المرور."

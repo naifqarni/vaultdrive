@@ -69,19 +69,15 @@ input[autocomplete='username'] {
 }
 
 // Under the card: check the address before typing a password.
+// Under the card, lined up with its form: the card's width and side padding.
 .ledger-host-check {
-	display: flex;
-	gap: var(--s-2);
-	align-items: flex-start;
+	box-sizing: border-box;
+	inline-size: 100%;
 	max-inline-size: 30rem;
 	margin: var(--s-5) auto 0;
-	padding-inline: var(--s-1);
+	padding-inline: var(--s-10);
 	color: var(--text-weak);
 	font: var(--t-meta) var(--font-sans);
-
-	svg {
-		margin-block-start: 1px;
-	}
 
 	.ledger-v {
 		color: var(--text);
@@ -280,6 +276,39 @@ input[autocomplete='username'] {
 	--auth-aside-seal: oklch(0.82 0.014 265);
 
 	border-block-start: 3px solid var(--ink);
+}
+
+// Neutral grey hairlines and scrollbar on the signed-out pages, not the theme's slightly green
+// ones: the theme's own lightness, without its hue, so every theme keeps its contrast. Set on the
+// page's children, from values worked out on the page itself, so no variable refers to itself.
+// Browsers without relative colours keep the theme's lines.
+@supports #{'(color: oklch(from red l c h))'} {
+	.ledger-auth-split.ledger-auth-split {
+		--vd-neutral-line: oklch(from var(--line) l 0.003 265);
+		--vd-neutral-line-strong: oklch(from var(--line-strong) l 0.003 265);
+		--vd-neutral-rule: oklch(from var(--rule) l 0.003 265);
+		--border-norm: var(--vd-neutral-line-strong);
+		--border-weak: var(--vd-neutral-line);
+		--scrollbar-thumb-color: var(--vd-neutral-line-strong);
+
+		scrollbar-color: var(--vd-neutral-line-strong) transparent;
+
+		> * {
+			--line: var(--vd-neutral-line);
+			--line-strong: var(--vd-neutral-line-strong);
+			--rule: var(--vd-neutral-rule);
+		}
+	}
+}
+
+// The organization sign-in's "or" between the form and single sign-on, and the second button's
+// edge as clear as a field's.
+[data-testid='org-sso-signin'] hr {
+	background-color: var(--border-weak);
+}
+
+[data-testid='org-sso-signin'] .button-outline-weak {
+	border-color: var(--field-norm);
 }
 
 [data-theme-mode='dark'] .ledger-auth-split {
