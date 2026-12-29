@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -268,10 +267,7 @@ func publicLinksAllowed(q querier, tenant string) (bool, error) {
 // realm sync), disabled in its organization (memberStateDisabled, until it
 // is enabled again), or closed by the organization that removed it (name
 // 'deleted-'||id, deleteMember).
-func linkHolderOff(a string) string {
-	return `(` + a + `.suspended<>0 OR ` + a + `.name='deleted-'||` + a + `.id
-		OR EXISTS (SELECT 1 FROM org_members om WHERE om.user_id=` + a + `.id AND om.state=` + strconv.Itoa(memberStateDisabled) + `))`
-}
+func linkHolderOff(a string) string { return store.LinkHolderOff(a, memberStateDisabled) }
 
 // linkPolicyTenant is the SQL expression for the tenant whose public link
 // policy and audit log a link on what the users row aliased a holds comes

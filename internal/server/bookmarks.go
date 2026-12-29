@@ -221,7 +221,7 @@ func (s *Server) createBookmark(c *ctx) (J, error) {
 }
 
 func (s *Server) deleteBookmark(c *ctx) (J, error) {
-	u, err := s.getShareURLIn(c.db(), `u.token=?`, c.r.PathValue("token"))
+	u, err := s.urlByToken(c.db(), c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}

@@ -133,7 +133,7 @@ func validEmail(e string) bool {
 // ownedShareURL loads the link of the path's token for whoever manages its
 // share; anyone else is told it does not exist.
 func (s *Server) ownedShareURL(c *ctx) (*shareURL, error) {
-	u, err := s.getShareURLIn(c.db(), `u.token=?`, c.r.PathValue("token"))
+	u, err := s.urlByToken(c.db(), c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
