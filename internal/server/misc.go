@@ -377,13 +377,11 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			if err != nil {
 				return "", err
 			}
-			if _, err := tx.Exec(`INSERT INTO photos(link_id,volume_id,capture_time,content_hash,main_link_id) VALUES(?,?,?,?,?)`,
-				id, targetVolume, captured, contentHash, main); err != nil {
+			if err := store.AddCopiedPhoto(context.TODO(), tx, id, targetVolume, captured, contentHash, main); err != nil {
 				return "", err
 			}
 			// Tags that describe the content come along; being a favorite does not.
-			if _, err := tx.Exec(`INSERT INTO photo_tags(link_id,tag) SELECT ?, tag FROM photo_tags WHERE link_id=? AND tag<>?`,
-				id, from.ID, tagFavorite); err != nil {
+			if err := store.CopyPhotoTags(context.TODO(), tx, id, from.ID, tagFavorite); err != nil {
 				return "", err
 			}
 			return id, nil
@@ -475,23 +473,8 @@ func (s *Server) copyTree(ctx context.Context, tx *sql.Tx, volumeID, targetVolum
 	}
 	// The source tree is read in full before anything is inserted, so a
 	// folder can be copied into itself. Parents come before their children.
-	rows, err := tx.Query(`WITH RECURSIVE t(id, depth) AS (SELECT ?2, 0 UNION ALL
-		SELECT l.id, t.depth+1 FROM links l JOIN t ON l.parent_id=t.id WHERE l.volume_id=?1 AND l.state=1)
-		SELECT `+linkCols+` FROM links WHERE volume_id=?1 AND id IN (SELECT id FROM t)
-		ORDER BY (SELECT depth FROM t WHERE t.id=links.id), seq`, volumeID, src.ID)
+	tree, err := store.CopySourceTree(context.TODO(), tx, volumeID, src.ID)
 	if err != nil {
-		return "", err
-	}
-	var tree []*link
-	for rows.Next() {
-		l, err := scanLink(rows)
-		if err != nil {
-			rows.Close()
-			return "", err
-		}
-		tree = append(tree, l)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return "", err
 	}
 	if wantProfile != "" {
@@ -512,9 +495,8 @@ func (s *Server) copyTree(ctx context.Context, tx *sql.Tx, volumeID, targetVolum
 
 	var size int64
 	for _, l := range tree {
-		var n int64
-		if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blocks WHERE revision_id=? AND uploaded=1`,
-			l.ActiveRevisionID.String).Scan(&n); err != nil {
+		n, err := store.UploadedSize(context.TODO(), tx, l.ActiveRevisionID.String)
+		if err != nil {
 			return "", err
 		}
 		size += n
@@ -558,52 +540,30 @@ func (s *Server) copyTree(ctx context.Context, tx *sql.Tx, volumeID, targetVolum
 			}
 			newRev := store.NewID()
 			revID = newRev
-			if _, err := tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,manifest_sig,xattr,signature_email,size,checksum_verified,created)
-				VALUES(?,?,?,1,?,?,?,?,?,?)`, newRev, id, targetVolume, nullStr(rev.ManifestSig), nullStr(rev.XAttr),
-				nullStr(rev.SigEmail), rev.Size, rev.ChecksumVerified, now); err != nil {
+			if err := store.AddCopiedRevision(context.TODO(), tx, store.CopiedRevision{ID: newRev, LinkID: id, VolumeID: targetVolume,
+				ManifestSig: nullStr(rev.ManifestSig), XAttr: nullStr(rev.XAttr), SigEmail: nullStr(rev.SigEmail), Size: rev.Size,
+				ChecksumVerified: rev.ChecksumVerified, Created: now}); err != nil {
 				return "", err
 			}
-			type block struct {
-				id, key, hash    string
-				kind, idx        int
-				size             int64
-				sig, email, verf sql.NullString
-			}
-			brows, err := tx.Query(`SELECT id, storage_key, kind, idx, hash, size, enc_signature, signature_email, verifier
-				FROM blocks WHERE revision_id=? AND uploaded=1`, rev.ID)
+			blocks, err := store.UploadedBlocksForCopy(context.TODO(), tx, rev.ID)
 			if err != nil {
-				return "", err
-			}
-			var blocks []block
-			for brows.Next() {
-				var b block
-				if err := brows.Scan(&b.id, &b.key, &b.kind, &b.idx, &b.hash, &b.size, &b.sig, &b.email, &b.verf); err != nil {
-					brows.Close()
-					return "", err
-				}
-				blocks = append(blocks, b)
-			}
-			if err := errors.Join(brows.Err(), brows.Close()); err != nil {
 				return "", err
 			}
 			for _, b := range blocks {
 				newBlock := store.NewID()
-				if err := s.cloneBlock(blockKey(b.id, b.key), newBlock); err != nil {
+				if err := s.cloneBlock(blockKey(b.ID, b.StorageKey), newBlock); err != nil {
 					return "", err
 				}
 				*cloned = append(*cloned, newBlock)
-				if _, err := tx.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,hash,size,enc_signature,signature_email,verifier,uploaded)
-					VALUES(?,?,?,?,?,?,?,?,?,?,1)`, newBlock, newRev, targetVolume, b.kind, b.idx, b.hash, b.size,
-					nullStr(b.sig), nullStr(b.email), nullStr(b.verf)); err != nil {
+				if err := store.AddCopiedBlock(context.TODO(), tx, newBlock, newRev, targetVolume, b); err != nil {
 					return "", err
 				}
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
-			signature_email,name_signature_email,node_hash_key,xattr,mime,content_key_packet,content_key_packet_sig,active_revision_id,
-			created,modified) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			id, targetVolume, parent, l.Type, name, hash, l.NodeKey, pass, passSig, sigEmail, nameSigEmail, hashKey,
-			nullStr(l.XAttr), nullStr(l.MIME), nullStr(l.ContentKeyPacket), keySig, revID, now, now); err != nil {
+		if err := store.AddCopiedLink(context.TODO(), tx, store.CopiedLink{ID: id, VolumeID: targetVolume, ParentID: parent, Type: l.Type,
+			Name: name, NameHash: hash, NodeKey: l.NodeKey, NodePass: pass, NodePassSig: passSig, SigEmail: sigEmail, NameSigEmail: nameSigEmail,
+			HashKey: hashKey, XAttr: nullStr(l.XAttr), MIME: nullStr(l.MIME), ContentKeyPacket: nullStr(l.ContentKeyPacket), ContentKeySig: keySig,
+			ActiveRevisionID: revID, Created: now}); err != nil {
 			return "", err
 		}
 		if isDocument(l) {
