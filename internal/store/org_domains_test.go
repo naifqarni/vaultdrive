@@ -103,3 +103,58 @@ func TestOrgDomains(t *testing.T) {
 		t.Fatalf("list after delete: %+v %v", list, err)
 	}
 }
+
+func TestOrgHomeUsed(t *testing.T) {
+	st := openTest(t)
+	ctx := System(context.Background(), "test")
+	q := st.With(ctx)
+	for _, s := range []string{
+		`INSERT INTO users(id, name, srp_salt, srp_verifier, key_salt, max_space, created) VALUES('u1','home-a','','','',0,5)`,
+		`INSERT INTO users(id, name, srp_salt, srp_verifier, key_salt, max_space, created, guest_of) VALUES('g1','home-g','','','',0,5,'o1')`,
+		`INSERT INTO org_domains(org_id, domain, verified, checked, check_error, created) VALUES('o1','one.example',1,0,'',0), ('o2','two.example',0,0,'',0)`,
+	} {
+		if _, err := q.ExecContext(ctx, s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	used := func(org string) (n int64) {
+		t.Helper()
+		if err := q.QueryRowContext(ctx, `SELECT home_used FROM org_domains WHERE org_id=?`, org).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	// A guest, a missing account and an unverified address don't count.
+	for _, c := range [][2]string{{"o1", "g1"}, {"o1", "nobody"}, {"o2", "u1"}} {
+		if ok, err := MarkOrgHomeUsed(cctx, q, c[0], c[1], 7); err != nil || ok {
+			t.Fatalf("%v = %v, %v", c, ok, err)
+		}
+	}
+	if used("o1") != 0 || used("o2") != 0 {
+		t.Fatal("marked too early")
+	}
+	if ok, err := MarkOrgHomeUsed(cctx, q, "o1", "u1", 7); err != nil || !ok || used("o1") != 7 {
+		t.Fatalf("first use = %v, %v", ok, err)
+	}
+	if ok, err := MarkOrgHomeUsed(ctx, q, "o1", "u1", 9); err != nil || ok || used("o1") != 7 {
+		t.Fatalf("second use = %v, %v", ok, err)
+	}
+	if err := SetOrgMainUntil(cctx, q, "o1", 100); err != nil {
+		t.Fatal(err)
+	}
+	var until int64
+	if err := q.QueryRowContext(ctx, `SELECT main_until FROM org_domains WHERE org_id='o1'`).Scan(&until); err != nil || until != 100 {
+		t.Fatalf("until = %d, %v", until, err)
+	}
+	if err := SetOrgMainUntil(ctx, q, "none", 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no address: %v", err)
+	}
+	if err := ResetOrgHomeUsed(cctx, q, "o1"); err != nil || used("o1") != 0 {
+		t.Fatalf("reset: %v", err)
+	}
+	if err := ResetOrgHomeUsed(ctx, q, "none"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reset none: %v", err)
+	}
+}
