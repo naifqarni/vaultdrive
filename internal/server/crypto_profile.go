@@ -132,7 +132,7 @@ func (s *Server) callerTenant(c *ctx) (string, error) {
 		var volumeOrg, owner string
 		volumeOrg, owner, err = store.PublicLinkVolumeOwner(context.TODO(), s.st.SystemQ("crypto profile: public link owner"), c.publicURL)
 		if errors.Is(err, store.ErrNotFound) {
-			err = nil // a link gone meanwhile: the server's profile
+			return "", nil // a link gone meanwhile: the server's profile
 		}
 		tenant = volumeOrg
 		if err == nil && tenant == "" {
