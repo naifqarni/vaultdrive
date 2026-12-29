@@ -19499,8 +19499,8 @@
 "Open source": [
 "مفتوح المصدر"
 ],
-"Check that the site in your browser's address bar ends in ${ value }.": [
-"تحقّق من أن الموقع في شريط عنوان المتصفح ينتهي بـ ${ value }."
+"Check that the site in your browser's address bar ends in ${ value }": [
+"تحقّق من أن الموقع في شريط عنوان المتصفح ينتهي بـ ${ value }"
 ],
 "Check the site in your browser's address bar.": [
 "تحقّق من الموقع في شريط عنوان المتصفح."

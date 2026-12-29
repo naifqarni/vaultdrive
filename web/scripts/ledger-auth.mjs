@@ -6,7 +6,7 @@
 //   - one footer on every page: "FSS · End-to-end encrypted", then Help (drive.<domain>/help) and
 //     Source code (/source, the AGPL notice), instead of "FSS. Privacy by default.";
 //   - under the card, lined up with its form, the address check: "Check that the site in your
-//     browser's address bar ends in .<BRAND_DOMAIN>." (the domain is fixed at build time);
+//     browser's address bar ends in .<BRAND_DOMAIN>" (no full stop; the domain is fixed at build time);
 //   - neutral grey hairlines and scrollbar, not the theme's slightly green ones;
 //   - sign-up in the same white card as sign-in, without Proton's marketing headline;
 //   - 44px fields, square-cornered (4px) buttons, a quiet back button, usernames and addresses left
