@@ -135,27 +135,25 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 		rep.expiredThrough, rep.expiredHashes = start, map[int64]string{}
 	}
 	var expiredHash string
-	if st.headSeq > 0 {
-		err = store.EachAuditEvent(ctx, db, store.AuditEventRange{Tenant: tenant, Through: st.headSeq}, func(e auditchain.Event) error {
-			v.Add(e)
-			rep.LastSeq = e.Seq
-			if expiring {
-				// Times count only as verified: up to the first event to be
-				// kept, while the chain checks out.
-				if e.Time >= cutoff || e.Seq > expireLimit || !v.OK() {
-					expiring = false
-				} else {
-					rep.expiredThrough, expiredHash = e.Seq, e.Hash
-					if (e.Seq-start)%pruneBatch == 0 {
-						rep.expiredHashes[e.Seq] = e.Hash
-					}
+	err = store.EachAuditEvent(ctx, db, store.AuditEventRange{Tenant: tenant, Through: st.headSeq}, func(e auditchain.Event) error {
+		v.Add(e)
+		rep.LastSeq = e.Seq
+		if expiring {
+			// Times count only as verified: up to the first event to be
+			// kept, while the chain checks out.
+			if e.Time >= cutoff || e.Seq > expireLimit || !v.OK() {
+				expiring = false
+			} else {
+				rep.expiredThrough, expiredHash = e.Seq, e.Hash
+				if (e.Seq-start)%pruneBatch == 0 {
+					rep.expiredHashes[e.Seq] = e.Hash
 				}
 			}
-			return nil
-		})
-		if err != nil {
-			return rep, false, err
 		}
+		return nil
+	})
+	if err != nil {
+		return rep, false, err
 	}
 	if rep.expiredThrough > start {
 		rep.expiredHashes[rep.expiredThrough] = expiredHash
@@ -382,10 +380,10 @@ func (s *Server) pruneAuditTenant(ctx context.Context, tenant string, cutoff int
 			return appendAuditTx(tx, auditRecord{tenant: tenant, at: now, user: "server", action: "audit.pruned",
 				target: "through=" + strconv.FormatInt(last, 10)})
 		})
-		removed += n
 		if err != nil {
 			return removed, err
 		}
+		removed += n
 		cur = last
 	}
 	return removed, nil

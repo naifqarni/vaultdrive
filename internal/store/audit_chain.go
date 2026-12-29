@@ -84,12 +84,13 @@ func AuditCheckpoints(ctx context.Context, q Querier, tenant string, through int
 }
 
 // AuditEventRange picks chained events of one tenant: those after seq
-// After, up to Through (0: to the end), and, when set, at or after Since
-// and at or before Until.
+// After, up to Through (or to the end with ToEnd: a Through of 0 picks
+// none), and, when set, at or after Since and at or before Until.
 type AuditEventRange struct {
 	Tenant       string
 	After        int64
 	Through      int64
+	ToEnd        bool
 	Since, Until *int64
 }
 
@@ -100,7 +101,7 @@ func EachAuditEvent(ctx context.Context, q Querier, r AuditEventRange, fn func(a
 	query := `SELECT seq,tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id,prev_hash,hash
 		FROM audit_events WHERE tenant_id=? AND seq>?`
 	args := []any{r.Tenant, max(r.After, 0)}
-	if r.Through > 0 {
+	if !r.ToEnd {
 		query, args = query+` AND seq<=?`, append(args, r.Through)
 	}
 	if r.Since != nil {

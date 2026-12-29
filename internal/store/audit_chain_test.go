@@ -45,7 +45,7 @@ func TestAuditChain(t *testing.T) {
 		t.Fatalf("by time: %v %v", seen, err)
 	}
 	seen = nil
-	if err := EachAuditEvent(ctx, q, AuditEventRange{Tenant: "t1", After: 2}, func(e auditchain.Event) error {
+	if err := EachAuditEvent(ctx, q, AuditEventRange{Tenant: "t1", After: 2, ToEnd: true}, func(e auditchain.Event) error {
 		seen = append(seen, e.Seq)
 		if e.PrevHash != "h"+string(rune('0'+e.Seq-1)) {
 			t.Errorf("event %d prev %q", e.Seq, e.PrevHash)
@@ -54,8 +54,14 @@ func TestAuditChain(t *testing.T) {
 	}); err != nil || len(seen) != 2 || seen[1] != 4 {
 		t.Fatalf("after 2: %v %v", seen, err)
 	}
+	if err := EachAuditEvent(ctx, q, AuditEventRange{Tenant: "t1"}, func(auditchain.Event) error {
+		t.Error("an empty range picked an event")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	stop := errors.New("stop")
-	if err := EachAuditEvent(ctx, q, AuditEventRange{Tenant: "t1"}, func(auditchain.Event) error { return stop }); !errors.Is(err, stop) {
+	if err := EachAuditEvent(ctx, q, AuditEventRange{Tenant: "t1", ToEnd: true}, func(auditchain.Event) error { return stop }); !errors.Is(err, stop) {
 		t.Fatalf("stop: %v", err)
 	}
 	if hh, err := AuditEventHash(ctx, q, "t1", 3); err != nil || hh != "h3" {
