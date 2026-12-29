@@ -52,6 +52,11 @@ func (s *Server) canDeleteAccount(userID string) error {
 		return nil
 	}
 	name, err := store.OrgName(ctx, s.st.DB, m.id)
+	if errors.Is(err, store.ErrNotFound) {
+		// A membership without its organization is broken data: a 500,
+		// logged, not a "not found" for the person.
+		return fmt.Errorf("organization %s of a membership is missing", m.id)
+	}
 	if err != nil {
 		return err
 	}
