@@ -56,6 +56,15 @@ func TestAccountSecurityKeys(t *testing.T) {
 	if ok, err := AdvanceSignCount(cctx, q, "u1", "c2", 0); err != nil || !ok {
 		t.Fatalf("key without a counter: %v %v", ok, err)
 	}
+	if ok, err := AdvanceSignCount(cctx, q, "u1", "c1", 0); err != nil || ok {
+		t.Fatalf("a 0 overwrote a counter: %v %v", ok, err)
+	}
+	if ok, err := AdvanceSignCount(cctx, q, "u1", "c1", 1<<31+5); err != nil || !ok {
+		t.Fatalf("counter past 2^31: %v %v", ok, err)
+	}
+	if _, c, _ := SecurityKeyForAssertion(ctx, q, "u1", "c1"); c != 1<<31+5 {
+		t.Fatalf("stored counter: %d", c)
+	}
 	if ok, err := AdvanceSignCount(cctx, q, "u1", "c9", 5); err != nil || ok {
 		t.Fatalf("someone else's key: %v %v", ok, err)
 	}

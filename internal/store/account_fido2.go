@@ -74,10 +74,12 @@ func SecurityKeyForAssertion(ctx context.Context, q Querier, userID, id string) 
 }
 
 // AdvanceSignCount stores a security key's new signature counter, only if
-// it grows (or the key keeps no counter, 0). It reports whether it did: of
-// two answers with the same counter, only one gets through.
+// it grows, or if the key keeps no counter (0, stored and new). It reports
+// whether it did: of two answers with the same non-zero counter, only one
+// gets through, and a 0 never overwrites a counter another answer just
+// stored. Keys without a counter rely on single-use challenges alone.
 func AdvanceSignCount(ctx context.Context, q Querier, userID, id string, signCount uint32) (bool, error) {
-	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE fido2_keys SET sign_count=?1 WHERE id=?2 AND user_id=?3 AND (sign_count<?1 OR ?1=0)`,
+	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE fido2_keys SET sign_count=?1 WHERE id=?2 AND user_id=?3 AND (sign_count<?1 OR (?1=0 AND sign_count=0))`,
 		int64(signCount), id, userID)
 	if err != nil {
 		return false, err
