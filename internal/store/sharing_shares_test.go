@@ -15,10 +15,11 @@ func TestSharingShares(t *testing.T) {
 		`INSERT INTO users(id, name, srp_salt, srp_verifier, key_salt, max_space, created, tenant_id) VALUES
 			('own','own','','','',0,0,'o1'), ('ed','ed','','','',0,0,'o1')`,
 		`INSERT INTO volumes(id, user_id, share_id, state, created, modified) VALUES('v1','own','root',1,0,0)`,
+		`INSERT INTO volumes(id, user_id, share_id, state, created, modified, org_id, name) VALUES('vd','own','dr',1,0,0,'o1','Team')`,
 		`INSERT INTO links(id, volume_id, type, state, name, node_key, node_passphrase, node_passphrase_sig, created, modified) VALUES
-			('l0','v1',1,1,'n','k','p','s',0,0), ('l1','v1',2,1,'n','k','p','s',0,0), ('l2','v1',1,2,'n','k','p','s',0,0)`,
+			('l0','v1',1,1,'n','k','p','s',0,0), ('ld','vd',1,1,'n','k','p','s',0,0), ('l1','v1',2,1,'n','k','p','s',0,0), ('l2','v1',1,2,'n','k','p','s',0,0)`,
 		`INSERT INTO shares(id, volume_id, type, link_id, creator, address_id, address_key_id, key, passphrase, passphrase_sig, created, editors_can_share) VALUES
-			('root','v1',1,'l0','c@x','a','k','k','p','p',0,0), ('s2','v1',2,'l2','c@x','a','k','k','p','p',2,0)`,
+			('root','v1',1,'l0','c@x','a','k','k','p','p',0,0), ('dr','vd',1,'ld','c@x','a','k','k','p','p',0,0), ('s2','v1',2,'l2','c@x','a','k','k','p','p',2,0)`,
 	} {
 		if _, err := q.ExecContext(ctx, s); err != nil {
 			t.Fatalf("%s: %v", s, err)
@@ -41,6 +42,9 @@ func TestSharingShares(t *testing.T) {
 	}
 	if r, err := GetManagedShare(ctx, q, "s1", 2); err != nil || r.OwnerID != "own" || r.LinkType != 2 || r.LinkID != "l1" {
 		t.Fatalf("managed: %+v %v", r, err)
+	}
+	if r, err := GetManagedShare(ctx, q, "dr", 2); err != nil || r.VolumeID != "vd" || r.LinkID != "ld" {
+		t.Fatalf("a shared drive's main share has members: %+v %v", r, err)
 	}
 	if _, err := GetManagedShare(ctx, q, "root", 2); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a personal volume's main share has no members: %v", err)
