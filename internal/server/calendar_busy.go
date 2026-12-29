@@ -105,7 +105,7 @@ func (s *Server) busyTarget(c *ctx, email string) (userID string, ok bool, err e
 		return "", false, err
 	}
 	if len(owners) != 1 {
-		return "", false, nil // not hosted here, or more than one account holds it: whose would be a guess
+		return "", false, nil // not hosted here (addresses are unique, case ignored; more than one would be a guess)
 	}
 	userID = owners[0]
 	if g, err := guestHost(q, userID); err != nil || g != "" {
