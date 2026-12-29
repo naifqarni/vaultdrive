@@ -115,7 +115,9 @@ func SetUserSnapshot(ctx context.Context, q Querier, userID string, s UserSnapsh
 	return err
 }
 
-// ShareSelect picks shares: every field set narrows the choice.
+// ShareSelect picks shares: every field set narrows the choice. An empty
+// field does not narrow it, so callers pass only IDs they have checked
+// (an empty selection still picks no share).
 type ShareSelect struct {
 	VolumeID, LinkID string
 	NotRoot          bool   // leave out volumes' root shares
