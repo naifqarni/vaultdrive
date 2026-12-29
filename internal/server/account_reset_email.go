@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -123,18 +124,19 @@ func (s *Server) resetEmailOf(q querier, userID string) (string, error) {
 // text message): it is open, not disabled, not blocked (resetBlockedReason),
 // and its owner opted in with their password (optInKey).
 func (s *Server) resettable(q querier, userID, optInKey string) (bool, error) {
-	var suspended, scimSuspended int
-	var name, closedOrg string
-	if err := q.QueryRow(`SELECT suspended, scim_suspended, name, closed_org FROM users WHERE id=?`, userID).Scan(&suspended, &scimSuspended, &name, &closedOrg); err != nil {
-		return false, ignoreNoRows(err)
+	cx := context.TODO()
+	r, err := store.GetResetStanding(cx, q, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
 	}
 	// A closed account (an organization removed it, org_members.go
 	// deleteMember) must not open again, nor a disabled member's.
-	if suspended != 0 || scimSuspended != 0 || closedOrg != "" || name == "deleted-"+userID {
+	if r.Suspended != 0 || r.SCIMSuspended != 0 || r.ClosedOrg != "" || r.Name == "deleted-"+userID {
 		return false, nil
 	}
-	var disabled int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND state=0`, userID).Scan(&disabled); err != nil || disabled > 0 {
+	if disabled, err := store.DisabledMemberships(cx, q, userID); err != nil || disabled > 0 {
 		return false, err
 	}
 	if ok, err := resetOptedIn(q, userID, optInKey); err != nil || !ok {
@@ -156,8 +158,9 @@ func (s *Server) resetBlockedReason(q querier, userID string) (string, error) {
 	if refused, err := s.passwordRefusedBySSO(q, userID); err != nil || refused {
 		return "Your organization requires single sign-on. Ask your administrator to recover your account", err
 	}
-	var managed int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND private=0`, userID).Scan(&managed); err != nil {
+	cx := context.TODO()
+	managed, err := store.ManagedMemberships(cx, q, userID)
+	if err != nil {
 		return "", err
 	}
 	if managed > 0 {
@@ -167,10 +170,8 @@ func (s *Server) resetBlockedReason(q querier, userID string) (string, error) {
 	// members; every account is the owner of its own one) holds the
 	// organization's key: a reset would leave it locked under the old keys,
 	// and a mailbox would be enough to take over the organization.
-	var admin int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members m JOIN organizations o ON o.id=m.org_id
-		WHERE m.user_id=? AND (m.role=? OR m.owner=1)
-		AND (COALESCE(o.private_key,'')<>'' OR (SELECT COUNT(*) FROM org_members x WHERE x.org_id=o.id)>1)`, userID, memberRoleAdmin).Scan(&admin); err != nil {
+	admin, err := store.KeyHoldingAdminships(cx, q, userID, memberRoleAdmin)
+	if err != nil {
 		return "", err
 	}
 	if admin > 0 {
@@ -187,10 +188,11 @@ func (s *Server) resetBlockedReason(q querier, userID string) (string, error) {
 // organization has it off unless it turned it on). It reads through q, so
 // that it works inside resetKeys' transaction.
 func resetByCodeDisabledByOrg(q querier, userID string) (bool, error) {
-	var orgID, raw string
-	err := q.QueryRow(`SELECT o.id, o.settings FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?`, userID).Scan(&orgID, &raw)
-	if err != nil {
-		return false, ignoreNoRows(err)
+	orgID, raw, err := store.MemberOrgSettings(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
 	}
 	var settings map[string]any
 	json.Unmarshal([]byte(raw), &settings)
@@ -207,9 +209,11 @@ func resetByCodeDisabledByOrg(q querier, userID string) (bool, error) {
 // stored Email.Reset alone may come from a version that had no reset by
 // email, and does not count.
 func resetOptedIn(q querier, userID, key string) (bool, error) {
-	var raw string
-	if err := q.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw); err != nil {
-		return false, ignoreNoRows(err)
+	raw, err := store.UserSettingsData(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
 	}
 	var saved map[string]any
 	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
@@ -277,8 +281,8 @@ func (s *Server) resetCodeHash(userID, addr string, srpSalt []byte, code string)
 // resetCodeBinding is what a code is bound to now (resetCodeHash): the
 // password's salt and verifier, so that any password change voids it.
 func resetCodeBinding(q querier, userID string) ([]byte, error) {
-	var salt, verifier []byte
-	if err := q.QueryRow(`SELECT srp_salt, srp_verifier FROM users WHERE id=?`, userID).Scan(&salt, &verifier); err != nil {
+	salt, verifier, err := store.UserSRP(context.TODO(), q, userID)
+	if err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(append(append([]byte{}, salt...), verifier...))
@@ -393,9 +397,8 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	now := time.Now()
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO password_reset_codes(user_id,code_hash,expires,attempts,created,channel) VALUES(?,?,?,0,?,?)
-		ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, attempts=0, created=excluded.created, channel=excluded.channel`,
-		userID, s.resetCodeHash(userID, resetBinding(channel, dest), salt, code), now.Add(resetCodeTTL).Unix(), now.Unix(), channel); err != nil {
+	if err := store.SetResetCode(c.Context(), s.st.DB, userID, s.resetCodeHash(userID, resetBinding(channel, dest), salt, code),
+		now.Add(resetCodeTTL).Unix(), now.Unix(), channel); err != nil {
 		return nil, err
 	}
 	brand := s.brand()
@@ -453,10 +456,8 @@ func (s *Server) checkResetCode(c *ctx, username, code string) (string, string, 
 	}
 	// The try is taken before the code is compared, so parallel guesses
 	// can't get more than resetCodeAttempts.
-	var hash, channel string
-	err = s.st.DB.QueryRowContext(c.Context(), `UPDATE password_reset_codes SET attempts=attempts+1
-		WHERE user_id=? AND attempts<? AND expires>=? RETURNING code_hash, channel`, userID, resetCodeAttempts, time.Now().Unix()).Scan(&hash, &channel)
-	if errors.Is(err, sql.ErrNoRows) {
+	hash, channel, err := store.TakeResetCodeTry(c.Context(), s.st.DB, userID, resetCodeAttempts, time.Now().Unix())
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", wrong
 	} else if err != nil {
 		return "", "", err
@@ -473,7 +474,7 @@ func (s *Server) checkResetCode(c *ctx, username, code string) (string, string, 
 		return "", "", wrong
 	}
 	// A right code gives its try back, and clears the account's counters.
-	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE password_reset_codes SET attempts=attempts-1 WHERE user_id=? AND attempts>0`, userID); err != nil {
+	if err := store.GiveResetCodeTryBack(c.Context(), s.st.DB, userID); err != nil {
 		return "", "", err
 	}
 	s.succeededAll(limits)
@@ -540,18 +541,13 @@ func (s *Server) validateResetCode(c *ctx) (J, error) {
 // to open it: its fingerprint, whether it is active, and the recovery file
 // secret.
 func (s *Server) resetUserKeysJSON(q querier, userID string) ([]J, error) {
-	rows, err := q.Query(`SELECT id, private_key, is_primary, active FROM user_keys WHERE user_id=? ORDER BY active DESC, is_primary DESC`, userID)
+	stored, err := store.ResetUserKeys(context.TODO(), q, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	keys := []J{}
-	for rows.Next() {
-		var id, pk string
-		var primary, active int
-		if err := rows.Scan(&id, &pk, &primary, &active); err != nil {
-			return nil, err
-		}
+	for _, k := range stored {
+		id, pk, primary, active := k.ID, k.PrivateKey, k.Primary, k.Active
 		fp := ""
 		if info, err := cryptocompat.InspectKey(pk); err == nil {
 			fp = info.Fingerprint
@@ -559,33 +555,22 @@ func (s *Server) resetUserKeysJSON(q querier, userID string) ([]J, error) {
 		keys = append(keys, J{"ID": id, "Version": 3, "Primary": primary, "Active": active, "PrivateKey": pk, "Fingerprint": fp,
 			"RecoverySecret": nil, "RecoverySecretSignature": nil})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
 	return keys, s.addRecoverySecrets(userID, keys)
 }
 
 // resetSessionsJSON lists the account's sessions, so the reset page can
 // suggest resetting from one of them, which loses no data.
 func (s *Server) resetSessionsJSON(c *ctx, userID string) ([]J, error) {
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.created, COALESCE(i.app_version,'') FROM sessions s
-		LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? AND COALESCE(i.by_admin,0)=0 ORDER BY s.created`, userID)
+	starts, err := store.OwnSessionStarts(c.Context(), s.st.DB, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		var created int64
-		var appVersion string
-		if err := rows.Scan(&created, &appVersion); err != nil {
-			return nil, err
-		}
-		_, name := clientName(s.brand(), appVersion)
-		out = append(out, J{"CreateTime": created, "LocalizedClientName": name})
+	for _, st := range starts {
+		_, name := clientName(s.brand(), st.AppVersion)
+		out = append(out, J{"CreateTime": st.Created, "LocalizedClientName": name})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // resetKeys sets a new password with a reset code: a new primary user key,
@@ -624,12 +609,13 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 	var mails []int64
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		mails = nil
-		if err := tx.QueryRow(`SELECT channel FROM password_reset_codes WHERE user_id=?`, userID).Scan(&channel); errors.Is(err, sql.ErrNoRows) {
+		cx := context.TODO()
+		var err error
+		if channel, err = store.ResetCodeChannel(cx, tx, userID); errors.Is(err, store.ErrNotFound) {
 			return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The code is wrong or no longer valid")
 		} else if err != nil {
 			return err
 		}
-		var err error
 		if recovery, err = s.resetDestOf(tx, userID, channel); err != nil {
 			return err
 		} else if recovery == "" {
@@ -640,12 +626,12 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 			return err
 		}
 		// The code is used up with the reset, or not at all.
-		res, err := tx.Exec(`DELETE FROM password_reset_codes WHERE user_id=? AND channel=? AND code_hash=? AND expires>=? AND attempts<=?`,
-			userID, channel, s.resetCodeHash(userID, resetBinding(channel, recovery), oldSalt, req.Token), time.Now().Unix(), resetCodeAttempts)
+		spent, err := store.SpendResetCode(cx, tx, userID, channel,
+			s.resetCodeHash(userID, resetBinding(channel, recovery), oldSalt, req.Token), time.Now().Unix(), resetCodeAttempts)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		if !spent {
 			return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The code is wrong or no longer valid")
 		}
 		if version == 6 {
@@ -657,21 +643,8 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 			return err
 		}
 		// Every address gets a new key.
-		rows, err := tx.Query(`SELECT id FROM addresses WHERE user_id=?`, userID)
+		addrs, err := store.UserAddressIDsInOrder(cx, tx, userID)
 		if err != nil {
-			return err
-		}
-		var addrs []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			addrs = append(addrs, id)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		given := map[string]bool{}
@@ -684,19 +657,7 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 			}
 		}
 		// The old keys stay, inactive, locked with the old password.
-		if _, err := tx.Exec(`UPDATE user_keys SET old_key_salt=(SELECT key_salt FROM users WHERE id=?), active=0, is_primary=0
-			WHERE user_id=? AND active=1`, userID, userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary,key_version,active) VALUES(?,?,?,1,?,1)`,
-			store.NewID(), userID, req.PrimaryKey, version); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO inactive_address_keys(key_id, by_reset) SELECT k.id, 1 FROM address_keys k JOIN addresses a ON a.id=k.address_id
-			WHERE a.user_id=? AND k.id NOT IN (SELECT key_id FROM inactive_address_keys)`, userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE address_keys SET is_primary=0 WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`, userID); err != nil {
+		if err := store.ReplaceKeysForReset(cx, tx, userID, store.NewID(), req.PrimaryKey, version); err != nil {
 			return err
 		}
 		for _, ak := range req.AddressKeys {
@@ -708,20 +669,19 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 		if err := s.recordSetupSKLs(tx, req.AddressKeys); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE users SET key_salt=?, srp_salt=?, srp_verifier=? WHERE id=?`, req.KeySalt, salt, verifier, userID); err != nil {
+		if err := store.SetUserPassword(cx, tx, userID, req.KeySalt, salt, verifier); err != nil {
 			return err
 		}
 		if err := markMnemonicOutdated(tx, userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM session_recovery WHERE user_id=?`, userID); err != nil {
+		if err := store.DeleteSessionRecovery(cx, tx, userID); err != nil {
 			return err
 		}
 		// A request to let the organization manage the account holds copies
 		// of the old keys only: it waits for the member again (as after a new
 		// key, keys_pqc.go createUserKey).
-		if _, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=NULL, activation_token=NULL
-			WHERE state=? AND member_id IN (SELECT id FROM org_members WHERE user_id=?)`, unprivPending, unprivReady, userID); err != nil {
+		if err := store.ResetUnprivatizations(cx, tx, userID, unprivReady, unprivPending); err != nil {
 			return err
 		}
 		// Whoever was signed in, with the old password or a stolen session, is
@@ -729,7 +689,7 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 		if err := endUserSessionsTx(tx, userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE volumes SET locked=1 WHERE user_id=? AND org_id='' AND state=1`, userID); err != nil {
+		if err := store.LockPersonalVolumes(cx, tx, userID); err != nil {
 			return err
 		}
 		if err := resetDelegatedAccessesTx(tx, userID); err != nil {
@@ -738,8 +698,8 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 		if err := addUserEvent(tx, userID, userEventUser); err != nil {
 			return err
 		}
-		tenant := ""
-		if err := tx.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant); err != nil {
+		tenant, err := store.TenantOf(cx, tx, userID)
+		if err != nil {
 			return err
 		}
 		action := "account.password_reset_email"
@@ -784,24 +744,15 @@ func (s *Server) resetDoneMails(tx *sql.Tx, userID, channel, recovery, base stri
 	if recovery != "" {
 		to = append(to, recovery)
 	}
-	rows, err := tx.Query(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
+	emails, err := store.UserEmailsInOrder(context.TODO(), tx, userID)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var e string
-		if err := rows.Scan(&e); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for _, e := range emails {
 		// Addresses on this server's own domain receive no mail (notify.go).
 		if e = normEmail(publicEmail(e)); e != recovery && s.outsideAddress(e, base) {
 			to = append(to, e)
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	brand := s.brand()
 	var ids []int64
