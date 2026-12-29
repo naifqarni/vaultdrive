@@ -19,7 +19,7 @@ func TestOrgReportsAndLookups(t *testing.T) {
 		`INSERT INTO org_members(id, org_id, role, private, state, owner, created, invite_email, invite_max_space) VALUES('m2','o1',1,0,0,0,2,'new@o1',7)`,
 		`INSERT INTO sessions(uid, user_id, access_hash, refresh_hash, access_expires, created, rotated_at) VALUES('s1','u1','h','r',0,10,20), ('s2','u1','h2','r2',0,15,0)`,
 		`INSERT INTO totp(user_id, secret) VALUES('u1','x')`,
-		`INSERT INTO org_domains(org_id, domain, created, verified) VALUES('o1','o1.example',0,1)`,
+		`INSERT INTO org_domains(org_id, domain, created, verified) VALUES('o1','o1.example',0,1), ('o3','lapsed.example',0,0)`,
 		`INSERT INTO volumes(id, user_id, share_id, state, created, modified) VALUES('v1','u1','s1',1,0,0)`,
 		`INSERT INTO shares(id, volume_id, type, link_id, creator, address_id, address_key_id, key, passphrase, passphrase_sig, created) VALUES('sh','v1',1,'l1','a@o1','a','k','k','p','p',1)`,
 		`INSERT INTO share_urls(id, share_id, token, creator_email, permissions, flags, url_password_salt, share_password_salt, srp_verifier, srp_modulus_id, share_passphrase_key_packet, password, created, num_accesses)
@@ -61,6 +61,9 @@ func TestOrgReportsAndLookups(t *testing.T) {
 	}
 	if d, err := OrgVerifiedDomain(ctx, q, "o2"); err != nil || d != "" {
 		t.Fatalf("no domain: %q %v", d, err)
+	}
+	if d, err := OrgVerifiedDomain(ctx, q, "o3"); err != nil || d != "" {
+		t.Fatalf("unverified domain used: %q %v", d, err)
 	}
 	if id, err := SSOAddressOf(ctx, q, "u1", "a@o1"); err != nil || id != "a1" {
 		t.Fatalf("sso address: %q %v", id, err)
