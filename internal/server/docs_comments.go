@@ -155,6 +155,7 @@ func (s *Server) listThreads(c *ctx) (J, error) {
 	}
 	return J{"CommentThreads": ids}, nil
 }
+
 func (s *Server) createThread(c *ctx) (J, error) {
 	d, err := c.document(permWrite)
 	if err != nil {
