@@ -138,7 +138,7 @@ func UserOrgVolumes(ctx context.Context, q Querier, orgID, userID string) ([]Mem
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MemberOrgVolume
+	out := []MemberOrgVolume{}
 	for rows.Next() {
 		var v MemberOrgVolume
 		if err := rows.Scan(&v.ShareID, &v.VolumeID, &v.Name, &v.Created, &v.RootID, &v.Holder, &v.Permissions); err != nil {
@@ -159,7 +159,7 @@ func OrgVolumeNames(ctx context.Context, q Querier, orgID string) ([]NamedVolume
 		return nil, err
 	}
 	defer rows.Close()
-	var out []NamedVolume
+	out := []NamedVolume{}
 	for rows.Next() {
 		var v NamedVolume
 		if err := rows.Scan(&v.ID, &v.Name); err != nil {

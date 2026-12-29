@@ -58,7 +58,7 @@ func UserAuthDevices(ctx context.Context, q Querier, userID string) ([]AuthDevic
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AuthDevice
+	out := []AuthDevice{}
 	for rows.Next() {
 		d, err := scanAuthDevice(rows)
 		if err != nil {
@@ -193,7 +193,7 @@ func OrgAuthDevicesIn(ctx context.Context, q Querier, orgID string, state int) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MemberAuthDevice
+	out := []MemberAuthDevice{}
 	for rows.Next() {
 		var m MemberAuthDevice
 		if m.AuthDevice, err = scanAuthDevice(rows, &m.MemberID); err != nil {

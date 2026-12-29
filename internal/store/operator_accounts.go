@@ -72,7 +72,7 @@ func OperatorUsers(ctx context.Context, q Querier, raw, pattern string, limit, o
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []OperatorUser
+	out := []OperatorUser{}
 	for rows.Next() {
 		var u OperatorUser
 		if err := rows.Scan(&u.ID, &u.Name, &u.MaxSpace, &u.Created, &u.Suspended, &u.Email, &u.Used, &u.OrgID, &u.OrgName, &u.Role,
@@ -184,7 +184,7 @@ func OperatorAuditEvents(ctx context.Context, q Querier, raw, prefix, pattern st
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []OperatorAuditEvent
+	out := []OperatorAuditEvent{}
 	for rows.Next() {
 		var e OperatorAuditEvent
 		if err := rows.Scan(&e.ID, &e.Time, &e.Tenant, &e.Org, &e.Actor, &e.ActorName, &e.Action, &e.Target, &e.ClientIP, &e.RequestID); err != nil {

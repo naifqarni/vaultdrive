@@ -480,8 +480,12 @@ func TestMirrorHungStore(t *testing.T) {
 // timeout, and is then passed over for a while.
 func TestMirrorStuckStore(t *testing.T) {
 	a, b := blobtest.NewFaulty(newDir(t)), blobtest.NewFaulty(newDir(t))
+	// The timeouts bound the healthy store b as well: 20 ms was too little for
+	// b's own write on a busy CI runner ("secondary store: context deadline
+	// exceeded"). 250 ms still leaves the stuck store's cost far below the
+	// limits checked here.
 	m := blobstore.NewMirror(a, b, blobstore.MirrorOptions{DegradedWrites: true,
-		WriteTimeout: 20 * time.Millisecond, OpenTimeout: 20 * time.Millisecond})
+		WriteTimeout: 250 * time.Millisecond, OpenTimeout: 250 * time.Millisecond})
 	data := []byte("block")
 	put(t, m, "x", data)
 	a.Stick()

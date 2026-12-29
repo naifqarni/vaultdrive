@@ -21,7 +21,7 @@ func SKLKeys(ctx context.Context, q Querier, addressID string) ([]SKLKey, error)
 		return nil, err
 	}
 	defer rows.Close()
-	var keys []SKLKey
+	keys := []SKLKey{}
 	for rows.Next() {
 		var k SKLKey
 		if err := rows.Scan(&k.ID, &k.PublicKey, &k.Primary, &k.Active, &k.Version, &k.Flags); err != nil {
@@ -77,7 +77,7 @@ func SKLsAfter(ctx context.Context, q Querier, addressID string, after int64, li
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SKL
+	out := []SKL{}
 	for rows.Next() {
 		l, err := scanSKL(rows)
 		if err != nil {

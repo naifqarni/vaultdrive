@@ -132,7 +132,7 @@ func ActiveLinkShares(ctx context.Context, q Querier, volumeID string, typ int) 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []LinkShareRow
+	out := []LinkShareRow{}
 	for rows.Next() {
 		var r LinkShareRow
 		if err := rows.Scan(&r.ID, &r.LinkID); err != nil {

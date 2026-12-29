@@ -18,7 +18,7 @@ func SecurityKeys(ctx context.Context, q Querier, userID string) ([]SecurityKey,
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SecurityKey
+	out := []SecurityKey{}
 	for rows.Next() {
 		var k SecurityKey
 		if err := rows.Scan(&k.ID, &k.Name, &k.Format); err != nil {

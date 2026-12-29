@@ -264,7 +264,7 @@ var tablesCache = newStmtCache(4<<20, func(v []string) int { return 16 * len(v) 
 func scopedTablesOf(q string) []string { return tablesCache.get(q, findScopedTables) }
 
 func findScopedTables(q string) []string {
-	var out []string
+	out := []string{}
 	for _, w := range reWord.FindAllString(q, -1) {
 		t := strings.ToLower(w)
 		if _, ok := ScopedTables[t]; ok && !slices.Contains(out, t) {

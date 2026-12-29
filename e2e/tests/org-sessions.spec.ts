@@ -189,6 +189,9 @@ test('at the limit, the person signs out one browser from the page', async ({ br
     await expect(a.locator('#username')).toBeVisible({ timeout: 30_000 });
     await b.getByRole('button', { name: /^Continue to/ }).click();
     await expect(b.getByRole('heading', { name: 'Session limit reached' })).toHaveCount(0, { timeout: 30_000 });
+    // Let the app it continues to finish signing in (the fork is pulled on the way) before going
+    // elsewhere: a navigation started mid-way aborts, and leaves this browser on the sign-in page.
+    await signedIn(b);
 
     // The account's language is Arabic (the page follows it once signed in).
     await b.goto(`${accountURL}/u/0/drive/language-time`);

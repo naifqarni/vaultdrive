@@ -186,7 +186,7 @@ func SCIMEntries(ctx context.Context, q Querier, orgID string, f SCIMEntryFilter
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []SCIMEntry
+	out := []SCIMEntry{}
 	for rows.Next() {
 		e, err := scanSCIMEntry(rows)
 		if err != nil {
@@ -215,7 +215,7 @@ func SCIMCandidates(ctx context.Context, q Querier, orgID string) ([]SCIMCandida
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SCIMCandidate
+	out := []SCIMCandidate{}
 	for rows.Next() {
 		var c SCIMCandidate
 		if err := rows.Scan(&c.Email, &c.Name, &c.Suspended); err != nil {

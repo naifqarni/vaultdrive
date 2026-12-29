@@ -43,7 +43,7 @@ func calendarMemberList(ctx context.Context, q Querier, query string, args ...an
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*CalendarMember
+	out := []*CalendarMember{}
 	for rows.Next() {
 		m, err := scanCalendarMember(rows)
 		if err != nil {
@@ -178,7 +178,7 @@ func UserCalendarIDs(ctx context.Context, q Querier, userID string) ([]string, e
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []string
+	ids := []string{}
 	for rows.Next() {
 		var id string
 		var created int64

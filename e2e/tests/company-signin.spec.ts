@@ -650,15 +650,24 @@ test('f. on the organization\'s own address the sign-in page offers single sign-
             await r.context.close();
         }
     } finally {
-        // The next test signs in on the main address, and uses a session made there: the operator
-        // removes the address again (which every node stops using at once).
+        // The next test signs in on the main address: the operator removes the address again
+        // (which every node stops using at once).
         await operator('DELETE', `/api/organizations/${orgID}/domain`);
     }
 });
 
 test('g. staff disabled and signed out in the provider lose their open session and cannot sign in', async () => {
+    // A session of its own: the staff member's sign-in on the organization's address (f) switched
+    // the organization to its own address only, which ended the sessions on the main address,
+    // staffSession's included (signInRefusal, PR 522).
+    await staffSession.context.close();
+    staffSession = await staffSignIn();
     const { page } = staffSession;
-    await page.goto(hostUrl('drive'));
+    const device = page.getByRole('button', { name: 'Use backup password instead' });
+    await expect(device).toBeVisible({ timeout: 60_000 });
+    await device.click();
+    await page.locator('input[type=password]').first().fill(staff.backup);
+    await page.keyboard.press('Enter');
     await inDrive(page);
     await expect(row(page, fileName)).toBeVisible({ timeout: 60_000 });
 

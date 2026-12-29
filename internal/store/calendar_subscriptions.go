@@ -71,7 +71,7 @@ func DueSubscriptions(ctx context.Context, q Querier, now int64, limit int) ([]D
 		return nil, err
 	}
 	defer rows.Close()
-	var out []DueSubscription
+	out := []DueSubscription{}
 	for rows.Next() {
 		var d DueSubscription
 		if err := rows.Scan(&d.CalendarID, &d.NextSync); err != nil {

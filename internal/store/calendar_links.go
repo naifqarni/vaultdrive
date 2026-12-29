@@ -54,7 +54,7 @@ func CalendarLinks(ctx context.Context, q Querier, calendarID string) ([]*Calend
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*CalendarLink
+	out := []*CalendarLink{}
 	for rows.Next() {
 		u, err := scanCalendarLink(rows)
 		if err != nil {

@@ -109,7 +109,7 @@ func DocComments(ctx context.Context, q Querier, threadID string) ([]*DocComment
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*DocComment
+	out := []*DocComment{}
 	for rows.Next() {
 		c, err := scanDocComment(rows)
 		if err != nil {

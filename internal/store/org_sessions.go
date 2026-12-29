@@ -94,7 +94,7 @@ func AccountSessions(ctx context.Context, q Querier, userID string) ([]AccountSe
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AccountSession
+	out := []AccountSession{}
 	for rows.Next() {
 		var a AccountSession
 		if err := rows.Scan(&a.UID, &a.Created, &a.LastSeen, &a.Rotated, &a.Parent, &a.AppVersion); err != nil {

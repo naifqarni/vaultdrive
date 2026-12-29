@@ -34,7 +34,7 @@ func DetachableAddresses(ctx context.Context, q Querier, userID string) ([]Addre
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AddressOf
+	out := []AddressOf{}
 	for rows.Next() {
 		var a AddressOf
 		if err := rows.Scan(&a.ID, &a.Email, &a.Unvouched); err != nil {
@@ -73,7 +73,7 @@ func UserAddressKeyTokens(ctx context.Context, q Querier, userID string) ([]IDTo
 		return nil, err
 	}
 	defer rows.Close()
-	var out []IDToken
+	out := []IDToken{}
 	for rows.Next() {
 		var t IDToken
 		if err := rows.Scan(&t.ID, &t.Token); err != nil {

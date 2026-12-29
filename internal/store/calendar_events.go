@@ -58,7 +58,7 @@ func calendarEventList(ctx context.Context, q Querier, query string, args ...any
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*CalendarEvent
+	out := []*CalendarEvent{}
 	for rows.Next() {
 		e, err := scanCalendarEvent(rows)
 		if err != nil {
@@ -248,7 +248,7 @@ func CalendarModelEntries(ctx context.Context, q Querier, calendarID string, sin
 		return nil, err
 	}
 	defer rows.Close()
-	var out []CalendarModelEntry
+	out := []CalendarModelEntry{}
 	for rows.Next() {
 		var e CalendarModelEntry
 		if err := rows.Scan(&e.ID, &e.Kind, &e.ObjectID, &e.Action, &e.MemberID); err != nil {

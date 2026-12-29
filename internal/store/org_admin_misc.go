@@ -40,7 +40,7 @@ func SearchOrgMembers(ctx context.Context, q Querier, orgID, pattern string, lim
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MemberSummary
+	out := []MemberSummary{}
 	for rows.Next() {
 		var m MemberSummary
 		if err := rows.Scan(&m.ID, &m.Name, &m.Email); err != nil {

@@ -115,7 +115,7 @@ func MemberShareRoots(ctx context.Context, q Querier, userID, volumeID string) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ShareRoot
+	out := []ShareRoot{}
 	for rows.Next() {
 		var r ShareRoot
 		if err := rows.Scan(&r.LinkID, &r.ShareID, &r.Perms); err != nil {

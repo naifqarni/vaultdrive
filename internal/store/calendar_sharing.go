@@ -46,7 +46,7 @@ func calendarInvitations(ctx context.Context, q Querier, where string, args ...a
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*CalendarInvitation
+	out := []*CalendarInvitation{}
 	for rows.Next() {
 		v, err := scanCalendarInvitation(rows)
 		if err != nil {

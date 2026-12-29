@@ -123,7 +123,7 @@ func OfficeMembers(ctx context.Context, q Querier, volumeID, linkID string) ([]O
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OfficeMember
+	out := []OfficeMember{}
 	for rows.Next() {
 		var m OfficeMember
 		var w int
@@ -144,7 +144,7 @@ func OfficeLogAfter(ctx context.Context, q Querier, volumeID, linkID string, seq
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OfficeLogEntry
+	out := []OfficeLogEntry{}
 	for rows.Next() {
 		var e OfficeLogEntry
 		if err := rows.Scan(&e.Seq, &e.From, &e.D); err != nil {
@@ -228,7 +228,7 @@ func StaleOfficeMembers(ctx context.Context, q Querier, before int64) ([]OfficeM
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OfficeMemberKey
+	out := []OfficeMemberKey{}
 	for rows.Next() {
 		var k OfficeMemberKey
 		if err := rows.Scan(&k.VolumeID, &k.LinkID, &k.ID); err != nil {
@@ -266,7 +266,7 @@ func EmptyOfficeRooms(ctx context.Context, q Querier, before int64) ([]OfficeRoo
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OfficeRoomKey
+	out := []OfficeRoomKey{}
 	for rows.Next() {
 		var k OfficeRoomKey
 		if err := rows.Scan(&k.VolumeID, &k.LinkID); err != nil {

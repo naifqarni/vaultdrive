@@ -65,7 +65,7 @@ func AddressKeysOffByReset(ctx context.Context, q Querier, userID string) ([]Res
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ResetAddressKey
+	out := []ResetAddressKey{}
 	for rows.Next() {
 		var k ResetAddressKey
 		if err := rows.Scan(&k.ID, &k.AddressID, &k.PublicKey); err != nil {

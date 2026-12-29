@@ -34,7 +34,7 @@ func StorageTiers(ctx context.Context, q Querier, orgID string) ([]StorageTier, 
 		return nil, err
 	}
 	defer rows.Close()
-	var list []StorageTier
+	list := []StorageTier{}
 	for rows.Next() {
 		var t StorageTier
 		if err := rows.Scan(&t.Key, &t.Name, &t.MaxSpace, &t.IsDefault); err != nil {

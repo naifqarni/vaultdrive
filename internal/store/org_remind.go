@@ -35,7 +35,7 @@ func OrgMemberUsers(ctx context.Context, q Querier, orgID string, state int) ([]
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	out := []string{}
 	for rows.Next() {
 		var u string
 		if err := rows.Scan(&u); err != nil {
