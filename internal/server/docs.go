@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -211,12 +212,7 @@ var sharedCommitGrace int64 = 5
 type docsBackend struct{ s *Server }
 
 func latestCommit(q querier, d rts.Doc) (id string, data []byte, created int64, err error) {
-	err = q.QueryRow(`SELECT id, data, created FROM doc_commits WHERE volume_id=? AND link_id=? ORDER BY rowid DESC LIMIT 1`,
-		d.VolumeID, d.LinkID).Scan(&id, &data, &created)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, 0, nil
-	}
-	return
+	return store.LatestDocCommit(context.TODO(), q, d.VolumeID, d.LinkID)
 }
 
 func (b docsBackend) LatestCommit(d rts.Doc) (string, error) {
@@ -232,32 +228,24 @@ func (b docsBackend) PendingUpdates(d rts.Doc) ([][]byte, error) {
 // PendingSeq returns the pending updates and their sequence numbers
 // (rts.PeerBackend).
 func (b docsBackend) PendingSeq(d rts.Doc) ([]int64, [][]byte, error) {
-	return b.updates(d, `ORDER BY seq`)
+	return b.updates(store.DocUpdatesUpTo(context.TODO(), b.s.st.SystemQ("live editing: document updates"), d.VolumeID, d.LinkID, 1<<62))
 }
 
 // UpdatesBetween reads back updates another server stored (rts.PeerBackend).
 func (b docsBackend) UpdatesBetween(d rts.Doc, from, to int64) ([]int64, [][]byte, error) {
-	return b.updates(d, `AND seq>=? AND seq<=? ORDER BY seq`, from, to)
+	return b.updates(store.DocUpdatesBetween(context.TODO(), b.s.st.SystemQ("live editing: document updates"), d.VolumeID, d.LinkID, from, to))
 }
 
-func (b docsBackend) updates(d rts.Doc, where string, args ...any) ([]int64, [][]byte, error) {
-	rows, err := b.s.st.SystemQ("live editing: document updates").Query(`SELECT seq, data FROM doc_updates WHERE volume_id=? AND link_id=? `+where,
-		append([]any{d.VolumeID, d.LinkID}, args...)...)
+func (b docsBackend) updates(list []store.DocUpdate, err error) ([]int64, [][]byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 	var seqs []int64
 	var out [][]byte
-	for rows.Next() {
-		var q int64
-		var u []byte
-		if err := rows.Scan(&q, &u); err != nil {
-			return nil, nil, err
-		}
-		seqs, out = append(seqs, q), append(out, u)
+	for _, u := range list {
+		seqs, out = append(seqs, u.Seq), append(out, u.Data)
 	}
-	return seqs, out, rows.Err()
+	return seqs, out, nil
 }
 
 // AddUpdates and Commit do not lock the volume (as requests that name it
@@ -291,8 +279,8 @@ func (b docsBackend) AddUpdatesSeq(d rts.Doc, updates [][]byte) ([]int64, error)
 			return err
 		}
 		for _, u := range updates {
-			var q int64
-			if err := tx.QueryRow(`INSERT INTO doc_updates(volume_id,link_id,data,created) VALUES(?,?,?,?) RETURNING seq`, d.VolumeID, d.LinkID, u, store.Now()).Scan(&q); err != nil {
+			q, err := store.AddDocUpdate(context.TODO(), tx, d.VolumeID, d.LinkID, u, store.Now())
+			if err != nil {
 				return err
 			}
 			seqs = append(seqs, q)
@@ -323,13 +311,8 @@ func (b docsBackend) AddUpdatesSeq(d rts.Doc, updates [][]byte) ([]int64, error)
 // the walk and the lock, the locked rows no longer form the path and the
 // query runs again.
 func lockLiveDocument(tx *sql.Tx, d rts.Doc) error {
-	const lock = " FOR SHARE OF l"
 	for attempt := 0; attempt < 5; attempt++ {
-		rows, err := tx.Query(`WITH RECURSIVE up(id, d) AS (
-			SELECT id, 0 FROM links WHERE volume_id=?1 AND id=?2
-			UNION ALL SELECT p.parent_id, up.d+1 FROM links p JOIN up ON p.id=up.id WHERE p.volume_id=?1 AND p.parent_id IS NOT NULL AND p.parent_id<>'' AND up.d<1000)
-			SELECT l.id, l.parent_id, l.state FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 ORDER BY up.d DESC`+lock,
-			d.VolumeID, d.LinkID)
+		rows, err := store.LockDocPath(context.TODO(), tx, d.VolumeID, d.LinkID)
 		if err != nil {
 			return err
 		}
@@ -338,19 +321,8 @@ func lockLiveDocument(tx *sql.Tx, d rts.Doc) error {
 			state  int
 		}
 		path := map[string]row{}
-		for rows.Next() {
-			var id string
-			var parent sql.NullString
-			var r row
-			if err := rows.Scan(&id, &parent, &r.state); err != nil {
-				rows.Close()
-				return err
-			}
-			r.parent = parent.String
-			path[id] = r
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return err
+		for _, r := range rows {
+			path[r.ID] = row{parent: r.Parent, state: r.State}
 		}
 		if r, ok := path[d.LinkID]; !ok || r.state != stateActive {
 			return errNotFound
@@ -397,10 +369,7 @@ func (b docsBackend) commitUpTo(d rts.Doc, young int64) (string, int, error) {
 		// Hold the link, so that a deletion (deleteTree removes the link
 		// first, then the document's rows) waits for this commit and then
 		// removes it too.
-		var one int
-		if err := tx.QueryRow(`SELECT 1 FROM links WHERE volume_id=? AND id=? FOR SHARE`, d.VolumeID, d.LinkID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
-			return nil
-		} else if err != nil {
+		if ok, err := store.HoldDocLink(context.TODO(), tx, d.VolumeID, d.LinkID); err != nil || !ok {
 			return err
 		}
 		if locked, err := docLocked(tx, d); err != nil || locked {
@@ -410,29 +379,15 @@ func (b docsBackend) commitUpTo(d rts.Doc, young int64) (string, int, error) {
 		// doc_updates:<link> before they insert, so their IDs are higher
 		// than every row this reads: the DELETE below removes only rows read
 		// here, and the rest stay pending.
-		rows, err := tx.Query(`SELECT seq, data, created FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, d.VolumeID, d.LinkID)
-		if err != nil {
+		list, err := store.DocUpdatesUpTo(context.TODO(), tx, d.VolumeID, d.LinkID, young)
+		if err != nil || len(list) == 0 {
 			return err
 		}
 		var pending [][]byte
-		var last int64
-		for rows.Next() {
-			var q, created int64
-			var u []byte
-			if err := rows.Scan(&q, &u, &created); err != nil {
-				rows.Close()
-				return err
-			}
-			if created > young {
-				break
-			}
-			last = q
-			pending = append(pending, u)
+		for _, u := range list {
+			pending = append(pending, u.Data)
 		}
-		rows.Close()
-		if len(pending) == 0 {
-			return rows.Err()
-		}
+		last := list[len(list)-1].Seq
 		_, data, _, err := latestCommit(tx, d)
 		if err != nil {
 			return err
@@ -448,8 +403,7 @@ func (b docsBackend) commitUpTo(d rts.Doc, young int64) (string, int, error) {
 			return err
 		}
 		folded = len(pending)
-		_, err = tx.Exec(`DELETE FROM doc_updates WHERE volume_id=? AND link_id=? AND seq<=?`, d.VolumeID, d.LinkID, last)
-		return err
+		return store.DeleteDocUpdatesThrough(context.TODO(), tx, d.VolumeID, d.LinkID, last)
 	})
 	if err != nil {
 		return "", 0, err
@@ -462,18 +416,7 @@ func (b docsBackend) commitUpTo(d rts.Doc, young int64) (string, int, error) {
 func insertCommit(tx *sql.Tx, d rts.Doc, c *rts.Commit) (string, error) {
 	c.Version, c.LockID = rts.CommitVersion, ""
 	id := store.NewID()
-	if _, err := tx.Exec(`INSERT INTO doc_commits(id,volume_id,link_id,data,created) VALUES(?,?,?,?,?)`,
-		id, d.VolumeID, d.LinkID, c.Marshal(), store.Now()); err != nil {
-		return "", err
-	}
-	_, err := tx.Exec(`DELETE FROM doc_commits WHERE volume_id=? AND link_id=? AND rowid NOT IN
-		(SELECT rowid FROM doc_commits WHERE volume_id=? AND link_id=? ORDER BY rowid DESC LIMIT ?)`,
-		d.VolumeID, d.LinkID, d.VolumeID, d.LinkID, keepCommits)
-	if err != nil {
-		return "", err
-	}
-	_, err = tx.Exec(`UPDATE links SET modified=? WHERE volume_id=? AND id=?`, store.Now(), d.VolumeID, d.LinkID)
-	return id, err
+	return id, store.AddDocCommit(context.TODO(), tx, d.VolumeID, d.LinkID, id, c.Marshal(), keepCommits, store.Now())
 }
 
 // docLockKey names the lock (store.Lock) that the writers of a document's
@@ -483,9 +426,7 @@ func insertCommit(tx *sql.Tx, d rts.Doc, c *rts.Commit) (string, error) {
 func docLockKey(linkID string) string { return "doc:" + linkID }
 
 func docLocked(q querier, d rts.Doc) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM doc_locks WHERE volume_id=? AND link_id=? AND expires>?`, d.VolumeID, d.LinkID, store.Now()).Scan(&n)
-	return n > 0, err
+	return store.DocLocked(context.TODO(), q, d.VolumeID, d.LinkID, store.Now())
 }
 
 // copyDocumentData gives a copied document the content of the original: one
@@ -509,20 +450,12 @@ func copyDocumentData(tx *sql.Tx, fromVolume, fromLink, toVolume, toLink string)
 			return err
 		}
 	}
-	rows, err := tx.Query(`SELECT data FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, from.VolumeID, from.LinkID)
+	list, err := store.DocUpdatesUpTo(context.TODO(), tx, from.VolumeID, from.LinkID, 1<<62)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var u []byte
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		commit.Updates = append(commit.Updates, u)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
+	for _, u := range list {
+		commit.Updates = append(commit.Updates, u.Data)
 	}
 	if len(commit.Updates) == 0 {
 		return nil // a document nobody wrote in yet
@@ -533,18 +466,7 @@ func copyDocumentData(tx *sql.Tx, fromVolume, fromLink, toVolume, toLink string)
 
 // deleteDocumentData removes everything the Docs API stored for a link.
 func deleteDocumentData(tx *sql.Tx, volumeID, linkID string) error {
-	for _, q := range []string{
-		`DELETE FROM doc_commits WHERE volume_id=? AND link_id=?`,
-		`DELETE FROM doc_updates WHERE volume_id=? AND link_id=?`,
-		`DELETE FROM doc_locks WHERE volume_id=? AND link_id=?`,
-		`DELETE FROM doc_threads WHERE volume_id=? AND link_id=?`,
-		`DELETE FROM doc_recents WHERE volume_id=? AND link_id=?`,
-	} {
-		if _, err := tx.Exec(q, volumeID, linkID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return store.DeleteDocumentData(context.TODO(), tx, volumeID, linkID)
 }
 
 // --- routes ---
@@ -556,27 +478,17 @@ func (s *Server) documentMeta(c *ctx) (J, error) {
 	}
 	// Hand out a commit with everything in it when nobody is editing.
 	s.rts.CommitNow(d.doc)
-	rows, err := c.db().Query(`SELECT id, created FROM doc_commits WHERE volume_id=? AND link_id=? ORDER BY rowid`, d.doc.VolumeID, d.doc.LinkID)
+	commits, err := store.DocCommits(c.Context(), c.db(), d.doc.VolumeID, d.doc.LinkID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	ids := []string{}
 	modified := d.l.Created
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id, &modified); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, cm := range commits {
+		ids, modified = append(ids, cm.ID), cm.Created
 	}
 	if d.userID != "" && d.urlID == "" {
-		if _, err := c.db().Exec(`INSERT INTO doc_recents(user_id,volume_id,link_id,last_open) VALUES(?,?,?,?)
-			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET last_open=excluded.last_open`,
-			d.userID, d.doc.VolumeID, d.doc.LinkID, store.Now()); err != nil {
+		if err := store.TouchDocRecent(c.Context(), c.db(), d.userID, d.doc.VolumeID, d.doc.LinkID, store.Now()); err != nil {
 			return nil, err
 		}
 	}
@@ -589,13 +501,7 @@ func (s *Server) documentCommit(c *ctx) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var data []byte
-	err = c.db().QueryRow(`SELECT data FROM doc_commits WHERE id=? AND volume_id=? AND link_id=?`,
-		c.r.PathValue("commitID"), d.doc.VolumeID, d.doc.LinkID).Scan(&data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
-	}
-	return data, err
+	return docFound(store.DocCommitData(c.Context(), c.db(), d.doc.VolumeID, d.doc.LinkID, c.r.PathValue("commitID")))
 }
 
 func (s *Server) seedInitialCommit(c *ctx) (J, error) {
@@ -617,11 +523,11 @@ func (s *Server) seedInitialCommit(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		var pending int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM doc_updates WHERE volume_id=? AND link_id=?`, d.doc.VolumeID, d.doc.LinkID).Scan(&pending); err != nil {
+		pending, err := store.DocHasUpdates(context.TODO(), tx, d.doc.VolumeID, d.doc.LinkID)
+		if err != nil {
 			return err
 		}
-		if latest != "" || pending > 0 {
+		if latest != "" || pending {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The document already has content")
 		}
 		id, err = insertCommit(tx, d.doc, commit)
@@ -663,10 +569,7 @@ func (s *Server) lockDocument(c *ctx) ([]byte, error) {
 		if req.FetchCommitID != nil && *req.FetchCommitID != "" && *req.FetchCommitID != commitID {
 			return errf(http.StatusUnprocessableEntity, codeCommitIDOutOfSync, "The commit is not the latest")
 		}
-		_, err = tx.Exec(`INSERT INTO doc_locks(volume_id,link_id,lock_id,commit_id,expires) VALUES(?,?,?,?,?)
-			ON CONFLICT(volume_id,link_id) DO UPDATE SET lock_id=excluded.lock_id, commit_id=excluded.commit_id, expires=excluded.expires`,
-			d.doc.VolumeID, d.doc.LinkID, lockID, commitID, expires.Unix())
-		return err
+		return store.PutDocLock(context.TODO(), tx, d.doc.VolumeID, d.doc.LinkID, lockID, commitID, expires.Unix())
 	})
 	if err != nil {
 		return nil, err
@@ -683,8 +586,10 @@ func (s *Server) unlockDocument(c *ctx) ([]byte, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	res, err := c.db().Exec(`DELETE FROM doc_locks WHERE volume_id=? AND link_id=? AND lock_id=?`, d.doc.VolumeID, d.doc.LinkID, req.LockID)
-	if err := changed(res, err); err != nil {
+	if err := store.DeleteDocLock(c.Context(), c.db(), d.doc.VolumeID, d.doc.LinkID, req.LockID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errNotFound
+		}
 		return nil, err
 	}
 	// Updates that arrived while it was locked can be committed now.
@@ -712,11 +617,8 @@ func (s *Server) squashCommit(c *ctx) (J, error) {
 	commitID := c.r.PathValue("commitID")
 	var id string
 	err = s.st.TxContext(store.WithLocks(c.Context(), docLockKey(d.doc.LinkID)), func(tx *sql.Tx) error {
-		var lockID, lockedCommit string
-		var expires int64
-		err := tx.QueryRow(`SELECT lock_id, commit_id, expires FROM doc_locks WHERE volume_id=? AND link_id=?`,
-			d.doc.VolumeID, d.doc.LinkID).Scan(&lockID, &lockedCommit, &expires)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && (lockID != sq.LockID || expires <= store.Now())) {
+		lockID, lockedCommit, expires, err := store.GetDocLock(context.TODO(), tx, d.doc.VolumeID, d.doc.LinkID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && (lockID != sq.LockID || expires <= store.Now())) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The document is not locked by this lock")
 		}
 		if err != nil {
@@ -732,8 +634,7 @@ func (s *Server) squashCommit(c *ctx) (J, error) {
 		if id, err = insertCommit(tx, d.doc, commit); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM doc_locks WHERE volume_id=? AND link_id=?`, d.doc.VolumeID, d.doc.LinkID)
-		return err
+		return store.ClearDocLock(context.TODO(), tx, d.doc.VolumeID, d.doc.LinkID)
 	})
 	if err != nil {
 		return nil, err
@@ -788,31 +689,16 @@ func (s *Server) realtimeConnect(w http.ResponseWriter, r *http.Request) {
 // share they reach each one through and its ancestors up to that share's root.
 // Documents in the trash, or in a trashed folder, are left out.
 func (s *Server) recentDocuments(c *ctx) (J, error) {
-	rows, err := c.db().Query(`SELECT r.volume_id, r.link_id, r.last_open FROM doc_recents r
-		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=?
-		WHERE r.user_id=? ORDER BY r.last_open DESC LIMIT 200`, stateActive, c.userID)
+	recs, err := store.DocRecents(c.Context(), c.db(), c.userID, stateActive)
 	if err != nil {
 		return nil, err
 	}
-	type rec struct {
-		volumeID, linkID string
-		opened           int64
-	}
-	var recs []rec
-	for rows.Next() {
-		var r rec
-		if err := rows.Scan(&r.volumeID, &r.linkID, &r.opened); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		recs = append(recs, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	out := []J{}
-	for _, r := range recs {
+	for _, rc := range recs {
+		r := struct {
+			volumeID, linkID string
+			opened           int64
+		}{rc.VolumeID, rc.LinkID, rc.Opened}
 		a, err := s.volumeAccessIn(c.db(), c.userID, r.volumeID)
 		if err != nil {
 			continue // access was taken away
@@ -839,13 +725,7 @@ func (s *Server) recentDocuments(c *ctx) (J, error) {
 // trashed. Trashing a folder marks only the folder, but what is inside it is
 // in the trash with it.
 func underTrashedFolder(q querier, volumeID, linkID string) (bool, error) {
-	var n int
-	err := q.QueryRow(`WITH RECURSIVE up(id, d) AS (
-		SELECT parent_id, 0 FROM links WHERE volume_id=?1 AND id=?2
-		UNION ALL SELECT l.parent_id, up.d+1 FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 AND up.d<1000)
-		SELECT COUNT(*) FROM links WHERE volume_id=?1 AND state=?3 AND id IN (SELECT id FROM up)`,
-		volumeID, linkID, stateTrashed).Scan(&n)
-	return n > 0, err
+	return store.UnderTrashedFolder(context.TODO(), q, volumeID, linkID, stateTrashed)
 }
 
 // docContext finds the share through which the caller reaches a link and the
@@ -858,19 +738,27 @@ func (s *Server) docContext(q querier, a *access, linkID string) (shareID string
 			ancestors = append(ancestors, cur)
 		}
 		if !a.owner && a.roots[cur] != 0 {
-			err = q.QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id
-				WHERE s.volume_id=? AND s.link_id=? AND m.user_id=? LIMIT 1`, a.volumeID, cur, a.userID).Scan(&shareID)
-			return shareID, ancestors, err
+			shareID, err = store.MemberShareAt(context.TODO(), q, a.volumeID, cur, a.userID)
+			return shareID, ancestors, noRows(err)
 		}
-		var parent sql.NullString
-		if err = q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent); err != nil {
-			return "", nil, err
+		var parent string
+		if parent, _, err = store.LinkParent(context.TODO(), q, a.volumeID, cur); err != nil {
+			return "", nil, noRows(err)
 		}
-		if !parent.Valid || parent.String == "" {
+		if parent == "" {
 			break
 		}
-		cur = parent.String
+		cur = parent
 	}
-	err = q.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&shareID)
-	return shareID, ancestors, err
+	shareID, err = store.VolumeMainShare(context.TODO(), q, a.volumeID)
+	return shareID, ancestors, noRows(err)
+}
+
+// noRows keeps a row that must exist and is missing an error of its own (a
+// 500), as sql.ErrNoRows was, rather than the API's not found.
+func noRows(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("docs: %w", sql.ErrNoRows)
+	}
+	return err
 }
