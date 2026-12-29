@@ -192,7 +192,7 @@ func (s *Server) openAuditChain() error {
 				"give it that key (VAULTDRIVE_AUDIT_SIGNING_KEY), list the old public key in VAULTDRIVE_AUDIT_TRUSTED_KEYS to rotate, or set VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1", mine, recorded)
 		}
 		if err := store.ReplaceAuditKey(bg, s.st.DB, mine, pub); err != nil {
-			return err
+			return fmt.Errorf("audit signing key: recording the new key: %w", err)
 		}
 		// The old signatures verify with the old public key, which must
 		// come from the old key file (vaultdrive audit pubkey) or from a
