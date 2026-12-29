@@ -261,21 +261,6 @@ func publicLinksAllowed(q querier, tenant string) (bool, error) {
 	return on, err
 }
 
-// linkHolderOff is the SQL condition, on the users row aliased a, under
-// which the public links (Drive and Calendar) that account holds or made
-// stop opening: the account is suspended (by the operator, SCIM or the
-// realm sync), disabled in its organization (memberStateDisabled, until it
-// is enabled again), or closed by the organization that removed it (name
-// 'deleted-'||id, deleteMember).
-func linkHolderOff(a string) string { return store.LinkHolderOff(a, memberStateDisabled) }
-
-// linkPolicyTenant is the SQL expression for the tenant whose public link
-// policy and audit log a link on what the users row aliased a holds comes
-// under: the organization that closed the account while it stays closed
-// (users.closed_org; the tenant triggers moved it to its own tenant), the
-// tenant column otherwise.
-func linkPolicyTenant(a, tenant string) string { return store.LinkPolicyTenant(a, tenant) }
-
 var errPublicLinksOff = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"Your organization does not allow public links")
 

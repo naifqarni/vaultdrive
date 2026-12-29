@@ -67,44 +67,6 @@ const (
 // calEvent is one row of calendar_events.
 type calEvent = store.CalendarEvent
 
-const calEventCols = `id, calendar_id, shared_event_id, uid, author, permissions, is_organizer, is_proton_proton_invite,
-	is_personal_single_edit, start_time, start_timezone, end_time, end_timezone, full_day, rrule, recurrence_id, exdates,
-	series_end, calendar_key_packet, shared_key_packet, address_key_packet, address_id, color, notifications,
-	calendar_cards, shared_cards, attendees_cards, create_time, modify_time`
-
-func scanCalEvent(row interface{ Scan(...any) error }) (*calEvent, error) {
-	var e calEvent
-	err := row.Scan(&e.ID, &e.CalendarID, &e.SharedEventID, &e.UID, &e.Author, &e.Permissions, &e.IsOrganizer,
-		&e.IsProtonProtonInvite, &e.IsPersonalSingleEdit, &e.StartTime, &e.StartTimezone, &e.EndTime, &e.EndTimezone,
-		&e.FullDay, &e.RRule, &e.RecurrenceID, &e.Exdates, &e.SeriesEnd, &e.CalendarKeyPacket, &e.SharedKeyPacket,
-		&e.AddressKeyPacket, &e.AddressID, &e.Color, &e.Notifications, &e.CalendarCards, &e.SharedCards,
-		&e.AttendeesCards, &e.CreateTime, &e.ModifyTime)
-	if err != nil {
-		return nil, err
-	}
-	return &e, nil
-}
-
-// queryCalEvents (for the calendar files not moved to internal/store yet)
-// runs a query selecting calEventCols and reads every row
-// before returning, so the caller may query again with the same querier.
-func queryCalEvents(q querier, query string, args ...any) ([]*calEvent, error) {
-	rows, err := q.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*calEvent
-	for rows.Next() {
-		e, err := scanCalEvent(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
 // loadCalEvent returns one event of a calendar, or errNotFound.
 func loadCalEvent(cx context.Context, q store.Querier, calendarID, eventID string) (*calEvent, error) {
 	e, err := store.GetCalendarEvent(cx, q, calendarID, eventID)
