@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // What the owner of an address can do with its keys from Settings >
@@ -43,16 +46,11 @@ type addressKeyState struct {
 }
 
 func (s *Server) ownAddressKeyState(tx *sql.Tx, userID, keyID string) (addressKeyState, error) {
-	var k addressKeyState
-	var primary int
-	err := tx.QueryRow(`SELECT k.address_id, k.is_primary, ik.key_id IS NULL, k.flags FROM address_keys k
-		JOIN addresses a ON a.id=k.address_id LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
-		WHERE k.id=? AND a.user_id=?`, keyID, userID).Scan(&k.addressID, &primary, &k.active, &k.flags)
-	if errors.Is(err, sql.ErrNoRows) {
-		return k, errf(http.StatusUnprocessableEntity, codeNotExists, "Key not found")
+	st, err := store.OwnAddressKeyState(context.TODO(), tx, userID, keyID)
+	if errors.Is(err, store.ErrNotFound) {
+		return addressKeyState{}, errf(http.StatusUnprocessableEntity, codeNotExists, "Key not found")
 	}
-	k.primary = primary == 1
-	return k, err
+	return addressKeyState{addressID: st.AddressID, primary: st.Primary, active: st.Active, flags: st.Flags}, err
 }
 
 func (s *Server) setPrimaryAddressKey(c *ctx) (J, error) {
@@ -89,8 +87,7 @@ func (s *Server) setPrimaryAddressKey(c *ctx) (J, error) {
 		// One primary key per OpenPGP version: making a v4 key primary
 		// leaves the post-quantum primary key as it is, and the other way
 		// round.
-		if _, err = tx.Exec(`UPDATE address_keys SET is_primary=CASE WHEN id=? THEN 1 ELSE 0 END
-			WHERE address_id=? AND key_version=(SELECT key_version FROM address_keys WHERE id=?)`, keyID, k.addressID, keyID); err != nil {
+		if err = store.MakeAddressKeyPrimary(context.TODO(), tx, k.addressID, keyID); err != nil {
 			return err
 		}
 		return s.requireSKL(tx, k.addressID, req.SignedKeyList)
@@ -132,7 +129,7 @@ func (s *Server) setAddressKeyFlags(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
 				"The primary key can't be marked obsolete or compromised. Make another key primary first.")
 		}
-		if _, err = tx.Exec(`UPDATE address_keys SET flags=? WHERE id=?`, flags, keyID); err != nil {
+		if err = store.SetAddressKeyFlags(context.TODO(), tx, keyID, flags); err != nil {
 			return err
 		}
 		return s.requireSKL(tx, k.addressID, req.SignedKeyList)
@@ -163,23 +160,16 @@ func (s *Server) deleteAddressKey(c *ctx) (J, error) {
 		}
 		// Shares and saved links name the key their passphrase is
 		// encrypted to; without it they could not be opened again.
-		var used int
-		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM shares WHERE address_key_id=?) +
-			(SELECT COUNT(*) FROM bookmarks WHERE address_key_id=?)`, keyID, keyID).Scan(&used); err != nil {
+		used, err := store.AddressKeyInUse(context.TODO(), tx, keyID)
+		if err != nil {
 			return err
 		}
-		if used > 0 {
+		if used {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
 				"Your files or shared items are still locked with this key, so deleting it would make them unreadable. You can mark it obsolete instead.")
 		}
-		for _, q := range []string{
-			`DELETE FROM inactive_address_keys WHERE key_id=?`,
-			`DELETE FROM org_address_keys WHERE key_id=?`,
-			`DELETE FROM address_keys WHERE id=?`,
-		} {
-			if _, err := tx.Exec(q, keyID); err != nil {
-				return err
-			}
+		if err := store.DeleteAddressKey(context.TODO(), tx, keyID); err != nil {
+			return err
 		}
 		l := req.SignedKeyList
 		if !k.active && (l == nil || (l.Data == "" && l.Signature == "")) {
