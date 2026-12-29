@@ -684,13 +684,10 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		}
 		return "", err
 	}
-	var userID string
-	var sso bool
-	err := tx.QueryRow(`SELECT u.id, u.sso FROM users u WHERE u.id IN (SELECT user_id FROM addresses WHERE email=?)`, email).Scan(&userID, &sso)
+	userID, sso, err := store.SSOAccountByAddress(context.TODO(), tx, email)
 	if err == nil {
-		var state int
-		err := tx.QueryRow(`SELECT state FROM org_members WHERE org_id=? AND user_id=?`, p.orgID, userID).Scan(&state)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		state, err := store.OrgMemberState(context.TODO(), tx, p.orgID, userID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return "", err
 		}
 		if err == nil && state == memberStateDisabled {
@@ -713,7 +710,7 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		}
 		return userID, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
 	// New here. Everything below is read under the organization's lock,
@@ -755,7 +752,7 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	if err != nil || !onTier {
 		return userID, err
 	}
-	if _, err := tx.Exec(`UPDATE org_members SET storage_tier=? WHERE id=?`, tier.key, memberID); err != nil {
+	if err := store.SetMemberTier(context.TODO(), tx, memberID, tier.key); err != nil {
 		return "", err
 	}
 	return userID, appendAuditTx(tx, auditRecord{tenant: p.orgID, user: userID, action: "storage.tier_applied",
@@ -768,19 +765,19 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 // a signed identity for the browser to check. actor is who added them; empty
 // means they did, by signing in. The caller checks the organization's room.
 func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSpace int64, actor string) (userID, memberID string, err error) {
-	var orgKey, fpSig, fpAddr sql.NullString
-	if err := tx.QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, orgID).
-		Scan(&orgKey, &fpSig, &fpAddr); err != nil {
+	id, err := store.GetOrgIdentity(context.TODO(), tx, orgID)
+	if err != nil {
 		return "", "", err
 	}
+	orgKey, fpSig, fpAddr := id.PrivateKey, id.FingerprintSignature, id.FingerprintSignatureAddress
 	if !orgKey.Valid || !fpSig.Valid || !fpAddr.Valid {
 		return "", "", errf(http.StatusForbidden, codeNotAllowed, "The organization is not ready for new members yet: an administrator has to set up its key and identity first.")
 	}
-	var taken int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?`, email).Scan(&taken); err != nil {
+	taken, err := store.LoginNameTaken(context.TODO(), tx, email)
+	if err != nil {
 		return "", "", err
 	}
-	if taken > 0 {
+	if taken {
 		return "", "", errf(http.StatusForbidden, codeNotAllowed, "Another account already uses this address as its name.")
 	}
 	name = strings.TrimSpace(name)
@@ -797,12 +794,8 @@ func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSp
 	rand.Read(salt)
 	rand.Read(verifier)
 	verifier[255] = 0
-	if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created,sso) VALUES(?,?,?,?,?,'',?,?,1)`,
-		userID, email, name, salt, verifier, maxSpace, now); err != nil {
-		return "", "", err
-	}
-	if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,temporary_password,created)
-		VALUES(?,?,?,?,0,1,0,0,0,0,0,?)`, memberID, orgID, userID, memberRoleMember, now); err != nil {
+	if err := store.CreateSSOAccount(context.TODO(), tx, store.NewSSOAccount{UserID: userID, MemberID: memberID, OrgID: orgID, Email: email,
+		DisplayName: name, SRPSalt: salt, SRPVerifier: verifier, MaxSpace: maxSpace, Role: memberRoleMember}, now); err != nil {
 		return "", "", err
 	}
 	// An address on a domain the operator did not give this organization
@@ -816,14 +809,12 @@ func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSp
 			return "", "", err
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, email,
-		boolInt(!vouched)); err != nil {
+	if err := store.AddMemberAddress(context.TODO(), tx, store.NewID(), userID, email, 1, !vouched); err != nil {
 		return "", "", err
 	}
 	// No invitation to check: the provider vouches for them. The browser
 	// still checks the organization's identity against this address.
-	if _, err := tx.Exec(`INSERT INTO org_unprivatizations(member_id,state,admin_email,invitation_email,private_intent,created) VALUES(?,?,?,?,0,?)`,
-		memberID, unprivPending, fpAddr.String, email, now); err != nil {
+	if err := store.AddSSOUnprivatization(context.TODO(), tx, memberID, unprivPending, fpAddr.String, email, now); err != nil {
 		return "", "", err
 	}
 	if err := appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: actor, action: "sso.member_created", target: "member=" + memberID}); err != nil {
@@ -904,7 +895,7 @@ func (s *Server) convertToSSO(tx *sql.Tx, orgID, userID string) error {
 		return err
 	}
 	verifier[255] = 0
-	if _, err := tx.Exec(`UPDATE users SET sso=1, sso_converted=1, srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
+	if err := store.ConvertToSSO(context.TODO(), tx, userID, salt, verifier); err != nil {
 		return err
 	}
 	return appendAuditTx(tx, auditRecord{tenant: orgID, user: userID, action: "sso.member_converted", target: "user=" + userID})
