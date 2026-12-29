@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/mail"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 func ignoreNoRows(err error) error {
@@ -97,11 +98,7 @@ func (s *Server) queueMailOK(kind, to, subject, body string) bool {
 
 // enqueueMail stores a message for the worker and returns its ID.
 func (s *Server) enqueueMail(ctx context.Context, kind, to, subject, body string) (int64, error) {
-	now := s.now().Unix()
-	var id int64
-	err := s.st.DB.QueryRowContext(ctx, `INSERT INTO mail_outbox(kind,recipient,subject,body,next_try,created) VALUES(?,?,?,?,?,?) RETURNING id`,
-		kind, to, subject, body, now, now).Scan(&id)
-	return id, err
+	return store.EnqueueMail(ctx, s.st.DB, store.QueuedMail{Kind: kind, Recipient: to, Subject: subject, Body: body, Now: s.now().Unix()})
 }
 
 // enqueueMailWith stores a message with header options (mail.Options) for
@@ -111,22 +108,15 @@ func (s *Server) enqueueMailWith(ctx context.Context, kind, to, subject, body st
 	if err != nil {
 		return 0, err
 	}
-	now := s.now().Unix()
-	var id int64
-	err = s.st.DB.QueryRowContext(ctx, `INSERT INTO mail_outbox(kind,recipient,subject,body,options,next_try,created) VALUES(?,?,?,?,?,?,?) RETURNING id`,
-		kind, to, subject, body, string(opts), now, now).Scan(&id)
-	return id, err
+	return store.EnqueueMail(ctx, s.st.DB, store.QueuedMail{Kind: kind, Recipient: to, Subject: subject, Body: body,
+		Options: string(opts), Now: s.now().Unix()})
 }
 
 // enqueueMailTx stores a message in tx, so that it is sent if and only if
 // the change it announces is committed. Deliver the returned IDs after the
 // commit (deliverSoon); the worker sends them otherwise.
 func (s *Server) enqueueMailTx(tx *sql.Tx, kind, to, subject, body string) (int64, error) {
-	now := s.now().Unix()
-	var id int64
-	err := tx.QueryRow(`INSERT INTO mail_outbox(kind,recipient,subject,body,next_try,created) VALUES(?,?,?,?,?,?) RETURNING id`,
-		kind, to, subject, body, now, now).Scan(&id)
-	return id, err
+	return store.EnqueueMail(context.TODO(), tx, store.QueuedMail{Kind: kind, Recipient: to, Subject: subject, Body: body, Now: s.now().Unix()})
 }
 
 // deliverSoon sends stored messages in the background.
@@ -143,11 +133,7 @@ func (s *Server) deliverSoon(ids []int64) {
 // enqueueRawMail stores a complete message (headers and MIME body) for the
 // worker and returns its ID. subject is kept for the operator's view only.
 func (s *Server) enqueueRawMail(ctx context.Context, kind, to, subject string, msg []byte) (int64, error) {
-	now := s.now().Unix()
-	var id int64
-	err := s.st.DB.QueryRowContext(ctx, `INSERT INTO mail_outbox(kind,recipient,subject,body,mime,next_try,created) VALUES(?,?,?,'',?,?,?) RETURNING id`,
-		kind, to, subject, msg, now, now).Scan(&id)
-	return id, err
+	return store.EnqueueMail(ctx, s.st.DB, store.QueuedMail{Kind: kind, Recipient: to, Subject: subject, MIME: msg, Now: s.now().Unix()})
 }
 
 // sendQueued sends one stored message, complete or plain, with its header
@@ -180,32 +166,26 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 	if m == nil {
 		return false, nil
 	}
-	var kind, to, subject, body, opts string
-	var raw []byte
-	var attempts int
-	var nextTry int64
-	err := s.st.DB.QueryRowContext(ctx, `SELECT kind, recipient, subject, body, mime, options, attempts, next_try FROM mail_outbox WHERE id=? AND state=?`,
-		id, mailWaiting).Scan(&kind, &to, &subject, &body, &raw, &opts, &attempts, &nextTry)
-	if err != nil {
-		return false, ignoreNoRows(err)
-	}
-	now := s.now()
-	if nextTry > now.Unix() {
+	w, err := store.WaitingMailByID(ctx, s.st.DB, id, mailWaiting)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
-	res, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET attempts=attempts+1, next_try=? WHERE id=? AND state=? AND attempts=?`,
-		now.Add(mailClaim).Unix(), id, mailWaiting, attempts)
 	if err != nil {
 		return false, err
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
+	kind, attempts := w.Kind, w.Attempts
+	now := s.now()
+	if w.NextTry > now.Unix() {
+		return false, nil
+	}
+	claimed, err := store.ClaimMail(ctx, s.st.DB, id, mailWaiting, attempts, now.Add(mailClaim).Unix())
+	if err != nil || !claimed {
 		return false, err // another node has it
 	}
-	sendErr := sendQueued(ctx, m, to, subject, body, raw, opts)
+	sendErr := sendQueued(ctx, m, w.Recipient, w.Subject, w.Body, w.MIME, w.Options)
 	if sendErr == nil {
 		s.m.mail.With(kind, "sent").Inc()
-		_, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, body='', mime=NULL, last_error='', finished=? WHERE id=?`, mailSent, s.now().Unix(), id)
-		return true, err
+		return true, store.MailSent(ctx, s.st.DB, id, mailSent, s.now().Unix())
 	}
 	msg := sendErr.Error()
 	if len(msg) > 300 {
@@ -217,17 +197,11 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 		// The text stays, for mailKeep, so the operator can try again
 		// once the provider is fixed (operator_mail.go).
 		// Not a short-lived code, which has expired by then (mailSecretSubject).
-		q := `UPDATE mail_outbox SET state=?, last_error=?, finished=? WHERE id=?`
-		if mailSecretSubject[kind] {
-			q = `UPDATE mail_outbox SET state=?, body='', mime=NULL, last_error=?, finished=? WHERE id=?`
-		}
-		_, err := s.st.DB.ExecContext(ctx, q, mailGaveUp, msg, s.now().Unix(), id)
-		return false, err
+		return false, store.MailGaveUp(ctx, s.st.DB, id, mailGaveUp, msg, s.now().Unix(), mailSecretSubject[kind])
 	}
 	s.m.mail.With(kind, "retry").Inc()
 	s.log.Warn("email not sent, will try again", "kind", kind, "attempt", attempts+1, "err", sendErr)
-	_, err = s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET next_try=?, last_error=? WHERE id=?`, s.now().Add(mailRetry[attempts]).Unix(), msg, id)
-	return false, err
+	return false, store.RetryMailAt(ctx, s.st.DB, id, s.now().Add(mailRetry[attempts]).Unix(), msg)
 }
 
 // SendQueuedMail sends the waiting messages that are due and removes
@@ -236,22 +210,8 @@ func (s *Server) SendQueuedMail(ctx context.Context) (int, error) {
 	if s.cfg.Mailer == nil {
 		return 0, nil
 	}
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT id FROM mail_outbox WHERE state=? AND next_try<=? ORDER BY id LIMIT ?`,
-		mailWaiting, s.now().Unix(), mailBatch)
+	ids, err := store.DueMail(ctx, s.st.DB, mailWaiting, s.now().Unix(), mailBatch)
 	if err != nil {
-		return 0, err
-	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	sent := 0
@@ -264,8 +224,7 @@ func (s *Server) SendQueuedMail(ctx context.Context) (int, error) {
 			sent++
 		}
 	}
-	_, err = s.st.DB.ExecContext(ctx, `DELETE FROM mail_outbox WHERE state<>? AND finished<?`, mailWaiting, s.now().Add(-mailKeep).Unix())
-	return sent, err
+	return sent, store.DeleteFinishedMail(ctx, s.st.DB, mailWaiting, s.now().Add(-mailKeep).Unix())
 }
 
 // RunMail sends queued mail every interval until ctx ends. Without a mailer
