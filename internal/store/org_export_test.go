@@ -62,3 +62,25 @@ func TestOrgExport(t *testing.T) {
 		t.Fatalf("batched = %d, %v", n, err)
 	}
 }
+
+func TestDetachLostBlocks(t *testing.T) {
+	st := openTest(t)
+	ctx := System(context.Background(), "test")
+	q := st.With(ctx)
+	if _, err := q.ExecContext(ctx, `INSERT INTO blocks(id,revision_id,volume_id,kind,idx,enc_signature,signature_email,verifier) VALUES('b1','gone','v',0,3,'','',''), ('b2','','v',0,4,'','','')`); err != nil {
+		t.Fatal(err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := DetachLostBlocks(cctx, q); err != nil {
+		t.Fatal(err)
+	}
+	var rev string
+	var idx int
+	if err := q.QueryRowContext(ctx, `SELECT revision_id, idx FROM blocks WHERE id='b1'`).Scan(&rev, &idx); err != nil || rev != "" || idx >= 0 {
+		t.Fatalf("b1 = %q %d %v", rev, idx, err)
+	}
+	if err := q.QueryRowContext(ctx, `SELECT idx FROM blocks WHERE id='b2'`).Scan(&idx); err != nil || idx != 4 {
+		t.Fatalf("b2 = %d %v", idx, err)
+	}
+}

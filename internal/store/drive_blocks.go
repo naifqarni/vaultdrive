@@ -141,3 +141,12 @@ func ThumbnailLink(ctx context.Context, q Querier, volumeID, id string) (string,
 	}
 	return linkID, err
 }
+
+// DetachLostBlocks takes off their revision the blocks of revisions that
+// disappeared without detaching them, so the clean-up removes their data.
+// It reads every block.
+func DetachLostBlocks(ctx context.Context, q Querier) error {
+	_, err := q.ExecContext(ctxWrite(ctx), DetachBlocksSQL+`revision_id<>''
+		AND NOT EXISTS (SELECT 1 FROM revisions r WHERE r.id=blocks.revision_id)`)
+	return err
+}

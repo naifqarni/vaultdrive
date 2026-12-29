@@ -118,9 +118,7 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 		}
 		// Blocks of revisions that disappeared without detaching them. This
 		// reads every block, so it runs with the sweep below.
-		_, err = tx.Exec(detachBlocks + `revision_id<>''
-			AND NOT EXISTS (SELECT 1 FROM revisions r WHERE r.id=blocks.revision_id)`)
-		return err
+		return store.DetachLostBlocks(context.TODO(), tx)
 	})
 	if err != nil {
 		return st, err
