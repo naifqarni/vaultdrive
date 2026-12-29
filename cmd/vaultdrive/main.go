@@ -556,7 +556,7 @@ func userAdd(args []string) error {
 		}
 		password = strings.TrimRight(line, "\r\n")
 	}
-	st, err := openStore(*data, *db)
+	st, err := openStoreMakingKey(*data, *db)
 	if err != nil {
 		return err
 	}
