@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 )
@@ -40,6 +41,10 @@ func TestSSOMembers(t *testing.T) {
 		t.Fatalf("set up: %+v %v", id, err)
 	}
 
+	if _, err := GetOrgIdentity(ctx, q, "o9"); !errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("a missing organization stays a plain ErrNoRows (a 500, not a 2501): %v", err)
+	}
+
 	a := NewSSOAccount{UserID: "u2", MemberID: "m2", OrgID: "o2", Email: "bob@acme.test", DisplayName: "Bob", SRPSalt: []byte("salt"),
 		SRPVerifier: []byte("verifier"), MaxSpace: 500, Role: 1}
 	if err := CreateSSOAccount(ctx, q, a, 7); err != nil {
@@ -47,6 +52,13 @@ func TestSSOMembers(t *testing.T) {
 	}
 	if err := AddMemberAddress(ctx, q, "a2", "u2", "bob@acme.test", 1, false); err != nil {
 		t.Fatal(err)
+	}
+	if err := AddMemberAddress(ctx, q, "a3", "u2", "bob@gmail.test", 2, true); err != nil {
+		t.Fatal(err)
+	}
+	var unvouched int
+	if err := q.QueryRowContext(ctx, `SELECT unvouched FROM addresses WHERE id='a3'`).Scan(&unvouched); err != nil || unvouched != 1 {
+		t.Fatalf("unvouched: %d %v", unvouched, err)
 	}
 	if err := AddSSOUnprivatization(ctx, q, "m2", 0, "admin@acme.test", "bob@acme.test", 7); err != nil {
 		t.Fatal(err)
