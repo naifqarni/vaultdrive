@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -219,6 +220,10 @@ func (s *Server) watermarkJSON(c *ctx, p watermarkPolicy, source, shareID string
 // watermark that names nobody.
 func (s *Server) viewerJSON(c *ctx) (J, error) {
 	name, display, email, err := store.Viewer(c.Context(), c.db(), c.userID)
+	if errors.Is(err, store.ErrNotFound) {
+		// The signed-in account's own row: missing means a server fault.
+		return nil, fmt.Errorf("watermark viewer %s: account row missing", c.userID)
+	}
 	if err != nil {
 		return nil, err
 	}
