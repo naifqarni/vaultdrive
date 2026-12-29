@@ -1,11 +1,13 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Password check-ins (Proton's "password reminders"; docs/org-password-rules.md).
@@ -54,9 +56,8 @@ func reminderInterval(step int) time.Duration {
 
 // orgRequiresCheckIns says whether userID's organization requires check-ins.
 func orgRequiresCheckIns(q querier, userID string) (bool, error) {
-	var raw string
-	err := q.QueryRow(`SELECT o.settings FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?`, userID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
+	_, raw, err := store.MemberOrgSettings(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil // no organization
 	}
 	if err != nil {
@@ -88,8 +89,8 @@ func (s *Server) addPasswordReminder(q querier, userID string, out, saved J) err
 	}
 	next, ok := saved[reminderNextKey].(float64)
 	if !ok {
-		var created int64
-		if err := q.QueryRow(`SELECT created FROM users WHERE id=?`, userID).Scan(&created); err != nil {
+		created, err := store.UserCreated(context.TODO(), q, userID)
+		if err != nil {
 			return err
 		}
 		next = float64(created + int64(reminderInterval(0)/time.Second))

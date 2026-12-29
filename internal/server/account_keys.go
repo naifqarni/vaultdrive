@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/cryptocompat"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Address key maintenance the web client runs after sign-in
@@ -55,9 +57,8 @@ func (s *Server) ownAddressKey(userID, keyID string) (addressID, publicKey strin
 
 // ownAddressKeyIn is ownAddressKey reading through q (a transaction).
 func (s *Server) ownAddressKeyIn(q querier, userID, keyID string) (addressID, publicKey string, err error) {
-	err = q.QueryRow(`SELECT k.address_id, k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
-		WHERE k.id=? AND a.user_id=?`, keyID, userID).Scan(&addressID, &publicKey)
-	if errors.Is(err, sql.ErrNoRows) {
+	addressID, publicKey, err = store.OwnAddressKey(context.TODO(), q, userID, keyID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", "", errf(http.StatusUnprocessableEntity, codeNotExists, "Key not found")
 	}
 	return
@@ -97,23 +98,9 @@ func (s *Server) updateActiveAddressKeys(c *ctx) (J, error) {
 	}
 	invalid := func(msg string) error { return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, msg) }
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT k.id, k.is_primary FROM address_keys k JOIN addresses a ON a.id=k.address_id
-			WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID)
+		cx := context.TODO()
+		primary, err := store.AddressKeyPrimaries(cx, tx, c.userID, req.AddressID)
 		if err != nil {
-			return err
-		}
-		primary := map[string]bool{}
-		for rows.Next() {
-			var id string
-			var p int
-			if err := rows.Scan(&id, &p); err != nil {
-				rows.Close()
-				return err
-			}
-			primary[id] = p == 1
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		if len(primary) == 0 {
@@ -136,11 +123,7 @@ func (s *Server) updateActiveAddressKeys(c *ctx) (J, error) {
 			}
 		}
 		for _, k := range req.Keys {
-			q := `DELETE FROM inactive_address_keys WHERE key_id=?`
-			if k.Active == 0 {
-				q = `INSERT INTO inactive_address_keys(key_id) VALUES(?) ON CONFLICT DO NOTHING`
-			}
-			if _, err := tx.Exec(q, k.AddressKeyID); err != nil {
+			if err := store.SetAddressKeyActive(cx, tx, k.AddressKeyID, k.Active == 1); err != nil {
 				return err
 			}
 		}
@@ -175,11 +158,11 @@ func (s *Server) reactivateAddressKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE address_keys SET private_key=?, token=?, signature=? WHERE id=?`,
-			req.PrivateKey, req.Token, req.Signature, keyID); err != nil {
-			return err
+		cx := context.TODO()
+		if err := store.RelockAddressKey(cx, tx, c.userID, keyID, req.PrivateKey, req.Token, req.Signature); err != nil {
+			return notFound(err)
 		}
-		if _, err := tx.Exec(`DELETE FROM inactive_address_keys WHERE key_id=?`, keyID); err != nil {
+		if err := store.SetAddressKeyActive(cx, tx, keyID, true); err != nil {
 			return err
 		}
 		return s.requireSKL(tx, addressID, req.SignedKeyList)
@@ -208,9 +191,16 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 	var addresses []string
 	relock := false // a key that already has a token gets a new one
 	for _, k := range req.AddressKeys {
-		var token string
-		if err := s.st.DB.QueryRow(`SELECT k.token FROM address_keys k JOIN addresses a ON a.id=k.address_id
-			WHERE k.id=? AND a.user_id=?`, k.ID, c.userID).Scan(&token); err == nil && token != "" {
+		token, err := store.OwnAddressKeyToken(c.Context(), s.st.DB, c.userID, k.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue // refused below (ownAddressKey)
+		}
+		if err != nil {
+			// Not knowing whether a token gets replaced must not skip
+			// the password.
+			return nil, err
+		}
+		if token != "" {
 			relock = true
 		}
 	}
@@ -251,8 +241,19 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 	}
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		for _, k := range req.AddressKeys {
-			if _, err := tx.Exec(`UPDATE address_keys SET private_key=?, token=?, signature=? WHERE id=?`,
-				k.PrivateKey, k.Token, k.Signature, k.ID); err != nil {
+			if relock {
+				if err := store.RelockAddressKey(context.TODO(), tx, c.userID, k.ID, k.PrivateKey, k.Token, k.Signature); err != nil {
+					return notFound(err)
+				}
+				continue
+			}
+			// No password was asked for: only keys still without a token.
+			// A token given to one meanwhile needs the password.
+			err := store.RelockTokenlessAddressKey(context.TODO(), tx, c.userID, k.ID, k.PrivateKey, k.Token, k.Signature)
+			if errors.Is(err, store.ErrNotFound) {
+				return errNeedPassword()
+			}
+			if err != nil {
 				return err
 			}
 		}

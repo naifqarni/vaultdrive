@@ -1,13 +1,15 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"unicode"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // An organization's password rules (the Account app's Security page,
@@ -156,9 +158,8 @@ func (s *Server) passwordPoliciesForUser(q querier, userID, locale string) ([]J,
 	if userID == "" {
 		return []J{}, nil
 	}
-	var raw string
-	err := q.QueryRow(`SELECT o.settings FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?`, userID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
+	_, raw, err := store.MemberOrgSettings(context.TODO(), q, userID)
+	if errors.Is(err, store.ErrNotFound) {
 		return []J{}, nil // no organization: no rules
 	}
 	if err != nil {
