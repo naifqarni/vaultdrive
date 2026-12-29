@@ -146,12 +146,6 @@ func (s *Server) passwordOrPQUpgrade(c *ctx, p srpProof, armoredKey, addressID s
 	return nil
 }
 
-// addressKeyOrder lists an address's keys primary first and, of the two
-// primary keys an opted-in address has, the v6 one first. The web client's
-// Drive code signs and encrypts with the first key (getPrimaryKey), and the
-// server names the same key as a new share's AddressKeyID.
-const addressKeyOrder = "k.is_primary DESC, k.key_version DESC"
-
 // keyVersion is the OpenPGP version of a key: 4, or 6 for post-quantum keys.
 func keyVersion(k *crypto.Key) int {
 	return k.GetEntity().PrimaryKey.Version

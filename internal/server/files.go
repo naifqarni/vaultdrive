@@ -121,9 +121,7 @@ type draftFileReq struct {
 // intendedSizeFits refuses a draft whose announced size would not fit in
 // what is left of the quota the volume counts against. The blocks are still
 // checked as they arrive; this only spares the client from sending them.
-func (s *Server) intendedSizeFits(q interface {
-	QueryRow(string, ...any) *sql.Row
-}, volumeID string, size *int64) error {
+func (s *Server) intendedSizeFits(q store.Querier, volumeID string, size *int64) error {
 	if size == nil || *size <= 0 {
 		return nil
 	}
