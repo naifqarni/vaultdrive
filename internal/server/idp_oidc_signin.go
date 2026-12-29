@@ -205,6 +205,23 @@ func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
 	return store.ActiveNonOwnerMember(context.TODO(), q, p.orgID, userID)
 }
 
+// ssoConvertsAccount is ssoConverts for any of the account's own addresses.
+func ssoConvertsAccount(q querier, p ssoProvider, userID string) (bool, error) {
+	if !p.required || p.byRealm {
+		return false, nil
+	}
+	emails, err := store.UserEmails(context.TODO(), q, userID)
+	if err != nil {
+		return false, err
+	}
+	for _, email := range emails {
+		if onProviderDomain(p, email) {
+			return store.ActiveNonOwnerMember(context.TODO(), q, p.orgID, userID)
+		}
+	}
+	return false, nil
+}
+
 // oidcContext is ctx for the requests to p's provider: limited to public
 // addresses when the organization's administrator set it, unless the
 // operator allows private ones (Config.OIDCAllowPrivate).
@@ -342,8 +359,26 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
+	if err == nil {
+		// An account that does not sign in on this host (another
+		// organization's, on an organization's own address) is answered as a
+		// name nobody has, as at the password challenge (loginHostRefusal).
+		if ok, herr := s.mayUseHost(c.r, userID); herr != nil {
+			return nil, herr
+		} else if !ok {
+			err = store.ErrNotFound
+		}
+	}
 	if err == nil && !sso {
+		// Moved by the address typed, or by the account's own addresses when
+		// a bare name was typed: a member who must use single sign-on is sent
+		// to the provider like a name nobody has, so the answer does not tell
+		// the organization's members apart. Only the owner and addresses off
+		// the provider's domain still get a password challenge.
 		converts, err := ssoConverts(c.db(), p, userID, email)
+		if err == nil && !converts {
+			converts, err = ssoConvertsAccount(c.db(), p, userID)
+		}
 		if err != nil {
 			return nil, err
 		}

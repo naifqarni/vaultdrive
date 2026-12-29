@@ -229,8 +229,9 @@ What members get:
   turning SSO on cannot lock you out.
 - **Require single sign-on** (off by default) moves password users on the domain to the
   provider. Saving it **signs them out at once**; from then on their password and recovery
-  phrase no longer sign them in ("Your organization requires single sign-on. Enter your email
-  address and sign in through your organization"). At their first sign-in through the
+  phrase no longer sign them in: their name goes to the provider, and an app that asks for a
+  password anyway gets "Incorrect login credentials", the same answer as for a name nobody
+  has, so the sign-in never tells anyone who your members are. At their first sign-in through the
   provider their password becomes a backup password that unlocks their keys. Only the
   **owner** is left out, so one account can sign in if the provider is down. Turning the
   policy off does not move anyone back. The page asks you to confirm before requiring it.
