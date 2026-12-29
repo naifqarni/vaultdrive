@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -70,12 +71,9 @@ func (s *Server) publicRoutes() {
 // authenticateAny accepts a user session or a public-link session.
 func (s *Server) authenticateAny(c *ctx) error {
 	uid := c.r.Header.Get("x-pm-uid")
-	var urlID, accessHash string
-	var expires int64
 	// Before the session is known there is no organization to scope to.
-	err := s.st.SystemQ("public link session: find the session").QueryRowContext(c.Context(),
-		`SELECT share_url_id, access_hash, expires FROM public_sessions WHERE uid=?`, uid).Scan(&urlID, &accessHash, &expires)
-	if errors.Is(err, sql.ErrNoRows) {
+	urlID, accessHash, expires, err := store.PublicSession(c.Context(), s.st.SystemQ("public link session: find the session"), uid)
+	if errors.Is(err, store.ErrNotFound) {
 		return s.authenticate(c)
 	}
 	if err != nil {
@@ -92,41 +90,27 @@ func (s *Server) authenticateAny(c *ctx) error {
 	return nil
 }
 
-type shareURL struct {
-	ID, ShareID, Token, CreatorEmail                                   string
-	Permissions, Flags                                                 int
-	URLPasswordSalt, SharePasswordSalt, Verifier, ModulusID, KeyPacket string
-	Password                                                           string
-	Name                                                               sql.NullString
-	MaxAccesses, NumAccesses                                           int
-	Expires, LastAccess                                                sql.NullInt64
-	Created                                                            int64
-	// From the share.
-	VolumeID, LinkID, ShareKey, SharePassphrase string
-}
+type shareURL = store.ShareURL
 
-const shareURLCols = `u.id, u.share_id, u.token, u.creator_email, u.permissions, u.flags, u.url_password_salt, u.share_password_salt,
-	u.srp_verifier, u.srp_modulus_id, u.share_passphrase_key_packet, u.password, u.name, u.max_accesses, u.num_accesses, u.expires,
-	u.last_access, u.created, s.volume_id, s.link_id, s.key, s.passphrase`
-
-func scanShareURL(r scanner) (*shareURL, error) {
-	u := &shareURL{}
-	err := r.Scan(&u.ID, &u.ShareID, &u.Token, &u.CreatorEmail, &u.Permissions, &u.Flags, &u.URLPasswordSalt, &u.SharePasswordSalt,
-		&u.Verifier, &u.ModulusID, &u.KeyPacket, &u.Password, &u.Name, &u.MaxAccesses, &u.NumAccesses, &u.Expires,
-		&u.LastAccess, &u.Created, &u.VolumeID, &u.LinkID, &u.ShareKey, &u.SharePassphrase)
-	if errors.Is(err, sql.ErrNoRows) {
+// urlFound turns the store's not found for a public link into the API's.
+func urlFound(u *shareURL, err error) (*shareURL, error) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound
 	}
 	return u, err
 }
 
-func (s *Server) getShareURLIn(q querier, where string, args ...any) (*shareURL, error) {
-	return scanShareURL(q.QueryRow(`SELECT `+shareURLCols+` FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE `+where, args...))
+func (s *Server) urlByID(q querier, id string) (*shareURL, error) {
+	return urlFound(store.ShareURLByID(context.TODO(), q, id))
+}
+
+func (s *Server) urlByToken(q querier, token string) (*shareURL, error) {
+	return urlFound(store.ShareURLByToken(context.TODO(), q, token))
 }
 
 // activeURLIn loads a share URL that can still be used.
 func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
-	u, err := s.getShareURLIn(q, `u.id=?`, id)
+	u, err := s.urlByID(q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -142,15 +126,11 @@ func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
 	// volume must allow public links (org_links.go). ca.email=? ignores case:
 	// addresses.email is COLLATE NOCASE, and its unique index serves the
 	// lookup, which LOWER() on the column would not.
-	var state int
-	var off, creatorOff bool
-	var tenant string
-	if err := q.QueryRow(`SELECT l.state, `+linkHolderOff("u")+`, `+linkPolicyTenant("u", "v.tenant_id")+`,
-		EXISTS (SELECT 1 FROM addresses ca JOIN users cu ON cu.id=ca.user_id WHERE ca.email=? AND `+linkHolderOff("cu")+`)
-		FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
-		WHERE l.id=?`, u.CreatorEmail, u.LinkID).Scan(&state, &off, &tenant, &creatorOff); err != nil || state != stateActive || off || creatorOff {
+	st, err := store.GetLinkOpenState(context.TODO(), q, u.LinkID, u.CreatorEmail, memberStateDisabled)
+	if err != nil || st.State != stateActive || st.HolderOff || st.CreatorOff {
 		return nil, errNotFound
 	}
+	tenant := st.Tenant
 	// Nor in a folder the owner has trashed.
 	if trashed, err := underTrashedFolder(q, u.VolumeID, u.LinkID); err != nil {
 		return nil, err
@@ -204,20 +184,15 @@ func (s *Server) listShareURLs(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT `+shareURLCols+` FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE u.share_id=? ORDER BY u.created`, sh.ID)
+	urls, err := store.ShareURLsOfShare(c.Context(), c.db(), sh.ID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		u, err := scanShareURL(rows)
-		if err != nil {
-			return nil, err
-		}
+	for _, u := range urls {
 		out = append(out, c.shareURLJSON(u))
 	}
-	return J{"ShareURLs": out, "Links": J{}}, rows.Err()
+	return J{"ShareURLs": out, "Links": J{}}, nil
 }
 
 type shareURLReq struct {
@@ -229,7 +204,7 @@ type shareURLReq struct {
 }
 
 // expiry turns the request's expiration fields into a unix time, or nil.
-func (r *shareURLReq) expiry() (any, error) {
+func (r *shareURLReq) expiry() (sql.NullInt64, error) {
 	now := time.Now()
 	var t time.Time
 	switch {
@@ -238,12 +213,12 @@ func (r *shareURLReq) expiry() (any, error) {
 	case r.ExpirationTime != nil && *r.ExpirationTime > 0:
 		t = time.Unix(*r.ExpirationTime, 0)
 	default:
-		return nil, nil
+		return sql.NullInt64{}, nil
 	}
 	if t.Before(now) || t.After(now.Add(maxURLLifetime+time.Hour)) {
-		return nil, errf(422, codeInvalidValue, "The expiration time must be within the next 90 days")
+		return sql.NullInt64{}, errf(422, codeInvalidValue, "The expiration time must be within the next 90 days")
 	}
-	return t.Unix(), nil
+	return sql.NullInt64{Int64: t.Unix(), Valid: true}, nil
 }
 
 func validVerifier(b64 string) bool {
@@ -287,11 +262,9 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 	if mine, err := ownsAddress(c.db(), c.userID, req.CreatorEmail); err != nil || !mine {
 		return nil, errf(422, codeInvalidValue, "The creator address is not yours")
 	}
-	var n int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM share_urls WHERE share_id=?`, sh.ID).Scan(&n); err != nil {
+	if has, err := store.ShareHasURL(c.Context(), c.db(), sh.ID); err != nil {
 		return nil, err
-	}
-	if n > 0 {
+	} else if has {
 		return nil, errf(422, codeAlreadyExists, "This item already has a public link")
 	}
 	maxAcc := 0
@@ -300,10 +273,11 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 	}
 	id := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO share_urls(id,share_id,token,creator_email,permissions,flags,url_password_salt,share_password_salt,
-			srp_verifier,srp_modulus_id,share_passphrase_key_packet,password,name,max_accesses,expires,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			id, sh.ID, newURLToken(), req.CreatorEmail, *req.Permissions, *req.Flags, *req.UrlPasswordSalt, *req.SharePasswordSalt,
-			*req.SRPVerifier, *req.SRPModulusID, *req.SharePassphraseKeyPacket, *req.Password, optStr(req.Name), maxAcc, exp, store.Now()); err != nil {
+		if err := store.AddShareURL(context.TODO(), tx, &shareURL{ID: id, ShareID: sh.ID, Token: newURLToken(),
+			CreatorEmail: req.CreatorEmail, Permissions: *req.Permissions, Flags: *req.Flags, URLPasswordSalt: *req.UrlPasswordSalt,
+			SharePasswordSalt: *req.SharePasswordSalt, Verifier: *req.SRPVerifier, ModulusID: *req.SRPModulusID,
+			KeyPacket: *req.SharePassphraseKeyPacket, Password: *req.Password,
+			Name: sql.NullString{String: str(req.Name), Valid: str(req.Name) != ""}, MaxAccesses: maxAcc, Expires: exp}, store.Now()); err != nil {
 			return err
 		}
 		l, err := getLink(c.Context(), tx, sh.VolumeID, sh.LinkID)
@@ -318,7 +292,7 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	u, err := s.getShareURLIn(c.db(), `u.id=?`, id)
+	u, err := s.urlByID(c.db(), id)
 	if err != nil {
 		return nil, err
 	}
@@ -349,13 +323,12 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	u, err := s.getShareURLIn(c.db(), `u.id=? AND u.share_id=?`, c.r.PathValue("urlID"), sh.ID)
+	u, err := urlFound(store.ShareURLOfShare(c.Context(), c.db(), c.r.PathValue("urlID"), sh.ID))
 	if err != nil {
 		return nil, err
 	}
-	exp := nullInt(u.Expires)
 	if editExpiry {
-		if exp, err = req.expiry(); err != nil {
+		if u.Expires, err = req.expiry(); err != nil {
 			return nil, err
 		}
 	}
@@ -406,9 +379,7 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 		u.Name = sql.NullString{String: *req.Name, Valid: *req.Name != ""}
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE share_urls SET permissions=?, flags=?, max_accesses=?, url_password_salt=?, share_password_salt=?, srp_verifier=?,
-			share_passphrase_key_packet=?, password=?, name=?, expires=? WHERE id=?`, u.Permissions, u.Flags, u.MaxAccesses, u.URLPasswordSalt,
-			u.SharePasswordSalt, u.Verifier, u.KeyPacket, u.Password, nullStr(u.Name), exp, u.ID); err != nil {
+		if err := store.UpdateShareURL(context.TODO(), tx, u); err != nil {
 			return err
 		}
 		if newPassword {
@@ -418,16 +389,14 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 			// Such a session belongs to no link, and so to no
 			// organization: row-level security lets only a system scope
 			// make one. u is the caller's own link (checked above).
-			_, err := tx.ExecContext(store.System(c.Context(), "public link: end the sessions of a changed link"),
-				`UPDATE public_sessions SET share_url_id='' WHERE share_url_id=?`, u.ID)
-			return err
+			return store.EndLinkSessions(store.System(c.Context(), "public link: end the sessions of a changed link"), tx, u.ID)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if u, err = s.getShareURLIn(c.db(), `u.id=?`, u.ID); err != nil {
+	if u, err = s.urlByID(c.db(), u.ID); err != nil {
 		return nil, err
 	}
 	return J{"ShareURL": c.shareURLJSON(u)}, nil
@@ -438,18 +407,19 @@ func removeShareURL(tx *sql.Tx, shareID, urlID string) error {
 	// Open sessions stay until they expire and answer 2501 from then on.
 	// What hangs off the link goes first: row-level security shows those
 	// rows through the link, so once it is gone a tenant cannot reach them.
-	for _, t := range []string{"share_url_emails", "share_url_codes", "share_url_grants"} {
-		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE share_url_id=? AND share_url_id IN (SELECT id FROM share_urls WHERE share_id=?)`, urlID, shareID); err != nil {
-			return err
+	if err := store.DeleteShareURL(context.TODO(), tx, shareID, urlID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errNotFound
 		}
-	}
-	if err := changed(tx.Exec(`DELETE FROM share_urls WHERE id=? AND share_id=?`, urlID, shareID)); err != nil {
 		return err
 	}
 	// The shared item no longer has a link (Sharing.ShareURLID): clients
 	// refetch it, as they do when the link is created.
-	var volumeID, linkID string
-	if err := tx.QueryRow(`SELECT volume_id, link_id FROM shares WHERE id=?`, shareID).Scan(&volumeID, &linkID); err != nil {
+	volumeID, linkID, err := store.ShareItem(context.TODO(), tx, shareID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("public link: share %s is gone: %w", shareID, sql.ErrNoRows)
+		}
 		return err
 	}
 	l, err := getLink(context.TODO(), tx, volumeID, linkID)
@@ -509,25 +479,22 @@ func (s *Server) listVolumeURLs(c *ctx) (J, error) {
 	if err := a.ownerOnly(); err != nil {
 		return nil, err
 	}
-	var mainShare string
-	if err := c.db().QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare); err != nil {
+	mainShare, err := store.VolumeMainShare(c.Context(), c.db(), a.volumeID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("public links: volume %s has no row: %w", a.volumeID, sql.ErrNoRows)
+		}
 		return nil, err
 	}
-	rows, err := c.db().Query(`SELECT `+shareURLCols+` FROM share_urls u JOIN shares s ON s.id=u.share_id JOIN links l ON l.id=s.link_id
-		WHERE s.volume_id=? AND l.state=1 ORDER BY u.created`, a.volumeID)
+	urls, err := store.ShareURLsOfVolume(c.Context(), c.db(), a.volumeID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []J{}
-	for rows.Next() {
-		u, err := scanShareURL(rows)
-		if err != nil {
-			return nil, err
-		}
+	for _, u := range urls {
 		out = append(out, J{"ContextShareID": mainShare, "ShareURLs": []J{c.shareURLJSON(u)}, "LinkIDs": []string{u.LinkID}})
 	}
-	return J{"ShareURLContexts": out, "More": false}, rows.Err()
+	return J{"ShareURLContexts": out, "More": false}, nil
 }
 
 // publicURLByToken loads a usable share URL by its public token.
@@ -537,7 +504,7 @@ func (s *Server) listVolumeURLs(c *ctx) (J, error) {
 // organization that owns the link, unless it already has a scope of its own.
 func (s *Server) publicURLByToken(c *ctx, token string) (*shareURL, error) {
 	q := s.st.SystemQ("public link: find the link by its token")
-	u, err := s.getShareURLIn(q, `u.token=?`, token)
+	u, err := s.urlByToken(q, token)
 	if err != nil {
 		return nil, err
 	}
@@ -558,10 +525,8 @@ func (s *Server) scopeToVolume(c *ctx, volumeID string) error {
 	if _, sys := cur.System(); sys {
 		return nil
 	}
-	var tenant string
-	err := s.st.SystemQ("public link: the organization that owns the link").
-		QueryRowContext(c.Context(), `SELECT tenant_id FROM volumes WHERE id=?`, volumeID).Scan(&tenant)
-	if errors.Is(err, sql.ErrNoRows) {
+	tenant, err := store.VolumeTenant(c.Context(), s.st.SystemQ("public link: the organization that owns the link"), volumeID)
+	if errors.Is(err, store.ErrNotFound) {
 		return errNotFound
 	}
 	if err != nil {
@@ -663,22 +628,12 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		// Count the access and check the limit in one statement, so visitors
 		// who all fetched /info before anyone signed in cannot pass it.
-		res, err := tx.Exec(`UPDATE share_urls SET num_accesses=num_accesses+1, last_access=? WHERE id=? AND (max_accesses<=0 OR num_accesses<max_accesses)`,
-			store.Now(), u.ID)
-		if err != nil {
+		if ok, err := store.CountLinkAccess(context.TODO(), tx, u.ID, store.Now()); err != nil {
 			return err
-		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n == 0 {
+		} else if !ok {
 			return errAccessLimit
 		}
-		if _, err := tx.Exec(`DELETE FROM public_sessions WHERE expires<?`, store.Now()); err != nil {
-			return err
-		}
-		_, err = tx.Exec(`INSERT INTO public_sessions(uid,share_url_id,access_hash,expires,email) VALUES(?,?,?,?,?)`,
-			uid, u.ID, hashToken(access), time.Now().Add(publicSessionTTL).Unix(), email)
-		return err
+		return store.AddPublicSession(context.TODO(), tx, uid, u.ID, hashToken(access), time.Now().Add(publicSessionTTL).Unix(), email, store.Now())
 	})
 	if err != nil {
 		return nil, err
@@ -786,9 +741,8 @@ func (s *Server) publicPath(c *ctx) (J, error) {
 	}
 	ids := []string{}
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
-		var parent sql.NullString
-		err := c.db().QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, u.VolumeID, cur).Scan(&parent)
-		if errors.Is(err, sql.ErrNoRows) {
+		parent, _, err := store.LinkParent(c.Context(), c.db(), u.VolumeID, cur)
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, errNotFound
 		}
 		if err != nil {
@@ -797,11 +751,11 @@ func (s *Server) publicPath(c *ctx) (J, error) {
 		// Stop at the public link, the volume root, or, for someone who is
 		// not the owner, the top of whatever was shared with them: the IDs
 		// above it are folders they cannot see.
-		if cur == u.LinkID || !parent.Valid || (!a.owner && a.roots[cur] != 0) {
+		if cur == u.LinkID || parent == "" || (!a.owner && a.roots[cur] != 0) {
 			break
 		}
-		ids = append(ids, parent.String)
-		cur = parent.String
+		ids = append(ids, parent)
+		cur = parent
 	}
 	return J{"ParentLinkIDs": ids}, nil
 }
