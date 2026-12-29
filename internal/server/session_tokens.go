@@ -71,6 +71,12 @@ type sessionTokens struct {
 	currentUsed                bool
 }
 
+// fromStoreTokens is a session's token state as the store reads it.
+func fromStoreTokens(t store.SessionTokens) sessionTokens {
+	return sessionTokens{accessHash: t.AccessHash, prevAccessHash: t.PrevAccessHash,
+		accessExpires: t.AccessExpires, rotatedAt: t.RotatedAt, currentUsed: t.CurrentUsed}
+}
+
 // checkAccess reports whether token is a valid access token of the session,
 // and whether it is the current one (rather than the previous one in its
 // grace window).
