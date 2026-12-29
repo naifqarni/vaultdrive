@@ -338,13 +338,17 @@ func (a *adminAPI) logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, J{})
 }
 
-// pendingByCode finds the pending account a setup code is for.
-func (a *adminAPI) pendingByCode(ctx context.Context, code string) (id, name string, err error) {
+// pendingByCode finds the pending account a setup code is for, and the
+// code's hash: the change the code allows is made only while the account
+// still has that code.
+func (a *adminAPI) pendingByCode(ctx context.Context, code string) (id, name, codeHash string, err error) {
 	code = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(code), " ", ""))
 	if code == "" {
-		return "", "", sql.ErrNoRows
+		return "", "", "", store.ErrNotFound
 	}
-	return store.PendingOperatorByCode(ctx, a.s.st.DB, sha256Hex(code), operatorPending, store.Now())
+	codeHash = sha256Hex(code)
+	id, name, err = store.PendingOperatorByCode(ctx, a.s.st.DB, codeHash, operatorPending, store.Now())
+	return id, name, codeHash, err
 }
 
 // enroll is the first step of setting an account up: the setup code and a
@@ -358,7 +362,7 @@ func (a *adminAPI) enroll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, J{"Error": "Too many failed attempts. Try again later"})
 		return
 	}
-	id, name, err := a.pendingByCode(r.Context(), req.SetupCode)
+	id, name, codeHash, err := a.pendingByCode(r.Context(), req.SetupCode)
 	if err != nil {
 		a.fail(r, "")
 		writeJSON(w, http.StatusUnauthorized, J{"Error": "This setup code is wrong, used or expired. Ask for a new one"})
@@ -382,7 +386,7 @@ func (a *adminAPI) enroll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
 		return
 	}
-	ok, err := store.SetOperatorEnrollment(r.Context(), a.s.st.DB, id, hash, sealed, operatorPending)
+	ok, err := store.SetOperatorEnrollment(r.Context(), a.s.st.DB, id, codeHash, hash, sealed, operatorPending, store.Now())
 	if err != nil {
 		a.s.log.Error("admin: enroll", "err", err)
 		writeJSON(w, http.StatusInternalServerError, J{"Error": "Internal error"})
@@ -409,7 +413,7 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, J{"Error": "Too many failed attempts. Try again later"})
 		return
 	}
-	id, name, err := a.pendingByCode(r.Context(), req.SetupCode)
+	id, name, codeHash, err := a.pendingByCode(r.Context(), req.SetupCode)
 	if err != nil {
 		a.fail(r, "")
 		writeJSON(w, http.StatusUnauthorized, J{"Error": "This setup code is wrong, used or expired. Ask for a new one"})
@@ -442,7 +446,7 @@ func (a *adminAPI) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		ok, err := store.ActivateOperator(context.TODO(), tx, id, pending, step, skip, operatorPending, operatorActive)
+		ok, err := store.ActivateOperator(context.TODO(), tx, id, codeHash, pending, step, skip, operatorPending, operatorActive, store.Now())
 		if err == nil && !ok {
 			err = errOperatorChanged
 		}

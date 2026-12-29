@@ -125,10 +125,11 @@ func PendingOperatorByCode(ctx context.Context, q Querier, hash string, pending 
 
 // SetOperatorEnrollment gives pending operator id its password hash and
 // sealed authenticator key, still to be confirmed. It reports false when
-// the operator is no longer pending.
-func SetOperatorEnrollment(ctx context.Context, q Querier, id, passwordHash, sealedPending string, pending int) (bool, error) {
-	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE operators SET password_hash=?, totp_pending=? WHERE id=? AND status=?`,
-		passwordHash, sealedPending, id, pending)
+// the operator is no longer pending with the unexpired setup code whose
+// hash is codeHash (reset meanwhile, with a new code).
+func SetOperatorEnrollment(ctx context.Context, q Querier, id, codeHash, passwordHash, sealedPending string, pending int, now int64) (bool, error) {
+	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE operators SET password_hash=?, totp_pending=?
+		WHERE id=? AND status=? AND enroll_hash=? AND enroll_expires>?`, passwordHash, sealedPending, id, pending, codeHash, now)
 	return oneRow(res, err)
 }
 
@@ -145,14 +146,15 @@ func OperatorEnrollment(ctx context.Context, q Querier, id string) (pendingTOTP,
 // ActivateOperator makes pending operator id active, with the pending
 // authenticator key it was read with (or none, withoutCode), the code
 // step it confirmed with, and its setup code gone. It reports false when
-// the operator changed meanwhile.
-func ActivateOperator(ctx context.Context, q Querier, id, pendingTOTP string, step int64, withoutCode bool, pending, active int) (bool, error) {
+// the operator changed meanwhile: another key, or no longer the
+// unexpired setup code whose hash is codeHash.
+func ActivateOperator(ctx context.Context, q Querier, id, codeHash, pendingTOTP string, step int64, withoutCode bool, pending, active int, now int64) (bool, error) {
 	set := `totp_secret=totp_pending`
 	if withoutCode {
 		set = `totp_secret=''`
 	}
 	res, err := q.ExecContext(ctxWrite(ctx), `UPDATE operators SET status=?, `+set+`, totp_pending='', totp_last_step=?, enroll_hash='', enroll_expires=0
-		WHERE id=? AND status=? AND totp_pending=?`, active, step, id, pending, pendingTOTP)
+		WHERE id=? AND status=? AND totp_pending=? AND enroll_hash=? AND enroll_expires>?`, active, step, id, pending, pendingTOTP, codeHash, now)
 	return oneRow(res, err)
 }
 

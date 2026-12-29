@@ -96,19 +96,28 @@ func TestOperatorSignIn(t *testing.T) {
 	if id, name, err := PendingOperatorByCode(ctx, q, "code3", pending, 50); err != nil || id != "o3" || name != "cy" {
 		t.Fatalf("code: %q %q %v", id, name, err)
 	}
-	if ok, err := SetOperatorEnrollment(ctx, q, "o1", "x", "y", pending); err != nil || ok {
+	if ok, err := SetOperatorEnrollment(ctx, q, "o1", "", "x", "y", pending, 50); err != nil || ok {
 		t.Fatalf("enrolling an active operator: %v %v", ok, err)
 	}
-	if ok, err := SetOperatorEnrollment(ctx, q, "o3", "h3", "pend3", pending); err != nil || !ok {
+	if ok, _ := SetOperatorEnrollment(ctx, q, "o3", "oldcode", "h3", "pend3", pending, 50); ok {
+		t.Fatal("enrolled with a code that is not the account's")
+	}
+	if ok, _ := SetOperatorEnrollment(ctx, q, "o3", "code3", "h3", "pend3", pending, 200); ok {
+		t.Fatal("enrolled with an expired code")
+	}
+	if ok, err := SetOperatorEnrollment(ctx, q, "o3", "code3", "h3", "pend3", pending, 50); err != nil || !ok {
 		t.Fatalf("enroll: %v %v", ok, err)
 	}
 	if p, h, err := OperatorEnrollment(ctx, q, "o3"); err != nil || p != "pend3" || h != "h3" {
 		t.Fatalf("enrollment: %q %q %v", p, h, err)
 	}
-	if ok, _ := ActivateOperator(ctx, q, "o3", "other", 7, false, pending, active); ok {
+	if ok, _ := ActivateOperator(ctx, q, "o3", "code3", "other", 7, false, pending, active, 50); ok {
 		t.Fatal("activated with a stale key")
 	}
-	if ok, err := ActivateOperator(ctx, q, "o3", "pend3", 7, false, pending, active); err != nil || !ok {
+	if ok, _ := ActivateOperator(ctx, q, "o3", "oldcode", "pend3", 7, false, pending, active, 50); ok {
+		t.Fatal("activated with a code that is not the account's")
+	}
+	if ok, err := ActivateOperator(ctx, q, "o3", "code3", "pend3", 7, false, pending, active, 50); err != nil || !ok {
 		t.Fatalf("activate: %v %v", ok, err)
 	}
 	if l, _ := OperatorLoginByName(ctx, q, "cy"); l.Status != active || l.TOTPSecret != "pend3" || l.TOTPLastStep != 7 {
