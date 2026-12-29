@@ -881,7 +881,10 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	out["SSOBackupPasswordDisabled"] = false
 	converted, err := store.SSOConverted(c.Context(), c.db(), userID.String)
 	if err != nil {
-		return nil, fmt.Errorf("single sign-on: account %s: %w", userID.String, err) // it signed in a moment ago
+		if errors.Is(err, store.ErrNotFound) { // it signed in a moment ago: a 500, not a 2501
+			err = fmt.Errorf("single sign-on: account %s vanished after sign-in: %w", userID.String, sql.ErrNoRows)
+		}
+		return nil, err
 	}
 	out["FirstLoginAfterConversion"] = converted
 	return out, nil
