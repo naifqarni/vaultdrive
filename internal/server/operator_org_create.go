@@ -71,18 +71,17 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 	if quota > pool {
 		return nil, adminErr(http.StatusBadRequest, "The administrator's storage is more than the organization's")
 	}
-	var taken int
-	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users WHERE LOWER(name)=?1 OR id IN (SELECT user_id FROM addresses WHERE LOWER(email)=?1)`,
-		email).Scan(&taken); err != nil {
+	taken, err := store.LoginOrAddressTakenFold(r.Context(), a.s.st.SystemQ("operator console"), email)
+	if err != nil {
 		return nil, err
 	}
-	if taken > 0 {
+	if taken {
 		return nil, adminErr(http.StatusConflict, "An account with this email address already exists. Its owner can set up an organization from the web app")
 	}
-	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations WHERE LOWER(name)=?`, strings.ToLower(name)).Scan(&taken); err != nil {
+	if taken, err = store.OrgNameTakenFold(r.Context(), a.s.st.SystemQ("operator console"), strings.ToLower(name)); err != nil {
 		return nil, err
 	}
-	if taken > 0 {
+	if taken {
 		return nil, adminErr(http.StatusConflict, "An organization with this name already exists")
 	}
 
@@ -120,17 +119,14 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 	orgID, memberID, now := store.NewID(), store.NewID(), store.Now()
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
 		if display := strings.TrimSpace(req.AdminName); display != "" && len(display) <= maxMemberNameLength {
-			if _, err := tx.Exec(`UPDATE users SET display_name=? WHERE id=?`, display, userID); err != nil {
+			if err := store.SetDisplayName(context.TODO(), tx, userID, display); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO organizations(id,name,created,max_space,max_members) VALUES(?,?,?,?,?)`,
-			orgID, name, now, req.MaxSpace, req.MaxMembers); err != nil {
+		if err := store.AddOrganization(context.TODO(), tx, orgID, name, now, req.MaxSpace, req.MaxMembers); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,created) VALUES(?,?,?,?,1,1,1,?,?)`,
-			memberID, orgID, userID, memberRoleAdmin, planMaxVPN, now)
-		return err
+		return store.AddOrgOwner(context.TODO(), tx, memberID, orgID, userID, memberRoleAdmin, planMaxVPN, now)
 	})
 	if err != nil {
 		// Do not leave an account nobody knows the password of.
@@ -188,26 +184,23 @@ func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domai
 	}
 	verifier[255] = 0
 	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
-			userID, email, display, salt, verifier, quota, now); err != nil {
+		if err := store.AddSignupUser(context.TODO(), tx, store.SignupUser{ID: userID, Name: email, DisplayName: display,
+			Salt: salt, Verifier: verifier, MaxSpace: quota, Created: now}); err != nil {
 			return err
 		}
 		if err := a.s.checkAddressFree(tx, email); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
+		if err := store.AddFirstAddress(context.TODO(), tx, store.NewID(), userID, email); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO organizations(id,name,created,max_space,max_members) VALUES(?,?,?,?,?)`,
-			orgID, name, now, maxSpace, maxMembers); err != nil {
+		if err := store.AddOrganization(context.TODO(), tx, orgID, name, now, maxSpace, maxMembers); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,created) VALUES(?,?,?,?,1,1,1,?,?)`,
-			memberID, orgID, userID, memberRoleAdmin, planMaxVPN, now); err != nil {
+		if err := store.AddOrgOwner(context.TODO(), tx, memberID, orgID, userID, memberRoleAdmin, planMaxVPN, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO org_unprivatizations(member_id,state,admin_email,invitation_email,private_intent,created) VALUES(?,?,'',?,1,?)`,
-			memberID, unprivPending, email, now); err != nil {
+		if err := store.AddOwnerInvitation(context.TODO(), tx, memberID, unprivPending, email, now); err != nil {
 			return err
 		}
 		return holdJoinToken(tx, memberID, userID)
@@ -254,17 +247,14 @@ func (a *adminAPI) sendOrgInvite(r *http.Request) (any, error) {
 }
 
 func (a *adminAPI) sendAdminInvite(r *http.Request, id string) (J, error) {
-	var name, memberID, userID, email string
-	var sentAt int64
-	err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT o.name, m.id, m.user_id, p.invitation_email, t.sent_at FROM organizations o
-		JOIN org_members m ON m.org_id=o.id AND m.owner=1 JOIN org_join_tokens t ON t.member_id=m.id
-		JOIN org_unprivatizations p ON p.member_id=m.id WHERE o.id=?`, id).Scan(&name, &memberID, &userID, &email, &sentAt)
-	if errors.Is(err, sql.ErrNoRows) {
+	inv, err := store.PendingAdminInvite(r.Context(), a.s.st.SystemQ("operator console"), id)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, adminErr(http.StatusConflict, "This organization's administrator has no invitation waiting")
 	}
 	if err != nil {
 		return nil, err
 	}
+	name, memberID, email, sentAt := inv.OrgName, inv.MemberID, inv.Email, inv.SentAt
 	if ok, why := a.canInviteAdmin(email); !ok {
 		return nil, adminErr(http.StatusBadRequest, why)
 	}
@@ -272,12 +262,11 @@ func (a *adminAPI) sendAdminInvite(r *http.Request, id string) (J, error) {
 	// two operators), one goes out and the other is told so.
 	token, now := newToken(), time.Now()
 	expires := now.Add(joinLinkTTL).Unix()
-	res, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_join_tokens SET token_hash=?, expires=?, sent_at=? WHERE member_id=? AND sent_at=?`,
-		hashToken(token), expires, now.Unix(), memberID, sentAt)
+	sent, err := store.ResendJoinToken(r.Context(), a.s.st.DB, memberID, hashToken(token), expires, now.Unix(), sentAt)
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
+	if !sent {
 		return nil, adminErr(http.StatusConflict, "The invitation was just sent by someone else. Reload the page")
 	}
 	a.mailAdminJoinLink(r.Context(), id, name, email, token)
@@ -307,28 +296,23 @@ func (a *adminAPI) createOrgDomain(r *http.Request, orgID, domain string, out J)
 		return
 	}
 	a.record(r, orgID, "operator.org_domain", "organization="+orgID+",domain="+domain)
-	var verified bool
-	a.s.st.DB.QueryRowContext(r.Context(), `SELECT verified FROM org_domains WHERE org_id=?`, orgID).Scan(&verified)
+	// Only shown: an unread result shows as not verified yet.
+	d, _ := store.GetOrgDomain(r.Context(), a.s.st.DB, orgID)
 	out["Domain"] = domain
-	out["DomainVerified"] = verified
+	out["DomainVerified"] = d.Verified
 }
 
 // domainUser is the domain of another organization that domain would
 // overlap, or "" when it is free.
 func (a *adminAPI) domainUser(ctx context.Context, domain string) (string, error) {
-	rows, err := a.s.st.DB.QueryContext(ctx, `SELECT domain FROM org_domains`)
+	all, err := store.AllOrgDomains(ctx, a.s.st.DB)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var o string
-		if err := rows.Scan(&o); err != nil {
-			return "", err
-		}
+	for _, o := range all {
 		if o == domain || strings.HasSuffix(domain, "."+o) || strings.HasSuffix(o, "."+domain) {
 			return o, nil
 		}
 	}
-	return "", rows.Err()
+	return "", nil
 }
