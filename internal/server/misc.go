@@ -534,7 +534,7 @@ func (s *Server) copyTree(ctx context.Context, tx *sql.Tx, volumeID, targetVolum
 		}
 		var revID any
 		if l.Type == linkFile && l.ActiveRevisionID.Valid {
-			rev, err := getRevision(ctx, tx, l.ID, l.ActiveRevisionID.String)
+			rev, err := getRevision(context.TODO(), tx, l.ID, l.ActiveRevisionID.String)
 			if err != nil {
 				return "", err
 			}
