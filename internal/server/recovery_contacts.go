@@ -719,12 +719,12 @@ func (s *Server) recoveryKeys(c *ctx) (J, error) {
 	}
 	var skl any
 	if a.sklRevision > 0 {
-		l, err := scanSKL(c.db().QueryRow(`SELECT `+sklColumns+` FROM signed_key_lists WHERE address_id=? AND revision=?`, a.sourceAddress, a.sklRevision))
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		l, err := store.SKLAt(c.Context(), c.db(), a.sourceAddress, a.sklRevision)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
 		if err == nil {
-			skl = l
+			skl = fetchedSKL(l)
 		}
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
