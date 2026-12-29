@@ -67,14 +67,14 @@ func (s *Server) tokenJSON(q querier, u *shareURL) (J, error) {
 	// link: give the passphrase and name the key packets made for the share
 	// (withKeyPacket), as the public link's root gets in linkJSON. The SDK
 	// decrypts a saved link's name this way.
-	var passKP, nameKP sql.NullString
-	if err := q.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, u.ShareID).Scan(&passKP, &nameKP); err != nil {
+	passKP, nameKP, err := store.ShareRootKeyPackets(context.TODO(), q, u.ShareID)
+	if err != nil {
 		return nil, err
 	}
 	return J{
 		"Token": u.Token, "LinkType": l.Type, "VolumeID": u.VolumeID, "LinkID": u.LinkID,
 		"SharePasswordSalt": u.SharePasswordSalt, "SharePassphrase": withKeyPacket(u.SharePassphrase, u.KeyPacket), "ShareKey": u.ShareKey,
-		"NodePassphrase": withKeyPacket(l.NodePass, passKP.String), "NodeKey": l.NodeKey, "Name": withKeyPacket(l.Name, nameKP.String), "ContentKeyPacket": nullStr(l.ContentKeyPacket),
+		"NodePassphrase": withKeyPacket(l.NodePass, passKP), "NodeKey": l.NodeKey, "Name": withKeyPacket(l.Name, nameKP), "ContentKeyPacket": nullStr(l.ContentKeyPacket),
 		"MIMEType": mime, "Permissions": u.Permissions, "Size": size, "ThumbnailURLInfo": nil,
 		"NodeHashKey": nullStr(l.HashKey), "SignatureEmail": nullStr(l.SigEmail), "NodePassphraseSignature": l.NodePassSig,
 	}, nil
@@ -187,8 +187,7 @@ func (s *Server) createBookmark(c *ctx) (J, error) {
 		return nil, err
 	}
 	b := req.BookmarkShareURL
-	var n int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, b.AddressID, c.userID).Scan(&n); err != nil || n == 0 {
+	if mine, err := store.HasAddress(c.Context(), c.db(), c.userID, b.AddressID); err != nil || !mine {
 		return nil, errf(422, codeInvalidValue, "The address is not yours")
 	}
 	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
