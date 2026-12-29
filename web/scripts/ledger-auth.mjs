@@ -178,6 +178,12 @@ patch(
 );
 const sessionAction = 'packages/components/containers/sessions/SessionAction.tsx';
 patch(sessionAction, "{c('Action for user session').t`Revoke`}", "{c('vd:Ledger').t`Sign out`}", 'sign out one');
+patch(
+    sessionAction,
+    "const label = c('Action for user session').t`Revoke session of ${appName}`;",
+    "const label = c('vd:Ledger').t`Sign out of ${appName}`;",
+    'sign out one: its name'
+);
 
 // The settings page title for the sessions section.
 patch(

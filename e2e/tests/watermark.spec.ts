@@ -310,7 +310,8 @@ test('watermark: a public link visitor sees and downloads it', async ({ browser 
 
 test('watermark: a link to a single file shows it watermarked', async ({ browser }) => {
     // A link to one file opens it in the public page's own preview (PartialPreview), not the
-    // dialog a folder link uses. The folder's custom watermark is the nearest policy above it.
+    // dialog a folder link uses. A public link's visitor gets the link's own policy (the server
+    // does not look above the link's root), so this link gets a custom watermark of its own.
     await page.goto('/');
     await openFolder(page, folderName);
     await selectItem(page, textName);
@@ -322,6 +323,14 @@ test('watermark: a link to a single file shows it watermarked', async ({ browser
     const link = page.getByTestId('share-anyone-url');
     await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
     const { pathname, hash } = new URL(await link.inputValue());
+    await page.getByTestId('share-modal-watermark').click();
+    const watermark = page.getByTestId('share-modal-settings-watermarkSection');
+    await expect(watermark).toBeVisible({ timeout: 30_000 });
+    await watermark.locator('label[for="vd-wm-mode-custom"]').click();
+    await watermark.getByTestId('watermark-text').fill(template);
+    await watermark.getByTestId('watermark-save').click();
+    await expect(page.getByText('Watermark settings saved').first()).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
     const guestContext = await browser.newContext({ viewport: { width: 1280, height: 860 } });

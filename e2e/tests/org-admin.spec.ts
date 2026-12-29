@@ -545,8 +545,8 @@ test('g. the member changes their password and signs in with the new one', async
 });
 
 test('h. the member lists their sessions and revokes another one', async () => {
-    await carolAccount.goto(`${accountURL}/u/0/drive/security`);
-    const revoke = carolAccount.getByRole('row').getByRole('button', { name: /^(Revoke|Sign out)$/ });
+    await carolAccount.goto(`${accountURL}/u/0/drive/security/sessions`);
+    const revoke = carolAccount.getByRole('row').getByRole('button', { name: /^(Revoke|Sign out)( session)?( of .+)?$/ });
     await expect(carolAccount.getByText(/^(Current session|This device)$/).first()).toBeVisible({ timeout: 30_000 });
     // This session and the Drive one.
     await expect(revoke.first()).toBeVisible();
@@ -557,14 +557,14 @@ test('h. the member lists their sessions and revokes another one', async () => {
         carolAccount
             .getByRole('row')
             .filter({ hasText: client })
-            .filter({ has: carolAccount.getByRole('button', { name: /^(Revoke|Sign out)$/ }) });
+            .filter({ has: carolAccount.getByRole('button', { name: /^(Revoke|Sign out)( session)?( of .+)?$/ }) });
     // Drive built the way Proton deploys it (dist-sso) signs in through the Account app: its
     // session is forked from an Account session in the same browser, and Drive forks a new one
     // from that if only its own is revoked. So revoke carolDrive's Account session, which ends
     // its Drive fork too; a standalone Drive build has only its own session to revoke.
     const sso = (await revocable(/Account for /).count()) > 0;
     // The list is newest first, so the first one is carolDrive's.
-    await revocable(sso ? /Account for / : /Drive for /).first().getByRole('button', { name: /^(Revoke|Sign out)$/ }).click();
+    await revocable(sso ? /Account for / : /Drive for /).first().getByRole('button', { name: /^(Revoke|Sign out)( session)?( of .+)?$/ }).click();
     await expect(carolAccount.getByText('Session revoked').first()).toBeVisible({ timeout: 30_000 });
     // The page drops only the row it revoked; read the list again to see the fork gone too.
     await carolAccount.reload();
@@ -616,7 +616,7 @@ test('j. the member turns two-factor authentication off again', async () => {
 });
 
 test('j2. the member turns on the security log and sees what happened', async () => {
-    await carolAccount.goto(`${accountURL}/u/0/drive/security`);
+    await carolAccount.goto(`${accountURL}/u/0/drive/security/logs`);
     await carolAccount.locator('label[for=logs-toggle]').first().click();
     await expect(carolAccount.locator('#logs-toggle')).toBeChecked({ timeout: 30_000 });
     await carolAccount.locator('label[for=advanced-logs-toggle]').first().click();
@@ -679,11 +679,11 @@ test('l. the member signs out everywhere', async () => {
     // Two more sessions, then revoke all the others and sign out of this one.
     const drive = await newPage();
     await signInDrive(drive, carol.email, carol.newPassword);
-    await carolAccount.goto(`${accountURL}/u/0/drive/security`);
+    await carolAccount.goto(`${accountURL}/u/0/drive/security/sessions`);
     await carolAccount.getByRole('button', { name: /^(Revoke|Sign out of) all other sessions$/ }).first().click();
     await carolAccount.getByRole('dialog').getByRole('button', { name: /^(Revoke|Sign out of) all other sessions$/ }).click();
     await expect(carolAccount.getByText(/^(Sessions revoked|Signed out of all other sessions)$/).first()).toBeVisible({ timeout: 30_000 });
-    await expect(carolAccount.getByRole('row').getByRole('button', { name: /^(Revoke|Sign out)$/ })).toHaveCount(0);
+    await expect(carolAccount.getByRole('row').getByRole('button', { name: /^(Revoke|Sign out)( session)?( of .+)?$/ })).toHaveCount(0);
     expect(await isSignedOut(drive, `${driveURL}/`)).toBe(true);
     // Sign out of the last one from the account menu.
     await carolAccount.goto(`${accountURL}/u/0/drive/security`);

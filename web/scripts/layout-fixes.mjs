@@ -148,6 +148,34 @@ patch(
     'public link page keeps the chosen theme'
 );
 
+// The sign-in form passes isSignInTitle to the layout's Header, which spreads what it doesn't know
+// onto its <div>: React warns about an unknown DOM attribute on every sign-in page. Not passed on.
+patch(
+    'applications/account/src/app/public-app/layout/Header.tsx',
+    `    headingLevel?: number;
+}
+
+const Header = ({ center, className, right, title, belowTitle, subTitle, onBack, headingLevel, ...rest }: Props) => {`,
+    `    headingLevel?: number;
+    /** Read by other layouts only (SignInLayoutHeaderProps); vaultdrive: web/scripts/layout-fixes.mjs. */
+    isSignInTitle?: boolean;
+}
+
+const Header = ({
+    center,
+    className,
+    right,
+    title,
+    belowTitle,
+    subTitle,
+    onBack,
+    headingLevel,
+    isSignInTitle: _isSignInTitle,
+    ...rest
+}: Props) => {`,
+    'sign-in header passes no unknown attribute'
+);
+
 // On a phone the sidebar (the navigation drawer) hid its logo row, and with it the app switcher:
 // in Calendar and the Account app a phone had no way to another app. The row shows at every
 // width now, so the drawer has the switcher.
