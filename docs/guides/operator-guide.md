@@ -175,9 +175,9 @@ Send the customer's first administrator, through a channel other than email if p
 - the one-time Drive password, if you used one;
 - a link to the [customer admin guide](customer-admin-guide.md).
 
-The customer must do one step that we cannot do for them. In the web app, under
-**Settings, Multi-user support**, they enable multi-user support. This creates the
-organization's key in their browser. **Until it exists, people on their domain cannot
+The customer must do one step that we cannot do for them. At their first visit to
+Settings, the web app asks them to **Set up the organization**, and they do. This creates
+the organization's key in their browser. **Until it exists, people on their domain cannot
 join.** The panel says so under Single sign-on.
 
 ### 3.5 Check the onboarding
@@ -226,7 +226,7 @@ group.
 **What the customer's administrator does:**
 
 1. Signs in to Drive at `https://drive.<name>.<our domain>` as the organization's first
-   administrator, and under **Settings, Multi-user support** turns on multi-user support.
+   administrator, and chooses **Set up the organization** when Settings asks for it.
    Nobody else can join until this is done.
 2. Tells their people to sign in at `https://drive.<name>.<our domain>`. Each person gets their
    own Drive at their first sign-in. Nobody is created by hand.

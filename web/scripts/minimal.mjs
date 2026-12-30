@@ -155,6 +155,12 @@ patch('packages/shared/lib/helpers/url.ts', 'terms and privacy policy links', [
 patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'agree to terms line without legal pages', [
     ['const terms = (', 'const terms = !getLocaleTermsURL(app) || !getPrivacyPolicyURL(app) ? null : ('],
 ]);
+// The join page an invitation links to (an organization's admin or member choosing a password)
+// had the same line, cut off after "you agree to our" with no link: left out too until the build
+// has a terms page.
+patch('applications/account/src/app/public-app/joinMagicLink/JoinMagicLinkContainer.tsx', 'agree to terms line on the join page without legal pages', [
+    ['const getTerms = (app: APP_NAMES) => {\n', 'const getTerms = (app: APP_NAMES) => {\n    if (!getLocaleTermsURL(app)) {\n        return null;\n    }\n'],
+]);
 // The footer's "Terms | Privacy policy | Version 5.999.999": the links that exist, and no build
 // number (the vaultdrive build has none of its own).
 patch('applications/account/src/app/public-app/layout/LayoutFooter.tsx', 'footer links and version', [
@@ -922,6 +928,16 @@ patch('packages/components/containers/api/humanVerification/EmailMethodForm.tsx'
 //    Recovery pages: emergency access (the server refuses that type of delegated access,
 //    internal/server/recovery_contacts.go; data recovery contacts stay), and QR code sign-in
 //    (section 2: no app can scan the code).
+// Since Proton's Dec 2026 Security page (packages/settings/src/containers/account/routes.ts),
+// Proton Sentinel, Dark Web Monitoring and Restrict sign-in are subpages ("subroutes") of its
+// cards, not subsections, so section 4's ids no longer reach them: hide them here by subroute id.
+// With both of its subpages gone, the "Threat protection" card goes too (getIsSubrouteGroupAvailable).
+// e2e/tests/account-settings.spec.ts fails if they show again.
+const hiddenSecuritySubroutes = [
+    'sentinel', // Proton Sentinel, a paid Proton service
+    'breaches', // Dark Web Monitoring, a Proton service
+    'sign-in-restriction', // PUT core/v4/settings/loginidentifierpolicy is refused
+];
 patch('packages/components/containers/layout/helper.ts', 'business-only settings pages', [
     [
         'const minimalHiddenSections = new Set(',
@@ -935,7 +951,7 @@ patch('packages/components/containers/layout/helper.ts', 'business-only settings
     [/(const minimalHiddenSubsections = new Set\(\[[^\]]*\]\.concat\(\[[^\]]*\])\)/, '$1))'],
     [
         'export const getIsSubrouteAvailable = (subroute: SubrouteConfig) => {',
-        `const minimalHiddenSubroutes = new Set(${JSON.stringify(['emergency-contacts', 'qr-code'])});\n\nexport const getIsSubrouteAvailable = (subroute: SubrouteConfig) => {\n    if (minimalHiddenSubroutes.has(subroute.id)) {\n        return false;\n    }`,
+        `const minimalHiddenSubroutes = new Set(${JSON.stringify(['emergency-contacts', 'qr-code', ...hiddenSecuritySubroutes])});\n\nexport const getIsSubrouteAvailable = (subroute: SubrouteConfig) => {\n    if (minimalHiddenSubroutes.has(subroute.id)) {\n        return false;\n    }`,
     ],
 ]);
 // 8b. Mail's two kept pages live under the Mail app's settings: their sidebar said "Mail" with an

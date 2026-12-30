@@ -41,8 +41,9 @@ Do these four steps once, in this order.
 2. **Set up a recovery method.** Go to **Settings, Recovery** and set up a recovery phrase.
    Because your files are encrypted with your keys, we cannot recover them if you forget
    your password and have no recovery method.
-3. **Turn on multi-user support.** Go to **Settings, Multi-user support** and enable it.
-   This creates your organization's key in your browser. We cannot do this step for you.
+3. **Set up the organization.** Settings asks you to finish setting up your organization:
+   choose **Set up the organization** and enter your password. This creates your
+   organization's key in your browser. We cannot do this step for you.
    **Until it is done, nobody from your company can join.**
 4. **Sign in to your sign-in console** with the temporary password. You will be asked to
    choose your own password and to set up an authenticator app, such as Microsoft or

@@ -862,16 +862,19 @@ func deleteCalendarMemberRows(cx context.Context, q dbQuerier, memberID string) 
 // Default settings of a member for a calendar (calendar_settings).
 const calDefaultEventDuration = 60
 
-// The default reminders of a new calendar member, as the web client's
-// DEFAULT_PART_DAY_NOTIFICATIONS and DEFAULT_FULL_DAY_NOTIFICATIONS
-// (packages/calendar/alarms/notificationDefaults.ts): a device and an email
-// reminder 15 minutes before a timed event, and 15 hours before (09:00 the
-// day before) a full-day one. The client applies them only when the field
-// is missing, so the server must send them. The column defaults are the
-// same (store migration 20261225113933_calendar_default_notifications).
+// The default reminders of a new calendar member: a device reminder 15
+// minutes before a timed event, and 15 hours before (09:00 the day before) a
+// full-day one. The web client's DEFAULT_PART_DAY_NOTIFICATIONS and
+// DEFAULT_FULL_DAY_NOTIFICATIONS (packages/calendar/alarms/notificationDefaults.ts)
+// add an email reminder to each, but this server sends no reminder emails and
+// the web apps offer none (web/scripts/minimal.mjs, "email reminders"): with
+// one in the defaults, every new event showed a reminder row with a blank type.
+// The client applies the defaults only when the field is missing, so the
+// server must send them. The column defaults are the same (store migration
+// 20261230000000_calendar_device_reminders).
 const (
-	calDefaultPartDayNotifications = `[{"Type":1,"Trigger":"-PT15M"},{"Type":0,"Trigger":"-PT15M"}]`
-	calDefaultFullDayNotifications = `[{"Type":1,"Trigger":"-PT15H"},{"Type":0,"Trigger":"-PT15H"}]`
+	calDefaultPartDayNotifications = `[{"Type":1,"Trigger":"-PT15M"}]`
+	calDefaultFullDayNotifications = `[{"Type":1,"Trigger":"-PT15H"}]`
 )
 
 // insertCalendarSettings gives a member a settings row with the defaults.

@@ -87,3 +87,40 @@ test('other Mail pages still go to Drive, and the switcher has no Mail', async (
         expect(apps).not.toContain('Mail');
     }
 });
+
+// Proton's paid services and upsells stay out of every Settings page (web/scripts/minimal.mjs).
+// Proton moved Sentinel and Dark Web Monitoring into subpages of the Security page's cards in its
+// Dec 2026 release, which put them back with "Activate" badges until minimal.mjs hid them by
+// subroute id: this catches the next move like it.
+const protonServices = /Proton Sentinel|Sentinel|Dark Web Monitoring|Threat protection|Restrict sign-in/;
+
+test('Security shows no Proton services, and their pages redirect to it', async () => {
+    await page.goto(`${accountURL}/u/0/drive/security`);
+    await expect(page.getByRole('heading', { name: 'Security', level: 1 })).toBeVisible({ timeout: 60_000 });
+    // The page's cards are there (two-factor, where you are signed in) before it is read.
+    await expect(page.getByText('Two-factor authentication').first()).toBeVisible({ timeout: 30_000 });
+    expect(await page.locator('main').innerText()).not.toMatch(protonServices);
+    for (const sub of ['sentinel', 'breaches', 'sign-in-restriction']) {
+        await page.goto(`${accountURL}/u/0/drive/security/${sub}`);
+        await page.waitForURL((url) => url.pathname === '/u/0/drive/security', { timeout: 30_000 });
+    }
+});
+
+test('no Settings page offers a Proton service or an upgrade', async () => {
+    await page.goto(`${accountURL}/u/0/drive/security`);
+    await expect(page.getByRole('heading', { name: 'Security', level: 1 })).toBeVisible({ timeout: 60_000 });
+    const links = await page.$$eval('nav a[href^="/u/0/"]', (as) => [...new Set(as.map((a) => a.getAttribute('href') || ''))]);
+    expect(links.length, 'the Settings sidebar lists its pages').toBeGreaterThan(3);
+    const offending: string[] = [];
+    for (const href of links) {
+        await page.goto(`${accountURL}${href}`);
+        await page.locator('main').waitFor({ timeout: 30_000 });
+        await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
+        const text = await page.locator('main').innerText();
+        const hit = text.match(protonServices) || text.match(/\b(Upgrade|Activate)\b/);
+        if (hit) {
+            offending.push(`${href}: "${hit[0]}"`);
+        }
+    }
+    expect(offending).toEqual([]);
+});

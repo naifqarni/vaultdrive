@@ -100,7 +100,7 @@ func orgAdminJoinMail(lang, brand, org, link, email string) (subject, body strin
 
 يعمل الرابط لمدة 7 أيام. حسابك هو %[4]s، وتسجّل الدخول بعنوان البريد الإلكتروني هذا.
 
-بعد ذلك، افتح الإعدادات ثم «دعم تعدد المستخدمين» وفعّله: يُنشئ ذلك مفتاح التشفير الخاص بمؤسستك في متصفحك، وبعدها يمكنك إضافة المستخدمين.
+بعد ذلك، يطلب منك التطبيق إعداد مؤسستك: اضغط «إعداد المؤسسة»، فيُنشئ ذلك مفتاح التشفير الخاص بمؤسستك في متصفحك، وبعدها يمكنك إضافة المستخدمين.
 
 إذا كانت مؤسستك تسجّل الدخول عبر نظام الدخول الموحد الخاص بها، فاستخدمه من الآن فصاعدًا. تبقى كلمة المرور التي تختارها هنا كلمة مرور احتياطية تفتح مفاتيحك في متصفح جديد.
 
@@ -116,7 +116,7 @@ Choose your password here to activate your account:
 
 The link works for 7 days. Your account is %s, and you sign in with this email address.
 
-After that, open Settings, Multi-user support, and enable it: it makes your organization's encryption key in your browser. Then you can add your users.
+After that, the app asks you to set up your organization: choose "Set up the organization". It makes your organization's encryption key in your browser. Then you can add your users.
 
 If your organization signs in through its own company sign-in, use it from then on. The password you choose here stays as your backup password, which unlocks your keys on a new browser.
 
