@@ -68,11 +68,11 @@ func TestCalendarBootstrapAndSettings(t *testing.T) {
 	if len(members) != 1 || members[0].(J)["ID"] != memberID || members[0].(J)["Flags"] != float64(1) {
 		t.Fatalf("bootstrap members: %v", members)
 	}
-	// A new calendar has the client's default reminders
-	// (DEFAULT_PART_DAY_NOTIFICATIONS, DEFAULT_FULL_DAY_NOTIFICATIONS).
+	// A new calendar has the default reminders: a device one each, no email
+	// (calDefaultPartDayNotifications).
 	if set["CalendarID"] != calID || set["DefaultEventDuration"] != float64(60) || set["MakesUserBusy"] != float64(1) ||
-		fmt.Sprint(set["DefaultPartDayNotifications"]) != "[map[Trigger:-PT15M Type:1] map[Trigger:-PT15M Type:0]]" ||
-		fmt.Sprint(set["DefaultFullDayNotifications"]) != "[map[Trigger:-PT15H Type:1] map[Trigger:-PT15H Type:0]]" {
+		fmt.Sprint(set["DefaultPartDayNotifications"]) != "[map[Trigger:-PT15M Type:1]]" ||
+		fmt.Sprint(set["DefaultFullDayNotifications"]) != "[map[Trigger:-PT15H Type:1]]" {
 		t.Fatalf("bootstrap settings: %v", set)
 	}
 

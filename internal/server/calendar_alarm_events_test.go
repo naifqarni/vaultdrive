@@ -72,9 +72,9 @@ func TestCalendarModelEventsAlarms(t *testing.T) {
 		t.Fatal(err)
 	}
 	aliceCur, bobCur := latestCursor(alice, cal), latestCursor(bob, cal)
-	// A member without a settings row has the client's defaults.
+	// A member without a settings row has the defaults.
 	if set := bob.ok("GET", "/calendar/v2/"+cal+"/bootstrap", nil)["CalendarSettings"].(J); set["ID"] != "" ||
-		fmt.Sprint(set["DefaultPartDayNotifications"]) != "[map[Trigger:-PT15M Type:1] map[Trigger:-PT15M Type:0]]" {
+		fmt.Sprint(set["DefaultPartDayNotifications"]) != "[map[Trigger:-PT15M Type:1]]" {
 		t.Fatalf("bob's settings without a row: %v", set)
 	}
 

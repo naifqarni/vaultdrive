@@ -121,6 +121,9 @@ test('create an event', async () => {
         await page.getByTestId('calendar-view:new-event-button').click();
         await expect(page.getByPlaceholder('Add title')).toBeVisible({ timeout: 5_000 });
     }).toPass({ timeout: 60_000 });
+    // One default reminder, a device one: the server sends no reminder emails, and an email
+    // reminder in the defaults showed as a second row with a blank type (calDefaultPartDayNotifications).
+    await expect(page.getByRole('dialog').getByText('minutes before', { exact: true })).toHaveCount(1);
     await page.getByPlaceholder('Add title').fill(title);
     await page.getByTestId('create-event-modal:save').click();
     await expect(page.getByTestId('create-event-modal:save')).toBeHidden({ timeout: 30_000 });
